@@ -1,0 +1,153 @@
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class SimTests
+{
+    [Fact]
+    public void Fix64_arithmetic_is_exact()
+    {
+        Fix64 three = Fix64.FromInt(3);
+        Fix64 half = Fix64.FromRatio(1, 2);
+
+        Assert.Equal(Fix64.FromRatio(7, 2), three + half);
+        Assert.Equal(Fix64.FromRatio(3, 2), three * half);
+        Assert.Equal(Fix64.FromInt(6), three / half);
+        Assert.Equal(Fix64.FromInt(-2), -Fix64.FromInt(2));
+        Assert.Equal(3, Fix64.FromRatio(7, 2).FloorToInt());
+        Assert.Equal(-4, Fix64.FromRatio(-7, 2).FloorToInt());
+        Assert.Equal(Fix64.FromInt(5), Fix64.Sqrt(Fix64.FromInt(25)));
+        Assert.Equal(Fix64.FromRatio(3, 2), Fix64.Sqrt(Fix64.FromRatio(9, 4)));
+        Assert.Equal(Fix64.Zero, Fix64.Sqrt(Fix64.FromInt(-1)));
+        Assert.Equal(Fix64.FromRatio(717, 1024), Fix64.FromFloatData(0.7f));
+        Assert.Equal(Fix64.FromInt(5), FixVector2.FromInts(3, 4).Length);
+        Assert.Throws<DivideByZeroException>(() => three / Fix64.Zero);
+    }
+
+    [Fact]
+    public void NavGrid_paths_go_around_walls_without_cutting_corners()
+    {
+        NavGrid grid = Grid(
+            ".....",
+            ".###.",
+            ".....");
+
+        List<(int X, int Y)>? path = grid.FindPath(0, 2, 4, 2);
+        Assert.NotNull(path);
+        Assert.Equal((4, 2), path![^1]);
+        Assert.All(path, cell => Assert.True(grid.IsWalkable(cell.X, cell.Y)));
+
+        // Straight along the bottom row is the shortest way.
+        Assert.Equal(4, path.Count);
+
+        NavGrid corner = Grid(
+            ".#",
+            "..");
+        Assert.Equal(new List<(int, int)> { (0, 1), (1, 1) }, corner.FindPath(0, 0, 1, 1));
+
+        NavGrid split = Grid(
+            ".#.",
+            ".#.");
+        Assert.Null(split.FindPath(0, 0, 2, 0));
+        Assert.Empty(split.FindPath(0, 0, 0, 0)!);
+        Assert.True(split.TryFindNearestWalkable(1, 0, 2, out int x, out int y));
+        Assert.Equal((0, 0), (x, y));
+    }
+
+    [Fact]
+    public void Units_walk_to_the_target_at_their_speed_and_stop()
+    {
+        var world = new SimWorld(Grid("..........", "..........", ".........."));
+        int unit = world.SpawnUnit(1, 100, NavGrid.CellCenter(0, 1), Fix64.FromInt(2));
+        var target = new FixVector2(Fix64.FromRatio(17, 2), Fix64.FromRatio(3, 2));
+
+        Assert.True(world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { unit }, target)));
+        world.Step();
+        Assert.True(world.IsMoving(unit));
+
+        // 2 tiles per second is a tenth of a tile per tick.
+        Assert.InRange(world.GetPosition(unit).X.Raw, Fix64.FromRatio(6, 10).Raw - 8, Fix64.FromRatio(6, 10).Raw + 8);
+
+        for (int i = 0; i < 100; i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsMoving(unit));
+        Assert.Equal(target, world.GetPosition(unit));
+        Assert.False(world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { unit }, target)));
+    }
+
+    [Fact]
+    public void Commands_only_move_the_players_own_units_and_groups_spread_out()
+    {
+        var world = new SimWorld(Grid("......", "......", "......", "......"));
+        int mine = world.SpawnUnit(1, 100, NavGrid.CellCenter(0, 0), Fix64.FromInt(4));
+        int alsoMine = world.SpawnUnit(1, 100, NavGrid.CellCenter(0, 1), Fix64.FromInt(4));
+        int theirs = world.SpawnUnit(2, 100, NavGrid.CellCenter(0, 2), Fix64.FromInt(4));
+        int building = world.SpawnUnit(1, 200, NavGrid.CellCenter(0, 3), Fix64.Zero);
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { mine, alsoMine, theirs, building }, NavGrid.CellCenter(4, 2)));
+        for (int i = 0; i < 60; i++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(NavGrid.CellCenter(4, 2), world.GetPosition(mine));
+        Assert.NotEqual(world.GetPosition(mine), world.GetPosition(alsoMine));
+        Assert.Equal(NavGrid.CellCenter(0, 2), world.GetPosition(theirs));
+        Assert.Equal(NavGrid.CellCenter(0, 3), world.GetPosition(building));
+    }
+
+    [Fact]
+    public void Two_worlds_given_the_same_commands_stay_identical()
+    {
+        ulong Run(bool reverseQueueOrder)
+        {
+            var world = new SimWorld(Grid("........", "...##...", "...##...", "........"));
+            int a = world.SpawnUnit(1, 100, NavGrid.CellCenter(0, 0), Fix64.FromFloatData(0.7f));
+            int b = world.SpawnUnit(2, 101, NavGrid.CellCenter(7, 3), Fix64.FromFloatData(1.3f));
+            var first = new PlayerCommand(5, 1, CommandType.Move, new[] { a }, NavGrid.CellCenter(7, 2));
+            var second = new PlayerCommand(5, 2, CommandType.Move, new[] { b }, NavGrid.CellCenter(0, 1));
+            if (reverseQueueOrder)
+            {
+                world.Enqueue(second);
+                world.Enqueue(first);
+            }
+            else
+            {
+                world.Enqueue(first);
+                world.Enqueue(second);
+            }
+
+            world.Enqueue(new PlayerCommand(40, 2, CommandType.Stop, new[] { b }, FixVector2.Zero));
+            for (int i = 0; i < 200; i++)
+            {
+                world.Step();
+            }
+
+            return world.ComputeChecksum();
+        }
+
+        ulong reference = Run(false);
+        Assert.Equal(reference, Run(false));
+        Assert.Equal(reference, Run(true));
+
+        var other = new SimWorld(Grid("........"));
+        Assert.NotEqual(reference, other.ComputeChecksum());
+    }
+
+    private static NavGrid Grid(params string[] rows)
+    {
+        var cells = new bool[rows.Length * rows[0].Length];
+        for (int y = 0; y < rows.Length; y++)
+        {
+            for (int x = 0; x < rows[y].Length; x++)
+            {
+                cells[(y * rows[0].Length) + x] = rows[y][x] == '.';
+            }
+        }
+
+        return new NavGrid(rows[0].Length, rows.Length, cells);
+    }
+}
