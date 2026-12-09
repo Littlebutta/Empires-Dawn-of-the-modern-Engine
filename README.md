@@ -46,3 +46,10 @@ water, sun shadows and the scenery placed on the map), database tables (unit sta
 Maps live in the campaign archives, so keep "Include campaign archives" ticked.
 
 The viewer also shows `db/dbtechtree.dat` as a typed table (epoch, kind, costs, build time and which objects build each entry), and `tools/OpenEDMW.Tools.ScnInfo` lists the object types placed in a scenario.
+
+## Play test (Milestone 2, first step)
+
+Open a map in the viewer and tick **Play test**. The units placed on the map become simulation units:
+drag to select, right-click to move, WASD or the arrow keys to pan, middle-drag to rotate and the wheel to zoom.
+The rules run in `src/OpenEDMW.Sim` at a fixed 20 ticks per second with fixed-point maths; the client only draws the result
+and sends `PlayerCommand`s. Ships, combat and resource gathering are not in yet.

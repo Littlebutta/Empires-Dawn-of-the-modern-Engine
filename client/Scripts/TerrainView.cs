@@ -12,7 +12,8 @@ namespace OpenEDMW.Client;
 /// <param name="Scale">Uniform scale from the object table.</param>
 /// <param name="TextureName">Texture to use when a material does not name one.</param>
 /// <param name="Name">Internal name of the object type.</param>
-public sealed record SceneryModel(CemModel Model, float Scale, string TextureName, string Name);
+/// <param name="Speed">Walking speed from the object table; 0 for things that never move.</param>
+public sealed record SceneryModel(CemModel Model, float Scale, string TextureName, string Name, float Speed = 0f);
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.
@@ -75,6 +76,7 @@ void fragment() {
     private float _distance = 100f;
     private Vector3 _target = Vector3.Zero;
     private ScenarioObjectSet _objects = ScenarioObjectSet.Empty;
+    private ScenarioTerrain? _terrain;
 
     /// <summary>The viewport that renders the terrain, for screenshots.</summary>
     public SubViewport Viewport => _viewport;
@@ -111,6 +113,8 @@ void fragment() {
     /// </summary>
     public void ShowTerrain(ScenarioTerrain terrain, IReadOnlyList<TerrainType> types, Func<string, Image?> imageLoader)
     {
+        StopPlay();
+        _terrain = terrain;
         IReadOnlyList<byte> usedIds = terrain.GetUsedTerrainIds();
         var layerOfId = new Dictionary<byte, int>();
         var images = new Godot.Collections.Array<Image>();
@@ -221,6 +225,7 @@ void fragment() {
             }
 
             float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
+            var groupParts = new List<(MultiMesh Instances, Transform3D Local)>();
             foreach ((ArrayMesh mesh, Transform3D local) in parts)
             {
                 var multiMesh = new MultiMesh
@@ -242,7 +247,10 @@ void fragment() {
                 }
 
                 _scenery.AddChild(new MultiMeshInstance3D { Multimesh = multiMesh });
+                groupParts.Add((multiMesh, local));
             }
+
+            _placedGroups.Add(new PlacedGroup(model, items, groupParts, scale));
 
             if (items[0].IsUnit)
             {
@@ -294,6 +302,8 @@ void fragment() {
 
     private void ClearScenery()
     {
+        StopPlay();
+        _placedGroups.Clear();
         foreach (Node child in _scenery.GetChildren())
         {
             _scenery.RemoveChild(child);
@@ -372,6 +382,7 @@ void fragment() {
     /// <summary>Releases the current terrain.</summary>
     public void ClearTerrain()
     {
+        _terrain = null;
         _ground.Mesh = null;
         _water.Visible = false;
         ClearScenery();
@@ -642,7 +653,22 @@ void fragment() {
         _sunSlider.ValueChanged += value => _sun.RotationDegrees = new Vector3(-(float)value, -35f, 0f);
         bar.AddChild(_sunSlider);
 
-        bar.AddChild(new Label { Text = "   Drag to orbit, right-drag to pan, wheel to zoom." });
+        _playBox = new CheckBox { Text = "Play test" };
+        _playBox.Toggled += pressed =>
+        {
+            if (pressed)
+            {
+                StartPlay();
+            }
+            else
+            {
+                StopPlay();
+            }
+        };
+        bar.AddChild(_playBox);
+
+        _helpLabel = new Label { Text = ViewHelp };
+        bar.AddChild(_helpLabel);
 
         _infoLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
         AddChild(_infoLabel);
@@ -698,6 +724,12 @@ void fragment() {
 
     private void OnViewportInput(InputEvent inputEvent)
     {
+        if (_world is not null)
+        {
+            OnPlayInput(inputEvent);
+            return;
+        }
+
         if (inputEvent is InputEventMouseMotion motion)
         {
             if ((motion.ButtonMask & MouseButtonMask.Left) != 0)

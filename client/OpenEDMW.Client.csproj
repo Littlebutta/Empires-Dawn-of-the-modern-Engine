@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\src\OpenEDMW.Assets\OpenEDMW.Assets.csproj" />
+    <ProjectReference Include="..\src\OpenEDMW.Sim\OpenEDMW.Sim.csproj" />
   </ItemGroup>
 
 </Project>
