@@ -1,0 +1,423 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Assets.Database;
+using OpenEDMW.Assets.Scenarios;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.
+/// This is a viewer; it holds no gameplay state.
+/// </summary>
+public partial class TerrainView : VBoxContainer
+{
+    /// <summary>Distance between neighbouring grid points in world units.</summary>
+    public const float GridSpacing = 1f;
+
+    private const int TextureSize = 512;
+
+    private const string TerrainShaderCode = @"
+shader_type spatial;
+render_mode cull_back;
+
+uniform sampler2DArray ground_textures : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float texture_scale = 0.125;
+uniform float blend_sharpness = 2.0;
+
+varying vec3 layers;
+varying vec3 ground_position;
+
+void vertex() {
+    layers = vec3(UV.x, UV.y, UV2.x);
+    ground_position = VERTEX;
+}
+
+void fragment() {
+    vec2 uv = ground_position.xz * texture_scale;
+    // Multisampling can evaluate edge pixels slightly outside the triangle, so clamp first.
+    vec3 weights = pow(clamp(COLOR.rgb, vec3(0.0), vec3(1.0)), vec3(blend_sharpness));
+    weights /= max(weights.r + weights.g + weights.b, 0.0001);
+    vec3 color = texture(ground_textures, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
+               + texture(ground_textures, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
+               + texture(ground_textures, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
+    ALBEDO = color;
+    ROUGHNESS = 1.0;
+    SPECULAR = 0.1;
+}
+";
+
+    private readonly Shader _shader = new() { Code = TerrainShaderCode };
+
+    private SubViewportContainer _container = null!;
+    private SubViewport _viewport = null!;
+    private Camera3D _camera = null!;
+    private DirectionalLight3D _sun = null!;
+    private MeshInstance3D _ground = null!;
+    private MeshInstance3D _water = null!;
+    private CheckBox _waterBox = null!;
+    private HSlider _sunSlider = null!;
+    private Label _infoLabel = null!;
+
+    private float _yaw = 0.6f;
+    private float _pitch = 0.75f;
+    private float _distance = 100f;
+    private Vector3 _target = Vector3.Zero;
+
+    /// <summary>The viewport that renders the terrain, for screenshots.</summary>
+    public SubViewport Viewport => _viewport;
+
+    public override void _Ready()
+    {
+        _container = new SubViewportContainer
+        {
+            Stretch = true,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            MouseFilter = MouseFilterEnum.Stop,
+        };
+        _container.GuiInput += OnViewportInput;
+        AddChild(_container);
+
+        _viewport = new SubViewport
+        {
+            OwnWorld3D = true,
+            Msaa3D = Godot.Viewport.Msaa.Msaa4X,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+            HandleInputLocally = false,
+        };
+        _container.AddChild(_viewport);
+
+        BuildScene();
+        BuildControls();
+        UpdateCamera();
+    }
+
+    /// <summary>
+    /// Shows a terrain. <paramref name="imageLoader"/> resolves a ground texture by name (no folder
+    /// or extension) and returns null when the game data has no such texture.
+    /// </summary>
+    public void ShowTerrain(ScenarioTerrain terrain, IReadOnlyList<TerrainType> types, Func<string, Image?> imageLoader)
+    {
+        IReadOnlyList<byte> usedIds = terrain.GetUsedTerrainIds();
+        var layerOfId = new Dictionary<byte, int>();
+        var images = new Godot.Collections.Array<Image>();
+        var layerOfTexture = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var names = new List<string>();
+        int missing = 0;
+
+        foreach (byte id in usedIds)
+        {
+            TerrainType? type = id < types.Count ? types[id] : null;
+            string textureName = type?.TextureName ?? string.Empty;
+            string key = textureName.Length > 0 ? textureName : $"#{id}";
+            if (!layerOfTexture.TryGetValue(key, out int layer))
+            {
+                Image? image = textureName.Length > 0 ? imageLoader(textureName) : null;
+                if (image is null)
+                {
+                    missing++;
+                    image = Image.CreateEmpty(TextureSize, TextureSize, false, Image.Format.Rgba8);
+                    image.Fill(FallbackColor(type?.Name ?? string.Empty));
+                }
+
+                layer = images.Count;
+                images.Add(PrepareLayer(image));
+                layerOfTexture[key] = layer;
+                names.Add(textureName.Length > 0 ? textureName : $"type {id}");
+            }
+
+            layerOfId[id] = layer;
+        }
+
+        var textures = new Texture2DArray();
+        textures.CreateFromImages(images);
+
+        var material = new ShaderMaterial { Shader = _shader };
+        material.SetShaderParameter("ground_textures", textures);
+        _ground.Mesh = BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater);
+        _ground.MaterialOverride = material;
+
+        Vector3 center = bounds.GetCenter();
+        float span = Math.Max(bounds.Size.X, bounds.Size.Z);
+        _water.Mesh = new PlaneMesh { Size = new Vector2(bounds.Size.X, bounds.Size.Z) };
+        _water.Position = new Vector3(center.X, 0f, center.Z);
+        _waterBox.Disabled = !hasWater;
+        _water.Visible = hasWater && _waterBox.ButtonPressed;
+
+        _sun.DirectionalShadowMaxDistance = Math.Max(120f, span * 1.6f);
+        _target = new Vector3(center.X, 0f, center.Z);
+        _distance = Math.Max(20f, span * 0.95f);
+        _yaw = 0.6f;
+        _pitch = 0.75f;
+        UpdateCamera();
+
+        string environment = terrain.EnvironmentName.Length > 0 ? $"environment \"{terrain.EnvironmentName}\"" : "no environment";
+        string missingText = missing > 0 ? $"   {missing} texture(s) not found, shown as flat colour." : string.Empty;
+        _infoLabel.Text =
+            $"{terrain.Width} x {terrain.Height} tiles, {terrain.PointCount:N0} grid points, " +
+            $"heights {bounds.Position.Y:0.##} to {bounds.End.Y:0.##}, {environment}.   " +
+            $"Ground: {string.Join(", ", names)}.{missingText}";
+    }
+
+    /// <summary>Releases the current terrain.</summary>
+    public void ClearTerrain()
+    {
+        _ground.Mesh = null;
+        _water.Visible = false;
+        _infoLabel.Text = string.Empty;
+    }
+
+    private static Image PrepareLayer(Image image)
+    {
+        if (image.GetFormat() != Image.Format.Rgba8)
+        {
+            image.Convert(Image.Format.Rgba8);
+        }
+
+        if (image.GetWidth() != TextureSize || image.GetHeight() != TextureSize)
+        {
+            image.Resize(TextureSize, TextureSize, Image.Interpolation.Lanczos);
+        }
+
+        image.GenerateMipmaps();
+        return image;
+    }
+
+    private static Color FallbackColor(string name)
+    {
+        string lower = name.ToLowerInvariant();
+        if (lower.Contains("water") || lower.Contains("coral"))
+        {
+            return new Color(0.16f, 0.34f, 0.42f);
+        }
+
+        if (lower.Contains("cliff") || lower.Contains("xsp"))
+        {
+            return new Color(0.45f, 0.42f, 0.38f);
+        }
+
+        if (lower.Contains("sand"))
+        {
+            return new Color(0.72f, 0.64f, 0.45f);
+        }
+
+        return new Color(0.33f, 0.47f, 0.22f);
+    }
+
+    private static ArrayMesh BuildMesh(ScenarioTerrain terrain, Dictionary<byte, int> layerOfId, out Aabb bounds, out bool hasWater)
+    {
+        int size = terrain.GridSize;
+        var vertices = new List<Vector3>();
+        var normals = new List<Vector3>();
+        var layers = new List<Vector2>();
+        var extraLayers = new List<Vector2>();
+        var weights = new List<Color>();
+        bool any = false;
+        bounds = default;
+        hasWater = false;
+
+        // Corner order: 0 = (c, r), 1 = (c + 1, r), 2 = (c + 1, r + 1), 3 = (c, r + 1).
+        Span<int> columns = stackalloc int[4];
+        Span<int> rows = stackalloc int[4];
+        Span<int> order = stackalloc int[6] { 0, 1, 2, 0, 2, 3 };
+
+        for (int row = 0; row < size - 1; row++)
+        {
+            for (int column = 0; column < size - 1; column++)
+            {
+                if (!terrain.HasPoint(column, row) || !terrain.HasPoint(column + 1, row)
+                    || !terrain.HasPoint(column + 1, row + 1) || !terrain.HasPoint(column, row + 1))
+                {
+                    continue;
+                }
+
+                columns[0] = column; rows[0] = row;
+                columns[1] = column + 1; rows[1] = row;
+                columns[2] = column + 1; rows[2] = row + 1;
+                columns[3] = column; rows[3] = row + 1;
+
+                for (int triangle = 0; triangle < 2; triangle++)
+                {
+                    int a = order[triangle * 3];
+                    int b = order[(triangle * 3) + 1];
+                    int c = order[(triangle * 3) + 2];
+                    var triangleLayers = new Vector3(
+                        layerOfId[terrain.GetTerrainId(columns[a], rows[a])],
+                        layerOfId[terrain.GetTerrainId(columns[b], rows[b])],
+                        layerOfId[terrain.GetTerrainId(columns[c], rows[c])]);
+
+                    for (int corner = 0; corner < 3; corner++)
+                    {
+                        int index = order[(triangle * 3) + corner];
+                        int pointColumn = columns[index];
+                        int pointRow = rows[index];
+                        float height = terrain.GetHeight(pointColumn, pointRow);
+                        var position = new Vector3(pointColumn * GridSpacing, height, pointRow * GridSpacing);
+
+                        vertices.Add(position);
+                        normals.Add(SlopeNormal(terrain, pointColumn, pointRow));
+                        layers.Add(new Vector2(triangleLayers.X, triangleLayers.Y));
+                        extraLayers.Add(new Vector2(triangleLayers.Z, 0f));
+                        weights.Add(new Color(corner == 0 ? 1f : 0f, corner == 1 ? 1f : 0f, corner == 2 ? 1f : 0f));
+
+                        bounds = any ? bounds.Expand(position) : new Aabb(position, Vector3.Zero);
+                        any = true;
+                        hasWater |= height < 0f;
+                    }
+                }
+            }
+        }
+
+        var mesh = new ArrayMesh();
+        if (!any)
+        {
+            return mesh;
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
+        arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV] = layers.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV2] = extraLayers.ToArray();
+        arrays[(int)Mesh.ArrayType.Color] = weights.ToArray();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    private static Vector3 SlopeNormal(ScenarioTerrain terrain, int column, int row)
+    {
+        float here = terrain.GetHeight(column, row);
+        float left = terrain.HasPoint(column - 1, row) ? terrain.GetHeight(column - 1, row) : here;
+        float right = terrain.HasPoint(column + 1, row) ? terrain.GetHeight(column + 1, row) : here;
+        float up = terrain.HasPoint(column, row - 1) ? terrain.GetHeight(column, row - 1) : here;
+        float down = terrain.HasPoint(column, row + 1) ? terrain.GetHeight(column, row + 1) : here;
+        return new Vector3(left - right, 2f * GridSpacing, up - down).Normalized();
+    }
+
+    private void BuildScene()
+    {
+        var sky = new Sky
+        {
+            SkyMaterial = new ProceduralSkyMaterial
+            {
+                SkyTopColor = new Color(0.25f, 0.42f, 0.72f),
+                SkyHorizonColor = new Color(0.68f, 0.76f, 0.86f),
+                GroundBottomColor = new Color(0.12f, 0.14f, 0.16f),
+                GroundHorizonColor = new Color(0.68f, 0.76f, 0.86f),
+            },
+        };
+
+        var environment = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Sky,
+            Sky = sky,
+            AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+            AmbientLightEnergy = 0.8f,
+            TonemapMode = Godot.Environment.ToneMapper.Filmic,
+        };
+        _viewport.AddChild(new WorldEnvironment { Environment = environment });
+
+        _sun = new DirectionalLight3D
+        {
+            ShadowEnabled = true,
+            LightEnergy = 1.4f,
+            LightColor = new Color(1f, 0.96f, 0.88f),
+            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits,
+            DirectionalShadowMaxDistance = 300f,
+            ShadowBias = 0.08f,
+            ShadowNormalBias = 2.5f,
+            RotationDegrees = new Vector3(-35f, -35f, 0f),
+        };
+        _viewport.AddChild(_sun);
+
+        _ground = new MeshInstance3D();
+        _viewport.AddChild(_ground);
+
+        _water = new MeshInstance3D
+        {
+            Visible = false,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            MaterialOverride = new StandardMaterial3D
+            {
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                AlbedoColor = new Color(0.10f, 0.30f, 0.42f, 0.72f),
+                Roughness = 0.08f,
+                Metallic = 0.2f,
+            },
+        };
+        _viewport.AddChild(_water);
+
+        _camera = new Camera3D { Fov = 40f, Near = 0.2f, Far = 6000f, Current = true };
+        _viewport.AddChild(_camera);
+    }
+
+    private void BuildControls()
+    {
+        var bar = new HBoxContainer();
+        AddChild(bar);
+
+        _waterBox = new CheckBox { Text = "Water", ButtonPressed = true };
+        _waterBox.Toggled += pressed => _water.Visible = pressed && !_waterBox.Disabled;
+        bar.AddChild(_waterBox);
+
+        bar.AddChild(new Label { Text = "   Sun height" });
+        _sunSlider = new HSlider { MinValue = 8, MaxValue = 85, Value = 35, CustomMinimumSize = new Vector2(220f, 0f) };
+        _sunSlider.ValueChanged += value => _sun.RotationDegrees = new Vector3(-(float)value, -35f, 0f);
+        bar.AddChild(_sunSlider);
+
+        bar.AddChild(new Label { Text = "   Drag to orbit, right-drag to pan, wheel to zoom." });
+
+        _infoLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        AddChild(_infoLabel);
+    }
+
+    private void UpdateCamera()
+    {
+        _pitch = Math.Clamp(_pitch, 0.08f, 1.5f);
+        _distance = Math.Clamp(_distance, 2f, 3000f);
+        var offset = new Vector3(
+            Mathf.Sin(_yaw) * Mathf.Cos(_pitch),
+            Mathf.Sin(_pitch),
+            Mathf.Cos(_yaw) * Mathf.Cos(_pitch)) * _distance;
+        _camera.Position = _target + offset;
+        _camera.LookAt(_target, Vector3.Up);
+    }
+
+    private void OnViewportInput(InputEvent inputEvent)
+    {
+        if (inputEvent is InputEventMouseMotion motion)
+        {
+            if ((motion.ButtonMask & MouseButtonMask.Left) != 0)
+            {
+                _yaw -= motion.Relative.X * 0.01f;
+                _pitch += motion.Relative.Y * 0.01f;
+                UpdateCamera();
+            }
+            else if ((motion.ButtonMask & (MouseButtonMask.Right | MouseButtonMask.Middle)) != 0)
+            {
+                // Pan along the ground so the view does not sink into the terrain.
+                Basis basis = _camera.GlobalTransform.Basis;
+                Vector3 right = new Vector3(basis.X.X, 0f, basis.X.Z).Normalized();
+                Vector3 forward = new Vector3(-basis.Z.X, 0f, -basis.Z.Z).Normalized();
+                float scale = _distance * 0.0015f;
+                _target += (-right * motion.Relative.X * scale) + (forward * motion.Relative.Y * scale);
+                UpdateCamera();
+            }
+        }
+        else if (inputEvent is InputEventMouseButton { Pressed: true } button)
+        {
+            if (button.ButtonIndex == MouseButton.WheelUp)
+            {
+                _distance *= 0.88f;
+                UpdateCamera();
+            }
+            else if (button.ButtonIndex == MouseButton.WheelDown)
+            {
+                _distance *= 1.14f;
+                UpdateCamera();
+            }
+        }
+    }
+}

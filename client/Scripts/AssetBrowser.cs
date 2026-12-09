@@ -7,6 +7,7 @@ using Godot;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Install;
 using OpenEDMW.Assets.Models;
+using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Assets.Textures;
 using OpenEDMW.Assets.Vfs;
 
@@ -27,6 +28,7 @@ public partial class AssetBrowser : Control
     private static readonly (string Label, string[] Extensions)[] Categories =
     {
         ("All files", Array.Empty<string>()),
+        ("Maps (.scn)", new[] { ".scn" }),
         ("Models (.cem)", new[] { ".cem" }),
         ("Textures (.sst, .tga)", new[] { ".sst", ".tga" }),
         ("Database (.dat)", new[] { ".dat" }),
@@ -52,6 +54,7 @@ public partial class AssetBrowser : Control
     private TextureRect _textureView = null!;
     private Control _texturePanel = null!;
     private ModelView _modelView = null!;
+    private TerrainView _terrainView = null!;
     private TextEdit _textView = null!;
     private Tree _tableView = null!;
     private Control _audioPanel = null!;
@@ -110,7 +113,7 @@ public partial class AssetBrowser : Control
             ClipText = true,
         };
         topBar.AddChild(_installLabel);
-        _campaignsBox = new CheckBox { Text = "Include campaign archives" };
+        _campaignsBox = new CheckBox { Text = "Include campaign archives", ButtonPressed = true };
         _campaignsBox.Toggled += _ => TryMount(_install?.RootPath);
         topBar.AddChild(_campaignsBox);
         var chooseButton = new Button { Text = "Choose game folder" };
@@ -168,6 +171,13 @@ public partial class AssetBrowser : Control
 
         _modelView = new ModelView();
         previewArea.AddChild(_modelView);
+
+        _terrainView = new TerrainView
+        {
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        previewArea.AddChild(_terrainView);
 
         _textView = new TextEdit { Editable = false };
         _textView.AddThemeFontOverride("font", new SystemFont { FontNames = new[] { "Consolas", "DejaVu Sans Mono", "monospace" } });
@@ -230,6 +240,7 @@ public partial class AssetBrowser : Control
 
         _audioPlayer.Stop();
         _modelView.ClearModel();
+        _terrainView.ClearTerrain();
         _textureCache.Clear();
         _fileSystem?.Dispose();
         _fileSystem = fileSystem;
@@ -308,6 +319,9 @@ public partial class AssetBrowser : Control
                 case ".cem":
                     ShowModel(file, data);
                     break;
+                case ".scn":
+                    ShowTerrain(data);
+                    break;
                 case ".dat" when file.Path.StartsWith("db/", StringComparison.OrdinalIgnoreCase):
                     ShowTable(file, data);
                     break;
@@ -356,6 +370,38 @@ public partial class AssetBrowser : Control
         _modelView.ShowModel(model, baseName + "t", LoadTextureByName);
     }
 
+    private void ShowTerrain(byte[] data)
+    {
+        ScenarioTerrain terrain = ScenarioFile.Read(data).ReadTerrain();
+        IReadOnlyList<TerrainType> types = Array.Empty<TerrainType>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbterrain.dat", out GameFile? table))
+        {
+            types = TerrainTable.Read(_fileSystem.ReadAllBytes(table));
+        }
+
+        ShowOnly(_terrainView);
+        _terrainView.ShowTerrain(terrain, types, LoadImageByName);
+    }
+
+    private Image? LoadImageByName(string name)
+    {
+        if (_fileSystem is null || !_fileSystem.TryGetFile($"textures/{name}.sst", out GameFile? file))
+        {
+            return null;
+        }
+
+        try
+        {
+            DecodedImage image = SstTexture.Read(_fileSystem.ReadAllBytes(file)).Image;
+            return Image.CreateFromData(image.Width, image.Height, false, Image.Format.Rgba8, image.Rgba);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Texture '{file.Path}' could not be decoded: {ex.Message}");
+            return null;
+        }
+    }
+
     private Texture2D? LoadTextureByName(string name)
     {
         if (_fileSystem is null || string.IsNullOrWhiteSpace(name))
@@ -395,8 +441,60 @@ public partial class AssetBrowser : Control
         return result;
     }
 
+    private void ShowObjects(byte[] data)
+    {
+        IReadOnlyList<GameObject> objects = GameObjectTable.Read(data);
+        var families = new Dictionary<int, string>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbfamily.dat", out GameFile? familyFile))
+        {
+            DbTable familyTable = DbTable.Read("dbfamily", _fileSystem.ReadAllBytes(familyFile));
+            if (familyTable.HasFixedRecords)
+            {
+                foreach (DbRecord record in familyTable.Records)
+                {
+                    families[record.Index] = record.Name;
+                }
+            }
+        }
+
+        string[] titles = { "Id", "Name", "Family", "Hit points", "Attack", "Range", "Sight", "Speed", "Model scale" };
+        _tableView.Clear();
+        _tableView.Columns = titles.Length;
+        for (int c = 0; c < titles.Length; c++)
+        {
+            _tableView.SetColumnTitle(c, titles[c]);
+            _tableView.SetColumnExpand(c, c == 1);
+            _tableView.SetColumnCustomMinimumWidth(c, c == 1 ? 320 : c == 2 ? 180 : 90);
+        }
+
+        TreeItem root = _tableView.CreateItem();
+        foreach (GameObject item in objects)
+        {
+            TreeItem row = _tableView.CreateItem(root);
+            row.SetText(0, item.Id.ToString());
+            row.SetText(1, item.Name);
+            row.SetText(2, families.TryGetValue(item.FamilyId, out string? family) ? family : item.FamilyId.ToString());
+            row.SetText(3, item.HitPoints.ToString());
+            row.SetText(4, item.Attack.ToString());
+            row.SetText(5, item.AttackRange.ToString("0.##"));
+            row.SetText(6, item.LineOfSight.ToString("0.##"));
+            row.SetText(7, item.Speed.ToString("0.###"));
+            row.SetText(8, item.ModelScale.ToString("0.##"));
+        }
+
+        _fileLabel.Text += $"   {objects.Count} units, buildings and objects (mapped fields only)";
+        ShowOnly(_tableView);
+    }
+
     private void ShowTable(GameFile file, byte[] data)
     {
+        if (Path.GetFileNameWithoutExtension(file.Path).Equals("dbobjects", StringComparison.OrdinalIgnoreCase)
+            && data.Length >= 4 && (data.Length - 4) % GameObjectTable.RecordSize == 0)
+        {
+            ShowObjects(data);
+            return;
+        }
+
         DbTable table = DbTable.Read(Path.GetFileNameWithoutExtension(file.Path), data);
         if (!table.HasFixedRecords)
         {
@@ -525,7 +623,7 @@ public partial class AssetBrowser : Control
 
     private void ShowOnly(Control visible)
     {
-        foreach (Control control in new Control[] { _messageLabel, _texturePanel, _modelView, _textView, _tableView, _audioPanel })
+        foreach (Control control in new Control[] { _messageLabel, _texturePanel, _modelView, _terrainView, _textView, _tableView, _audioPanel })
         {
             control.Visible = control == visible;
         }

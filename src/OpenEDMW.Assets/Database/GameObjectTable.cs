@@ -1,0 +1,92 @@
+using System.Buffers.Binary;
+
+namespace OpenEDMW.Assets.Database;
+
+/// <summary>
+/// One unit, building or other object from <c>db/dbobjects.dat</c>.
+/// <para>
+/// Only the fields below are mapped. They were identified by comparing well-known units
+/// (the family reference and the id are confirmed against other tables; the combat values
+/// are consistent across units but have not been checked against the running game yet).
+/// </para>
+/// </summary>
+/// <param name="Id">Object id; equals the record's position in the table.</param>
+/// <param name="Name">Internal name, for example "Tnk10 - Sherman V (USA)".</param>
+/// <param name="FamilyId">Index into <c>db/dbfamily.dat</c> (Citizen, Tank, Building, ...).</param>
+/// <param name="HitPoints">Maximum hit points.</param>
+/// <param name="Attack">Base attack strength.</param>
+/// <param name="AttackRange">Attack range in tiles.</param>
+/// <param name="LineOfSight">Sight radius in tiles.</param>
+/// <param name="Speed">Movement speed; 0 for buildings.</param>
+/// <param name="ModelScale">Scale applied to the object's model.</param>
+/// <param name="NameTextId">Id of the display name in the game's text table.</param>
+public sealed record GameObject(
+    int Id,
+    string Name,
+    int FamilyId,
+    int HitPoints,
+    int Attack,
+    float AttackRange,
+    float LineOfSight,
+    float Speed,
+    float ModelScale,
+    int NameTextId)
+{
+    /// <summary>True when the object cannot move.</summary>
+    public bool IsStationary => Speed <= 0f;
+}
+
+/// <summary>Reads the mapped fields of <c>db/dbobjects.dat</c> (fixed records of 1936 bytes).</summary>
+public static class GameObjectTable
+{
+    /// <summary>Size of one record in bytes.</summary>
+    public const int RecordSize = 1936;
+
+    private const int FamilyOffset = 104;
+    private const int IdOffset = 116;
+    private const int HitPointsOffset = 120;
+    private const int AttackRangeOffset = 132;
+    private const int LineOfSightOffset = 136;
+    private const int SpeedOffset = 148;
+    private const int AttackOffset = 196;
+    private const int ModelScaleOffset = 236;
+    private const int NameTextIdOffset = 296;
+
+    /// <summary>Reads every named object. Unused (unnamed) slots are skipped.</summary>
+    /// <exception cref="InvalidDataException">The table does not have the expected record size.</exception>
+    public static IReadOnlyList<GameObject> Read(byte[] data)
+    {
+        DbTable table = DbTable.Read("dbobjects", data);
+        if (table.RecordSize != RecordSize)
+        {
+            throw new InvalidDataException(
+                $"dbobjects has records of {table.RecordSize} bytes; expected {RecordSize}. This game version is not supported yet.");
+        }
+
+        var objects = new List<GameObject>(table.RecordCount);
+        for (int index = 0; index < table.RecordCount; index++)
+        {
+            DbRecord record = table.GetRecord(index);
+            string name = record.Name;
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<byte> bytes = record.Data;
+            objects.Add(new GameObject(
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[IdOffset..]),
+                name,
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[FamilyOffset..]),
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[HitPointsOffset..]),
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[AttackOffset..]),
+                BinaryPrimitives.ReadSingleLittleEndian(bytes[AttackRangeOffset..]),
+                BinaryPrimitives.ReadSingleLittleEndian(bytes[LineOfSightOffset..]),
+                BinaryPrimitives.ReadSingleLittleEndian(bytes[SpeedOffset..]),
+                BinaryPrimitives.ReadSingleLittleEndian(bytes[ModelScaleOffset..]),
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[NameTextIdOffset..])));
+        }
+
+        return objects;
+    }
+}

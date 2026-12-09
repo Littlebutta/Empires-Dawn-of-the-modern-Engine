@@ -11,6 +11,7 @@ from your own installed copy of the game (GOG or original disc).
 - `src/OpenEDMW.Assets` locates the local install and reads its `.ssa` archives in place.
 - `src/OpenEDMW.Assets` also decodes `.sst` textures, `.cem` models and `db/*.dat` tables,
   and exposes all archives as one virtual file system (`GameFileSystem`).
+- `src/OpenEDMW.Assets/Scenarios` reads scenario maps (`.scn`): heightmap and terrain types.
 - `client` is the Godot 4 (.NET, Forward+) project. Right now it is the asset viewer.
 - `tools/OpenEDMW.Tools.SsaList` is a command-line tool to list, verify and extract archive entries.
 - `tests/OpenEDMW.Assets.Tests` holds unit tests that run on synthetic archives only.
@@ -40,4 +41,6 @@ godot-mono --path client
 
 The viewer finds the game by itself; if it cannot, use the "Choose game folder" button.
 Pick a file on the left to preview it: textures, 3D models (drag to orbit, wheel to zoom,
-animation frames, detail levels, team colour), database tables, sounds and text.
+animation frames, detail levels, team colour), maps (`.scn`, rendered as 3D terrain with
+water and sun shadows), database tables (unit stats for `db/dbobjects.dat`), sounds and text.
+Maps live in the campaign archives, so keep "Include campaign archives" ticked.
