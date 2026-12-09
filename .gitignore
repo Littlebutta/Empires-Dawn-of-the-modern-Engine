@@ -1,0 +1,7 @@
+bin/
+obj/
+.vs/
+.godot/
+*.user
+# Never commit original game data.
+*.ssa
