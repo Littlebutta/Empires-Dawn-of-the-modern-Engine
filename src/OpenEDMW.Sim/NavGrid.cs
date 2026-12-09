@@ -138,6 +138,44 @@ public sealed class NavGrid
     }
 
     /// <summary>
+    /// Finds the cell of one region nearest to (x, y), searching outward ring by ring in a fixed
+    /// order. Returns false when the region has no cell within <paramref name="maxRadius"/>
+    /// (by default the whole map).
+    /// </summary>
+    public bool TryFindNearestInRegion(int x, int y, int region, out int foundX, out int foundY, int maxRadius = int.MaxValue)
+    {
+        foundX = x;
+        foundY = y;
+        if (region < 0)
+        {
+            return false;
+        }
+
+        x = Math.Clamp(x, 0, Width - 1);
+        y = Math.Clamp(y, 0, Height - 1);
+        int limit = Math.Min(maxRadius, Math.Max(Width, Height));
+        for (int radius = 0; radius <= limit; radius++)
+        {
+            for (int dy = -radius; dy <= radius; dy++)
+            {
+                // Only the edge of the square is new at each radius.
+                int step = Math.Abs(dy) == radius ? 1 : Math.Max(1, 2 * radius);
+                for (int dx = -radius; dx <= radius; dx += step)
+                {
+                    if (GetRegion(x + dx, y + dy) == region)
+                    {
+                        foundX = x + dx;
+                        foundY = y + dy;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Finds the quickest path between two walkable cells with A*; slow (steep) cells cost more. Diagonal steps never cut a blocked
     /// corner. The result lists the cells after the start, ending with the goal; it is empty when
     /// start equals goal, and null when there is no path. Ties are broken in a fixed order, so the

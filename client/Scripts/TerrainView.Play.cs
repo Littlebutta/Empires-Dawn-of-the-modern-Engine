@@ -516,6 +516,7 @@ public partial class TerrainView
 
         int alive = 0;
         int carrying = 0;
+        int moving = 0;
         var players = new SortedSet<int>();
         for (int id = 0; id < _playUnits.Count; id++)
         {
@@ -524,10 +525,11 @@ public partial class TerrainView
                 alive++;
                 players.Add(_world.GetOwner(id));
                 carrying += _world.GetCarriedAmount(id);
+                moving += _world.IsMoving(id) ? 1 : 0;
             }
         }
 
-        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units alive, {carrying} carried");
+        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units alive, {moving} moving, {carrying} carried");
         foreach (int player in players)
         {
             int wood = _world.GetStockpile(player, ResourceKind.Wood);

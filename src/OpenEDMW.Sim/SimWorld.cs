@@ -421,16 +421,11 @@ public sealed class SimWorld
         int targetX = command.Target.X.FloorToInt();
         int targetY = command.Target.Y.FloorToInt();
         var taken = new HashSet<(int, int)>();
+        var anchors = new Dictionary<int, (int X, int Y)>();
         bool first = true;
         foreach (int unit in command.UnitIds)
         {
             if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _speedPerTick[unit] <= Fix64.Zero)
-            {
-                continue;
-            }
-
-            // Each unit of a group gets its own cell near the target, so they do not pile up.
-            if (!TryFindFreeCell(targetX, targetY, taken, out int goalX, out int goalY))
             {
                 continue;
             }
@@ -446,6 +441,26 @@ public sealed class SimWorld
                 }
 
                 waypoints.Add(NavGrid.CellCenter(startX, startY));
+            }
+
+            // A target the unit cannot walk to (across water, inside walls) is replaced by the
+            // nearest spot it can reach. This is worked out once per piece of connected ground.
+            int region = Grid.GetRegion(startX, startY);
+            if (!anchors.TryGetValue(region, out (int X, int Y) anchor))
+            {
+                if (!Grid.TryFindNearestInRegion(targetX, targetY, region, out int anchorX, out int anchorY))
+                {
+                    continue;
+                }
+
+                anchor = (anchorX, anchorY);
+                anchors[region] = anchor;
+            }
+
+            // Each unit of a group gets its own cell near the target, so they do not pile up.
+            if (!TryFindFreeCell(anchor.X, anchor.Y, region, taken, out int goalX, out int goalY))
+            {
+                continue;
             }
 
             List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
@@ -481,7 +496,7 @@ public sealed class SimWorld
         }
     }
 
-    private bool TryFindFreeCell(int x, int y, HashSet<(int, int)> taken, out int foundX, out int foundY)
+    private bool TryFindFreeCell(int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY)
     {
         for (int radius = 0; radius <= TargetSearchRadius; radius++)
         {
@@ -490,7 +505,7 @@ public sealed class SimWorld
                 for (int dx = -radius; dx <= radius; dx++)
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == radius
-                        && Grid.IsWalkable(x + dx, y + dy)
+                        && Grid.GetRegion(x + dx, y + dy) == region
                         && !taken.Contains((x + dx, y + dy)))
                     {
                         foundX = x + dx;
@@ -803,11 +818,6 @@ public sealed class SimWorld
     /// <summary>Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.</summary>
     private bool TryPathTo(int unit, int cellX, int cellY)
     {
-        if (!Grid.TryFindNearestWalkable(cellX, cellY, TargetSearchRadius, out int goalX, out int goalY))
-        {
-            return false;
-        }
-
         int startX = _x[unit].FloorToInt();
         int startY = _y[unit].FloorToInt();
         var waypoints = new List<FixVector2>();
@@ -819,6 +829,11 @@ public sealed class SimWorld
             }
 
             waypoints.Add(NavGrid.CellCenter(startX, startY));
+        }
+
+        if (!Grid.TryFindNearestInRegion(cellX, cellY, Grid.GetRegion(startX, startY), out int goalX, out int goalY, TargetSearchRadius))
+        {
+            return false;
         }
 
         List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);

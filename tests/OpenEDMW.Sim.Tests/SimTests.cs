@@ -273,6 +273,30 @@ public class SimTests
         Assert.Equal(NavGrid.CellCenter(5, 3), world.GetPosition(soldier));
     }
 
+    [Fact]
+    public void Units_walk_as_close_as_they_can_to_a_target_they_cannot_reach()
+    {
+        NavGrid grid = Grid(
+            "....#....",
+            "....#....",
+            "....#....");
+        Assert.NotEqual(grid.GetRegion(0, 0), grid.GetRegion(8, 0));
+        Assert.Equal(-1, grid.GetRegion(4, 1));
+
+        var world = new SimWorld(grid);
+        int a = world.SpawnUnit(1, 1, NavGrid.CellCenter(0, 1), Fix64.FromInt(4));
+        int b = world.SpawnUnit(1, 1, NavGrid.CellCenter(0, 2), Fix64.FromInt(4));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { a, b }, NavGrid.CellCenter(7, 1)));
+        for (int tick = 0; tick < 100; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(3, world.GetPosition(a).X.FloorToInt());
+        Assert.InRange(world.GetPosition(b).X.FloorToInt(), 2, 3);
+        Assert.NotEqual(world.GetPosition(a), world.GetPosition(b));
+    }
+
     private static NavGrid Grid(params string[] rows)
     {
         var cells = new bool[rows.Length * rows[0].Length];
