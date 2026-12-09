@@ -111,11 +111,15 @@ namespace OpenEDMW.MusicHost
                 return 2;
             }
 
+            // Paths may hold any character, so both directions are UTF-8 whatever the console is set to.
+            Console.InputEncoding = new System.Text.UTF8Encoding(false);
+            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
             Console.WriteLine("ok ready");
             string line;
             while ((line = Console.ReadLine()) != null)
             {
-                line = line.Trim();
+                // Some launchers put a byte-order mark in front of the first line.
+                line = line.Trim().TrimStart('\uFEFF');
                 if (line.Length == 0)
                 {
                     continue;
