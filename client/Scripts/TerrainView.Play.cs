@@ -29,7 +29,7 @@ public partial class TerrainView
     private const int StartingStone = 100;
     private const int StartingGold = 100;
 
-    private const float SpeedScale = 1f;
+    private const float SpeedScale = 3f;
     private const float WaterLine = -0.15f;
 
     /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
@@ -939,7 +939,7 @@ public partial class TerrainView
         }
 
         float cycleSeconds = walk.FrameCount * walk.MillisecondsPerFrame / 1000f;
-        return Math.Clamp(tilesPerSecond * cycleSeconds / group.WalkStride, 0.25f, 3f);
+        return Math.Clamp(tilesPerSecond * cycleSeconds / group.WalkStride, 0.25f, 4f);
     }
 
     private static int IdleFrame(PlayUnit unit)
