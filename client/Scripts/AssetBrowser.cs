@@ -1,3 +1,4 @@
+using System.Globalization;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -761,7 +762,7 @@ public partial class AssetBrowser : Control
 
     /// <summary>
     /// Automated check used for testing: <c>-- --select=&lt;virtual path&gt; --screenshot=&lt;png path&gt;</c>
-    /// opens one file, saves a picture of the window and quits.
+    /// opens one file (with <c>--focus=column,row,distance</c> a map camera can be placed), saves a picture of the window and quits.
     /// </summary>
     private async void RunAutomationIfRequested()
     {
@@ -779,6 +780,15 @@ public partial class AssetBrowser : Control
         else if (select is not null)
         {
             GD.PrintErr($"File not found: {select}");
+        }
+
+        string[] focus = (GetArgument("--focus=") ?? string.Empty).Split(',');
+        if (focus.Length == 3
+            && float.TryParse(focus[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float focusColumn)
+            && float.TryParse(focus[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float focusRow)
+            && float.TryParse(focus[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float focusDistance))
+        {
+            _terrainView.FocusOn(focusColumn, focusRow, focusDistance);
         }
 
         string? frameText = GetArgument("--frames=");

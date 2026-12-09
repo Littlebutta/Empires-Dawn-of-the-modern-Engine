@@ -643,6 +643,14 @@ void fragment() {
         AddChild(_infoLabel);
     }
 
+    /// <summary>Moves the camera to look at one grid position from the given distance.</summary>
+    public void FocusOn(float column, float row, float distance)
+    {
+        _target = ToWorld(column, row, 0f);
+        _distance = distance;
+        UpdateCamera();
+    }
+
     private void UpdateCamera()
     {
         _pitch = Math.Clamp(_pitch, 0.08f, 1.5f);
