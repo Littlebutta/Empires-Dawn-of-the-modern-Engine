@@ -27,6 +27,18 @@ public partial class TerrainView
     private const int AttackCooldownTicks = 30;
     private const float HealthBarHeight = 0.85f;
     private const double CorpseSeconds = 12.0;
+
+    // Gathering numbers are guesses until the game's own values are decoded.
+    private const int CarryCapacity = 10;
+    private const int TicksPerResource = 20;
+    private const int TreeAmount = 100;
+    private const int BushAmount = 250;
+    private const int MineAmount = 2000;
+    private const int ResourceFamily = 1;
+    private const int BuildingFamily = 3;
+    private const int TreeFamily = 34;
+    private const int CitizenFamily = 36;
+    private static readonly string[] DropSiteNames = { "Town Center", "Settlement", "Capitol", "Granary" };
     private const float ClickRadiusPixels = 22f;
     private const double TickSeconds = 1.0 / SimWorld.TicksPerSecond;
 
@@ -73,6 +85,11 @@ public partial class TerrainView
     private readonly List<PlacedGroup> _placedGroups = new();
     private readonly List<PlayUnit> _playUnits = new();
     private readonly List<int> _selected = new();
+
+    /// <summary>For each simulation resource node: the map object that draws it, and whether it is still shown.</summary>
+    private readonly List<(PlacedGroup Group, int Index)> _nodeObjects = new();
+    private readonly List<bool> _nodeShown = new();
+    private int _labelTick = -1;
 
     private CheckBox _playBox = null!;
     private Label _helpLabel = null!;
@@ -123,6 +140,13 @@ public partial class TerrainView
 
         DrawSelection();
         DrawHealthBars();
+        HideEmptyNodes();
+        if (_labelTick != _world.Tick)
+        {
+            _labelTick = _world.Tick;
+            _helpLabel.Text = PlayHelp + "   " + StockpileText();
+        }
+
         if (_orderMarker is not null && _orderMarker.Visible)
         {
             _orderMarkerTime -= delta;
@@ -220,6 +244,16 @@ public partial class TerrainView
         }
 
         _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
+        _nodeObjects.Clear();
+        _nodeShown.Clear();
+        foreach (PlacedGroup group in _placedGroups)
+        {
+            if (!IsMobile(group))
+            {
+                AddGatheringSites(_world, group);
+            }
+        }
+
         _playUnits.Clear();
         _selected.Clear();
         foreach (PlacedGroup group in _placedGroups)
@@ -246,7 +280,12 @@ public partial class TerrainView
                     Fix64.FromFloatData(model.AttackRange),
                     Fix64.FromFloatData(model.LineOfSight),
                     AttackCooldownTicks);
-                _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
+                int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
+                if (model.FamilyId == CitizenFamily)
+                {
+                    _world.MakeGatherer(unitId, CarryCapacity, TicksPerResource);
+                }
+
                 Vector2 start = ToVector(position);
                 _playUnits.Add(new PlayUnit { Group = group, Index = i, Previous = start, Current = start, Yaw = item.Angle });
             }
@@ -255,7 +294,7 @@ public partial class TerrainView
         _tickAccumulator = 0;
         BuildPlayNodes();
         BuildUnitNodes();
-        _helpLabel.Text = PlayHelp + $"   {_playUnits.Count:N0} movable units. You command every player in this test.";
+        _labelTick = -1;
     }
 
     private void StopPlay()
@@ -279,6 +318,24 @@ public partial class TerrainView
         _unitNodes?.QueueFree();
         _unitNodes = null;
 
+        // Bring back the trees and mines that were used up.
+        var shown = new Transform3D(Basis.Identity, Vector3.Zero);
+        for (int node = 0; node < _nodeObjects.Count; node++)
+        {
+            if (!_nodeShown[node])
+            {
+                (PlacedGroup group, int index) = _nodeObjects[node];
+                ScenarioObject item = group.Items[index];
+                shown = Placement(group.Scale, item.X, item.Y, item.IsUnit ? Math.Max(item.Z, 0f) : item.Z, item.Angle);
+                foreach ((MultiMesh instances, Transform3D local) in group.Parts)
+                {
+                    instances.SetInstanceTransform(index, shown * local);
+                }
+            }
+        }
+
+        _nodeObjects.Clear();
+        _nodeShown.Clear();
         _world = null;
         _followUnit = -1;
         _playUnits.Clear();
@@ -299,6 +356,191 @@ public partial class TerrainView
         {
             _playBox.SetPressedNoSignal(false);
         }
+    }
+
+    /// <summary>Registers a group of map objects as resource nodes or drop-off buildings when it is one.</summary>
+    private void AddGatheringSites(SimWorld world, PlacedGroup group)
+    {
+        SceneryModel model = group.Model;
+        ResourceKind kind;
+        int amount;
+        bool dropSite = false;
+        if (model.FamilyId == TreeFamily)
+        {
+            (kind, amount) = (ResourceKind.Wood, TreeAmount);
+        }
+        else if (model.FamilyId == ResourceFamily && model.Name.Contains("Stone Mine", StringComparison.OrdinalIgnoreCase))
+        {
+            (kind, amount) = (ResourceKind.Stone, MineAmount);
+        }
+        else if (model.FamilyId == ResourceFamily && model.Name.Contains("Gold Mine", StringComparison.OrdinalIgnoreCase))
+        {
+            (kind, amount) = (ResourceKind.Gold, MineAmount);
+        }
+        else if (model.FamilyId == ResourceFamily && model.Name.Contains("Res - Iron", StringComparison.OrdinalIgnoreCase))
+        {
+            (kind, amount) = (ResourceKind.Iron, MineAmount);
+        }
+        else if (model.FamilyId == ResourceFamily && model.Name.Contains("Forage", StringComparison.OrdinalIgnoreCase))
+        {
+            (kind, amount) = (ResourceKind.Food, BushAmount);
+        }
+        else if (model.FamilyId == BuildingFamily && Array.Exists(DropSiteNames, name => model.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            (kind, amount, dropSite) = (ResourceKind.Wood, 0, true);
+        }
+        else
+        {
+            return;
+        }
+
+        // Stand-off distance: beside the single cell scenery blocks, or just outside a building's outline.
+        float reach = 1.6f;
+        if (group.Items.Count > 0 && group.Items[0].IsUnit && model.Model.Frames.Count > 0)
+        {
+            System.Numerics.Vector3 min = model.Model.Frames[0].BoundsMin * group.Scale;
+            System.Numerics.Vector3 max = model.Model.Frames[0].BoundsMax * group.Scale;
+            float half = MathF.Max(MathF.Max(MathF.Abs(min.X), MathF.Abs(max.X)), MathF.Max(MathF.Abs(min.Y), MathF.Abs(max.Y)));
+            reach = (half * 1.42f) + 1.2f;
+        }
+
+        for (int i = 0; i < group.Items.Count; i++)
+        {
+            ScenarioObject item = group.Items[i];
+            var position = new FixVector2(Fix64.FromFloatData(item.X), Fix64.FromFloatData(item.Y));
+            if (dropSite)
+            {
+                world.AddDropSite(item.PlayerIndex, position, Fix64.FromFloatData(reach));
+            }
+            else
+            {
+                world.AddResourceNode(kind, position, Fix64.FromFloatData(reach), amount);
+                _nodeObjects.Add((group, i));
+                _nodeShown.Add(true);
+            }
+        }
+    }
+
+    /// <summary>Takes used-up trees and mines off the map.</summary>
+    private void HideEmptyNodes()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
+        for (int node = 0; node < _nodeObjects.Count; node++)
+        {
+            if (_nodeShown[node] && _world.GetNodeAmount(node) <= 0)
+            {
+                _nodeShown[node] = false;
+                (PlacedGroup group, int index) = _nodeObjects[node];
+                foreach ((MultiMesh instances, _) in group.Parts)
+                {
+                    instances.SetInstanceTransform(index, hidden);
+                }
+            }
+        }
+    }
+
+    /// <summary>The stockpile of the player whose unit was selected first, as one line of text.</summary>
+    private string StockpileText()
+    {
+        if (_world is null)
+        {
+            return string.Empty;
+        }
+
+        if (_selected.Count == 0)
+        {
+            return $"{_playUnits.Count:N0} movable units. You command every player in this test.";
+        }
+
+        int player = _world.GetOwner(_selected[0]);
+        return $"Player {player}: wood {_world.GetStockpile(player, ResourceKind.Wood)}, stone {_world.GetStockpile(player, ResourceKind.Stone)}, "
+            + $"food {_world.GetStockpile(player, ResourceKind.Food)}, gold {_world.GetStockpile(player, ResourceKind.Gold)}, "
+            + $"iron {_world.GetStockpile(player, ResourceKind.Iron)}. Right-click a tree, bush or mine with citizens selected to gather.";
+    }
+
+    /// <summary>
+    /// Sends every citizen to the resource nearest to it. Used by automated checks; returns a one-line summary.
+    /// </summary>
+    public string RunGatherTest()
+    {
+        _playBox.ButtonPressed = true;
+        if (_world is null)
+        {
+            return "Play test could not start";
+        }
+
+        int gatherers = 0;
+        int sent = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsGatherer(id))
+            {
+                continue;
+            }
+
+            gatherers++;
+            int nearest = -1;
+            float nearestDistance = float.MaxValue;
+            for (int node = 0; node < _world.ResourceNodeCount; node++)
+            {
+                float distance = ToVector(_world.GetNodePosition(node)).DistanceSquaredTo(_playUnits[id].Current);
+                if (distance < nearestDistance)
+                {
+                    nearestDistance = distance;
+                    nearest = node;
+                }
+            }
+
+            if (nearest >= 0)
+            {
+                _world.Enqueue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(id), CommandType.Gather, new[] { id }, FixVector2.Zero, nearest));
+                sent++;
+            }
+        }
+
+        return $"Gather test: {_world.ResourceNodeCount} resource nodes, {gatherers} citizens, {sent} sent to gather";
+    }
+
+    /// <summary>One line about the running play test for automated checks: units alive and every stockpile.</summary>
+    public string PlaySummary()
+    {
+        if (_world is null)
+        {
+            return "Play test is not running";
+        }
+
+        int alive = 0;
+        int carrying = 0;
+        var players = new SortedSet<int>();
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsAlive(id))
+            {
+                alive++;
+                players.Add(_world.GetOwner(id));
+                carrying += _world.GetCarriedAmount(id);
+            }
+        }
+
+        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units alive, {carrying} carried");
+        foreach (int player in players)
+        {
+            int wood = _world.GetStockpile(player, ResourceKind.Wood);
+            int stone = _world.GetStockpile(player, ResourceKind.Stone);
+            int food = _world.GetStockpile(player, ResourceKind.Food);
+            int gold = _world.GetStockpile(player, ResourceKind.Gold);
+            if (wood + stone + food + gold > 0)
+            {
+                text.Append($"; player {player} wood {wood} stone {stone} food {food} gold {gold}");
+            }
+        }
+
+        return text.ToString();
     }
 
     private static bool IsMobile(PlacedGroup group) =>
@@ -561,7 +803,7 @@ public partial class TerrainView
             }
 
             bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
-            bool fighting = !moving && _world.GetTarget(id) >= 0;
+            bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.IsHarvesting(id));
             if (!moving && !fighting && !unit.WasMoving)
             {
                 continue;
@@ -825,6 +1067,12 @@ public partial class TerrainView
                 return;
             }
 
+            int node = PickNode(button.Position, ClickRadiusPixels * 1.5f);
+            if (node >= 0 && OrderGather(node))
+            {
+                return;
+            }
+
             if (TryPickGround(button.Position, out Vector2 tile))
             {
                 OrderMove(tile);
@@ -906,6 +1154,89 @@ public partial class TerrainView
         }
 
         return nearest;
+    }
+
+    /// <summary>The resource node with something left nearest to a point of the view, or -1.</summary>
+    private int PickNode(Vector2 screenPoint, float radiusPixels)
+    {
+        if (_world is null)
+        {
+            return -1;
+        }
+
+        int nearest = -1;
+        float nearestDistance = radiusPixels;
+        for (int node = 0; node < _world.ResourceNodeCount; node++)
+        {
+            if (_world.GetNodeAmount(node) <= 0)
+            {
+                continue;
+            }
+
+            Vector2 tile = ToVector(_world.GetNodePosition(node));
+            Vector3 world = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.5f);
+            if (_camera.IsPositionBehind(world))
+            {
+                continue;
+            }
+
+            float distance = _camera.UnprojectPosition(world).DistanceTo(screenPoint);
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearest = node;
+            }
+        }
+
+        return nearest;
+    }
+
+    /// <summary>Orders the selected citizens to gather from a node. Returns false when no citizen is selected.</summary>
+    private bool OrderGather(int node)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        var byOwner = new SortedDictionary<int, List<int>>();
+        foreach (int id in _selected)
+        {
+            if (!_world.IsGatherer(id))
+            {
+                continue;
+            }
+
+            int owner = _world.GetOwner(id);
+            if (!byOwner.TryGetValue(owner, out List<int>? units))
+            {
+                units = new List<int>();
+                byOwner[owner] = units;
+            }
+
+            units.Add(id);
+        }
+
+        if (byOwner.Count == 0)
+        {
+            return false;
+        }
+
+        foreach ((int owner, List<int> units) in byOwner)
+        {
+            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Gather, units, FixVector2.Zero, node));
+        }
+
+        if (_orderMarker is not null)
+        {
+            Vector2 tile = ToVector(_world.GetNodePosition(node));
+            _orderMarker.Position = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.08f);
+            _orderMarker.Scale = new Vector3(1.6f, 0.2f, 1.6f);
+            _orderMarker.Visible = true;
+            _orderMarkerTime = 0.8;
+        }
+
+        return true;
     }
 
     /// <summary>

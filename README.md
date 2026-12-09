@@ -56,4 +56,6 @@ and sends `PlayerCommand`s. Where units can walk depends on the kind of ground (
 how steep it is; slopes slow units down instead. Units play their walk and idle animations.
 Units that stand near enemies fight them on their own, and a right-click on an enemy unit orders an attack;
 hurt units show a health bar, and units play their attack and death animations (the attack interval is a guess;
-buildings as targets and projectiles are not in yet). Ships and resource gathering are not in yet.
+buildings as targets and projectiles are not in yet). Citizens gather: select them and right-click a tree, forage bush or mine; they carry loads to the nearest
+Town Center, Settlement, Capitol or Granary of their player, and the stockpile of the selected unit's player is
+shown under the map (amounts and rates are guesses). Ships are not in yet.

@@ -839,6 +839,7 @@ public partial class AssetBrowser : Control
     /// Automated check used for testing: <c>-- --select=&lt;virtual path&gt; --screenshot=&lt;png path&gt;</c>
     /// opens one file (<c>--focus=column,row,distance[,yaw,pitch]</c> or <c>--focus-player=index,distance</c> places the map camera;
     /// <c>--play-test=player,column,row</c> starts the play test and orders that player's units to a tile;
+    /// <c>--play-gather</c> sends every citizen to the nearest resource;
     /// <c>--play-follow=name text,distance</c> keeps the camera on one of its units), saves a picture of the window and quits.
     /// </summary>
     private async void RunAutomationIfRequested()
@@ -888,6 +889,12 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunPlayTest(playPlayer, playColumn, playRow));
         }
 
+        bool gatherTest = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-gather");
+        if (gatherTest)
+        {
+            GD.Print(_terrainView.RunGatherTest());
+        }
+
         string[] follow = (GetArgument("--play-follow=") ?? string.Empty).Split(',');
         if (follow.Length == 2 && float.TryParse(follow[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float followDistance))
         {
@@ -899,6 +906,11 @@ public partial class AssetBrowser : Control
         for (int i = 0; i < frames; i++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        if (gatherTest || playTest.Length == 3)
+        {
+            GD.Print(_terrainView.PlaySummary());
         }
 
         if (screenshot is not null)
