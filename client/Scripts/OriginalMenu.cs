@@ -139,9 +139,13 @@ public partial class OriginalMenu : Control
             Place(black, UiRect.Full, null, wholeWindow: true);
         }
 
-        foreach (UiControl control in _tables.ControlsOf(form.Id))
+        IReadOnlyList<UiControl> controls = _tables.ControlsOf(form.Id);
+        foreach (UiControl control in controls)
         {
-            AddControl(control);
+            if (!IsStrayButton(control, controls))
+            {
+                AddControl(control);
+            }
         }
 
         Arrange();
@@ -155,6 +159,35 @@ public partial class OriginalMenu : Control
         {
             _help.Text = text;
         }
+    }
+
+    /// <summary>
+    /// The tables keep buttons the shipped game does not show (the tables have no visibility
+    /// flag that was found). One gives itself away by lying across another button while standing
+    /// out of line with every other button of the form.
+    /// </summary>
+    private static bool IsStrayButton(UiControl control, IReadOnlyList<UiControl> controls)
+    {
+        if (control.Kind != UiControlKind.Button)
+        {
+            return false;
+        }
+
+        bool overlaps = false;
+        bool aligned = false;
+        foreach (UiControl other in controls)
+        {
+            if (ReferenceEquals(other, control) || other.Kind != UiControlKind.Button)
+            {
+                continue;
+            }
+
+            aligned |= Mathf.Abs(other.Rect.Left - control.Rect.Left) < 0.002f;
+            overlaps |= other.Rect.Left < control.Rect.Right - 0.002f && control.Rect.Left < other.Rect.Right - 0.002f
+                && other.Rect.Top < control.Rect.Bottom - 0.002f && control.Rect.Top < other.Rect.Bottom - 0.002f;
+        }
+
+        return overlaps && !aligned;
     }
 
     private bool AddBackground(UiBackground background)
@@ -223,6 +256,9 @@ public partial class OriginalMenu : Control
                     : new Color(control.HighlightColor.Red / 255f, control.HighlightColor.Green / 255f, control.HighlightColor.Blue / 255f);
                 var button = new TextButton
                 {
+                    Art = _form is not null && _form.Name.StartsWith("Main Menu", StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : _loadTexture("eegenericbutton"),
                     Text = text,
                     TextFont = FontFor(font),
                     Color = color,
@@ -360,13 +396,13 @@ public partial class OriginalMenu : Control
     }
 
     /// <summary>
-    /// A framed scene is a picture of 7 by 5 tiles of 256 pixels around a 1600 by 1200 screen;
-    /// what the camera sees beyond that frame on a wider or taller window is blacked out.
+    /// A framed scene is a picture made for a 4:3 screen: its gold frame ends at the edge of that
+    /// area, so what the camera sees beyond it on a wider or taller window is blacked out.
     /// </summary>
     private void ArrangeBars(float width, float height)
     {
-        float extraX = width * ((7f * TileSize / 1600f) - 1f) / 2f;
-        float extraY = height * ((5f * TileSize / 1200f) - 1f) / 2f;
+        const float extraX = 0f;
+        const float extraY = 0f;
         float left = _area.Position.X - extraX;
         float right = _area.Position.X + width + extraX;
         float top = _area.Position.Y - extraY;
@@ -411,6 +447,12 @@ public partial class OriginalMenu : Control
         public Color HoverColor { get; init; } = Colors.Yellow;
 
         public bool Shadow { get; init; }
+
+        /// <summary>
+        /// The game's button picture, or null for a bare caption: the upper half is the resting
+        /// button and the lower half the lit one; its gold rim stays the same width at any size.
+        /// </summary>
+        public Texture2D? Art { get; init; }
 
         public int Alignment { get; init; } = 2;
 
@@ -457,6 +499,11 @@ public partial class OriginalMenu : Control
                 3 => HorizontalAlignment.Right,
                 _ => HorizontalAlignment.Left,
             };
+            if (Art is not null)
+            {
+                DrawArt(Art);
+            }
+
             float ascent = TextFont.GetAscent(FontSize);
             float descent = TextFont.GetDescent(FontSize);
             var origin = new Vector2(0f, ((Size.Y - ascent - descent) / 2f) + ascent + (_down ? 1f : 0f));
@@ -467,6 +514,103 @@ public partial class OriginalMenu : Control
             }
 
             DrawString(TextFont, origin, Text, alignment, Size.X, FontSize, _hover ? HoverColor : Color);
+        }
+    }
+
+    private sealed partial class TextButton
+    {
+        private static readonly Dictionary<Texture2D, (Rect2 Idle, Rect2 Lit, float Rim)> ArtLayouts = new();
+
+        /// <summary>
+        /// Finds the button pictures inside the texture: solid-rimmed bands stacked from the top,
+        /// the first for the resting button and the second for the lit one.
+        /// </summary>
+        private static (Rect2 Idle, Rect2 Lit, float Rim) LayoutOf(Texture2D art)
+        {
+            if (ArtLayouts.TryGetValue(art, out (Rect2 Idle, Rect2 Lit, float Rim) known))
+            {
+                return known;
+            }
+
+            Vector2 size = art.GetSize();
+            var whole = new Rect2(Vector2.Zero, size);
+            (Rect2 Idle, Rect2 Lit, float Rim) layout = (whole, whole, Mathf.Max(2f, size.Y / 16f));
+            Image? image = art.GetImage();
+            if (image is not null && image.GetWidth() > 8 && image.GetHeight() > 8)
+            {
+                if (image.IsCompressed())
+                {
+                    image.Decompress();
+                }
+
+                int width = image.GetWidth();
+                int height = image.GetHeight();
+                int middle = width / 2;
+                bool Solid(int x, int y) => image.GetPixel(x, y).A > 0.5f;
+                bool Used(int y) => Solid(8, y) || Solid(middle, y);
+                var bands = new List<(int Top, int Bottom)>();
+                int start = -1;
+                for (int y = 0; y <= height; y++)
+                {
+                    bool used = y < height && Used(y);
+                    if (used && start < 0)
+                    {
+                        start = y;
+                    }
+                    else if (!used && start >= 0)
+                    {
+                        if (y - start >= 8)
+                        {
+                            bands.Add((start, y));
+                        }
+
+                        start = -1;
+                    }
+                }
+
+                if (bands.Count > 0)
+                {
+                    int left = 0;
+                    while (left < middle && !Solid(left, bands[0].Top + ((bands[0].Bottom - bands[0].Top) / 2)))
+                    {
+                        left++;
+                    }
+
+                    int rim = 0;
+                    while (bands[0].Top + rim < bands[0].Bottom && Solid(middle, bands[0].Top + rim))
+                    {
+                        rim++;
+                    }
+
+                    Rect2 Band(int index) => new(left, bands[index].Top, width - (2 * left), bands[index].Bottom - bands[index].Top);
+                    float bandHeight = bands[0].Bottom - bands[0].Top;
+                    layout = (Band(0), Band(Math.Min(1, bands.Count - 1)), Mathf.Clamp(rim, 2f, bandHeight / 3f));
+                }
+            }
+
+            ArtLayouts[art] = layout;
+            return layout;
+        }
+
+        private void DrawArt(Texture2D art)
+        {
+            (Rect2 rest, Rect2 lit, float rim) = LayoutOf(art);
+            Rect2 source = _hover || _down ? lit : rest;
+            float border = Mathf.Min(Mathf.Max(3f, Size.Y / 5f), Mathf.Min(Size.X, Size.Y) / 2f);
+            float[] sourceX = { source.Position.X, source.Position.X + rim, source.End.X - rim, source.End.X };
+            float[] sourceY = { source.Position.Y, source.Position.Y + rim, source.End.Y - rim, source.End.Y };
+            float[] targetX = { 0f, border, Size.X - border, Size.X };
+            float[] targetY = { 0f, border, Size.Y - border, Size.Y };
+            for (int row = 0; row < 3; row++)
+            {
+                for (int column = 0; column < 3; column++)
+                {
+                    DrawTextureRectRegion(
+                        art,
+                        new Rect2(targetX[column], targetY[row], targetX[column + 1] - targetX[column], targetY[row + 1] - targetY[row]),
+                        new Rect2(sourceX[column], sourceY[row], sourceX[column + 1] - sourceX[column], sourceY[row + 1] - sourceY[row]));
+                }
+            }
         }
     }
 

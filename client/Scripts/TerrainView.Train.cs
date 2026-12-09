@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Assets.Scenarios;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>What a unit costs to train, from the game's technology table.</summary>
+public readonly record struct TrainCost(int Wood, int Stone, int Food, int Gold, int Milliseconds);
+
+/// <summary>
+/// Buildings that train units: the simulation knows them as units that never move, the view lets
+/// the person select one and queue training, and units that come out get their own drawing nodes.
+/// </summary>
+public partial class TerrainView
+{
+    private const string TrainerName = "Town Center";
+    private const int BuildingHitPoints = 1500;
+    private const float BuildingRadius = 2f;
+    private const int MaxTrainedUnits = 1000;
+
+    // Used only when the technology table has no entry for the unit.
+    private static readonly TrainCost FallbackCost = new(0, 0, 50, 0, 20000);
+
+    private readonly List<(PlacedGroup Group, int Count)> _itemCounts = new();
+    private PanelContainer? _trainPanel;
+    private Label? _trainLabel;
+    private Button? _trainButton;
+    private int _trainerTypeId = -1;
+    private int _trainableTypeId = -1;
+    private string _trainableName = string.Empty;
+    private TrainCost _trainableCost;
+
+    /// <summary>Looks up what an object type costs to train; set by the owner of the view.</summary>
+    public Func<int, TrainCost?>? TrainCostLookup { get; set; }
+
+    /// <summary>
+    /// Automated check: queues <paramref name="count"/> citizens at the first town centre of a
+    /// player. Returns a one-line summary.
+    /// </summary>
+    public string RunTrainTest(int player, int count)
+    {
+        if (_world is null)
+        {
+            return "Train test: no match is running";
+        }
+
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Building && _world.GetOwner(id) == player)
+            {
+                _selected.Clear();
+                _selected.Add(id);
+                for (int i = 0; i < count; i++)
+                {
+                    TrainAtSelected();
+                }
+
+                return $"Train test: {count} of type {_trainableTypeId} ordered at building {id} of player {player}";
+            }
+        }
+
+        return $"Train test: player {player} has no building that trains";
+    }
+
+    /// <summary>Makes every town centre a unit of the simulation and tells it what citizens are.</summary>
+    private void AddTrainers(SimWorld world)
+    {
+        _trainerTypeId = -1;
+        _trainableTypeId = -1;
+        foreach (PlacedGroup group in _placedGroups)
+        {
+            if (IsMobile(group) || group.Model.FamilyId != BuildingFamily
+                || !group.Model.Name.Contains(TrainerName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < group.Items.Count; i++)
+            {
+                ScenarioObject item = group.Items[i];
+                var position = new FixVector2(Fix64.FromFloatData(item.X), Fix64.FromFloatData(item.Y));
+                var stats = new UnitStats(
+                    Math.Max(group.Model.HitPoints, BuildingHitPoints),
+                    0,
+                    Fix64.Zero,
+                    Fix64.FromFloatData(group.Model.LineOfSight),
+                    AttackCooldownTicks);
+                int id = world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.Zero, stats);
+                world.SetRadius(id, Fix64.FromFloatData(BuildingRadius));
+                Vector2 at = ToVector(position);
+                _playUnits.Add(new PlayUnit { Group = group, Index = i, Previous = at, Current = at, Yaw = item.Angle, Building = true });
+                if (_trainerTypeId < 0)
+                {
+                    _trainerTypeId = item.TypeId;
+                }
+            }
+        }
+
+        if (_trainerTypeId < 0)
+        {
+            return;
+        }
+
+        foreach (PlacedGroup group in _placedGroups)
+        {
+            if (!IsMobile(group) || group.Model.FamilyId != CitizenFamily || group.Items.Count == 0 || _trainableTypeId >= 0)
+            {
+                continue;
+            }
+
+            SceneryModel model = group.Model;
+            _trainableTypeId = group.Items[0].TypeId;
+            _trainableName = model.Name;
+            _trainableCost = TrainCostLookup?.Invoke(_trainableTypeId) ?? FallbackCost;
+            world.DefineUnitType(new UnitType(
+                _trainableTypeId,
+                new UnitStats(model.HitPoints, model.Attack, Fix64.FromFloatData(model.AttackRange), Fix64.FromFloatData(model.LineOfSight), AttackCooldownTicks),
+                Fix64.FromFloatData(model.Speed * SpeedScale),
+                CarryCapacity,
+                TicksPerResource,
+                _trainerTypeId,
+                _trainableCost.Wood,
+                _trainableCost.Stone,
+                _trainableCost.Food,
+                _trainableCost.Gold,
+                Math.Max(1, _trainableCost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
+        }
+    }
+
+    /// <summary>Gives units that the simulation has just trained a body in the view.</summary>
+    private void AddTrainedUnits()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        while (_playUnits.Count < _world.UnitCount)
+        {
+            int id = _playUnits.Count;
+            int typeId = _world.GetTypeId(id);
+            int owner = _world.GetOwner(id);
+            Vector2 at = ToVector(_world.GetPosition(id));
+            PlacedGroup? group = null;
+            foreach (PlacedGroup candidate in _placedGroups)
+            {
+                if (!IsMobile(candidate) || candidate.Items[0].TypeId != typeId)
+                {
+                    continue;
+                }
+
+                // The same kind of unit of the same player, so the team colour is right.
+                if (candidate.Items[0].PlayerIndex == owner)
+                {
+                    group = candidate;
+                    break;
+                }
+
+                group ??= candidate;
+            }
+
+            if (group is null || _placedGroups.Count == 0)
+            {
+                // Nothing on the map shows what it looks like; it plays on unseen.
+                _playUnits.Add(new PlayUnit
+                {
+                    Group = group ?? _placedGroups[0], Index = 0, Previous = at, Current = at, Dead = true, Gone = true, Trained = true,
+                });
+                continue;
+            }
+
+            if (!_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+            {
+                _itemCounts.Add((group, group.Items.Count));
+            }
+
+            group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, at.X, at.Y, 0f, 0f, true, owner));
+            var unit = new PlayUnit { Group = group, Index = group.Items.Count - 1, Previous = at, Current = at, Trained = true };
+            _playUnits.Add(unit);
+            unit.AnimationTime = (id * 37 % 1000) / 1000.0;
+            ShowFrame(unit, IdleFrame(unit));
+            PlaceUnit(unit, at.X, at.Y, GroundHeight(at.X, at.Y), 0f);
+        }
+    }
+
+    /// <summary>Forgets the units trained during play when the match ends.</summary>
+    private void RemoveTrainedUnits()
+    {
+        foreach ((PlacedGroup group, int count) in _itemCounts)
+        {
+            if (group.Items.Count > count)
+            {
+                group.Items.RemoveRange(count, group.Items.Count - count);
+            }
+        }
+
+        _itemCounts.Clear();
+        _trainPanel?.QueueFree();
+        _trainPanel = null;
+        _trainLabel = null;
+        _trainButton = null;
+    }
+
+    /// <summary>A destroyed building disappears from the map.</summary>
+    private void RemoveBuilding(PlayUnit unit, int id)
+    {
+        var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
+        foreach ((MultiMesh instances, _) in unit.Group.Parts)
+        {
+            instances.SetInstanceTransform(unit.Index, hidden);
+        }
+
+        unit.Dead = true;
+        unit.Gone = true;
+        _selected.Remove(id);
+    }
+
+    /// <summary>Shows what the selected building can train, its queue and how far the first unit is.</summary>
+    private void UpdateTrainPanel()
+    {
+        int building = -1;
+        if (_world is not null && _selected.Count == 1 && _playUnits[_selected[0]].Building && _world.IsAlive(_selected[0])
+            && _trainableTypeId >= 0 && _world.GetTypeId(_selected[0]) == _trainerTypeId)
+        {
+            building = _selected[0];
+        }
+
+        if (building < 0)
+        {
+            if (_trainPanel is not null)
+            {
+                _trainPanel.Visible = false;
+            }
+
+            return;
+        }
+
+        if (_trainPanel is null)
+        {
+            _trainPanel = new PanelContainer();
+            _trainPanel.SetAnchorsPreset(LayoutPreset.BottomLeft);
+            _trainPanel.GrowVertical = GrowDirection.Begin;
+            _trainPanel.Position = new Vector2(12f, -12f);
+            var column = new VBoxContainer();
+            _trainPanel.AddChild(column);
+            _trainLabel = new Label();
+            column.AddChild(_trainLabel);
+            _trainButton = new Button { CustomMinimumSize = new Vector2(260f, 40f) };
+            _trainButton.Pressed += TrainAtSelected;
+            column.AddChild(_trainButton);
+            _container.AddChild(_trainPanel);
+        }
+
+        _trainPanel.Visible = true;
+        int queued = _world!.GetTrainQueueLength(building);
+        string progress = queued > 0 ? $", first one {_world.GetTrainProgressPermille(building) / 10}% done" : string.Empty;
+        _trainLabel!.Text = $"{DisplayName(_playUnits[building].Group.Model.Name)}\nIn training: {queued} of {SimWorld.MaxTrainQueue}{progress}";
+        _trainButton!.Text = $"Train {DisplayName(_trainableName)} ({CostText(_trainableCost)})";
+        int owner = _world.GetOwner(building);
+        _trainButton.Disabled = queued >= SimWorld.MaxTrainQueue
+            || _world.GetStockpile(owner, ResourceKind.Wood) < _trainableCost.Wood
+            || _world.GetStockpile(owner, ResourceKind.Stone) < _trainableCost.Stone
+            || _world.GetStockpile(owner, ResourceKind.Food) < _trainableCost.Food
+            || _world.GetStockpile(owner, ResourceKind.Gold) < _trainableCost.Gold;
+    }
+
+    private void TrainAtSelected()
+    {
+        if (_world is null || _selected.Count != 1 || !_playUnits[_selected[0]].Building || _trainableTypeId < 0)
+        {
+            return;
+        }
+
+        int building = _selected[0];
+        _world.Enqueue(new PlayerCommand(
+            _world.Tick + 1, _world.GetOwner(building), CommandType.Train, new[] { building }, FixVector2.Zero, _trainableTypeId));
+    }
+
+    /// <summary>The object table marks entries with a letter in front ("b  Town Center (English)"); people see the rest.</summary>
+    private static string DisplayName(string name)
+    {
+        int space = name.IndexOf(' ');
+        string text = space is 1 or 2 ? name[(space + 1)..].TrimStart() : name;
+        int bracket = text.IndexOf(" (", StringComparison.Ordinal);
+        return bracket > 0 ? text[..bracket] : text;
+    }
+
+    private static string CostText(TrainCost cost)
+    {
+        var parts = new List<string>();
+        if (cost.Food > 0)
+        {
+            parts.Add($"{cost.Food} food");
+        }
+
+        if (cost.Wood > 0)
+        {
+            parts.Add($"{cost.Wood} wood");
+        }
+
+        if (cost.Gold > 0)
+        {
+            parts.Add($"{cost.Gold} gold");
+        }
+
+        if (cost.Stone > 0)
+        {
+            parts.Add($"{cost.Stone} stone");
+        }
+
+        return parts.Count > 0 ? string.Join(", ", parts) : "free";
+    }
+}

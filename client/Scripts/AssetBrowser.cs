@@ -953,6 +953,12 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunPlayTest(playPlayer, playColumn, playRow));
         }
 
+        string? trainTest = GetArgument("--play-train=");
+        if (trainTest is not null && int.TryParse(trainTest, NumberStyles.Integer, CultureInfo.InvariantCulture, out int trainCount))
+        {
+            GD.Print(_terrainView.RunTrainTest(1, trainCount));
+        }
+
         bool gatherTest = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-gather");
         if (gatherTest)
         {

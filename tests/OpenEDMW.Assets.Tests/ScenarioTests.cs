@@ -122,8 +122,8 @@ public class ScenarioTests
         BitConverter.TryWriteBytes(record.AsSpan(100), id);
         BitConverter.TryWriteBytes(record.AsSpan(124), wood);
         BitConverter.TryWriteBytes(record.AsSpan(128), stone);
-        BitConverter.TryWriteBytes(record.AsSpan(132), food);
-        BitConverter.TryWriteBytes(record.AsSpan(140), gold);
+        BitConverter.TryWriteBytes(record.AsSpan(140), food);
+        BitConverter.TryWriteBytes(record.AsSpan(132), gold);
         BitConverter.TryWriteBytes(record.AsSpan(144), time);
         BitConverter.TryWriteBytes(record.AsSpan(164), objectId);
         BitConverter.TryWriteBytes(record.AsSpan(180), kind);

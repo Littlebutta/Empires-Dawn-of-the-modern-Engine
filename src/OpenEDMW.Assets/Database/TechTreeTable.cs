@@ -80,8 +80,8 @@ public static class TechTreeTable
     private const int IdOffset = 100;
     private const int WoodOffset = 124;
     private const int StoneOffset = 128;
-    private const int FoodOffset = 132;
-    private const int GoldOffset = 140;
+    private const int FoodOffset = 140;
+    private const int GoldOffset = 132;
     private const int BuildTimeOffset = 144;
     private const int ObjectIdOffset = 164;
     private const int KindOffset = 180;

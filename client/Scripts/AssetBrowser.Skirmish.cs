@@ -136,6 +136,32 @@ public partial class AssetBrowser
         _themePlayer.Play();
     }
 
+    /// <summary>What the game's technology table says an object type costs to train, or null.</summary>
+    private TrainCost? FindTrainCost(int typeId)
+    {
+        if (_fileSystem is null || !_fileSystem.TryGetFile("db/dbtechtree.dat", out GameFile? file))
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (TechEntry entry in TechTreeTable.Read(_fileSystem.ReadAllBytes(file)))
+            {
+                if (entry.Kind == TechKind.Object && entry.ObjectId == typeId)
+                {
+                    return new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+        {
+            GD.PushWarning($"The technology table could not be read: {exception.Message}");
+        }
+
+        return null;
+    }
+
     private void OnOriginalMenuPressed(OpenEDMW.Assets.Ui.UiControl control)
     {
         if (_originalMenu is null)
@@ -383,6 +409,7 @@ public partial class AssetBrowser
         _fileLabel.Text = $"Skirmish, map number {seed}, {map.Tiles} x {map.Tiles} tiles, {players} players";
         ShowOnly(_terrainView);
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
+        _terrainView.TrainCostLookup = FindTrainCost;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[0];
         string summary = _terrainView.StartSkirmish(1, new Vector2(startX, startY));

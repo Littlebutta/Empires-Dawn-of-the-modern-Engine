@@ -53,6 +53,13 @@ void fragment() {
     private readonly Shader _opaqueShader = new() { Code = ShaderHead + "}\n" };
     private readonly Shader _blendShader = new() { Code = ShaderHead + "    ALPHA = texel.a;\n}\n" };
 
+    // The nation tokens in the corners sit between a backing disc and a mask. Cut-out edges with
+    // depth let those layers hide each other by where they really are, whatever order they are drawn in.
+    private readonly Shader _cutoutShader = new()
+    {
+        Code = ShaderHead + "    ALPHA = texel.a;\n    ALPHA_SCISSOR_THRESHOLD = 0.5;\n    ALPHA_ANTIALIASING_EDGE = 0.3;\n}\n",
+    };
+
     private readonly List<Part> _parts = new();
     private readonly Dictionary<Texture2D, bool> _transparency = new();
 
@@ -282,7 +289,7 @@ void fragment() {
                 bool blend = texture is not null && HasTransparency(texture);
                 var shaderMaterial = new ShaderMaterial
                 {
-                    Shader = blend ? _blendShader : _opaqueShader,
+                    Shader = !blend ? _opaqueShader : sceneModel.Animation >= 0 ? _cutoutShader : _blendShader,
                     RenderPriority = Math.Clamp(order - 64, -128, 127),
                 };
                 shaderMaterial.SetShaderParameter("has_texture", texture is not null);

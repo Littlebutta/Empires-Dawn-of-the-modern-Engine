@@ -100,6 +100,12 @@ public partial class TerrainView
         public double DeadFor { get; set; }
 
         public bool Gone { get; set; }
+
+        /// <summary>True for a building that the simulation knows as a unit that never moves.</summary>
+        public bool Building { get; init; }
+
+        /// <summary>True for a unit that was trained during play and has no place in the shared instanced meshes.</summary>
+        public bool Trained { get; init; }
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -150,6 +156,8 @@ public partial class TerrainView
                 _playUnits[unit].Previous = _playUnits[unit].Current;
                 _playUnits[unit].Current = ToVector(_world.GetPosition(unit));
             }
+
+            AddTrainedUnits();
         }
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
@@ -164,6 +172,7 @@ public partial class TerrainView
         DrawSelection();
         DrawHealthBars();
         HideEmptyNodes();
+        UpdateTrainPanel();
         if (_labelTick != _world.Tick)
         {
             _labelTick = _world.Tick;
@@ -193,7 +202,7 @@ public partial class TerrainView
         _selected.Clear();
         for (int unit = 0; unit < _playUnits.Count; unit++)
         {
-            if (playerIndex < 0 || _world.GetOwner(unit) == playerIndex)
+            if (!_playUnits[unit].Building && (playerIndex < 0 || _world.GetOwner(unit) == playerIndex))
             {
                 _selected.Add(unit);
             }
@@ -390,6 +399,7 @@ public partial class TerrainView
             }
         }
 
+        AddTrainers(_world);
         _tickAccumulator = 0;
         BuildPlayNodes();
         BuildUnitNodes();
@@ -406,6 +416,11 @@ public partial class TerrainView
         // Put every unit back where the scenario placed it, drawn by the shared instanced meshes again.
         foreach (PlayUnit unit in _playUnits)
         {
+            if (unit.Trained)
+            {
+                continue;
+            }
+
             ScenarioObject item = unit.Group.Items[unit.Index];
             Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
             foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
@@ -416,6 +431,7 @@ public partial class TerrainView
 
         _unitNodes?.QueueFree();
         _unitNodes = null;
+        RemoveTrainedUnits();
 
         // Bring back the trees and mines that were used up.
         var shown = new Transform3D(Basis.Identity, Vector3.Zero);
@@ -642,7 +658,7 @@ public partial class TerrainView
             }
         }
 
-        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units alive, {moving} moving, {carrying} carried");
+        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units and buildings alive, {moving} moving, {carrying} carried");
         foreach (int player in players)
         {
             int wood = _world.GetStockpile(player, ResourceKind.Wood);
@@ -755,7 +771,7 @@ public partial class TerrainView
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             Mesh = ring,
-            InstanceCount = Math.Max(1, _playUnits.Count),
+            InstanceCount = Math.Max(1, _playUnits.Count) + MaxTrainedUnits,
             VisibleInstanceCount = 0,
         };
         _selectionNode = new MultiMeshInstance3D
@@ -780,7 +796,7 @@ public partial class TerrainView
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             UseColors = true,
             Mesh = bar,
-            InstanceCount = Math.Max(1, _playUnits.Count),
+            InstanceCount = Math.Max(1, _playUnits.Count) + MaxTrainedUnits,
             VisibleInstanceCount = 0,
         };
         _healthNode = new MultiMeshInstance3D
@@ -828,6 +844,12 @@ public partial class TerrainView
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
         foreach (PlayUnit unit in _playUnits)
         {
+            if (unit.Building)
+            {
+                // Buildings stay drawn by the shared instanced meshes.
+                continue;
+            }
+
             foreach ((MultiMesh instances, _) in unit.Group.Parts)
             {
                 instances.SetInstanceTransform(unit.Index, hidden);
@@ -961,6 +983,16 @@ public partial class TerrainView
             PlayUnit unit = _playUnits[id];
             if (unit.Gone)
             {
+                continue;
+            }
+
+            if (unit.Building)
+            {
+                if (!_world.IsAlive(id))
+                {
+                    RemoveBuilding(unit, id);
+                }
+
                 continue;
             }
 
@@ -1104,7 +1136,7 @@ public partial class TerrainView
         }
 
         float blend = (float)(_tickAccumulator / TickSeconds);
-        for (int i = 0; i < _selected.Count; i++)
+        for (int i = 0; i < _selected.Count && i < _selectionRings.InstanceCount; i++)
         {
             PlayUnit unit = _playUnits[_selected[i]];
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
@@ -1112,7 +1144,7 @@ public partial class TerrainView
             _selectionRings.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(new Vector3(1f, 0.2f, 1f)), world));
         }
 
-        _selectionRings.VisibleInstanceCount = _selected.Count;
+        _selectionRings.VisibleInstanceCount = Math.Min(_selected.Count, _selectionRings.InstanceCount);
     }
 
     /// <summary>Draws a bar over every unit that has been hurt: green when healthy, red when nearly dead.</summary>
@@ -1129,7 +1161,7 @@ public partial class TerrainView
         {
             int hitPoints = _world.GetHitPoints(id);
             int full = _world.GetMaxHitPoints(id);
-            if (!_world.IsAlive(id) || hitPoints >= full)
+            if (!_world.IsAlive(id) || hitPoints >= full || shown >= _healthBars.InstanceCount)
             {
                 continue;
             }
@@ -1304,7 +1336,7 @@ public partial class TerrainView
 
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_playUnits[id].Dead || (_humanPlayer >= 0 && _world is not null && _world.GetOwner(id) != _humanPlayer))
+            if (_playUnits[id].Dead || _playUnits[id].Building || (_humanPlayer >= 0 && _world is not null && _world.GetOwner(id) != _humanPlayer))
             {
                 continue;
             }
@@ -1352,13 +1384,20 @@ public partial class TerrainView
     /// <summary>The living unit nearest to a point of the view, or -1 when the point is on none.</summary>
     private int PickUnit(Vector2 screenPoint, bool ownOnly, bool othersOnly = false)
     {
+        // People and animals first; a building is picked only when the click is on nothing else.
+        int picked = PickUnit(screenPoint, ownOnly, othersOnly, buildings: false);
+        return picked >= 0 ? picked : PickUnit(screenPoint, ownOnly, othersOnly, buildings: true);
+    }
+
+    private int PickUnit(Vector2 screenPoint, bool ownOnly, bool othersOnly, bool buildings)
+    {
         int nearest = -1;
         float nearestScore = 1f;
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
             bool own = _humanPlayer < 0 || _world is null || _world.GetOwner(id) == _humanPlayer;
-            if (unit.Dead || (ownOnly && !own) || (othersOnly && own && _humanPlayer >= 0))
+            if (unit.Dead || unit.Building != buildings || (ownOnly && !own) || (othersOnly && own && _humanPlayer >= 0))
             {
                 continue;
             }
@@ -1478,7 +1517,7 @@ public partial class TerrainView
         foreach (int id in _selected)
         {
             int owner = _world.GetOwner(id);
-            if (owner == targetOwner || id == targetId)
+            if (owner == targetOwner || id == targetId || _playUnits[id].Building)
             {
                 continue;
             }
@@ -1525,6 +1564,11 @@ public partial class TerrainView
         var byOwner = new SortedDictionary<int, List<int>>();
         foreach (int id in _selected)
         {
+            if (_playUnits[id].Building)
+            {
+                continue;
+            }
+
             int owner = _world.GetOwner(id);
             if (!byOwner.TryGetValue(owner, out List<int>? units))
             {
