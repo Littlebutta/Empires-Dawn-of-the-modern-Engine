@@ -38,7 +38,7 @@ public sealed record ScenarioObjectSet(IReadOnlyList<ScenarioPlayer> Players, IR
 /// structures are recognised inside it. A player's object list starts with the player colour
 /// (three floats), a length-prefixed name and the object count. An object record starts with
 /// its type, a byte 1, a kind byte (0 scenery, 1 unit or building), tile column, tile row and
-/// instance id, with the exact position and facing 80 or 96 bytes after the type.
+/// instance id, with the exact position and facing 80 to 144 bytes after the type (it varies with the unit kind).
 /// </para>
 /// </summary>
 public static class ScenarioObjects
@@ -48,7 +48,7 @@ public static class ScenarioObjects
 
     private const int HeaderSize = 18;
     private const int NearPositionOffset = 80;
-    private const int FarPositionOffset = 96;
+    private const int FarPositionOffset = 144;
     private const int MaxPlayerNameLength = 64;
     private const int MaxDeclaredObjects = 1_000_000;
 
@@ -112,8 +112,7 @@ public static class ScenarioObjects
             return false;
         }
 
-        Span<int> offsets = stackalloc int[2] { NearPositionOffset, FarPositionOffset };
-        foreach (int offset in offsets)
+        for (int offset = NearPositionOffset; offset <= FarPositionOffset; offset += 4)
         {
             ReadOnlySpan<byte> place = data.Slice(position + offset, 16);
             float x = BinaryPrimitives.ReadSingleLittleEndian(place);
