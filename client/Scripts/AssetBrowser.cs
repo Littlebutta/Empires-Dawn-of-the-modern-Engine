@@ -67,6 +67,7 @@ public partial class AssetBrowser : Control
     private Tree _tableView = null!;
     private Control _audioPanel = null!;
     private AudioStreamPlayer _audioPlayer = null!;
+    private MusicPlayer _music = null!;
     private Label _messageLabel = null!;
     private FileDialog _folderDialog = null!;
 
@@ -92,8 +93,15 @@ public partial class AssetBrowser : Control
         RunAutomationIfRequested();
     }
 
+    public override void _Process(double delta)
+    {
+        // Presentation only: the music follows how much fighting the match shows.
+        _music.Action = _terrainView.BattleIntensity();
+    }
+
     public override void _ExitTree()
     {
+        _music.Shutdown();
         _fileSystem?.Dispose();
         _fileSystem = null;
     }
@@ -217,6 +225,8 @@ public partial class AssetBrowser : Control
 
         _audioPlayer = new AudioStreamPlayer();
         AddChild(_audioPlayer);
+        _music = new MusicPlayer();
+        AddChild(_music);
 
         _folderDialog = new FileDialog
         {
@@ -266,6 +276,18 @@ public partial class AssetBrowser : Control
         _fileSystem?.Dispose();
         _fileSystem = fileSystem;
         _install = install;
+
+        // Automated checks run silent unless they ask for music.
+        bool quiet = (GetArgument("--screenshot=") is not null || GetArgument("--select=") is not null || GetArgument("--skirmish=") is not null)
+            && !Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--music");
+        if (!quiet)
+        {
+            _music.Start(install, fileSystem);
+            if (_music.Status.Length > 0)
+            {
+                GD.Print(_music.Status);
+            }
+        }
 
         _allFiles.Clear();
         _allFiles.AddRange(fileSystem.Files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase));

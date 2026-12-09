@@ -592,6 +592,34 @@ public partial class TerrainView
     }
 
     /// <summary>One line about the running play test for automated checks: units alive and every stockpile.</summary>
+    /// <summary>
+    /// How much fighting involves the person's units right now, 0 to 100; the music follows it.
+    /// It only reads the simulation.
+    /// </summary>
+    public int BattleIntensity()
+    {
+        if (_world is null)
+        {
+            return 0;
+        }
+
+        int fighting = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            int target = _world.IsAlive(id) ? _world.GetTarget(id) : -1;
+            if (target < 0)
+            {
+                continue;
+            }
+
+            bool mine = _humanPlayer < 0 || _world.GetOwner(id) == _humanPlayer;
+            bool atMine = _humanPlayer >= 0 && _world.IsAlive(target) && _world.GetOwner(target) == _humanPlayer;
+            fighting += mine || atMine ? 1 : 0;
+        }
+
+        return Math.Min(100, fighting * 12);
+    }
+
     public string PlaySummary()
     {
         if (_world is null)
