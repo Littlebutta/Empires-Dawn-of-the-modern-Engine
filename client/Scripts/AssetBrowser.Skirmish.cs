@@ -35,6 +35,7 @@ public partial class AssetBrowser
         ("Yellow", new Color(0.95f, 0.85f, 0.15f)),
     };
 
+    private SkirmishLobby? _lobby;
     private Control _leftPanel = null!;
     private Control _menu = null!;
     private Control _menuButtons = null!;
@@ -80,6 +81,7 @@ public partial class AssetBrowser
         _originalMenu = menu;
         _menu.AddChild(menu);
         menu.ControlPressed += OnOriginalMenuPressed;
+        menu.HostedChange += ShowLobby;
         GD.Print($"Original menu: {menu.StringCount} strings, form '{menu.Form?.Name}'.");
     }
 
@@ -162,6 +164,32 @@ public partial class AssetBrowser
         return null;
     }
 
+    /// <summary>Shows the game's own random map screen; the plain setup panel is the fallback.</summary>
+    private void ShowLobby()
+    {
+        if (_originalMenu is null)
+        {
+            ShowSetup(true);
+            return;
+        }
+
+        if (_lobby is null)
+        {
+            var colors = new List<Color>();
+            for (int player = 1; player < PlayerSetup.Length; player++)
+            {
+                colors.Add(PlayerSetup[player].Color);
+            }
+
+            _lobby = new SkirmishLobby(colors);
+        }
+
+        if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _lobby))
+        {
+            ShowSetup(true);
+        }
+    }
+
     private void OnOriginalMenuPressed(OpenEDMW.Assets.Ui.UiControl control)
     {
         if (_originalMenu is null)
@@ -178,7 +206,21 @@ public partial class AssetBrowser
                 _originalMenu.ShowForm("Main Menu Screen");
                 break;
             case "SP Play Random Map Button":
-                ShowSetup(true);
+                ShowLobby();
+                break;
+            case "M-SS Map Type Button":
+                _lobby?.NextMapType();
+                ShowLobby();
+                break;
+            case "M-SS Cancel Button":
+                _originalMenu.ShowForm("Single Player Menu");
+                break;
+            case "M-SS Start Game Button":
+                if (_lobby is not null)
+                {
+                    StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType);
+                }
+
                 break;
             case "Game Tools Button":
                 _menu.Visible = false;

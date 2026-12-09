@@ -94,7 +94,14 @@ public partial class AssetBrowser : Control
         string? form = GetArgument("--menu-form=");
         if (form is not null && _originalMenu is not null)
         {
-            _originalMenu.ShowForm(form);
+            if (form == SkirmishLobby.FormName)
+            {
+                ShowLobby();
+            }
+            else
+            {
+                _originalMenu.ShowForm(form);
+            }
         }
 
         RunAutomationIfRequested();

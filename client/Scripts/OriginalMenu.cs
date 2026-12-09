@@ -99,8 +99,10 @@ public partial class OriginalMenu : Control
     public int StringCount => _strings.Count;
 
     /// <summary>Shows the form with a designer name such as "Main Menu Screen"; false when the game has no such form.</summary>
-    public bool ShowForm(string name)
+    public bool ShowForm(string name, IMenuFormHost? host = null)
     {
+        _host = host;
+        _popup?.Hide();
         UiForm? form = _tables.FindForm(name);
         if (form is null)
         {
@@ -135,7 +137,7 @@ public partial class OriginalMenu : Control
         if (!hasScene)
         {
             // Without a 3D scene the bars beside the 4:3 area are plain black.
-            var black = new ColorRect { Color = Colors.Black, MouseFilter = MouseFilterEnum.Ignore, ZIndex = -1 };
+            var black = new ColorRect { Color = Colors.Black, MouseFilter = MouseFilterEnum.Stop };
             Place(black, UiRect.Full, null, wholeWindow: true);
         }
 
@@ -235,8 +237,19 @@ public partial class OriginalMenu : Control
             return;
         }
 
+        if (_host is not null && !_host.Shows(control))
+        {
+            return;
+        }
+
         UiFont? font = _tables.FindFont(control.FontId);
         string text = control.TextId > 0 ? _strings.Text(control.TextId) : string.Empty;
+        text = _host?.TextOf(control) ?? text;
+        if (_host is not null && AddHostedControl(control, font, text))
+        {
+            return;
+        }
+
         var color = new Color(control.TextColor.Red / 255f, control.TextColor.Green / 255f, control.TextColor.Blue / 255f);
         if (control.TextColor is { Red: 0, Green: 0, Blue: 0 })
         {
