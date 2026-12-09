@@ -39,6 +39,17 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem The music host is a 32-bit program because Windows only has a 32-bit DirectMusic.
+rem The C# compiler that is part of Windows builds it; without it the game runs silent.
+set "CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+if exist "%CSC%" (
+  if not exist "%~dp0tools\OpenEDMW.MusicHost\bin" mkdir "%~dp0tools\OpenEDMW.MusicHost\bin"
+  "%CSC%" /nologo /platform:x86 /target:exe /optimize+ /out:"%~dp0tools\OpenEDMW.MusicHost\bin\OpenEDMW.MusicHost.exe" "%~dp0tools\OpenEDMW.MusicHost\MusicHost.cs"
+  if errorlevel 1 echo The music host did not build; the game will run without music.
+) else (
+  echo The .NET Framework compiler was not found; the game will run without music.
+)
+
 echo Starting "%GODOT_EXE%"
 start "" "%GODOT_EXE%" --path "%~dp0client" %*
 endlocal
