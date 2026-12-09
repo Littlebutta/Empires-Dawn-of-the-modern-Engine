@@ -59,4 +59,47 @@ public static class CemGait
 
         return stride;
     }
+
+    /// <summary>
+    /// Radius, in model units, of the ground a model stands on: the horizontal distance from the
+    /// model's origin that holds nine tenths of the points in the lowest fifth of its first frame.
+    /// Outliers such as a tool tip or the bounds markers in a corner are left out that way.
+    /// Returns 0 for a model without frames or points.
+    /// </summary>
+    public static float MeasureFootprint(CemModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        if (model.Frames.Count == 0 || model.VertexCount == 0)
+        {
+            return 0f;
+        }
+
+        float lowest = float.MaxValue;
+        float highest = float.MinValue;
+        for (int vertex = 0; vertex < model.VertexCount; vertex++)
+        {
+            float z = model.GetPosition(0, vertex).Z;
+            lowest = MathF.Min(lowest, z);
+            highest = MathF.Max(highest, z);
+        }
+
+        float limit = lowest + ((highest - lowest) * 0.2f);
+        var distances = new List<float>();
+        for (int vertex = 0; vertex < model.VertexCount; vertex++)
+        {
+            Vector3 point = model.GetPosition(0, vertex);
+            if (point.Z <= limit)
+            {
+                distances.Add(MathF.Sqrt((point.X * point.X) + (point.Y * point.Y)));
+            }
+        }
+
+        if (distances.Count == 0)
+        {
+            return 0f;
+        }
+
+        distances.Sort();
+        return distances[Math.Min(distances.Count - 1, (int)(distances.Count * 0.9f))];
+    }
 }

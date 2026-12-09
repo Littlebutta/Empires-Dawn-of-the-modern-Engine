@@ -1128,6 +1128,24 @@ public partial class TerrainView
         }
     }
 
+    private const float RingMeshRadius = 0.4f;
+
+    private readonly Dictionary<SceneryModel, float> _footprints = new();
+
+    /// <summary>Radius of the selection circle: just outside the feet of a unit, around the walls of a building.</summary>
+    private float RingRadius(PlayUnit unit)
+    {
+        SceneryModel model = unit.Group.Model;
+        if (!_footprints.TryGetValue(model, out float footprint))
+        {
+            footprint = CemGait.MeasureFootprint(model.Model);
+            _footprints[model] = footprint;
+        }
+
+        float radius = footprint * unit.Group.Scale;
+        return unit.Building ? Math.Clamp(radius * 1.05f, 0.5f, 6f) : Math.Clamp(radius * 0.8f, 0.08f, 1.5f);
+    }
+
     private void DrawSelection()
     {
         if (_selectionRings is null)
@@ -1141,7 +1159,8 @@ public partial class TerrainView
             PlayUnit unit = _playUnits[_selected[i]];
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             Vector3 world = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y) + 0.06f);
-            _selectionRings.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(new Vector3(1f, 0.2f, 1f)), world));
+            float size = RingRadius(unit) / RingMeshRadius;
+            _selectionRings.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), world));
         }
 
         _selectionRings.VisibleInstanceCount = Math.Min(_selected.Count, _selectionRings.InstanceCount);
