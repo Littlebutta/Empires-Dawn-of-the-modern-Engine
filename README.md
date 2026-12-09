@@ -42,5 +42,5 @@ godot-mono --path client
 The viewer finds the game by itself; if it cannot, use the "Choose game folder" button.
 Pick a file on the left to preview it: textures, 3D models (drag to orbit, wheel to zoom,
 animation frames, detail levels, team colour), maps (`.scn`, rendered as 3D terrain with
-water and sun shadows), database tables (unit stats for `db/dbobjects.dat`), sounds and text.
+water, sun shadows and the scenery placed on the map), database tables (unit stats for `db/dbobjects.dat`), sounds and text.
 Maps live in the campaign archives, so keep "Include campaign archives" ticked.

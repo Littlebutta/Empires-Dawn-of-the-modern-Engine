@@ -9,6 +9,7 @@ using OpenEDMW.Assets.Install;
 using OpenEDMW.Assets.Models;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Assets.Textures;
+using OpenEDMW.Assets.Units;
 using OpenEDMW.Assets.Vfs;
 
 namespace OpenEDMW.Client;
@@ -55,6 +56,9 @@ public partial class AssetBrowser : Control
     private Control _texturePanel = null!;
     private ModelView _modelView = null!;
     private TerrainView _terrainView = null!;
+    private readonly Dictionary<int, SceneryModel?> _sceneryCache = new();
+    private Dictionary<int, GameObject>? _objectsById;
+    private IReadOnlyList<GraphicEntry>? _graphics;
     private TextEdit _textView = null!;
     private Tree _tableView = null!;
     private Control _audioPanel = null!;
@@ -241,6 +245,9 @@ public partial class AssetBrowser : Control
         _audioPlayer.Stop();
         _modelView.ClearModel();
         _terrainView.ClearTerrain();
+        _sceneryCache.Clear();
+        _objectsById = null;
+        _graphics = null;
         _textureCache.Clear();
         _fileSystem?.Dispose();
         _fileSystem = fileSystem;
@@ -372,7 +379,8 @@ public partial class AssetBrowser : Control
 
     private void ShowTerrain(byte[] data)
     {
-        ScenarioTerrain terrain = ScenarioFile.Read(data).ReadTerrain();
+        ScenarioFile scenario = ScenarioFile.Read(data);
+        ScenarioTerrain terrain = scenario.ReadTerrain();
         IReadOnlyList<TerrainType> types = Array.Empty<TerrainType>();
         if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbterrain.dat", out GameFile? table))
         {
@@ -381,6 +389,89 @@ public partial class AssetBrowser : Control
 
         ShowOnly(_terrainView);
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
+
+        IReadOnlyList<ScenarioObject> placed = scenario.ReadObjects(terrain.GridSize);
+        LoadSceneryTables();
+        _terrainView.ShowObjects(placed, ResolveScenery, LoadTextureByName);
+    }
+
+    private void LoadSceneryTables()
+    {
+        if (_objectsById is not null || _fileSystem is null)
+        {
+            return;
+        }
+
+        _objectsById = new Dictionary<int, GameObject>();
+        _graphics = Array.Empty<GraphicEntry>();
+        try
+        {
+            if (_fileSystem.TryGetFile("db/dbobjects.dat", out GameFile? objectsFile))
+            {
+                foreach (GameObject item in GameObjectTable.Read(_fileSystem.ReadAllBytes(objectsFile)))
+                {
+                    _objectsById[item.Id] = item;
+                }
+            }
+
+            if (_fileSystem.TryGetFile("db/dbgraphics.dat", out GameFile? graphicsFile))
+            {
+                _graphics = GraphicsTable.Read(_fileSystem.ReadAllBytes(graphicsFile));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Object tables could not be read: {ex.Message}");
+        }
+    }
+
+    /// <summary>Follows object type, graphic entry and unit definition to the model.</summary>
+    private SceneryModel? ResolveScenery(int typeId)
+    {
+        if (_sceneryCache.TryGetValue(typeId, out SceneryModel? cached))
+        {
+            return cached;
+        }
+
+        SceneryModel? result = null;
+        try
+        {
+            if (_fileSystem is not null
+                && _objectsById is not null
+                && _graphics is not null
+                && _objectsById.TryGetValue(typeId, out GameObject? item)
+                && item.GraphicId >= 0
+                && item.GraphicId < _graphics.Count)
+            {
+                GraphicEntry graphic = _graphics[item.GraphicId];
+                string modelPath = string.Empty;
+                string textureName = string.Empty;
+                if (graphic.UnitFileName.Length > 0
+                    && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
+                {
+                    UnitDefinition unit = UnitDefinition.Read(_fileSystem.ReadAllBytes(unitFile));
+                    modelPath = $"models/{unit.ModelName}.cem";
+                    textureName = unit.TextureName;
+                }
+                else if (graphic.ModelPath.Length > 0)
+                {
+                    modelPath = graphic.ModelPath + ".cem";
+                }
+
+                if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
+                {
+                    CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
+                    result = new SceneryModel(model, item.ModelScale, textureName);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Object type {typeId} could not be loaded: {ex.Message}");
+        }
+
+        _sceneryCache[typeId] = result;
+        return result;
     }
 
     private Image? LoadImageByName(string name)

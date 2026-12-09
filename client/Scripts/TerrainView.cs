@@ -2,9 +2,16 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using OpenEDMW.Assets.Database;
+using OpenEDMW.Assets.Models;
 using OpenEDMW.Assets.Scenarios;
 
 namespace OpenEDMW.Client;
+
+/// <summary>What the viewer needs to draw one kind of scenery object.</summary>
+/// <param name="Model">The decoded model.</param>
+/// <param name="Scale">Uniform scale from the object table.</param>
+/// <param name="TextureName">Texture to use when a material does not name one.</param>
+public sealed record SceneryModel(CemModel Model, float Scale, string TextureName);
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.
@@ -55,6 +62,8 @@ void fragment() {
     private DirectionalLight3D _sun = null!;
     private MeshInstance3D _ground = null!;
     private MeshInstance3D _water = null!;
+    private Node3D _scenery = null!;
+    private CheckBox _sceneryBox = null!;
     private CheckBox _waterBox = null!;
     private HSlider _sunSlider = null!;
     private Label _infoLabel = null!;
@@ -159,11 +168,143 @@ void fragment() {
             $"Ground: {string.Join(", ", names)}.{missingText}";
     }
 
+    /// <summary>
+    /// Places scenery objects on the terrain. <paramref name="resolve"/> returns the model for an
+    /// object type or null when it has none; one instanced mesh is built per type.
+    /// </summary>
+    public void ShowObjects(IReadOnlyList<ScenarioObject> objects, Func<int, SceneryModel?> resolve, Func<string, Texture2D?> textureLoader)
+    {
+        ClearScenery();
+        var byType = new Dictionary<int, List<ScenarioObject>>();
+        foreach (ScenarioObject item in objects)
+        {
+            if (!byType.TryGetValue(item.TypeId, out List<ScenarioObject>? list))
+            {
+                list = new List<ScenarioObject>();
+                byType[item.TypeId] = list;
+            }
+
+            list.Add(item);
+        }
+
+        int shown = 0;
+        foreach ((int typeId, List<ScenarioObject> items) in byType)
+        {
+            SceneryModel? scenery = resolve(typeId);
+            if (scenery is null)
+            {
+                continue;
+            }
+
+            var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
+            CollectParts(scenery.Model, scenery.TextureName, textureLoader, null, parts);
+            if (parts.Count == 0)
+            {
+                continue;
+            }
+
+            float scale = scenery.Scale > 0.01f && float.IsFinite(scenery.Scale) ? scenery.Scale : 1f;
+            foreach ((ArrayMesh mesh, Transform3D local) in parts)
+            {
+                var multiMesh = new MultiMesh
+                {
+                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                    Mesh = mesh,
+                    InstanceCount = items.Count,
+                };
+
+                for (int i = 0; i < items.Count; i++)
+                {
+                    ScenarioObject item = items[i];
+                    Basis basis = new Basis(Vector3.Up, item.Angle).Scaled(new Vector3(scale, scale, scale));
+                    var placement = new Transform3D(basis, ToWorld(item.X, item.Y, item.Z));
+                    multiMesh.SetInstanceTransform(i, placement * local);
+                }
+
+                _scenery.AddChild(new MultiMeshInstance3D { Multimesh = multiMesh });
+            }
+
+            shown += items.Count;
+        }
+
+        _scenery.Visible = _sceneryBox.ButtonPressed;
+        _infoLabel.Text += objects.Count == 0
+            ? "   No scenery objects found."
+            : $"   Scenery: {shown:N0} of {objects.Count:N0} objects shown ({byType.Count} kinds). Units and buildings are not decoded yet.";
+    }
+
+    private void ClearScenery()
+    {
+        foreach (Node child in _scenery.GetChildren())
+        {
+            _scenery.RemoveChild(child);
+            child.QueueFree();
+        }
+    }
+
+    private static void CollectParts(
+        CemModel model,
+        string fallbackTextureName,
+        Func<string, Texture2D?> textureLoader,
+        Texture2D? inherited,
+        List<(ArrayMesh Mesh, Transform3D Local)> parts)
+    {
+        Texture2D? shared = null;
+        foreach (CemMaterial material in model.Materials)
+        {
+            if (!material.IsPlayerColor && material.Name.Length > 0)
+            {
+                shared = textureLoader(material.Name);
+                if (shared is not null)
+                {
+                    break;
+                }
+            }
+        }
+
+        shared ??= inherited ?? textureLoader(fallbackTextureName);
+
+        if (model.Frames.Count > 0 && model.LodTriangles.Count > 0)
+        {
+            var mesh = new ArrayMesh();
+            List<int> surfaces = GodotAssetConverter.BuildMesh(model, 0, 0, mesh);
+            for (int s = 0; s < surfaces.Count; s++)
+            {
+                CemMaterial material = model.Materials[surfaces[s]];
+                Texture2D? texture = !material.IsPlayerColor && material.Name.Length > 0
+                    ? textureLoader(material.Name) ?? shared
+                    : shared;
+                bool cutOut = texture is not null && texture.HasAlpha();
+                mesh.SurfaceSetMaterial(s, new StandardMaterial3D
+                {
+                    AlbedoTexture = texture,
+                    AlbedoColor = texture is null ? new Color(0.45f, 0.5f, 0.4f) : Colors.White,
+                    Roughness = 0.9f,
+                    Transparency = cutOut ? BaseMaterial3D.TransparencyEnum.AlphaScissor : BaseMaterial3D.TransparencyEnum.Disabled,
+                    AlphaScissorThreshold = 0.5f,
+                    CullMode = cutOut ? BaseMaterial3D.CullModeEnum.Disabled : BaseMaterial3D.CullModeEnum.Back,
+                    TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+                });
+            }
+
+            if (surfaces.Count > 0)
+            {
+                parts.Add((mesh, GodotAssetConverter.ToGodot(model.Frames[0].Transform)));
+            }
+        }
+
+        foreach (CemModel child in model.Children)
+        {
+            CollectParts(child, fallbackTextureName, textureLoader, shared, parts);
+        }
+    }
+
     /// <summary>Releases the current terrain.</summary>
     public void ClearTerrain()
     {
         _ground.Mesh = null;
         _water.Visible = false;
+        ClearScenery();
         _infoLabel.Text = string.Empty;
     }
 
@@ -219,7 +360,7 @@ void fragment() {
         // Corner order: 0 = (c, r), 1 = (c + 1, r), 2 = (c + 1, r + 1), 3 = (c, r + 1).
         Span<int> columns = stackalloc int[4];
         Span<int> rows = stackalloc int[4];
-        Span<int> order = stackalloc int[6] { 0, 1, 2, 0, 2, 3 };
+        Span<int> order = stackalloc int[6] { 0, 3, 2, 0, 2, 1 };
 
         for (int row = 0; row < size - 1; row++)
         {
@@ -252,7 +393,7 @@ void fragment() {
                         int pointColumn = columns[index];
                         int pointRow = rows[index];
                         float height = terrain.GetHeight(pointColumn, pointRow);
-                        var position = new Vector3(pointColumn * GridSpacing, height, pointRow * GridSpacing);
+                        Vector3 position = ToWorld(pointColumn, pointRow, height);
 
                         vertices.Add(position);
                         normals.Add(SlopeNormal(terrain, pointColumn, pointRow));
@@ -310,11 +451,11 @@ void fragment() {
                     continue;
                 }
 
-                var a = new Vector3(column * GridSpacing, 0f, row * GridSpacing);
-                var b = new Vector3((column + 1) * GridSpacing, 0f, row * GridSpacing);
-                var c = new Vector3((column + 1) * GridSpacing, 0f, (row + 1) * GridSpacing);
-                var d = new Vector3(column * GridSpacing, 0f, (row + 1) * GridSpacing);
-                vertices.AddRange(new[] { a, b, c, a, c, d });
+                Vector3 a = ToWorld(column, row, 0f);
+                Vector3 b = ToWorld(column + 1, row, 0f);
+                Vector3 c = ToWorld(column + 1, row + 1, 0f);
+                Vector3 d = ToWorld(column, row + 1, 0f);
+                vertices.AddRange(new[] { a, d, c, a, c, b });
                 for (int i = 0; i < 6; i++)
                 {
                     normals.Add(Vector3.Up);
@@ -336,6 +477,13 @@ void fragment() {
         return mesh;
     }
 
+    /// <summary>
+    /// Grid position to world space. Game space has Z up and rows along +Y; like the model
+    /// conversion this is a pure rotation, so rows run along -Z.
+    /// </summary>
+    public static Vector3 ToWorld(float column, float row, float height) =>
+        new(column * GridSpacing, height, -row * GridSpacing);
+
     private static Vector3 SlopeNormal(ScenarioTerrain terrain, int column, int row)
     {
         float here = terrain.GetHeight(column, row);
@@ -343,7 +491,7 @@ void fragment() {
         float right = terrain.HasPoint(column + 1, row) ? terrain.GetHeight(column + 1, row) : here;
         float up = terrain.HasPoint(column, row - 1) ? terrain.GetHeight(column, row - 1) : here;
         float down = terrain.HasPoint(column, row + 1) ? terrain.GetHeight(column, row + 1) : here;
-        return new Vector3(left - right, 2f * GridSpacing, up - down).Normalized();
+        return new Vector3(left - right, 2f * GridSpacing, down - up).Normalized();
     }
 
     private void BuildScene()
@@ -399,6 +547,9 @@ void fragment() {
         };
         _viewport.AddChild(_water);
 
+        _scenery = new Node3D();
+        _viewport.AddChild(_scenery);
+
         _camera = new Camera3D { Fov = 40f, Near = 0.2f, Far = 6000f, Current = true };
         _viewport.AddChild(_camera);
     }
@@ -411,6 +562,10 @@ void fragment() {
         _waterBox = new CheckBox { Text = "Water", ButtonPressed = true };
         _waterBox.Toggled += pressed => _water.Visible = pressed && !_waterBox.Disabled;
         bar.AddChild(_waterBox);
+
+        _sceneryBox = new CheckBox { Text = "Scenery", ButtonPressed = true };
+        _sceneryBox.Toggled += pressed => _scenery.Visible = pressed;
+        bar.AddChild(_sceneryBox);
 
         bar.AddChild(new Label { Text = "   Sun height" });
         _sunSlider = new HSlider { MinValue = 8, MaxValue = 85, Value = 35, CustomMinimumSize = new Vector2(220f, 0f) };

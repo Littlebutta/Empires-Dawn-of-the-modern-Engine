@@ -1,6 +1,7 @@
 using System.Text;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Scenarios;
+using OpenEDMW.Assets.Units;
 using Xunit;
 
 namespace OpenEDMW.Assets.Tests;
@@ -101,13 +102,106 @@ public class ScenarioTests
         BitConverter.TryWriteBytes(record[196..], 120);
         BitConverter.TryWriteBytes(record[236..], 0.88f);
         BitConverter.TryWriteBytes(record[296..], 5440);
+        BitConverter.TryWriteBytes(record[304..], 896);
 
         IReadOnlyList<GameObject> objects = GameObjectTable.Read(data);
 
         GameObject tank = Assert.Single(objects);
-        Assert.Equal(new GameObject(1, "Test Tank", 2, 2775, 120, 5f, 6f, 0.7f, 0.88f, 5440), tank);
+        Assert.Equal(new GameObject(1, "Test Tank", 2, 2775, 120, 5f, 6f, 0.7f, 0.88f, 5440, 896), tank);
         Assert.False(tank.IsStationary);
         Assert.Throws<InvalidDataException>(() => GameObjectTable.Read(new byte[4 + 300]));
+    }
+
+    [Fact]
+    public void ScenarioObjects_finds_scenery_records_and_ignores_noise()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(new byte[200]);
+        WriteObject(writer, typeId: 1779, column: 28, row: 33, instanceId: 0x900, x: 28.4f, y: 33.2f, z: 0.21f, angle: 0.785f, padding: 78);
+        writer.Write(-6); // a stray marker without a valid record before it
+        WriteObject(writer, typeId: 1726, column: 5, row: 6, instanceId: 0x901, x: 5.5f, y: 6.5f, z: -0.1f, angle: 3f, padding: 62);
+        WriteObject(writer, typeId: 1726, column: 500, row: 6, instanceId: 0x902, x: 500.5f, y: 6.5f, z: 0f, angle: 0f, padding: 62);
+        writer.Write(new byte[16]);
+
+        IReadOnlyList<ScenarioObject> objects = ScenarioObjects.Read(stream.ToArray(), gridSize: 53);
+
+        Assert.Equal(2, objects.Count);
+        Assert.Equal(new ScenarioObject(1779, 0x900, 28.4f, 33.2f, 0.21f, 0.785f), objects[0]);
+        Assert.Equal(1726, objects[1].TypeId);
+        Assert.Equal(0x901, objects[1].InstanceId);
+    }
+
+    [Fact]
+    public void GraphicsTable_and_UnitDefinition_link_an_object_to_its_model()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(2);
+        WriteGraphic(writer, "Airfield (runway)", "models\\fx_runway_00", "XXXAirfield (runway)");
+        WriteGraphic(writer, "Q Amb - Fern 2", string.Empty, "amb_xfern02");
+
+        IReadOnlyList<GraphicEntry> graphics = GraphicsTable.Read(stream.ToArray());
+
+        Assert.Equal(new GraphicEntry(0, "Airfield (runway)", string.Empty, "models\\fx_runway_00"), graphics[0]);
+        Assert.Equal(new GraphicEntry(1, "Q Amb - Fern 2", "amb_xfern02", string.Empty), graphics[1]);
+        Assert.Throws<InvalidDataException>(() => GraphicsTable.Read(stream.ToArray().AsSpan(0, 300)));
+
+        using var unitStream = new MemoryStream();
+        using var unitWriter = new BinaryWriter(unitStream);
+        unitWriter.Write(Encoding.ASCII.GetBytes("USTR"));
+        unitWriter.Write(22);
+        WritePrefixed(unitWriter, "Fern");
+        unitWriter.Write(34);
+        foreach (string value in new[] { "amb_xFern02", "amb_xFern02T", string.Empty })
+        {
+            unitWriter.Write((byte)1);
+            WritePrefixed(unitWriter, value);
+        }
+
+        unitWriter.Write(new byte[64]);
+
+        UnitDefinition unit = UnitDefinition.Read(unitStream.ToArray());
+
+        Assert.Equal(new UnitDefinition("Fern", "amb_xFern02", "amb_xFern02T", string.Empty), unit);
+        Assert.Throws<InvalidDataException>(() => UnitDefinition.Read(new byte[40]));
+    }
+
+    private static void WritePrefixed(BinaryWriter writer, string text)
+    {
+        byte[] bytes = Encoding.Latin1.GetBytes(text + "\0\0");
+        writer.Write(bytes.Length);
+        writer.Write(bytes);
+    }
+
+    private static void WriteGraphic(BinaryWriter writer, string name, string modelPath, string unitFile)
+    {
+        WritePrefixed(writer, name);
+        WritePrefixed(writer, modelPath);
+        for (int i = 2; i < 33; i++)
+        {
+            WritePrefixed(writer, string.Empty);
+        }
+
+        writer.Write(Fixed(name, 100));
+        writer.Write(Fixed(unitFile, 100));
+        writer.Write(new byte[616]);
+    }
+
+    private static void WriteObject(BinaryWriter writer, int typeId, int column, int row, int instanceId, float x, float y, float z, float angle, int padding)
+    {
+        writer.Write(typeId);
+        writer.Write((ushort)1);
+        writer.Write(column);
+        writer.Write(row);
+        writer.Write(instanceId);
+        writer.Write(new byte[padding]);
+        writer.Write(x);
+        writer.Write(y);
+        writer.Write(z);
+        writer.Write(angle);
+        writer.Write(0);
+        writer.Write(-6);
     }
 
     private static void WriteChunk(BinaryWriter writer, int type, byte[] payload)

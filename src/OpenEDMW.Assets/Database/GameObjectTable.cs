@@ -20,6 +20,7 @@ namespace OpenEDMW.Assets.Database;
 /// <param name="Speed">Movement speed; 0 for buildings.</param>
 /// <param name="ModelScale">Scale applied to the object's model.</param>
 /// <param name="NameTextId">Id of the display name in the game's text table.</param>
+/// <param name="GraphicId">Index into <c>db/dbgraphics.dat</c> (confirmed by matching names).</param>
 public sealed record GameObject(
     int Id,
     string Name,
@@ -30,7 +31,8 @@ public sealed record GameObject(
     float LineOfSight,
     float Speed,
     float ModelScale,
-    int NameTextId)
+    int NameTextId,
+    int GraphicId)
 {
     /// <summary>True when the object cannot move.</summary>
     public bool IsStationary => Speed <= 0f;
@@ -51,6 +53,7 @@ public static class GameObjectTable
     private const int AttackOffset = 196;
     private const int ModelScaleOffset = 236;
     private const int NameTextIdOffset = 296;
+    private const int GraphicIdOffset = 304;
 
     /// <summary>Reads every named object. Unused (unnamed) slots are skipped.</summary>
     /// <exception cref="InvalidDataException">The table does not have the expected record size.</exception>
@@ -84,7 +87,8 @@ public static class GameObjectTable
                 BinaryPrimitives.ReadSingleLittleEndian(bytes[LineOfSightOffset..]),
                 BinaryPrimitives.ReadSingleLittleEndian(bytes[SpeedOffset..]),
                 BinaryPrimitives.ReadSingleLittleEndian(bytes[ModelScaleOffset..]),
-                BinaryPrimitives.ReadInt32LittleEndian(bytes[NameTextIdOffset..])));
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[NameTextIdOffset..]),
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[GraphicIdOffset..])));
         }
 
         return objects;
