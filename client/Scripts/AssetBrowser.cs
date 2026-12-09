@@ -459,12 +459,22 @@ public partial class AssetBrowser : Control
                 GraphicEntry graphic = _graphics[item.GraphicId];
                 string modelPath = string.Empty;
                 string textureName = string.Empty;
+                AnimationRange walk = graphic.Walk;
+                AnimationRange idle = graphic.Idle;
+                AnimationRange attack = default;
+                AnimationRange death = default;
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
                 {
                     UnitDefinition unit = UnitDefinition.Read(_fileSystem.ReadAllBytes(unitFile));
                     modelPath = $"models/{unit.ModelName}.cem";
                     textureName = unit.TextureName;
+
+                    // The unit definition holds the animations the game uses; the graphics table only has old leftovers.
+                    walk = unit.Walk.IsValid ? unit.Walk : walk;
+                    idle = unit.Idle.IsValid ? unit.Idle : idle;
+                    attack = unit.Attack;
+                    death = unit.Death;
                 }
                 else if (graphic.ModelPath.Length > 0)
                 {
@@ -474,8 +484,8 @@ public partial class AssetBrowser : Control
                 if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
-                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, graphic.Walk, graphic.Idle,
-                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight);
+                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
+                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId);
                 }
             }
         }
@@ -828,7 +838,8 @@ public partial class AssetBrowser : Control
     /// <summary>
     /// Automated check used for testing: <c>-- --select=&lt;virtual path&gt; --screenshot=&lt;png path&gt;</c>
     /// opens one file (<c>--focus=column,row,distance[,yaw,pitch]</c> or <c>--focus-player=index,distance</c> places the map camera;
-    /// <c>--play-test=player,column,row</c> starts the play test and orders that player's units to a tile), saves a picture of the window and quits.
+    /// <c>--play-test=player,column,row</c> starts the play test and orders that player's units to a tile;
+    /// <c>--play-follow=name text,distance</c> keeps the camera on one of its units), saves a picture of the window and quits.
     /// </summary>
     private async void RunAutomationIfRequested()
     {
@@ -875,6 +886,12 @@ public partial class AssetBrowser : Control
             && float.TryParse(playTest[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float playRow))
         {
             GD.Print(_terrainView.RunPlayTest(playPlayer, playColumn, playRow));
+        }
+
+        string[] follow = (GetArgument("--play-follow=") ?? string.Empty).Split(',');
+        if (follow.Length == 2 && float.TryParse(follow[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float followDistance))
+        {
+            GD.Print(_terrainView.FollowUnit(follow[0], followDistance));
         }
 
         string? frameText = GetArgument("--frames=");

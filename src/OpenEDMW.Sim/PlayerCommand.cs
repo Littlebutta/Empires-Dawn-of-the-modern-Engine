@@ -11,6 +11,28 @@ public enum CommandType
 
     /// <summary>Attack one enemy unit, chasing it when needed.</summary>
     Attack = 3,
+
+    /// <summary>Gather from one resource node and carry the load to the nearest drop-off, over and over.</summary>
+    Gather = 4,
+}
+
+/// <summary>The things players stockpile.</summary>
+public enum ResourceKind
+{
+    /// <summary>Wood, from trees.</summary>
+    Wood = 0,
+
+    /// <summary>Stone, from stone mines.</summary>
+    Stone = 1,
+
+    /// <summary>Food, from forage bushes, farms and animals.</summary>
+    Food = 2,
+
+    /// <summary>Gold, from gold mines.</summary>
+    Gold = 3,
+
+    /// <summary>Iron, from iron deposits.</summary>
+    Iron = 4,
 }
 
 /// <summary>What a unit can take and deal in a fight.</summary>
@@ -35,7 +57,10 @@ public readonly record struct UnitStats(
 /// <param name="Type">What to do.</param>
 /// <param name="UnitIds">Units the order is for.</param>
 /// <param name="Target">Target point in tiles, for commands that need one.</param>
-/// <param name="TargetUnitId">Unit to attack, for <see cref="CommandType.Attack"/>; otherwise -1.</param>
+/// <param name="TargetUnitId">
+/// Unit to attack for <see cref="CommandType.Attack"/>, resource node to work for
+/// <see cref="CommandType.Gather"/>; otherwise -1.
+/// </param>
 public sealed record PlayerCommand(
     int ExecuteTick,
     int PlayerId,

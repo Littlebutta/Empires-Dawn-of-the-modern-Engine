@@ -16,7 +16,13 @@ public sealed class SimWorld
     private const int TargetSearchRadius = 12;
     private const int ChaseRepathTicks = 10;
     private const int AcquireIntervalTicks = 4;
+    private const int ResourceKindCount = 5;
+    private const int GatherIdle = 0;
+    private const int GatherWalkToNode = 1;
+    private const int GatherHarvest = 2;
+    private const int GatherWalkToDrop = 3;
     private static readonly Fix64 MeleeReach = Fix64.FromRatio(3, 2);
+    private static readonly Fix64 NodeSearchRange = Fix64.FromInt(12);
 
     private readonly List<bool> _alive = new();
     private readonly List<int> _owner = new();
@@ -38,6 +44,24 @@ public sealed class SimWorld
     private readonly List<int> _target = new();
     private readonly List<int> _repathLeft = new();
     private readonly List<int> _lastAttackTick = new();
+    private readonly List<int> _carryCapacity = new();
+    private readonly List<int> _ticksPerResource = new();
+    private readonly List<int> _gatherPhase = new();
+    private readonly List<int> _gatherNode = new();
+    private readonly List<int> _gatherProgress = new();
+    private readonly List<int> _carryAmount = new();
+    private readonly List<int> _carryKind = new();
+    private readonly List<bool> _walkTried = new();
+    private readonly List<int> _nodeKind = new();
+    private readonly List<Fix64> _nodeX = new();
+    private readonly List<Fix64> _nodeY = new();
+    private readonly List<Fix64> _nodeReach = new();
+    private readonly List<int> _nodeAmount = new();
+    private readonly List<int> _siteOwner = new();
+    private readonly List<Fix64> _siteX = new();
+    private readonly List<Fix64> _siteY = new();
+    private readonly List<Fix64> _siteReach = new();
+    private readonly List<int[]> _stockpiles = new();
     private readonly List<(PlayerCommand Command, long Sequence)> _pending = new();
     private long _nextSequence;
 
@@ -75,6 +99,14 @@ public sealed class SimWorld
         _target.Add(-1);
         _repathLeft.Add(0);
         _lastAttackTick.Add(-1);
+        _carryCapacity.Add(0);
+        _ticksPerResource.Add(0);
+        _gatherPhase.Add(GatherIdle);
+        _gatherNode.Add(-1);
+        _gatherProgress.Add(0);
+        _carryAmount.Add(0);
+        _carryKind.Add(0);
+        _walkTried.Add(false);
         _alive.Add(true);
         _owner.Add(owner);
         _typeId.Add(typeId);
@@ -87,6 +119,71 @@ public sealed class SimWorld
         _waypointIndex.Add(0);
         return _alive.Count - 1;
     }
+
+    /// <summary>Number of resource nodes ever added. Node ids run from 0 to this minus 1.</summary>
+    public int ResourceNodeCount => _nodeKind.Count;
+
+    /// <summary>Lets a unit gather resources.</summary>
+    /// <param name="unitId">The unit.</param>
+    /// <param name="carryCapacity">How much it carries before walking to a drop-off.</param>
+    /// <param name="ticksPerResource">Ticks of work for one unit of a resource.</param>
+    public void MakeGatherer(int unitId, int carryCapacity, int ticksPerResource)
+    {
+        _carryCapacity[unitId] = Math.Max(0, carryCapacity);
+        _ticksPerResource[unitId] = Math.Max(1, ticksPerResource);
+    }
+
+    /// <summary>Adds a tree, mine or other source of a resource and returns its id.</summary>
+    /// <param name="kind">What it yields.</param>
+    /// <param name="position">Its centre in tiles.</param>
+    /// <param name="reach">How close a gatherer has to stand to work it, in tiles.</param>
+    /// <param name="amount">How much it holds.</param>
+    public int AddResourceNode(ResourceKind kind, FixVector2 position, Fix64 reach, int amount)
+    {
+        _nodeKind.Add((int)kind);
+        _nodeX.Add(position.X);
+        _nodeY.Add(position.Y);
+        _nodeReach.Add(Fix64.Max(MeleeReach, reach));
+        _nodeAmount.Add(Math.Max(0, amount));
+        return _nodeKind.Count - 1;
+    }
+
+    /// <summary>Adds a place where a player's gatherers hand in what they carry.</summary>
+    /// <param name="owner">The player it belongs to.</param>
+    /// <param name="position">Its centre in tiles.</param>
+    /// <param name="reach">How close a gatherer has to come, in tiles.</param>
+    public void AddDropSite(int owner, FixVector2 position, Fix64 reach)
+    {
+        _siteOwner.Add(owner);
+        _siteX.Add(position.X);
+        _siteY.Add(position.Y);
+        _siteReach.Add(Fix64.Max(MeleeReach, reach));
+    }
+
+    /// <summary>How much of a resource a player has stockpiled.</summary>
+    public int GetStockpile(int player, ResourceKind kind) =>
+        (uint)player < (uint)_stockpiles.Count ? _stockpiles[player][(int)kind] : 0;
+
+    /// <summary>How much a resource node still holds.</summary>
+    public int GetNodeAmount(int nodeId) => _nodeAmount[nodeId];
+
+    /// <summary>What a resource node yields.</summary>
+    public ResourceKind GetNodeKind(int nodeId) => (ResourceKind)_nodeKind[nodeId];
+
+    /// <summary>Where a resource node is, in tiles.</summary>
+    public FixVector2 GetNodePosition(int nodeId) => new(_nodeX[nodeId], _nodeY[nodeId]);
+
+    /// <summary>True when the unit can gather resources.</summary>
+    public bool IsGatherer(int unitId) => _carryCapacity[unitId] > 0;
+
+    /// <summary>True while the unit is on a gathering job.</summary>
+    public bool IsGathering(int unitId) => _gatherPhase[unitId] != GatherIdle;
+
+    /// <summary>True while the unit stands at a resource node and works it.</summary>
+    public bool IsHarvesting(int unitId) => _gatherPhase[unitId] == GatherHarvest;
+
+    /// <summary>How much the unit carries right now.</summary>
+    public int GetCarriedAmount(int unitId) => _carryAmount[unitId];
 
     /// <summary>True when the unit exists and has not been removed.</summary>
     public bool IsAlive(int unitId) => (uint)unitId < (uint)_alive.Count && _alive[unitId];
@@ -142,6 +239,7 @@ public sealed class SimWorld
             if (_alive[unit])
             {
                 Fight(unit);
+                Gather(unit);
                 MoveUnit(unit);
             }
         }
@@ -189,12 +287,39 @@ public sealed class SimWorld
             Mix(_target[unit]);
             Mix(_repathLeft[unit]);
             Mix(_lastAttackTick[unit]);
+            Mix(_carryCapacity[unit]);
+            Mix(_ticksPerResource[unit]);
+            Mix(_gatherPhase[unit]);
+            Mix(_gatherNode[unit]);
+            Mix(_gatherProgress[unit]);
+            Mix(_carryAmount[unit]);
+            Mix(_carryKind[unit]);
+            Mix(_walkTried[unit] ? 1 : 0);
             Mix(_waypointIndex[unit]);
             Mix(_waypoints[unit].Count);
             foreach (FixVector2 point in _waypoints[unit])
             {
                 Mix(point.X.Raw);
                 Mix(point.Y.Raw);
+            }
+        }
+
+        Mix(_nodeKind.Count);
+        for (int node = 0; node < _nodeKind.Count; node++)
+        {
+            Mix(_nodeKind[node]);
+            Mix(_nodeX[node].Raw);
+            Mix(_nodeY[node].Raw);
+            Mix(_nodeAmount[node]);
+        }
+
+        Mix(_siteOwner.Count);
+        Mix(_stockpiles.Count);
+        foreach (int[] stockpile in _stockpiles)
+        {
+            foreach (int amount in stockpile)
+            {
+                Mix(amount);
             }
         }
 
@@ -239,6 +364,7 @@ public sealed class SimWorld
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
                             _target[unit] = -1;
+                            _gatherPhase[unit] = GatherIdle;
                         }
                     }
 
@@ -253,9 +379,35 @@ public sealed class SimWorld
                             && IsAlive(command.TargetUnitId))
                         {
                             _target[unit] = command.TargetUnitId;
+                            _gatherPhase[unit] = GatherIdle;
                             _repathLeft[unit] = 0;
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
+                        }
+                    }
+
+                    break;
+                case CommandType.Gather:
+                    foreach (int unit in command.UnitIds)
+                    {
+                        if (IsAlive(unit)
+                            && _owner[unit] == command.PlayerId
+                            && _carryCapacity[unit] > 0
+                            && (uint)command.TargetUnitId < (uint)_nodeKind.Count)
+                        {
+                            _target[unit] = -1;
+                            _waypoints[unit].Clear();
+                            _waypointIndex[unit] = 0;
+                            _gatherNode[unit] = command.TargetUnitId;
+                            _walkTried[unit] = false;
+
+                            // A load of something else is dropped when the unit switches resource.
+                            if (_carryKind[unit] != _nodeKind[command.TargetUnitId])
+                            {
+                                _carryAmount[unit] = 0;
+                            }
+
+                            _gatherPhase[unit] = _carryAmount[unit] >= _carryCapacity[unit] ? GatherWalkToDrop : GatherWalkToNode;
                         }
                     }
 
@@ -323,6 +475,7 @@ public sealed class SimWorld
 
             first = false;
             _target[unit] = -1;
+            _gatherPhase[unit] = GatherIdle;
             _waypoints[unit] = waypoints;
             _waypointIndex[unit] = 0;
         }
@@ -375,8 +528,8 @@ public sealed class SimWorld
             _waypointIndex[unit] = 0;
         }
 
-        // Units standing around look for trouble now and then; units on the move keep walking.
-        if (target < 0 && !IsMoving(unit) && (Tick + unit) % AcquireIntervalTicks == 0)
+        // Units standing around look for trouble now and then; units on the move or at work do not.
+        if (target < 0 && !IsMoving(unit) && _gatherPhase[unit] == GatherIdle && (Tick + unit) % AcquireIntervalTicks == 0)
         {
             target = FindEnemyInSight(unit);
             _target[unit] = target;
@@ -480,6 +633,171 @@ public sealed class SimWorld
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
         }
+    }
+
+    /// <summary>One tick of a gathering job: walk to the node, work it, carry the load home, repeat.</summary>
+    private void Gather(int unit)
+    {
+        switch (_gatherPhase[unit])
+        {
+            case GatherWalkToNode:
+            {
+                int node = _gatherNode[unit];
+                if (_nodeAmount[node] <= 0)
+                {
+                    node = FindNodeLike(unit, node);
+                    if (node < 0)
+                    {
+                        // Nothing left nearby: hand in what is carried, then stop.
+                        _gatherPhase[unit] = _carryAmount[unit] > 0 ? GatherWalkToDrop : GatherIdle;
+                        _walkTried[unit] = false;
+                        return;
+                    }
+
+                    _gatherNode[unit] = node;
+                    _walkTried[unit] = false;
+                    _waypoints[unit].Clear();
+                    _waypointIndex[unit] = 0;
+                }
+
+                if (WalkWithin(unit, _nodeX[node], _nodeY[node], _nodeReach[node]))
+                {
+                    _carryKind[unit] = _nodeKind[node];
+                    _gatherProgress[unit] = 0;
+                    _gatherPhase[unit] = GatherHarvest;
+                }
+
+                break;
+            }
+
+            case GatherHarvest:
+            {
+                int node = _gatherNode[unit];
+                if (_nodeAmount[node] > 0 && _carryAmount[unit] < _carryCapacity[unit])
+                {
+                    _facingX[unit] = _nodeX[node] - _x[unit];
+                    _facingY[unit] = _nodeY[node] - _y[unit];
+                    _gatherProgress[unit]++;
+                    if (_gatherProgress[unit] >= _ticksPerResource[unit])
+                    {
+                        _gatherProgress[unit] = 0;
+                        _nodeAmount[node]--;
+                        _carryAmount[unit]++;
+                    }
+                }
+                else
+                {
+                    _walkTried[unit] = false;
+                    _gatherPhase[unit] = _carryAmount[unit] > 0 ? GatherWalkToDrop : GatherWalkToNode;
+                }
+
+                break;
+            }
+
+            case GatherWalkToDrop:
+            {
+                int site = FindDropSite(unit);
+                if (site < 0)
+                {
+                    _gatherPhase[unit] = GatherIdle;
+                    return;
+                }
+
+                if (WalkWithin(unit, _siteX[site], _siteY[site], _siteReach[site]))
+                {
+                    int owner = _owner[unit];
+                    while (_stockpiles.Count <= owner)
+                    {
+                        _stockpiles.Add(new int[ResourceKindCount]);
+                    }
+
+                    _stockpiles[owner][_carryKind[unit]] += _carryAmount[unit];
+                    _carryAmount[unit] = 0;
+                    _walkTried[unit] = false;
+                    _gatherPhase[unit] = GatherWalkToNode;
+                }
+
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Brings a unit within reach of a point. Returns true once it is there. When the walk ends
+    /// out of reach, or there is no way, the unit's job is cancelled.
+    /// </summary>
+    private bool WalkWithin(int unit, Fix64 x, Fix64 y, Fix64 reach)
+    {
+        if (new FixVector2(x - _x[unit], y - _y[unit]).Length <= reach)
+        {
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            return true;
+        }
+
+        if (IsMoving(unit))
+        {
+            return false;
+        }
+
+        if (_walkTried[unit] || !TryPathTo(unit, x.FloorToInt(), y.FloorToInt()))
+        {
+            _gatherPhase[unit] = GatherIdle;
+            return false;
+        }
+
+        _walkTried[unit] = true;
+        return false;
+    }
+
+    /// <summary>The nearest node with something left of the same kind, close to an exhausted node; -1 when none.</summary>
+    private int FindNodeLike(int unit, int exhausted)
+    {
+        Fix64 best = NodeSearchRange * NodeSearchRange;
+        int found = -1;
+        for (int node = 0; node < _nodeKind.Count; node++)
+        {
+            if (_nodeAmount[node] <= 0 || _nodeKind[node] != _nodeKind[exhausted])
+            {
+                continue;
+            }
+
+            Fix64 dx = _nodeX[node] - _nodeX[exhausted];
+            Fix64 dy = _nodeY[node] - _nodeY[exhausted];
+            Fix64 squared = (dx * dx) + (dy * dy);
+            if (squared < best)
+            {
+                best = squared;
+                found = node;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>The nearest drop-off of the unit's owner; -1 when the player has none.</summary>
+    private int FindDropSite(int unit)
+    {
+        Fix64 best = Fix64.Zero;
+        int found = -1;
+        for (int site = 0; site < _siteOwner.Count; site++)
+        {
+            if (_siteOwner[site] != _owner[unit])
+            {
+                continue;
+            }
+
+            Fix64 dx = _siteX[site] - _x[unit];
+            Fix64 dy = _siteY[site] - _y[unit];
+            Fix64 squared = (dx * dx) + (dy * dy);
+            if (found < 0 || squared < best)
+            {
+                best = squared;
+                found = site;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.</summary>

@@ -55,5 +55,5 @@ The rules run in `src/OpenEDMW.Sim` at a fixed 20 ticks per second with fixed-po
 and sends `PlayerCommand`s. Where units can walk depends on the kind of ground (cliff faces and water block), not on
 how steep it is; slopes slow units down instead. Units play their walk and idle animations.
 Units that stand near enemies fight them on their own, and a right-click on an enemy unit orders an attack;
-hurt units show a health bar and dead units disappear (the attack interval is a guess, and attack and death
-animations, buildings as targets and projectiles are not in yet). Ships and resource gathering are not in yet.
+hurt units show a health bar, and units play their attack and death animations (the attack interval is a guess;
+buildings as targets and projectiles are not in yet). Ships and resource gathering are not in yet.

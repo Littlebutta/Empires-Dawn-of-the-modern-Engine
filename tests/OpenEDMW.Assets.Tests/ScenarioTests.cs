@@ -231,7 +231,41 @@ public class ScenarioTests
         UnitDefinition unit = UnitDefinition.Read(unitStream.ToArray());
 
         Assert.Equal(new UnitDefinition("Fern", "amb_xFern02", "amb_xFern02T", string.Empty), unit);
+        Assert.Empty(unit.Animations);
+        Assert.False(unit.Walk.IsValid);
         Assert.Throws<InvalidDataException>(() => UnitDefinition.Read(new byte[40]));
+
+        // A full unit definition ends with 35 animation records and a 39-byte trailer.
+        unitStream.SetLength(unitStream.Length - 64);
+        unitStream.Position = unitStream.Length;
+        var slots = new Dictionary<int, (int First, int Last, int Milliseconds)>
+        {
+            [0] = (18, 30, 100),
+            [4] = (44, 60, 150),
+            [7] = (16, 17, 3000),
+            [13] = (0, 15, 60),
+        };
+        for (int slot = 0; slot < UnitDefinition.AnimationSlotCount; slot++)
+        {
+            slots.TryGetValue(slot, out (int First, int Last, int Milliseconds) range);
+            unitWriter.Write(new byte[] { 1, 1, 0, 1 });
+            unitWriter.Write(300);
+            unitWriter.Write(range.First);
+            unitWriter.Write(range.Last);
+            unitWriter.Write(range.Milliseconds == 0 ? 100 : range.Milliseconds);
+            unitWriter.Write(0);
+        }
+
+        unitWriter.Write(new byte[39]);
+        UnitDefinition animated = UnitDefinition.Read(unitStream.ToArray());
+
+        Assert.Equal("amb_xFern02", animated.ModelName);
+        Assert.Equal(UnitDefinition.AnimationSlotCount, animated.Animations.Count);
+        Assert.Equal(new AnimationRange(18, 30, 100), animated.Attack);
+        Assert.Equal(new AnimationRange(44, 60, 150), animated.Death);
+        Assert.Equal(new AnimationRange(16, 17, 3000), animated.Idle);
+        Assert.Equal(new AnimationRange(0, 15, 60), animated.Walk);
+        Assert.False(animated.CarryWalk.IsValid);
     }
 
     private static void WritePrefixed(BinaryWriter writer, string text)

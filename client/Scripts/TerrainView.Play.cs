@@ -26,6 +26,7 @@ public partial class TerrainView
     /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
     private const int AttackCooldownTicks = 30;
     private const float HealthBarHeight = 0.85f;
+    private const double CorpseSeconds = 12.0;
     private const float ClickRadiusPixels = 22f;
     private const double TickSeconds = 1.0 / SimWorld.TicksPerSecond;
 
@@ -62,6 +63,11 @@ public partial class TerrainView
         public double AnimationTime { get; set; }
 
         public bool Dead { get; set; }
+
+        /// <summary>Seconds since the unit died; its body is removed after <see cref="CorpseSeconds"/>.</summary>
+        public double DeadFor { get; set; }
+
+        public bool Gone { get; set; }
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -73,6 +79,7 @@ public partial class TerrainView
     private SimWorld? _world;
     private Node3D? _unitNodes;
     private double _tickAccumulator;
+    private int _followUnit = -1;
     private MultiMesh? _selectionRings;
     private MultiMeshInstance3D? _selectionNode;
     private MultiMesh? _healthBars;
@@ -106,6 +113,14 @@ public partial class TerrainView
         }
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        if (_followUnit >= 0 && _followUnit < _playUnits.Count)
+        {
+            PlayUnit followed = _playUnits[_followUnit];
+            Vector2 spot = followed.Previous.Lerp(followed.Current, (float)(_tickAccumulator / TickSeconds));
+            _target = ToWorld(spot.X, spot.Y, GroundHeight(spot.X, spot.Y));
+            UpdateCamera();
+        }
+
         DrawSelection();
         DrawHealthBars();
         if (_orderMarker is not null && _orderMarker.Visible)
@@ -139,6 +154,25 @@ public partial class TerrainView
 
         OrderMove(new Vector2(column, row));
         return $"Play test: {_playUnits.Count} movable units, {_selected.Count} of player {playerIndex} ordered to {column},{row}";
+    }
+
+    /// <summary>
+    /// Keeps the camera on the first play test unit whose object name contains a text. Used by
+    /// automated checks to look at a moving unit up close; returns a one-line summary.
+    /// </summary>
+    public string FollowUnit(string nameText, float distance)
+    {
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Group.Model.Name.Contains(nameText, StringComparison.OrdinalIgnoreCase))
+            {
+                _followUnit = id;
+                _distance = distance;
+                return $"Following unit {id}: {_playUnits[id].Group.Model.Name}";
+            }
+        }
+
+        return $"No play test unit is named like '{nameText}'";
     }
 
     private void StartPlay()
@@ -246,6 +280,7 @@ public partial class TerrainView
         _unitNodes = null;
 
         _world = null;
+        _followUnit = -1;
         _playUnits.Clear();
         _selected.Clear();
         _selectionNode?.QueueFree();
@@ -514,20 +549,14 @@ public partial class TerrainView
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
-            if (unit.Dead)
+            if (unit.Gone)
             {
                 continue;
             }
 
             if (!_world.IsAlive(id))
             {
-                unit.Dead = true;
-                _selected.Remove(id);
-                foreach (MeshInstance3D node in unit.Nodes)
-                {
-                    node.Visible = false;
-                }
-
+                DrawDying(unit, id, delta);
                 continue;
             }
 
@@ -549,8 +578,9 @@ public partial class TerrainView
 
             if (step.LengthSquared() > 1e-8f)
             {
-                // Unit models face along their own -Y axis.
-                float wanted = MathF.Atan2(step.X, -step.Y);
+                // Unit models face along their own +Y axis (measured from the walk cycles: feet on
+                // the ground slide toward -Y in every walking model).
+                float wanted = MathF.Atan2(-step.X, step.Y);
                 unit.Yaw = Mathf.LerpAngle(unit.Yaw, wanted, 0.25f);
             }
 
@@ -560,6 +590,11 @@ public partial class TerrainView
                 unit.AnimationTime += delta;
                 ShowFrame(unit, AnimationFrame(model.Walk, model.Model.Frames.Count, unit.AnimationTime));
             }
+            else if (fighting && IsUsable(model.AttackAnimation, model))
+            {
+                unit.AnimationTime += delta;
+                ShowFrame(unit, AnimationFrame(model.AttackAnimation, model.Model.Frames.Count, unit.AnimationTime));
+            }
             else
             {
                 ShowFrame(unit, IdleFrame(unit));
@@ -567,6 +602,37 @@ public partial class TerrainView
 
             PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
         }
+    }
+
+    private static bool IsUsable(AnimationRange range, SceneryModel model) =>
+        range.IsValid && range.LastFrame < model.Model.Frames.Count;
+
+    /// <summary>Plays a dead unit's death animation once, leaves the body for a while, then removes it.</summary>
+    private void DrawDying(PlayUnit unit, int id, double delta)
+    {
+        if (!unit.Dead)
+        {
+            unit.Dead = true;
+            unit.DeadFor = 0;
+            _selected.Remove(id);
+        }
+
+        unit.DeadFor += delta;
+        SceneryModel model = unit.Group.Model;
+        if (unit.DeadFor > CorpseSeconds || !IsUsable(model.Death, model))
+        {
+            unit.Gone = true;
+            foreach (MeshInstance3D node in unit.Nodes)
+            {
+                node.Visible = false;
+            }
+
+            return;
+        }
+
+        int step = (int)(unit.DeadFor * 1000.0 / model.Death.MillisecondsPerFrame);
+        ShowFrame(unit, model.Death.FirstFrame + Math.Min(step, model.Death.FrameCount - 1));
+        PlaceUnit(unit, unit.Current.X, unit.Current.Y, GroundHeight(unit.Current.X, unit.Current.Y), unit.Yaw);
     }
 
     private static Transform3D Placement(float scale, float column, float row, float height, float yaw)

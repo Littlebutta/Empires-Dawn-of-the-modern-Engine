@@ -240,6 +240,39 @@ public class SimTests
         Assert.True(world.GetPosition(attacker).X > Fix64.FromInt(20));
     }
 
+    [Fact]
+    public void Gatherers_carry_loads_home_and_move_on_when_a_node_runs_out()
+    {
+        var walkable = new bool[20 * 5];
+        Array.Fill(walkable, true);
+        walkable[(2 * 20) + 15] = false;
+        walkable[(2 * 20) + 17] = false;
+        var world = new SimWorld(new NavGrid(20, 5, walkable));
+        int worker = world.SpawnUnit(1, 1, NavGrid.CellCenter(5, 2), Fix64.FromInt(4));
+        int soldier = world.SpawnUnit(1, 2, NavGrid.CellCenter(5, 3), Fix64.FromInt(4));
+        world.MakeGatherer(worker, 10, 2);
+        Fix64 reach = Fix64.FromRatio(8, 5);
+        int tree = world.AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(15, 2), reach, 15);
+        int secondTree = world.AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(17, 2), reach, 7);
+        int mine = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(16, 4), reach, 100);
+        world.AddDropSite(1, NavGrid.CellCenter(2, 2), Fix64.FromInt(2));
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Gather, new[] { worker, soldier }, FixVector2.Zero, tree));
+        for (int tick = 0; tick < 2000; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(22, world.GetStockpile(1, ResourceKind.Wood));
+        Assert.Equal(0, world.GetStockpile(1, ResourceKind.Gold));
+        Assert.Equal(0, world.GetNodeAmount(tree));
+        Assert.Equal(0, world.GetNodeAmount(secondTree));
+        Assert.Equal(100, world.GetNodeAmount(mine));
+        Assert.False(world.IsGathering(worker));
+        Assert.False(world.IsGathering(soldier));
+        Assert.Equal(NavGrid.CellCenter(5, 3), world.GetPosition(soldier));
+    }
+
     private static NavGrid Grid(params string[] rows)
     {
         var cells = new bool[rows.Length * rows[0].Length];
