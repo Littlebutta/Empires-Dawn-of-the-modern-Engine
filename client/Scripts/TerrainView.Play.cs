@@ -49,6 +49,7 @@ public partial class TerrainView
     private const int CitizenFamily = 36;
     private static readonly string[] DropSiteNames = { "Town Center", "Settlement", "Capitol", "Granary" };
     private const float ClickRadiusPixels = 22f;
+    private const float ClickSlackPixels = 8f;
     private const double TickSeconds = 1.0 / SimWorld.TicksPerSecond;
 
     private sealed record PlacedGroup(
@@ -903,15 +904,25 @@ public partial class TerrainView
             }
 
             SceneryModel model = unit.Group.Model;
+            AnimationRange action = default;
             if (moving)
             {
-                unit.AnimationTime += delta;
-                ShowFrame(unit, AnimationFrame(model.Walk, model.Model.Frames.Count, unit.AnimationTime));
+                // Citizens walk differently with a load on their back.
+                action = _world.GetCarriedAmount(id) > 0 && IsUsable(model.CarryWalk, model) ? model.CarryWalk : model.Walk;
             }
-            else if (fighting && IsUsable(model.AttackAnimation, model))
+            else if (_world.IsHarvesting(id))
+            {
+                action = WorkAnimation(model, _world.GetGatherNode(id));
+            }
+            else if (fighting)
+            {
+                action = model.AttackAnimation;
+            }
+
+            if (moving || IsUsable(action, model))
             {
                 unit.AnimationTime += delta;
-                ShowFrame(unit, AnimationFrame(model.AttackAnimation, model.Model.Frames.Count, unit.AnimationTime));
+                ShowFrame(unit, AnimationFrame(action, model.Model.Frames.Count, unit.AnimationTime));
             }
             else
             {
@@ -920,6 +931,22 @@ public partial class TerrainView
 
             PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
         }
+    }
+
+    /// <summary>The citizen animation that fits the resource being worked: axe, pickaxe or picking by hand.</summary>
+    private AnimationRange WorkAnimation(SceneryModel model, int node)
+    {
+        if (_world is null || node < 0)
+        {
+            return default;
+        }
+
+        return _world.GetNodeKind(node) switch
+        {
+            ResourceKind.Wood => model.Chop,
+            ResourceKind.Food => model.Forage,
+            _ => model.Mine,
+        };
     }
 
     private static bool IsUsable(AnimationRange range, SceneryModel model) =>
@@ -1099,7 +1126,7 @@ public partial class TerrainView
                 Rect2 box = new Rect2(_dragStart, motion.Position - _dragStart).Abs();
                 _dragBox.Position = box.Position;
                 _dragBox.Size = box.Size;
-                _dragBox.Visible = box.Size.X > 4f || box.Size.Y > 4f;
+                _dragBox.Visible = box.Size.X > ClickSlackPixels || box.Size.Y > ClickSlackPixels;
             }
 
             return;
@@ -1137,13 +1164,13 @@ public partial class TerrainView
         }
         else if (button.ButtonIndex == MouseButton.Right && button.Pressed)
         {
-            int enemy = PickUnit(button.Position, ClickRadiusPixels);
+            int enemy = PickUnit(button.Position, ownOnly: false, othersOnly: true);
             if (enemy >= 0 && OrderAttack(enemy))
             {
                 return;
             }
 
-            int node = PickNode(button.Position, ClickRadiusPixels * 1.5f);
+            int node = PickNode(button.Position);
             if (node >= 0 && OrderGather(node))
             {
                 return;
@@ -1163,9 +1190,18 @@ public partial class TerrainView
             _selected.Clear();
         }
 
-        bool click = box.Size.X <= 4f && box.Size.Y <= 4f;
-        int nearest = -1;
-        float nearestDistance = ClickRadiusPixels;
+        // A press and release a few pixels apart is still a click, not a box.
+        if (box.Size.X <= ClickSlackPixels && box.Size.Y <= ClickSlackPixels)
+        {
+            int picked = PickUnit(box.GetCenter(), ownOnly: true);
+            if (picked >= 0 && !_selected.Contains(picked))
+            {
+                _selected.Add(picked);
+            }
+
+            return;
+        }
+
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (_playUnits[id].Dead || (_humanPlayer >= 0 && _world is not null && _world.GetOwner(id) != _humanPlayer))
@@ -1173,58 +1209,70 @@ public partial class TerrainView
                 continue;
             }
 
-            Vector2 tile = _playUnits[id].Current;
-            Vector3 world = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.4f);
-            if (_camera.IsPositionBehind(world))
-            {
-                continue;
-            }
-
-            Vector2 screen = _camera.UnprojectPosition(world);
-            if (click)
-            {
-                float distance = screen.DistanceTo(box.Position);
-                if (distance < nearestDistance)
-                {
-                    nearestDistance = distance;
-                    nearest = id;
-                }
-            }
-            else if (box.HasPoint(screen) && !_selected.Contains(id))
+            if (TryScreenTarget(_playUnits[id].Group, _playUnits[id].Current, out Vector2 screen, out _)
+                && box.HasPoint(screen)
+                && !_selected.Contains(id))
             {
                 _selected.Add(id);
             }
         }
-
-        if (click && nearest >= 0 && !_selected.Contains(nearest))
-        {
-            _selected.Add(nearest);
-        }
     }
 
-    /// <summary>The living unit nearest to a point of the view, or -1 when none is within the radius.</summary>
-    private int PickUnit(Vector2 screenPoint, float radiusPixels)
+    /// <summary>
+    /// Where an object appears in the view and how large it is there, so that a click anywhere on
+    /// its body counts, at any zoom. The size comes from the model's bounds.
+    /// </summary>
+    private bool TryScreenTarget(PlacedGroup group, Vector2 tile, out Vector2 screen, out float radiusPixels)
+    {
+        float height = 1f;
+        float half = 0.4f;
+        SceneryModel model = group.Model;
+        if (model.Model.Frames.Count > 0)
+        {
+            System.Numerics.Vector3 min = model.Model.Frames[0].BoundsMin * group.Scale;
+            System.Numerics.Vector3 max = model.Model.Frames[0].BoundsMax * group.Scale;
+            height = Math.Clamp(max.Z, 0.6f, 6f);
+            half = Math.Clamp(MathF.Max(MathF.Max(MathF.Abs(min.X), MathF.Abs(max.X)), MathF.Max(MathF.Abs(min.Y), MathF.Abs(max.Y))), 0.3f, 4f);
+        }
+
+        Vector3 centre = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + (height * 0.5f));
+        screen = default;
+        radiusPixels = 0f;
+        if (_camera.IsPositionBehind(centre))
+        {
+            return false;
+        }
+
+        screen = _camera.UnprojectPosition(centre);
+        Vector3 side = centre + (_camera.GlobalTransform.Basis.X * Math.Clamp(MathF.Max(height * 0.5f, half), 0.4f, 1.6f));
+        radiusPixels = MathF.Max(ClickRadiusPixels, _camera.UnprojectPosition(side).DistanceTo(screen));
+        return true;
+    }
+
+    /// <summary>The living unit nearest to a point of the view, or -1 when the point is on none.</summary>
+    private int PickUnit(Vector2 screenPoint, bool ownOnly, bool othersOnly = false)
     {
         int nearest = -1;
-        float nearestDistance = radiusPixels;
+        float nearestScore = 1f;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_playUnits[id].Dead)
+            PlayUnit unit = _playUnits[id];
+            bool own = _humanPlayer < 0 || _world is null || _world.GetOwner(id) == _humanPlayer;
+            if (unit.Dead || (ownOnly && !own) || (othersOnly && own && _humanPlayer >= 0))
             {
                 continue;
             }
 
-            Vector2 tile = _playUnits[id].Current;
-            Vector3 world = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.4f);
-            if (_camera.IsPositionBehind(world))
+            if (!TryScreenTarget(unit.Group, unit.Current, out Vector2 screen, out float radius))
             {
                 continue;
             }
 
-            float distance = _camera.UnprojectPosition(world).DistanceTo(screenPoint);
-            if (distance < nearestDistance)
+            // Distance as a share of the unit's own size, so a small unit in front of a big one can still be picked.
+            float score = screen.DistanceTo(screenPoint) / radius;
+            if (score < nearestScore)
             {
-                nearestDistance = distance;
+                nearestScore = score;
                 nearest = id;
             }
         }
@@ -1233,7 +1281,7 @@ public partial class TerrainView
     }
 
     /// <summary>The resource node with something left nearest to a point of the view, or -1.</summary>
-    private int PickNode(Vector2 screenPoint, float radiusPixels)
+    private int PickNode(Vector2 screenPoint)
     {
         if (_world is null)
         {
@@ -1241,8 +1289,8 @@ public partial class TerrainView
         }
 
         int nearest = -1;
-        float nearestDistance = radiusPixels;
-        for (int node = 0; node < _world.ResourceNodeCount; node++)
+        float nearestScore = 1f;
+        for (int node = 0; node < _world.ResourceNodeCount && node < _nodeObjects.Count; node++)
         {
             if (_world.GetNodeAmount(node) <= 0)
             {
@@ -1250,16 +1298,15 @@ public partial class TerrainView
             }
 
             Vector2 tile = ToVector(_world.GetNodePosition(node));
-            Vector3 world = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.5f);
-            if (_camera.IsPositionBehind(world))
+            if (!TryScreenTarget(_nodeObjects[node].Group, tile, out Vector2 screen, out float radius))
             {
                 continue;
             }
 
-            float distance = _camera.UnprojectPosition(world).DistanceTo(screenPoint);
-            if (distance < nearestDistance)
+            float score = screen.DistanceTo(screenPoint) / radius;
+            if (score < nearestScore)
             {
-                nearestDistance = distance;
+                nearestScore = score;
                 nearest = node;
             }
         }

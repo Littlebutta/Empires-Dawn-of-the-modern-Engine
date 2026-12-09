@@ -55,6 +55,8 @@ public partial class AssetBrowser : Control
     private Label _fileLabel = null!;
     private TextureRect _textureView = null!;
     private Control _texturePanel = null!;
+    private const int CitizenFamilyId = 36;
+
     private ModelView _modelView = null!;
     private TerrainView _terrainView = null!;
     private readonly Dictionary<int, SceneryModel?> _sceneryCache = new();
@@ -473,6 +475,10 @@ public partial class AssetBrowser : Control
                 AnimationRange idle = graphic.Idle;
                 AnimationRange attack = default;
                 AnimationRange death = default;
+                AnimationRange carryWalk = default;
+                AnimationRange chop = default;
+                AnimationRange mine = default;
+                AnimationRange forage = default;
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
                 {
@@ -485,6 +491,13 @@ public partial class AssetBrowser : Control
                     idle = unit.Idle.IsValid ? unit.Idle : idle;
                     attack = unit.Attack;
                     death = unit.Death;
+                    if (item.FamilyId == CitizenFamilyId)
+                    {
+                        carryWalk = unit.CarryWalk;
+                        chop = unit.Chop;
+                        mine = unit.Mine;
+                        forage = unit.Forage;
+                    }
                 }
                 else if (graphic.ModelPath.Length > 0)
                 {
@@ -495,7 +508,7 @@ public partial class AssetBrowser : Control
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
                     result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
-                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId);
+                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage);
                 }
             }
         }
@@ -916,6 +929,11 @@ public partial class AssetBrowser : Control
         if (follow.Length == 2 && float.TryParse(follow[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float followDistance))
         {
             GD.Print(_terrainView.FollowUnit(follow[0], followDistance));
+        }
+
+        if (int.TryParse(GetArgument("--model-frame="), out int modelFrame))
+        {
+            _modelView.ShowFrame(modelFrame);
         }
 
         string? frameText = GetArgument("--frames=");

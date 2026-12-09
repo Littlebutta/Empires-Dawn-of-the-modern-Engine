@@ -29,7 +29,11 @@ public sealed record SceneryModel(
     float LineOfSight = 0f,
     AnimationRange AttackAnimation = default,
     AnimationRange Death = default,
-    int FamilyId = 0);
+    int FamilyId = 0,
+    AnimationRange CarryWalk = default,
+    AnimationRange Chop = default,
+    AnimationRange Mine = default,
+    AnimationRange Forage = default);
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.

@@ -16,6 +16,9 @@ public sealed class SimWorld
     private const int TargetSearchRadius = 12;
     private const int ChaseRepathTicks = 10;
     private const int AcquireIntervalTicks = 4;
+    /// <summary>Most units a building can have waiting to be trained.</summary>
+    public const int MaxTrainQueue = 5;
+
     private const int ResourceKindCount = 5;
     private const int GatherIdle = 0;
     private const int GatherWalkToNode = 1;
@@ -62,6 +65,11 @@ public sealed class SimWorld
     private readonly List<Fix64> _siteY = new();
     private readonly List<Fix64> _siteReach = new();
     private readonly List<int[]> _stockpiles = new();
+    private readonly List<Fix64> _radius = new();
+    private readonly List<List<int>> _trainQueue = new();
+    private readonly List<int> _trainProgress = new();
+    private readonly List<int> _trainedCount = new();
+    private readonly SortedDictionary<int, UnitType> _unitTypes = new();
     private readonly List<(PlayerCommand Command, long Sequence)> _pending = new();
     private long _nextSequence;
 
@@ -107,6 +115,10 @@ public sealed class SimWorld
         _carryAmount.Add(0);
         _carryKind.Add(0);
         _walkTried.Add(false);
+        _radius.Add(Fix64.Zero);
+        _trainQueue.Add(new List<int>());
+        _trainProgress.Add(0);
+        _trainedCount.Add(0);
         _alive.Add(true);
         _owner.Add(owner);
         _typeId.Add(typeId);
@@ -118,6 +130,34 @@ public sealed class SimWorld
         _waypoints.Add(new List<FixVector2>());
         _waypointIndex.Add(0);
         return _alive.Count - 1;
+    }
+
+    /// <summary>
+    /// Sets how far a unit's body reaches from its centre, in tiles. Attackers only need to get
+    /// within their range of the body, which matters for buildings.
+    /// </summary>
+    public void SetRadius(int unitId, Fix64 radius) => _radius[unitId] = Fix64.Max(Fix64.Zero, radius);
+
+    /// <summary>Tells the simulation how to train a kind of unit. A later definition of the same type replaces the earlier one.</summary>
+    public void DefineUnitType(UnitType type) => _unitTypes[type.TypeId] = type;
+
+    /// <summary>How many units a building has waiting to be trained, counting the one in progress.</summary>
+    public int GetTrainQueueLength(int unitId) => _trainQueue[unitId].Count;
+
+    /// <summary>The object type at a place in a building's training queue; place 0 is in progress.</summary>
+    public int GetTrainQueueType(int unitId, int place) => _trainQueue[unitId][place];
+
+    /// <summary>How far the unit in progress is, in thousandths; 0 when nothing is being trained.</summary>
+    public int GetTrainProgressPermille(int unitId)
+    {
+        List<int> queue = _trainQueue[unitId];
+        if (queue.Count == 0)
+        {
+            return 0;
+        }
+
+        int total = Math.Max(1, _unitTypes[queue[0]].TrainTicks);
+        return Math.Min(1000, _trainProgress[unitId] * 1000 / total);
     }
 
     /// <summary>Number of resource nodes ever added. Node ids run from 0 to this minus 1.</summary>
@@ -198,6 +238,9 @@ public sealed class SimWorld
     /// <summary>True while the unit stands at a resource node and works it.</summary>
     public bool IsHarvesting(int unitId) => _gatherPhase[unitId] == GatherHarvest;
 
+    /// <summary>The resource node the unit is working or walking to, or -1.</summary>
+    public int GetGatherNode(int unitId) => _gatherPhase[unitId] != GatherIdle ? _gatherNode[unitId] : -1;
+
     /// <summary>How much the unit carries right now.</summary>
     public int GetCarriedAmount(int unitId) => _carryAmount[unitId];
 
@@ -256,6 +299,7 @@ public sealed class SimWorld
             {
                 Fight(unit);
                 Gather(unit);
+                Train(unit);
                 MoveUnit(unit);
             }
         }
@@ -303,6 +347,15 @@ public sealed class SimWorld
             Mix(_target[unit]);
             Mix(_repathLeft[unit]);
             Mix(_lastAttackTick[unit]);
+            Mix(_radius[unit].Raw);
+            Mix(_trainProgress[unit]);
+            Mix(_trainedCount[unit]);
+            Mix(_trainQueue[unit].Count);
+            foreach (int queued in _trainQueue[unit])
+            {
+                Mix(queued);
+            }
+
             Mix(_carryCapacity[unit]);
             Mix(_ticksPerResource[unit]);
             Mix(_gatherPhase[unit]);
@@ -400,6 +453,23 @@ public sealed class SimWorld
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
                         }
+                    }
+
+                    break;
+                case CommandType.Train:
+                    foreach (int unit in command.UnitIds)
+                    {
+                        if (!IsAlive(unit)
+                            || _owner[unit] != command.PlayerId
+                            || _trainQueue[unit].Count >= MaxTrainQueue
+                            || !_unitTypes.TryGetValue(command.TargetUnitId, out UnitType type)
+                            || type.TrainedAtTypeId != _typeId[unit]
+                            || !TryPay(command.PlayerId, type))
+                        {
+                            continue;
+                        }
+
+                        _trainQueue[unit].Add(type.TypeId);
                     }
 
                     break;
@@ -573,7 +643,7 @@ public sealed class SimWorld
         }
 
         var delta = new FixVector2(_x[target] - _x[unit], _y[target] - _y[unit]);
-        if (delta.Length <= _attackRange[unit])
+        if (delta.Length - _radius[target] <= _attackRange[unit])
         {
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
@@ -638,7 +708,9 @@ public sealed class SimWorld
             Fix64 squared = (dx * dx) + (dy * dy);
 
             // Skip enemies that can be seen but neither hit from here nor walked to.
+            Fix64 bodyReach = _attackRange[unit] + _radius[other];
             if (squared > reach
+                && squared > bodyReach * bodyReach
                 && (!canWalk || Grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
             {
                 continue;
@@ -661,8 +733,82 @@ public sealed class SimWorld
         {
             _alive[unit] = false;
             _target[unit] = -1;
+            _trainQueue[unit].Clear();
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
+        }
+    }
+
+    private bool TryPay(int player, UnitType type)
+    {
+        if (GetStockpile(player, ResourceKind.Wood) < type.Wood
+            || GetStockpile(player, ResourceKind.Stone) < type.Stone
+            || GetStockpile(player, ResourceKind.Food) < type.Food
+            || GetStockpile(player, ResourceKind.Gold) < type.Gold)
+        {
+            return false;
+        }
+
+        if ((uint)player < (uint)_stockpiles.Count)
+        {
+            int[] stock = _stockpiles[player];
+            stock[(int)ResourceKind.Wood] -= type.Wood;
+            stock[(int)ResourceKind.Stone] -= type.Stone;
+            stock[(int)ResourceKind.Food] -= type.Food;
+            stock[(int)ResourceKind.Gold] -= type.Gold;
+        }
+
+        return true;
+    }
+
+    /// <summary>One tick of a building's training queue; a finished unit appears beside the building.</summary>
+    private void Train(int unit)
+    {
+        List<int> queue = _trainQueue[unit];
+        if (queue.Count == 0)
+        {
+            return;
+        }
+
+        UnitType type = _unitTypes[queue[0]];
+        _trainProgress[unit]++;
+        if (_trainProgress[unit] < type.TrainTicks)
+        {
+            return;
+        }
+
+        _trainProgress[unit] = 0;
+        queue.RemoveAt(0);
+
+        // New units come out on the open cells around the building, a different one each time.
+        int skip = _trainedCount[unit]++ % 8;
+        int cellX = _x[unit].FloorToInt();
+        int cellY = _y[unit].FloorToInt();
+        bool found = false;
+        int spotX = cellX;
+        int spotY = cellY;
+        for (int radius = 0; radius <= TargetSearchRadius && (!found || skip >= 0); radius++)
+        {
+            for (int dy = -radius; dy <= radius && skip >= 0; dy++)
+            {
+                for (int dx = -radius; dx <= radius && skip >= 0; dx++)
+                {
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == radius && Grid.IsWalkable(cellX + dx, cellY + dy))
+                    {
+                        spotX = cellX + dx;
+                        spotY = cellY + dy;
+                        found = true;
+                        skip--;
+                    }
+                }
+            }
+        }
+
+        FixVector2 position = found ? NavGrid.CellCenter(spotX, spotY) : new FixVector2(_x[unit], _y[unit]);
+        int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
+        if (type.CarryCapacity > 0)
+        {
+            MakeGatherer(spawned, type.CarryCapacity, type.TicksPerResource);
         }
     }
 

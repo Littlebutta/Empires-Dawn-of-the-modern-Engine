@@ -336,6 +336,70 @@ public class SimTests
         Assert.Equal(SkirmishMap.MinTiles, clamped.Tiles);
     }
 
+    [Fact]
+    public void Buildings_train_units_when_the_player_can_pay()
+    {
+        NavGrid grid = Grid(
+            ".......",
+            "...#...",
+            ".......");
+        var world = new SimWorld(grid);
+        int hall = world.SpawnUnit(1, 100, NavGrid.CellCenter(3, 1), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.Zero, 1));
+        var worker = new UnitType(7, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20), Fix64.FromInt(2), 10, 20, 100, 0, 0, 50, 0, 30);
+        world.DefineUnitType(worker);
+        world.AddToStockpile(1, ResourceKind.Food, 120);
+
+        // Three orders, but there is food for two; an order from another player is ignored.
+        for (int i = 0; i < 3; i++)
+        {
+            world.Enqueue(new PlayerCommand(0, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, 7));
+        }
+
+        world.Enqueue(new PlayerCommand(0, 2, CommandType.Train, new[] { hall }, FixVector2.Zero, 7));
+        world.Step();
+        Assert.Equal(2, world.GetTrainQueueLength(hall));
+        Assert.Equal(20, world.GetStockpile(1, ResourceKind.Food));
+
+        for (int tick = 0; tick < 29; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(2, world.UnitCount);
+        Assert.True(world.GetTrainProgressPermille(hall) < 100);
+        for (int tick = 0; tick < 30; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(3, world.UnitCount);
+        Assert.Equal(0, world.GetTrainQueueLength(hall));
+        Assert.Equal(1, world.GetOwner(1));
+        Assert.Equal(7, world.GetTypeId(2));
+        Assert.True(world.IsGatherer(1));
+        Assert.Equal(40, world.GetHitPoints(1));
+        Assert.NotEqual(world.GetPosition(1), world.GetPosition(2));
+        Assert.True(grid.IsWalkable(world.GetPosition(1).X.FloorToInt(), world.GetPosition(1).Y.FloorToInt()));
+    }
+
+    [Fact]
+    public void Melee_units_can_hit_a_building_from_its_edge()
+    {
+        var walkable = new bool[100];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(10, 10, walkable));
+        int fort = world.SpawnUnit(2, 5, NavGrid.CellCenter(6, 5), Fix64.Zero, new UnitStats(30, 0, Fix64.Zero, Fix64.Zero, 1));
+        world.SetRadius(fort, Fix64.FromInt(2));
+        int soldier = world.SpawnUnit(1, 6, NavGrid.CellCenter(3, 5), Fix64.Zero, new UnitStats(30, 10, Fix64.Zero, Fix64.FromInt(6), 5));
+        for (int tick = 0; tick < 40; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsAlive(soldier));
+        Assert.False(world.IsAlive(fort));
+    }
+
     private static NavGrid Grid(params string[] rows)
     {
         var cells = new bool[rows.Length * rows[0].Length];

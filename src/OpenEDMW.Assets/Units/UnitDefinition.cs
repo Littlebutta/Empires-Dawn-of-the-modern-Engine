@@ -51,6 +51,21 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
     /// <summary>Frames of walking with a load (citizens).</summary>
     public AnimationRange CarryWalk => Slot(CarryWalkSlot);
 
+    /// <summary>Frames of hammering on a building site (citizens, kneeling with a hammer).</summary>
+    public AnimationRange Build => Slot(1);
+
+    /// <summary>Frames of digging with a shovel (citizens).</summary>
+    public AnimationRange Dig => Slot(3);
+
+    /// <summary>Frames of chopping wood (citizens).</summary>
+    public AnimationRange Chop => Slot(6);
+
+    /// <summary>Frames of mining with a pickaxe (citizens).</summary>
+    public AnimationRange Mine => Slot(9);
+
+    /// <summary>Frames of picking food from a bush, kneeling (citizens).</summary>
+    public AnimationRange Forage => Slot(10);
+
     private AnimationRange Slot(int index) => index < Animations.Count ? Animations[index] : default;
 
     /// <summary>Reads the header of a unit definition.</summary>

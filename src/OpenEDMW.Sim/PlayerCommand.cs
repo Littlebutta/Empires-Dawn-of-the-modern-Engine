@@ -14,7 +14,35 @@ public enum CommandType
 
     /// <summary>Gather from one resource node and carry the load to the nearest drop-off, over and over.</summary>
     Gather = 4,
+
+    /// <summary>Have a building train one unit; the cost is paid when the order is accepted.</summary>
+    Train = 5,
 }
+
+/// <summary>Everything the simulation needs to know to train a kind of unit.</summary>
+/// <param name="TypeId">Object type from the game's object table.</param>
+/// <param name="Stats">Fighting values.</param>
+/// <param name="SpeedPerSecond">Walking speed in tiles per second.</param>
+/// <param name="CarryCapacity">How much it carries when gathering; 0 for units that do not gather.</param>
+/// <param name="TicksPerResource">Ticks of work for one unit of a resource.</param>
+/// <param name="TrainedAtTypeId">Object type of the building that trains it.</param>
+/// <param name="Wood">Wood cost.</param>
+/// <param name="Stone">Stone cost.</param>
+/// <param name="Food">Food cost.</param>
+/// <param name="Gold">Gold cost.</param>
+/// <param name="TrainTicks">Ticks it takes to train; values below 1 count as 1.</param>
+public readonly record struct UnitType(
+    int TypeId,
+    UnitStats Stats,
+    Fix64 SpeedPerSecond,
+    int CarryCapacity,
+    int TicksPerResource,
+    int TrainedAtTypeId,
+    int Wood,
+    int Stone,
+    int Food,
+    int Gold,
+    int TrainTicks);
 
 /// <summary>The things players stockpile.</summary>
 public enum ResourceKind
@@ -59,7 +87,7 @@ public readonly record struct UnitStats(
 /// <param name="Target">Target point in tiles, for commands that need one.</param>
 /// <param name="TargetUnitId">
 /// Unit to attack for <see cref="CommandType.Attack"/>, resource node to work for
-/// <see cref="CommandType.Gather"/>; otherwise -1.
+/// <see cref="CommandType.Gather"/>, object type to train for <see cref="CommandType.Train"/>; otherwise -1.
 /// </param>
 public sealed record PlayerCommand(
     int ExecuteTick,

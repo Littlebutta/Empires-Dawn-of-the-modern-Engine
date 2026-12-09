@@ -166,8 +166,8 @@ public partial class AssetBrowser
         LoadSceneryTables();
         SkirmishMap map = SkirmishMap.Generate(seed, tiles, players);
         IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
-        byte grass = FindTerrain(types, "Base Grass", 0);
-        byte sand = FindTerrain(types, "GrassySand", grass);
+        byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
+        byte sand = FindTerrain(types, "Grass Sand", FindTerrain(types, "Sand Grassy", grass));
 
         int side = map.PointsPerSide;
         var heights = new float[side * side];

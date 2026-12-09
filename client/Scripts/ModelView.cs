@@ -144,6 +144,13 @@ void fragment() {
     }
 
     /// <summary>Removes the current model.</summary>
+    /// <summary>Stops playback and shows one frame; used by automated checks.</summary>
+    public void ShowFrame(int frame)
+    {
+        _playButton.SetPressedNoSignal(false);
+        _frameSlider.Value = Math.Clamp(frame, 0, (int)_frameSlider.MaxValue);
+    }
+
     public void ClearModel()
     {
         foreach (ModelPart part in _parts)
