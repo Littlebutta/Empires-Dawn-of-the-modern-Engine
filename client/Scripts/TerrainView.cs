@@ -22,7 +22,11 @@ public sealed record SceneryModel(
     string Name,
     float Speed = 0f,
     AnimationRange Walk = default,
-    AnimationRange Idle = default);
+    AnimationRange Idle = default,
+    int HitPoints = 0,
+    int Attack = 0,
+    float AttackRange = 0f,
+    float LineOfSight = 0f);
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.

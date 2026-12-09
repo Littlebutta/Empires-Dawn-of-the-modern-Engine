@@ -180,6 +180,66 @@ public class SimTests
         Assert.DoesNotContain((1, 1), path!);
     }
 
+    [Fact]
+    public void Units_fight_enemies_they_see_until_one_side_is_dead()
+    {
+        var walkable = new bool[400];
+        Array.Fill(walkable, true);
+        var strong = new UnitStats(100, 10, Fix64.Zero, Fix64.FromInt(8), 10);
+        var weak = new UnitStats(30, 5, Fix64.Zero, Fix64.FromInt(8), 10);
+
+        ulong Run(out SimWorld world)
+        {
+            world = new SimWorld(new NavGrid(20, 20, walkable));
+            world.SpawnUnit(1, 1, NavGrid.CellCenter(2, 2), Fix64.FromInt(2), strong);
+            world.SpawnUnit(2, 1, NavGrid.CellCenter(7, 2), Fix64.FromInt(2), weak);
+            world.SpawnUnit(SimWorld.NeutralPlayer, 2, NavGrid.CellCenter(3, 3), Fix64.FromInt(2), weak);
+            for (int tick = 0; tick < 200; tick++)
+            {
+                world.Step();
+            }
+
+            return world.ComputeChecksum();
+        }
+
+        ulong first = Run(out SimWorld a);
+        ulong second = Run(out _);
+        Assert.Equal(first, second);
+        Assert.True(a.IsAlive(0));
+        Assert.False(a.IsAlive(1));
+        Assert.Equal(0, a.GetHitPoints(1));
+        Assert.InRange(a.GetHitPoints(0), 80, 95);
+        Assert.True(a.IsAlive(2));
+        Assert.Equal(30, a.GetHitPoints(2));
+        Assert.Equal(-1, a.GetTarget(0));
+    }
+
+    [Fact]
+    public void Attack_orders_chase_a_target_out_of_sight()
+    {
+        var walkable = new bool[30];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(30, 1, walkable));
+        var fighter = new UnitStats(50, 25, Fix64.Zero, Fix64.FromInt(3), 5);
+        var dummy = new UnitStats(50, 0, Fix64.Zero, Fix64.Zero, 5);
+        int attacker = world.SpawnUnit(1, 1, NavGrid.CellCenter(0, 0), Fix64.FromInt(4), fighter);
+        int victim = world.SpawnUnit(2, 1, NavGrid.CellCenter(25, 0), Fix64.Zero, dummy);
+        for (int tick = 0; tick < 20; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(50, world.GetHitPoints(victim));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { attacker }, FixVector2.Zero, victim));
+        for (int tick = 0; tick < 200; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsAlive(victim));
+        Assert.True(world.GetPosition(attacker).X > Fix64.FromInt(20));
+    }
+
     private static NavGrid Grid(params string[] rows)
     {
         var cells = new bool[rows.Length * rows[0].Length];

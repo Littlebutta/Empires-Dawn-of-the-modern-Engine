@@ -8,7 +8,23 @@ public enum CommandType
 
     /// <summary>Stop where they are.</summary>
     Stop = 2,
+
+    /// <summary>Attack one enemy unit, chasing it when needed.</summary>
+    Attack = 3,
 }
+
+/// <summary>What a unit can take and deal in a fight.</summary>
+/// <param name="HitPoints">Hit points when unharmed; values below 1 count as 1.</param>
+/// <param name="AttackDamage">Hit points taken off per attack; 0 for units that cannot fight.</param>
+/// <param name="AttackRange">How far the unit can hit, in tiles; anything shorter than melee reach counts as melee.</param>
+/// <param name="SightRange">How far the unit notices enemies on its own, in tiles.</param>
+/// <param name="AttackCooldownTicks">Ticks between two attacks; values below 1 count as 1.</param>
+public readonly record struct UnitStats(
+    int HitPoints,
+    int AttackDamage,
+    Fix64 AttackRange,
+    Fix64 SightRange,
+    int AttackCooldownTicks);
 
 /// <summary>
 /// One order from a player. Human players, AI players and the network all hand the simulation
@@ -19,9 +35,11 @@ public enum CommandType
 /// <param name="Type">What to do.</param>
 /// <param name="UnitIds">Units the order is for.</param>
 /// <param name="Target">Target point in tiles, for commands that need one.</param>
+/// <param name="TargetUnitId">Unit to attack, for <see cref="CommandType.Attack"/>; otherwise -1.</param>
 public sealed record PlayerCommand(
     int ExecuteTick,
     int PlayerId,
     CommandType Type,
     IReadOnlyList<int> UnitIds,
-    FixVector2 Target);
+    FixVector2 Target,
+    int TargetUnitId = -1);

@@ -10,7 +10,13 @@ public sealed class SimWorld
     /// <summary>Simulation steps per second.</summary>
     public const int TicksPerSecond = 20;
 
+    /// <summary>The player that owns scenery and wildlife. Its units never pick fights and are never picked on.</summary>
+    public const int NeutralPlayer = 0;
+
     private const int TargetSearchRadius = 12;
+    private const int ChaseRepathTicks = 10;
+    private const int AcquireIntervalTicks = 4;
+    private static readonly Fix64 MeleeReach = Fix64.FromRatio(3, 2);
 
     private readonly List<bool> _alive = new();
     private readonly List<int> _owner = new();
@@ -22,6 +28,16 @@ public sealed class SimWorld
     private readonly List<Fix64> _speedPerTick = new();
     private readonly List<List<FixVector2>> _waypoints = new();
     private readonly List<int> _waypointIndex = new();
+    private readonly List<int> _hitPoints = new();
+    private readonly List<int> _maxHitPoints = new();
+    private readonly List<int> _attackDamage = new();
+    private readonly List<Fix64> _attackRange = new();
+    private readonly List<Fix64> _sightRange = new();
+    private readonly List<int> _cooldownTicks = new();
+    private readonly List<int> _cooldownLeft = new();
+    private readonly List<int> _target = new();
+    private readonly List<int> _repathLeft = new();
+    private readonly List<int> _lastAttackTick = new();
     private readonly List<(PlayerCommand Command, long Sequence)> _pending = new();
     private long _nextSequence;
 
@@ -45,8 +61,20 @@ public sealed class SimWorld
     /// <param name="typeId">Object type from the game's object table.</param>
     /// <param name="position">Starting point in tiles.</param>
     /// <param name="speedPerSecond">Walking speed in tiles per second; 0 for things that never move.</param>
-    public int SpawnUnit(int owner, int typeId, FixVector2 position, Fix64 speedPerSecond)
+    /// <param name="stats">Fighting values; the default is a harmless unit with 1 hit point.</param>
+    public int SpawnUnit(int owner, int typeId, FixVector2 position, Fix64 speedPerSecond, UnitStats stats = default)
     {
+        int hitPoints = Math.Max(1, stats.HitPoints);
+        _hitPoints.Add(hitPoints);
+        _maxHitPoints.Add(hitPoints);
+        _attackDamage.Add(Math.Max(0, stats.AttackDamage));
+        _attackRange.Add(Fix64.Max(MeleeReach, stats.AttackRange));
+        _sightRange.Add(Fix64.Max(Fix64.Zero, stats.SightRange));
+        _cooldownTicks.Add(Math.Max(1, stats.AttackCooldownTicks));
+        _cooldownLeft.Add(0);
+        _target.Add(-1);
+        _repathLeft.Add(0);
+        _lastAttackTick.Add(-1);
         _alive.Add(true);
         _owner.Add(owner);
         _typeId.Add(typeId);
@@ -78,6 +106,18 @@ public sealed class SimWorld
     /// <summary>True while a unit still has somewhere to walk to.</summary>
     public bool IsMoving(int unitId) => _waypointIndex[unitId] < _waypoints[unitId].Count;
 
+    /// <summary>Hit points a unit has left; 0 once it is dead.</summary>
+    public int GetHitPoints(int unitId) => _hitPoints[unitId];
+
+    /// <summary>Hit points of a unit when unharmed.</summary>
+    public int GetMaxHitPoints(int unitId) => _maxHitPoints[unitId];
+
+    /// <summary>The unit this unit is fighting or chasing, or -1.</summary>
+    public int GetTarget(int unitId) => _target[unitId];
+
+    /// <summary>The tick of a unit's latest attack, or -1 when it has never attacked.</summary>
+    public int GetLastAttackTick(int unitId) => _lastAttackTick[unitId];
+
     /// <summary>
     /// Queues a command. Commands for the same tick run ordered by player, then by the order
     /// they were queued in. A command for a tick that has already passed is rejected.
@@ -101,6 +141,7 @@ public sealed class SimWorld
         {
             if (_alive[unit])
             {
+                Fight(unit);
                 MoveUnit(unit);
             }
         }
@@ -138,6 +179,16 @@ public sealed class SimWorld
             Mix(_facingX[unit].Raw);
             Mix(_facingY[unit].Raw);
             Mix(_speedPerTick[unit].Raw);
+            Mix(_hitPoints[unit]);
+            Mix(_maxHitPoints[unit]);
+            Mix(_attackDamage[unit]);
+            Mix(_attackRange[unit].Raw);
+            Mix(_sightRange[unit].Raw);
+            Mix(_cooldownTicks[unit]);
+            Mix(_cooldownLeft[unit]);
+            Mix(_target[unit]);
+            Mix(_repathLeft[unit]);
+            Mix(_lastAttackTick[unit]);
             Mix(_waypointIndex[unit]);
             Mix(_waypoints[unit].Count);
             foreach (FixVector2 point in _waypoints[unit])
@@ -185,6 +236,24 @@ public sealed class SimWorld
                     {
                         if (IsAlive(unit) && _owner[unit] == command.PlayerId)
                         {
+                            _waypoints[unit].Clear();
+                            _waypointIndex[unit] = 0;
+                            _target[unit] = -1;
+                        }
+                    }
+
+                    break;
+                case CommandType.Attack:
+                    foreach (int unit in command.UnitIds)
+                    {
+                        if (IsAlive(unit)
+                            && _owner[unit] == command.PlayerId
+                            && _attackDamage[unit] > 0
+                            && unit != command.TargetUnitId
+                            && IsAlive(command.TargetUnitId))
+                        {
+                            _target[unit] = command.TargetUnitId;
+                            _repathLeft[unit] = 0;
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
                         }
@@ -253,6 +322,7 @@ public sealed class SimWorld
             }
 
             first = false;
+            _target[unit] = -1;
             _waypoints[unit] = waypoints;
             _waypointIndex[unit] = 0;
         }
@@ -281,6 +351,172 @@ public sealed class SimWorld
         foundX = x;
         foundY = y;
         return false;
+    }
+
+    /// <summary>One tick of fighting for a unit: find a target, close in, strike.</summary>
+    private void Fight(int unit)
+    {
+        if (_cooldownLeft[unit] > 0)
+        {
+            _cooldownLeft[unit]--;
+        }
+
+        if (_attackDamage[unit] <= 0)
+        {
+            return;
+        }
+
+        int target = _target[unit];
+        if (target >= 0 && !_alive[target])
+        {
+            target = -1;
+            _target[unit] = -1;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+        }
+
+        // Units standing around look for trouble now and then; units on the move keep walking.
+        if (target < 0 && !IsMoving(unit) && (Tick + unit) % AcquireIntervalTicks == 0)
+        {
+            target = FindEnemyInSight(unit);
+            _target[unit] = target;
+            _repathLeft[unit] = 0;
+        }
+
+        if (target < 0)
+        {
+            return;
+        }
+
+        var delta = new FixVector2(_x[target] - _x[unit], _y[target] - _y[unit]);
+        if (delta.Length <= _attackRange[unit])
+        {
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            if (delta.X != Fix64.Zero || delta.Y != Fix64.Zero)
+            {
+                _facingX[unit] = delta.X;
+                _facingY[unit] = delta.Y;
+            }
+
+            if (_cooldownLeft[unit] == 0)
+            {
+                _cooldownLeft[unit] = _cooldownTicks[unit];
+                _lastAttackTick[unit] = Tick;
+                Damage(target, _attackDamage[unit]);
+            }
+
+            return;
+        }
+
+        if (_speedPerTick[unit] <= Fix64.Zero)
+        {
+            // Things that cannot move give up on targets that are out of reach.
+            _target[unit] = -1;
+            return;
+        }
+
+        if (_repathLeft[unit] > 0 && IsMoving(unit))
+        {
+            _repathLeft[unit]--;
+            return;
+        }
+
+        _repathLeft[unit] = ChaseRepathTicks;
+        if (!TryPathTo(unit, _x[target].FloorToInt(), _y[target].FloorToInt()))
+        {
+            _target[unit] = -1;
+        }
+    }
+
+    private int FindEnemyInSight(int unit)
+    {
+        int owner = _owner[unit];
+        if (owner == NeutralPlayer)
+        {
+            return -1;
+        }
+
+        Fix64 best = _sightRange[unit] * _sightRange[unit];
+        Fix64 reach = _attackRange[unit] * _attackRange[unit];
+        bool canWalk = _speedPerTick[unit] > Fix64.Zero;
+        int region = Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        int found = -1;
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            if (!_alive[other] || _owner[other] == owner || _owner[other] == NeutralPlayer)
+            {
+                continue;
+            }
+
+            Fix64 dx = _x[other] - _x[unit];
+            Fix64 dy = _y[other] - _y[unit];
+            Fix64 squared = (dx * dx) + (dy * dy);
+
+            // Skip enemies that can be seen but neither hit from here nor walked to.
+            if (squared > reach
+                && (!canWalk || Grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
+            {
+                continue;
+            }
+
+            if (squared < best || (found < 0 && squared == best))
+            {
+                best = squared;
+                found = other;
+            }
+        }
+
+        return found;
+    }
+
+    private void Damage(int unit, int amount)
+    {
+        _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
+        if (_hitPoints[unit] == 0)
+        {
+            _alive[unit] = false;
+            _target[unit] = -1;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+        }
+    }
+
+    /// <summary>Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.</summary>
+    private bool TryPathTo(int unit, int cellX, int cellY)
+    {
+        if (!Grid.TryFindNearestWalkable(cellX, cellY, TargetSearchRadius, out int goalX, out int goalY))
+        {
+            return false;
+        }
+
+        int startX = _x[unit].FloorToInt();
+        int startY = _y[unit].FloorToInt();
+        var waypoints = new List<FixVector2>();
+        if (!Grid.IsWalkable(startX, startY))
+        {
+            if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
+            {
+                return false;
+            }
+
+            waypoints.Add(NavGrid.CellCenter(startX, startY));
+        }
+
+        List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+        if (path is null)
+        {
+            return false;
+        }
+
+        foreach ((int x, int y) in path)
+        {
+            waypoints.Add(NavGrid.CellCenter(x, y));
+        }
+
+        _waypoints[unit] = waypoints;
+        _waypointIndex[unit] = 0;
+        return true;
     }
 
     private void MoveUnit(int unit)

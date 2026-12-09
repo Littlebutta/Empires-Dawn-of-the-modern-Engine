@@ -20,6 +20,15 @@ public sealed class NavGrid
 
     private readonly bool[] _walkable;
     private readonly int[]? _speed;
+    private readonly int[] _region;
+
+    // Scratch space for FindPath, reused between calls. A cell's entries count only when its
+    // stamp equals the current search number, so nothing has to be cleared.
+    private readonly int[] _cost;
+    private readonly int[] _cameFrom;
+    private readonly int[] _stamp;
+    private readonly bool[] _closed;
+    private int _search;
 
     /// <summary>Creates a grid. <paramref name="walkable"/> is stored row by row.</summary>
     /// <param name="width">Number of cells along X.</param>
@@ -44,6 +53,11 @@ public sealed class NavGrid
         Width = width;
         Height = height;
         _walkable = (bool[])walkable.Clone();
+        _cost = new int[walkable.Length];
+        _cameFrom = new int[walkable.Length];
+        _stamp = new int[walkable.Length];
+        _closed = new bool[walkable.Length];
+        _region = LabelRegions();
         if (speedPermille is not null)
         {
             _speed = new int[speedPermille.Length];
@@ -63,6 +77,13 @@ public sealed class NavGrid
     /// <summary>True when the cell exists and units may stand on it.</summary>
     public bool IsWalkable(int x, int y) =>
         (uint)x < (uint)Width && (uint)y < (uint)Height && _walkable[(y * Width) + x];
+
+    /// <summary>
+    /// Number of the connected piece of walkable ground a cell belongs to, or -1 for a blocked
+    /// cell. Two cells can reach each other exactly when their regions are equal.
+    /// </summary>
+    public int GetRegion(int x, int y) =>
+        (uint)x < (uint)Width && (uint)y < (uint)Height ? _region[(y * Width) + x] : -1;
 
     /// <summary>
     /// Walking speed on a cell in thousandths of a unit's normal speed; <see cref="FullSpeed"/> on
@@ -124,7 +145,9 @@ public sealed class NavGrid
     /// </summary>
     public List<(int X, int Y)>? FindPath(int startX, int startY, int goalX, int goalY)
     {
-        if (!IsWalkable(startX, startY) || !IsWalkable(goalX, goalY))
+        if (!IsWalkable(startX, startY)
+            || !IsWalkable(goalX, goalY)
+            || GetRegion(startX, startY) != GetRegion(goalX, goalY))
         {
             return null;
         }
@@ -136,12 +159,19 @@ public sealed class NavGrid
             return new List<(int, int)>();
         }
 
-        var cost = new int[_walkable.Length];
-        Array.Fill(cost, int.MaxValue);
-        var cameFrom = new int[_walkable.Length];
-        var closed = new bool[_walkable.Length];
+        if (_search == int.MaxValue)
+        {
+            Array.Clear(_stamp);
+            _search = 0;
+        }
+
+        _search++;
+        int[] cost = _cost;
+        int[] cameFrom = _cameFrom;
+        bool[] closed = _closed;
         var open = new PriorityQueue<int, (int Estimate, int Order)>();
         int order = 0;
+        Touch(start);
         cost[start] = 0;
         cameFrom[start] = -1;
         open.Enqueue(start, (Heuristic(startX, startY, goalX, goalY), order++));
@@ -184,6 +214,7 @@ public sealed class NavGrid
                 }
 
                 int next = (ny * Width) + nx;
+                Touch(next);
                 int stepCost = (diagonal ? DiagonalCost : StraightCost) * FullSpeed / GetSpeedPermille(nx, ny);
                 int newCost = cost[current] + stepCost;
                 if (closed[next] || newCost >= cost[next])
@@ -198,6 +229,59 @@ public sealed class NavGrid
         }
 
         return null;
+    }
+
+    private void Touch(int cell)
+    {
+        if (_stamp[cell] != _search)
+        {
+            _stamp[cell] = _search;
+            _cost[cell] = int.MaxValue;
+            _closed[cell] = false;
+        }
+    }
+
+    /// <summary>
+    /// Numbers the connected pieces of walkable ground. Sideways steps are enough: a diagonal
+    /// step needs both cells beside it open, so it never joins two pieces on its own.
+    /// </summary>
+    private int[] LabelRegions()
+    {
+        var region = new int[_walkable.Length];
+        Array.Fill(region, -1);
+        var stack = new Stack<int>();
+        int next = 0;
+        for (int seed = 0; seed < region.Length; seed++)
+        {
+            if (!_walkable[seed] || region[seed] >= 0)
+            {
+                continue;
+            }
+
+            region[seed] = next;
+            stack.Push(seed);
+            while (stack.Count > 0)
+            {
+                int cell = stack.Pop();
+                int x = cell % Width;
+                int y = cell / Width;
+                for (int side = 0; side < 4; side++)
+                {
+                    (int dx, int dy) = Neighbours[side];
+                    int nx = x + dx;
+                    int ny = y + dy;
+                    if (IsWalkable(nx, ny) && region[(ny * Width) + nx] < 0)
+                    {
+                        region[(ny * Width) + nx] = next;
+                        stack.Push((ny * Width) + nx);
+                    }
+                }
+            }
+
+            next++;
+        }
+
+        return region;
     }
 
     private static int Heuristic(int x, int y, int goalX, int goalY)

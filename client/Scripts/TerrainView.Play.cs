@@ -17,11 +17,15 @@ public partial class TerrainView
 {
     private const string ViewHelp = "   Drag to orbit, right-drag to pan, wheel to zoom.";
     private const string PlayHelp =
-        "   Drag to select, right-click to move, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
+        "   Drag to select, right-click to move or attack, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
 
     /// <summary>Object table speeds are small numbers; this turns them into tiles per second. Not checked against the game.</summary>
     private const float SpeedScale = 4f;
     private const float WaterLine = -0.15f;
+
+    /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
+    private const int AttackCooldownTicks = 30;
+    private const float HealthBarHeight = 0.85f;
     private const float ClickRadiusPixels = 22f;
     private const double TickSeconds = 1.0 / SimWorld.TicksPerSecond;
 
@@ -56,6 +60,8 @@ public partial class TerrainView
         public int ShownFrame { get; set; } = -1;
 
         public double AnimationTime { get; set; }
+
+        public bool Dead { get; set; }
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -69,6 +75,8 @@ public partial class TerrainView
     private double _tickAccumulator;
     private MultiMesh? _selectionRings;
     private MultiMeshInstance3D? _selectionNode;
+    private MultiMesh? _healthBars;
+    private MultiMeshInstance3D? _healthNode;
     private MeshInstance3D? _orderMarker;
     private double _orderMarkerTime;
     private Panel? _dragBox;
@@ -99,6 +107,7 @@ public partial class TerrainView
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         DrawSelection();
+        DrawHealthBars();
         if (_orderMarker is not null && _orderMarker.Visible)
         {
             _orderMarkerTime -= delta;
@@ -196,7 +205,14 @@ public partial class TerrainView
                 }
 
                 var position = new FixVector2(Fix64.FromFloatData(item.X), Fix64.FromFloatData(item.Y));
-                _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(group.Model.Speed * SpeedScale));
+                SceneryModel model = group.Model;
+                var stats = new UnitStats(
+                    model.HitPoints,
+                    model.Attack,
+                    Fix64.FromFloatData(model.AttackRange),
+                    Fix64.FromFloatData(model.LineOfSight),
+                    AttackCooldownTicks);
+                _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
                 Vector2 start = ToVector(position);
                 _playUnits.Add(new PlayUnit { Group = group, Index = i, Previous = start, Current = start, Yaw = item.Angle });
             }
@@ -235,6 +251,9 @@ public partial class TerrainView
         _selectionNode?.QueueFree();
         _selectionNode = null;
         _selectionRings = null;
+        _healthNode?.QueueFree();
+        _healthNode = null;
+        _healthBars = null;
         _orderMarker?.QueueFree();
         _orderMarker = null;
         _dragBox?.QueueFree();
@@ -354,6 +373,31 @@ public partial class TerrainView
         };
         _viewport.AddChild(_selectionNode);
 
+        var bar = new QuadMesh { Size = new Vector2(0.6f, 0.07f) };
+        var barMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            VertexColorUseAsAlbedo = true,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+            BillboardKeepScale = true,
+            NoDepthTest = true,
+        };
+        bar.SurfaceSetMaterial(0, barMaterial);
+        _healthBars = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseColors = true,
+            Mesh = bar,
+            InstanceCount = Math.Max(1, _playUnits.Count),
+            VisibleInstanceCount = 0,
+        };
+        _healthNode = new MultiMeshInstance3D
+        {
+            Multimesh = _healthBars,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        _viewport.AddChild(_healthNode);
+
         var marker = new TorusMesh { InnerRadius = 0.2f, OuterRadius = 0.32f, Rings = 20, RingSegments = 6 };
         var markerMaterial = new StandardMaterial3D
         {
@@ -470,15 +514,39 @@ public partial class TerrainView
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
-            bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
-            if (!moving && !unit.WasMoving)
+            if (unit.Dead)
             {
                 continue;
             }
 
-            unit.WasMoving = moving;
+            if (!_world.IsAlive(id))
+            {
+                unit.Dead = true;
+                _selected.Remove(id);
+                foreach (MeshInstance3D node in unit.Nodes)
+                {
+                    node.Visible = false;
+                }
+
+                continue;
+            }
+
+            bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
+            bool fighting = !moving && _world.GetTarget(id) >= 0;
+            if (!moving && !fighting && !unit.WasMoving)
+            {
+                continue;
+            }
+
+            unit.WasMoving = moving || fighting;
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             Vector2 step = unit.Current - unit.Previous;
+            if (fighting)
+            {
+                // A unit that stands and fights turns to face its target.
+                step = ToVector(_world.GetFacing(id));
+            }
+
             if (step.LengthSquared() > 1e-8f)
             {
                 // Unit models face along their own -Y axis.
@@ -534,6 +602,37 @@ public partial class TerrainView
         }
 
         _selectionRings.VisibleInstanceCount = _selected.Count;
+    }
+
+    /// <summary>Draws a bar over every unit that has been hurt: green when healthy, red when nearly dead.</summary>
+    private void DrawHealthBars()
+    {
+        if (_healthBars is null || _world is null)
+        {
+            return;
+        }
+
+        float blend = (float)(_tickAccumulator / TickSeconds);
+        int shown = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            int hitPoints = _world.GetHitPoints(id);
+            int full = _world.GetMaxHitPoints(id);
+            if (!_world.IsAlive(id) || hitPoints >= full)
+            {
+                continue;
+            }
+
+            float share = Mathf.Clamp(hitPoints / (float)full, 0.05f, 1f);
+            PlayUnit unit = _playUnits[id];
+            Vector2 position = unit.Previous.Lerp(unit.Current, blend);
+            Vector3 world = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y) + HealthBarHeight);
+            _healthBars.SetInstanceTransform(shown, new Transform3D(Basis.Identity.Scaled(new Vector3(share, 1f, 1f)), world));
+            _healthBars.SetInstanceColor(shown, new Color(1f - share, share, 0.1f).Lerp(Colors.White, 0.15f));
+            shown++;
+        }
+
+        _healthBars.VisibleInstanceCount = shown;
     }
 
     /// <summary>Terrain height at a point between grid points, never below the water level.</summary>
@@ -652,9 +751,18 @@ public partial class TerrainView
 
             SelectUnits(new Rect2(_dragStart, button.Position - _dragStart).Abs(), button.ShiftPressed);
         }
-        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && TryPickGround(button.Position, out Vector2 tile))
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed)
         {
-            OrderMove(tile);
+            int enemy = PickUnit(button.Position, ClickRadiusPixels);
+            if (enemy >= 0 && OrderAttack(enemy))
+            {
+                return;
+            }
+
+            if (TryPickGround(button.Position, out Vector2 tile))
+            {
+                OrderMove(tile);
+            }
         }
     }
 
@@ -670,6 +778,11 @@ public partial class TerrainView
         float nearestDistance = ClickRadiusPixels;
         for (int id = 0; id < _playUnits.Count; id++)
         {
+            if (_playUnits[id].Dead)
+            {
+                continue;
+            }
+
             Vector2 tile = _playUnits[id].Current;
             Vector3 world = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.4f);
             if (_camera.IsPositionBehind(world))
@@ -697,6 +810,88 @@ public partial class TerrainView
         {
             _selected.Add(nearest);
         }
+    }
+
+    /// <summary>The living unit nearest to a point of the view, or -1 when none is within the radius.</summary>
+    private int PickUnit(Vector2 screenPoint, float radiusPixels)
+    {
+        int nearest = -1;
+        float nearestDistance = radiusPixels;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Dead)
+            {
+                continue;
+            }
+
+            Vector2 tile = _playUnits[id].Current;
+            Vector3 world = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.4f);
+            if (_camera.IsPositionBehind(world))
+            {
+                continue;
+            }
+
+            float distance = _camera.UnprojectPosition(world).DistanceTo(screenPoint);
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearest = id;
+            }
+        }
+
+        return nearest;
+    }
+
+    /// <summary>
+    /// Orders the selected units of other players to attack a unit. Returns false when nobody
+    /// selected is an enemy of it, so the click can be treated as a move instead.
+    /// </summary>
+    private bool OrderAttack(int targetId)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        int targetOwner = _world.GetOwner(targetId);
+        var byOwner = new SortedDictionary<int, List<int>>();
+        foreach (int id in _selected)
+        {
+            int owner = _world.GetOwner(id);
+            if (owner == targetOwner || id == targetId)
+            {
+                continue;
+            }
+
+            if (!byOwner.TryGetValue(owner, out List<int>? units))
+            {
+                units = new List<int>();
+                byOwner[owner] = units;
+            }
+
+            units.Add(id);
+        }
+
+        if (byOwner.Count == 0)
+        {
+            return false;
+        }
+
+        foreach ((int owner, List<int> units) in byOwner)
+        {
+            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Attack, units, FixVector2.Zero, targetId));
+        }
+
+        if (_orderMarker is not null)
+        {
+            Vector2 tile = _playUnits[targetId].Current;
+            _orderMarker.Position = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.08f);
+            _orderMarker.Scale = new Vector3(1.6f, 0.2f, 1.6f);
+            _orderMarker.Visible = true;
+            _orderMarkerTime = 0.8;
+        }
+
+        return true;
     }
 
     /// <summary>Hands the simulation one move command per owning player; it runs on the next tick.</summary>
