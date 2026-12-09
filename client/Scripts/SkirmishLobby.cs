@@ -17,6 +17,13 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <summary>Designer name of the form in dbuiforms.</summary>
     public const string FormName = "Multi/Single Setup Screen(Lobby)";
 
+    /// <summary>
+    /// The button in the well under the map picture. The game shows the map's picture in the round
+    /// frame above it; until those pictures are read, the name here stands for it and a click moves
+    /// to the next map type.
+    /// </summary>
+    public const string MapTypeButton = "M-SS Map/Scenario Button";
+
     private static readonly (string Label, int Tiles)[] Sizes =
     {
         ("Small (80 x 80)", 80),
@@ -30,7 +37,7 @@ public sealed class SkirmishLobby : IMenuFormHost
     private static readonly HashSet<string> Fixed = new(StringComparer.OrdinalIgnoreCase)
     {
         "M-SS Player Label", "M-SS Civilization Label", "M-SS Colors Label", "M-SS Map Type Title",
-        "M-SS Map Size Title", "M-SS Map Size Combo", "M-SS Map Type Button", "M-SS Help Text Box",
+        "M-SS Map Size Title", "M-SS Map Size Combo", MapTypeButton, "M-SS Help Text Box",
         "M-SS Start Game Button", "M-SS Cancel Button",
     };
 
@@ -104,7 +111,7 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <inheritdoc/>
     public string? TextOf(UiControl control)
     {
-        if (control.Name == "M-SS Map Type Button")
+        if (control.Name == MapTypeButton)
         {
             return MapType == SkirmishMapType.Islands ? "Islands (no ships yet)" : MapType.ToString();
         }

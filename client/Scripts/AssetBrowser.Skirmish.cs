@@ -208,7 +208,7 @@ public partial class AssetBrowser
             case "SP Play Random Map Button":
                 ShowLobby();
                 break;
-            case "M-SS Map Type Button":
+            case SkirmishLobby.MapTypeButton:
                 _lobby?.NextMapType();
                 ShowLobby();
                 break;

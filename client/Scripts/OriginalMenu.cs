@@ -269,7 +269,10 @@ public partial class OriginalMenu : Control
                     : new Color(control.HighlightColor.Red / 255f, control.HighlightColor.Green / 255f, control.HighlightColor.Blue / 255f);
                 var button = new TextButton
                 {
-                    Art = _form is not null && _form.Name.StartsWith("Main Menu", StringComparison.OrdinalIgnoreCase)
+                    // The title screen's buttons are bare words, and so is a button that sits in a
+                    // slim well painted into the background.
+                    Art = (_form is not null && _form.Name.StartsWith("Main Menu", StringComparison.OrdinalIgnoreCase))
+                        || control.Rect.Bottom - control.Rect.Top < 0.03f
                         ? null
                         : _loadTexture("eegenericbutton"),
                     Text = text,
