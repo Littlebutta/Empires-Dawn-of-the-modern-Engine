@@ -42,11 +42,13 @@ internal static class Program
             return 1;
         }
 
-        IReadOnlyList<GameObject> objects = GameObjectTable.Read(files.ReadAllBytes(objectsFile));
+        // Blank records are skipped by the reader, so look types up by id, not by list position.
+        Dictionary<int, GameObject> objects = GameObjectTable.Read(files.ReadAllBytes(objectsFile)).ToDictionary(o => o.Id);
+        int maxTypeId = objects.Count > 0 ? objects.Keys.Max() : 0;
         IReadOnlyList<GraphicEntry> graphics = GraphicsTable.Read(files.ReadAllBytes(graphicsFile));
         ScenarioFile scenario = ScenarioFile.Read(files.ReadAllBytes(scenarioFile));
         ScenarioTerrain terrain = scenario.ReadTerrain();
-        ScenarioObjectSet placed = scenario.ReadObjects(terrain.GridSize, objects.Count - 1);
+        ScenarioObjectSet placed = scenario.ReadObjects(terrain.GridSize, maxTypeId);
 
         if (extractDir is not null)
         {
@@ -56,7 +58,7 @@ internal static class Program
         Console.WriteLine("count\tkind\ttype\tname\tmodel\tframes\tparts\tminZ\tmaxZ\trotated parts\tfirst position (x y z angle)");
         foreach (IGrouping<int, ScenarioObject> group in placed.Objects.GroupBy(o => o.TypeId).OrderBy(g => g.Key))
         {
-            GameObject? item = group.Key < objects.Count ? objects[group.Key] : null;
+            objects.TryGetValue(group.Key, out GameObject? item);
             ScenarioObject first = group.First();
             string modelPath = string.Empty;
             string unitPath = string.Empty;
