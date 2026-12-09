@@ -9,6 +9,9 @@ from your own installed copy of the game (GOG or original disc).
 ## Layout
 
 - `src/OpenEDMW.Assets` locates the local install and reads its `.ssa` archives in place.
+- `src/OpenEDMW.Assets` also decodes `.sst` textures, `.cem` models and `db/*.dat` tables,
+  and exposes all archives as one virtual file system (`GameFileSystem`).
+- `client` is the Godot 4 (.NET, Forward+) project. Right now it is the asset viewer.
 - `tools/OpenEDMW.Tools.SsaList` is a command-line tool to list, verify and extract archive entries.
 - `tests/OpenEDMW.Assets.Tests` holds unit tests that run on synthetic archives only.
 
@@ -21,3 +24,20 @@ dotnet run --project tools/OpenEDMW.Tools.SsaList -- --verify
 
 The install is found through the GOG registry entry, common install folders, or the
 `OPENEDMW_GAME_DIR` environment variable.
+
+## Asset viewer
+
+Requirements: the .NET SDK (8 or newer) and the **.NET build** of Godot 4.7.
+
+On Windows, double-click `run-viewer.bat`. It builds `client` and starts Godot, which it
+looks for in the `GODOT_MONO` variable, a `godot` folder next to the repository, or a
+`GODOT` folder on the Desktop. On other systems:
+
+```
+dotnet build client/OpenEDMW.Client.csproj
+godot-mono --path client
+```
+
+The viewer finds the game by itself; if it cannot, use the "Choose game folder" button.
+Pick a file on the left to preview it: textures, 3D models (drag to orbit, wheel to zoom,
+animation frames, detail levels, team colour), database tables, sounds and text.

@@ -1,0 +1,599 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Godot;
+using OpenEDMW.Assets.Database;
+using OpenEDMW.Assets.Install;
+using OpenEDMW.Assets.Models;
+using OpenEDMW.Assets.Textures;
+using OpenEDMW.Assets.Vfs;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Milestone 1 asset viewer: finds the local game installation, lists everything inside its
+/// archives and previews textures, models, database tables, text and sounds. All data is read
+/// from the user's own install at runtime; nothing is copied or cached to disk.
+/// </summary>
+public partial class AssetBrowser : Control
+{
+    private const string SettingsPath = "user://settings.cfg";
+    private const int MaxTextPreviewBytes = 256 * 1024;
+    private const int MaxTableRows = 5000;
+    private const int MaxTableValueColumns = 24;
+
+    private static readonly (string Label, string[] Extensions)[] Categories =
+    {
+        ("All files", Array.Empty<string>()),
+        ("Models (.cem)", new[] { ".cem" }),
+        ("Textures (.sst, .tga)", new[] { ".sst", ".tga" }),
+        ("Database (.dat)", new[] { ".dat" }),
+        ("Unit and effect definitions", new[] { ".udf", ".edf", ".sdf", ".env", ".tai" }),
+        ("Sounds (.wav, .mp3)", new[] { ".wav", ".mp3" }),
+        ("Shaders", new[] { ".vsh", ".psh" }),
+    };
+
+    private readonly List<GameFile> _allFiles = new();
+    private readonly List<GameFile> _shownFiles = new();
+    private readonly Dictionary<string, Texture2D?> _textureCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private GameFileSystem? _fileSystem;
+    private GameInstall? _install;
+
+    private Label _installLabel = null!;
+    private CheckBox _campaignsBox = null!;
+    private LineEdit _searchBox = null!;
+    private OptionButton _categoryBox = null!;
+    private ItemList _fileList = null!;
+    private Label _countLabel = null!;
+    private Label _fileLabel = null!;
+    private TextureRect _textureView = null!;
+    private Control _texturePanel = null!;
+    private ModelView _modelView = null!;
+    private TextEdit _textView = null!;
+    private Tree _tableView = null!;
+    private Control _audioPanel = null!;
+    private AudioStreamPlayer _audioPlayer = null!;
+    private Label _messageLabel = null!;
+    private FileDialog _folderDialog = null!;
+
+    public override void _Ready()
+    {
+        BuildInterface();
+
+        string? saved = LoadSavedPath();
+        string? requested = GetArgument("--game=") ?? saved;
+        if (!TryMount(requested))
+        {
+            ShowMessage(
+                "Empires: Dawn of the Modern World was not found on this computer.\n" +
+                "Press \"Choose game folder\" and pick the folder that contains Empires_DMW.exe.");
+        }
+
+        RunAutomationIfRequested();
+    }
+
+    public override void _ExitTree()
+    {
+        _fileSystem?.Dispose();
+        _fileSystem = null;
+    }
+
+    private void BuildInterface()
+    {
+        var background = new ColorRect { Color = new Color(0.13f, 0.14f, 0.16f) };
+        background.SetAnchorsPreset(LayoutPreset.FullRect);
+        AddChild(background);
+
+        var margin = new MarginContainer();
+        margin.SetAnchorsPreset(LayoutPreset.FullRect);
+        foreach (string side in new[] { "margin_left", "margin_right", "margin_top", "margin_bottom" })
+        {
+            margin.AddThemeConstantOverride(side, 8);
+        }
+
+        AddChild(margin);
+
+        var root = new VBoxContainer();
+        margin.AddChild(root);
+
+        var topBar = new HBoxContainer();
+        root.AddChild(topBar);
+        topBar.AddChild(new Label { Text = "OpenEDMW asset viewer" });
+        topBar.AddChild(new VSeparator());
+        _installLabel = new Label
+        {
+            Text = "No game folder",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ClipText = true,
+        };
+        topBar.AddChild(_installLabel);
+        _campaignsBox = new CheckBox { Text = "Include campaign archives" };
+        _campaignsBox.Toggled += _ => TryMount(_install?.RootPath);
+        topBar.AddChild(_campaignsBox);
+        var chooseButton = new Button { Text = "Choose game folder" };
+        chooseButton.Pressed += () => _folderDialog.PopupCenteredRatio(0.6f);
+        topBar.AddChild(chooseButton);
+
+        var split = new HSplitContainer { SizeFlagsVertical = SizeFlags.ExpandFill, SplitOffsets = new[] { 430 } };
+        root.AddChild(split);
+
+        var left = new VBoxContainer { CustomMinimumSize = new Vector2(300, 0) };
+        split.AddChild(left);
+        _searchBox = new LineEdit { PlaceholderText = "Filter by name, for example infantry", ClearButtonEnabled = true };
+        _searchBox.TextChanged += _ => RefreshFileList();
+        left.AddChild(_searchBox);
+        _categoryBox = new OptionButton();
+        foreach ((string label, _) in Categories)
+        {
+            _categoryBox.AddItem(label);
+        }
+
+        _categoryBox.ItemSelected += _ => RefreshFileList();
+        left.AddChild(_categoryBox);
+        _fileList = new ItemList { SizeFlagsVertical = SizeFlags.ExpandFill };
+        _fileList.ItemSelected += index => ShowFile(_shownFiles[(int)index]);
+        left.AddChild(_fileList);
+        _countLabel = new Label();
+        left.AddChild(_countLabel);
+
+        var right = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        split.AddChild(right);
+        _fileLabel = new Label { Text = "Select a file on the left.", ClipText = true };
+        right.AddChild(_fileLabel);
+
+        var previewArea = new PanelContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
+        right.AddChild(previewArea);
+
+        _messageLabel = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+        };
+        previewArea.AddChild(_messageLabel);
+
+        _texturePanel = new PanelContainer();
+        _texturePanel.AddChild(new ColorRect { Color = new Color(0.32f, 0.32f, 0.36f) });
+        _textureView = new TextureRect
+        {
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = TextureFilterEnum.Nearest,
+        };
+        _texturePanel.AddChild(_textureView);
+        previewArea.AddChild(_texturePanel);
+
+        _modelView = new ModelView();
+        previewArea.AddChild(_modelView);
+
+        _textView = new TextEdit { Editable = false };
+        _textView.AddThemeFontOverride("font", new SystemFont { FontNames = new[] { "Consolas", "DejaVu Sans Mono", "monospace" } });
+        previewArea.AddChild(_textView);
+
+        _tableView = new Tree { HideRoot = true, ColumnTitlesVisible = true, SelectMode = Tree.SelectModeEnum.Row };
+        previewArea.AddChild(_tableView);
+
+        _audioPanel = new CenterContainer();
+        var audioButtons = new HBoxContainer();
+        var playButton = new Button { Text = "Play" };
+        playButton.Pressed += () => _audioPlayer.Play();
+        var stopButton = new Button { Text = "Stop" };
+        stopButton.Pressed += () => _audioPlayer.Stop();
+        audioButtons.AddChild(playButton);
+        audioButtons.AddChild(stopButton);
+        _audioPanel.AddChild(audioButtons);
+        previewArea.AddChild(_audioPanel);
+
+        _audioPlayer = new AudioStreamPlayer();
+        AddChild(_audioPlayer);
+
+        _folderDialog = new FileDialog
+        {
+            FileMode = FileDialog.FileModeEnum.OpenDir,
+            Access = FileDialog.AccessEnum.Filesystem,
+            Title = "Choose the Empires: Dawn of the Modern World folder",
+        };
+        _folderDialog.DirSelected += path =>
+        {
+            if (!TryMount(path))
+            {
+                InstallLocator.TryValidate(path, InstallSource.Explicit, out _, out string? reason);
+                ShowMessage($"That folder is not a usable game installation.\n{reason}");
+            }
+        };
+        AddChild(_folderDialog);
+
+        ShowOnly(_messageLabel);
+    }
+
+    private bool TryMount(string? explicitPath)
+    {
+        GameInstall? install = InstallLocator.Locate(explicitPath);
+        if (install is null)
+        {
+            return false;
+        }
+
+        GameFileSystem fileSystem;
+        try
+        {
+            fileSystem = GameFileSystem.Mount(install, _campaignsBox.ButtonPressed);
+        }
+        catch (IOException ex)
+        {
+            ShowMessage($"The game archives could not be opened.\n{ex.Message}");
+            return false;
+        }
+
+        _audioPlayer.Stop();
+        _modelView.ClearModel();
+        _textureCache.Clear();
+        _fileSystem?.Dispose();
+        _fileSystem = fileSystem;
+        _install = install;
+
+        _allFiles.Clear();
+        _allFiles.AddRange(fileSystem.Files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase));
+
+        _installLabel.Text =
+            $"{install.RootPath}   version {install.Version ?? "unknown"}   " +
+            $"{fileSystem.Archives.Count} archives, {_allFiles.Count} files";
+        SavePath(install.RootPath);
+        RefreshFileList();
+        ShowMessage("Select a file on the left to preview it.");
+        return true;
+    }
+
+    private void RefreshFileList()
+    {
+        string filter = _searchBox.Text.Trim();
+        string[] extensions = Categories[Math.Max(0, _categoryBox.Selected)].Extensions;
+
+        _shownFiles.Clear();
+        _fileList.Clear();
+        foreach (GameFile file in _allFiles)
+        {
+            if (extensions.Length > 0 && !extensions.Contains(Path.GetExtension(file.Path), StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (filter.Length > 0 && !file.Path.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            _shownFiles.Add(file);
+            _fileList.AddItem(file.Path);
+        }
+
+        _countLabel.Text = $"{_shownFiles.Count} of {_allFiles.Count} files";
+    }
+
+    private void ShowFile(GameFile file)
+    {
+        if (_fileSystem is null)
+        {
+            return;
+        }
+
+        _audioPlayer.Stop();
+        string extension = Path.GetExtension(file.Path).ToLowerInvariant();
+
+        try
+        {
+            byte[] data = _fileSystem.ReadAllBytes(file);
+            string sizeText = data.Length == file.Length
+                ? $"{data.Length:N0} bytes"
+                : $"{data.Length:N0} bytes ({file.Length:N0} packed)";
+            _fileLabel.Text = $"{file.Path}   {sizeText}   from {file.Source}";
+
+            switch (extension)
+            {
+                case ".sst":
+                    SstTexture texture = SstTexture.Read(data);
+                    ShowTexture(texture.Image);
+                    _fileLabel.Text +=
+                        $"   {texture.Image.Width} x {texture.Image.Height}, {texture.Payload.ToString().ToUpperInvariant()}, " +
+                        $"{texture.MipCount} mip levels{(texture.Image.HasAlpha ? ", alpha" : string.Empty)}";
+                    break;
+                case ".tga":
+                    DecodedImage image = TgaDecoder.Decode(data);
+                    ShowTexture(image);
+                    _fileLabel.Text += $"   {image.Width} x {image.Height}";
+                    break;
+                case ".cem":
+                    ShowModel(file, data);
+                    break;
+                case ".dat" when file.Path.StartsWith("db/", StringComparison.OrdinalIgnoreCase):
+                    ShowTable(file, data);
+                    break;
+                case ".mp3":
+                    _audioPlayer.Stream = new AudioStreamMP3 { Data = data };
+                    ShowOnly(_audioPanel);
+                    _audioPlayer.Play();
+                    break;
+                case ".wav":
+                    _audioPlayer.Stream = AudioStreamWav.LoadFromBuffer(data);
+                    ShowOnly(_audioPanel);
+                    _audioPlayer.Play();
+                    break;
+                default:
+                    ShowText(data);
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException)
+        {
+            ShowMessage($"This file could not be shown.\n{ex.Message}");
+        }
+    }
+
+    private void ShowTexture(DecodedImage image)
+    {
+        _textureView.Texture = GodotAssetConverter.ToTexture(image, mipmaps: false);
+        ShowOnly(_texturePanel);
+    }
+
+    private void ShowModel(GameFile file, byte[] data)
+    {
+        CemModel model = CemModel.Read(data);
+
+        // Detail variants (_low, _med) share the texture of the full model.
+        string baseName = Path.GetFileNameWithoutExtension(file.Path);
+        foreach (string suffix in new[] { "_low", "_med" })
+        {
+            if (baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                baseName = baseName[..^suffix.Length];
+            }
+        }
+
+        ShowOnly(_modelView);
+        _modelView.ShowModel(model, baseName + "t", LoadTextureByName);
+    }
+
+    private Texture2D? LoadTextureByName(string name)
+    {
+        if (_fileSystem is null || string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        if (_textureCache.TryGetValue(name, out Texture2D? cached))
+        {
+            return cached;
+        }
+
+        Texture2D? result = null;
+        foreach (string candidate in new[] { $"textures/{name}.sst", $"textures/{name}.tga", $"models/{name}.tga" })
+        {
+            if (!_fileSystem.TryGetFile(candidate, out GameFile? file))
+            {
+                continue;
+            }
+
+            try
+            {
+                byte[] data = _fileSystem.ReadAllBytes(file);
+                DecodedImage image = candidate.EndsWith(".sst", StringComparison.Ordinal)
+                    ? SstTexture.Read(data).Image
+                    : TgaDecoder.Decode(data);
+                result = GodotAssetConverter.ToTexture(image);
+                break;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
+            {
+                GD.PushWarning($"Texture '{candidate}' could not be decoded: {ex.Message}");
+            }
+        }
+
+        _textureCache[name] = result;
+        return result;
+    }
+
+    private void ShowTable(GameFile file, byte[] data)
+    {
+        DbTable table = DbTable.Read(Path.GetFileNameWithoutExtension(file.Path), data);
+        if (!table.HasFixedRecords)
+        {
+            _fileLabel.Text += $"   {table.RecordCount} records of varying size (shown as raw bytes)";
+            ShowText(data);
+            return;
+        }
+
+        // Records start with a 100-byte name when they are large enough to hold one.
+        int valueStart = table.RecordSize > DbTable.NameFieldSize ? DbTable.NameFieldSize : 0;
+        int valueCount = Math.Min(MaxTableValueColumns, (table.RecordSize - valueStart) / 4);
+
+        _tableView.Clear();
+        _tableView.Columns = 2 + valueCount;
+        _tableView.SetColumnTitle(0, "#");
+        _tableView.SetColumnTitle(1, "Name");
+        _tableView.SetColumnExpand(0, false);
+        _tableView.SetColumnCustomMinimumWidth(0, 60);
+        _tableView.SetColumnCustomMinimumWidth(1, 260);
+        for (int c = 0; c < valueCount; c++)
+        {
+            _tableView.SetColumnTitle(2 + c, $"+{valueStart + (c * 4)}");
+            _tableView.SetColumnCustomMinimumWidth(2 + c, 90);
+        }
+
+        TreeItem root = _tableView.CreateItem();
+        int shown = 0;
+        foreach (DbRecord record in table.Records)
+        {
+            if (shown >= MaxTableRows)
+            {
+                break;
+            }
+
+            string name = valueStart > 0 ? record.Name : string.Empty;
+            TreeItem row = _tableView.CreateItem(root);
+            row.SetText(0, record.Index.ToString());
+            row.SetText(1, name);
+            for (int c = 0; c < valueCount; c++)
+            {
+                row.SetText(2 + c, FormatValue(record, valueStart + (c * 4)));
+            }
+
+            shown++;
+        }
+
+        _fileLabel.Text +=
+            $"   {table.RecordCount} records of {table.RecordSize} bytes. Columns are raw 4-byte values by offset; " +
+            "field meanings are not mapped yet.";
+        ShowOnly(_tableView);
+    }
+
+    private static string FormatValue(DbRecord record, int offset)
+    {
+        int integer = record.GetInt32(offset);
+        if (integer is > -100000 and < 100000)
+        {
+            return integer.ToString();
+        }
+
+        float single = record.GetSingle(offset);
+        float magnitude = Math.Abs(single);
+        return float.IsFinite(single) && magnitude is > 0.0001f and < 1000000f
+            ? single.ToString("0.####")
+            : $"0x{integer:X8}";
+    }
+
+    private void ShowText(byte[] data)
+    {
+        int length = Math.Min(data.Length, MaxTextPreviewBytes);
+        int printable = 0;
+        for (int i = 0; i < length; i++)
+        {
+            byte value = data[i];
+            if (value is 9 or 10 or 13 || (value >= 32 && value < 127))
+            {
+                printable++;
+            }
+        }
+
+        bool looksLikeText = length > 0 && printable >= length * 0.92;
+        var builder = new StringBuilder();
+        if (looksLikeText)
+        {
+            builder.Append(Encoding.Latin1.GetString(data, 0, length));
+        }
+        else
+        {
+            int dumpLength = Math.Min(length, 16 * 1024);
+            for (int offset = 0; offset < dumpLength; offset += 16)
+            {
+                builder.Append(offset.ToString("X6")).Append("  ");
+                int rowLength = Math.Min(16, dumpLength - offset);
+                for (int i = 0; i < 16; i++)
+                {
+                    builder.Append(i < rowLength ? data[offset + i].ToString("X2") : "  ").Append(' ');
+                }
+
+                builder.Append(' ');
+                for (int i = 0; i < rowLength; i++)
+                {
+                    byte value = data[offset + i];
+                    builder.Append(value >= 32 && value < 127 ? (char)value : '.');
+                }
+
+                builder.Append('\n');
+            }
+
+            length = dumpLength;
+        }
+
+        if (length < data.Length)
+        {
+            builder.Append($"\n... first {length:N0} of {data.Length:N0} bytes shown ...");
+        }
+
+        _textView.Text = builder.ToString();
+        ShowOnly(_textView);
+    }
+
+    private void ShowMessage(string text)
+    {
+        _messageLabel.Text = text;
+        ShowOnly(_messageLabel);
+    }
+
+    private void ShowOnly(Control visible)
+    {
+        foreach (Control control in new Control[] { _messageLabel, _texturePanel, _modelView, _textView, _tableView, _audioPanel })
+        {
+            control.Visible = control == visible;
+        }
+    }
+
+    private static string? LoadSavedPath()
+    {
+        var config = new ConfigFile();
+        return config.Load(SettingsPath) == Error.Ok ? config.GetValue("game", "path", string.Empty).AsString() : null;
+    }
+
+    private static void SavePath(string path)
+    {
+        var config = new ConfigFile();
+        config.Load(SettingsPath);
+        config.SetValue("game", "path", path);
+        config.Save(SettingsPath);
+    }
+
+    private static string? GetArgument(string prefix)
+    {
+        foreach (string argument in OS.GetCmdlineUserArgs())
+        {
+            if (argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return argument[prefix.Length..];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Automated check used for testing: <c>-- --select=&lt;virtual path&gt; --screenshot=&lt;png path&gt;</c>
+    /// opens one file, saves a picture of the window and quits.
+    /// </summary>
+    private async void RunAutomationIfRequested()
+    {
+        string? select = GetArgument("--select=");
+        string? screenshot = GetArgument("--screenshot=");
+        if (select is null && screenshot is null)
+        {
+            return;
+        }
+
+        if (select is not null && _fileSystem is not null && _fileSystem.TryGetFile(select, out GameFile? file))
+        {
+            ShowFile(file);
+        }
+        else if (select is not null)
+        {
+            GD.PrintErr($"File not found: {select}");
+        }
+
+        string? frameText = GetArgument("--frames=");
+        int frames = int.TryParse(frameText, out int parsed) ? parsed : 20;
+        for (int i = 0; i < frames; i++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        if (screenshot is not null)
+        {
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            Error result = GetViewport().GetTexture().GetImage().SavePng(screenshot);
+            GD.Print(result == Error.Ok ? $"Saved {screenshot}" : $"Could not save {screenshot}: {result}");
+        }
+
+        GetTree().Quit();
+    }
+}
