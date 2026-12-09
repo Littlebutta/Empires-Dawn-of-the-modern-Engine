@@ -74,6 +74,7 @@ void fragment() {
     private float _pitch = 0.75f;
     private float _distance = 100f;
     private Vector3 _target = Vector3.Zero;
+    private ScenarioObjectSet _objects = ScenarioObjectSet.Empty;
 
     /// <summary>The viewport that renders the terrain, for screenshots.</summary>
     public SubViewport Viewport => _viewport;
@@ -177,6 +178,7 @@ void fragment() {
     public void ShowObjects(ScenarioObjectSet set, Func<int, SceneryModel?> resolve, Func<string, Texture2D?> textureLoader)
     {
         ClearScenery();
+        _objects = set;
         var groups = new Dictionary<(int TypeId, int Player), List<ScenarioObject>>();
         foreach (ScenarioObject item in set.Objects)
         {
@@ -649,6 +651,32 @@ void fragment() {
         _target = ToWorld(column, row, 0f);
         _distance = distance;
         UpdateCamera();
+    }
+
+    /// <summary>
+    /// Moves the camera to the middle unit of one player (by its position in the player list).
+    /// Returns false when that player has no units on the map.
+    /// </summary>
+    public bool FocusOnPlayer(int playerIndex, float distance)
+    {
+        var units = new List<ScenarioObject>();
+        foreach (ScenarioObject item in _objects.Objects)
+        {
+            if (item.IsUnit && item.PlayerIndex == playerIndex)
+            {
+                units.Add(item);
+            }
+        }
+
+        if (units.Count == 0)
+        {
+            return false;
+        }
+
+        units.Sort((a, b) => (a.X + a.Y).CompareTo(b.X + b.Y));
+        ScenarioObject middle = units[units.Count / 2];
+        FocusOn(middle.X, middle.Y, distance);
+        return true;
     }
 
     private void UpdateCamera()

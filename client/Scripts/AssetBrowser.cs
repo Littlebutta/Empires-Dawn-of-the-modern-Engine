@@ -762,7 +762,7 @@ public partial class AssetBrowser : Control
 
     /// <summary>
     /// Automated check used for testing: <c>-- --select=&lt;virtual path&gt; --screenshot=&lt;png path&gt;</c>
-    /// opens one file (with <c>--focus=column,row,distance</c> a map camera can be placed), saves a picture of the window and quits.
+    /// opens one file (<c>--focus=column,row,distance</c> or <c>--focus-player=index,distance</c> places the map camera), saves a picture of the window and quits.
     /// </summary>
     private async void RunAutomationIfRequested()
     {
@@ -789,6 +789,15 @@ public partial class AssetBrowser : Control
             && float.TryParse(focus[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float focusDistance))
         {
             _terrainView.FocusOn(focusColumn, focusRow, focusDistance);
+        }
+
+        string[] focusPlayer = (GetArgument("--focus-player=") ?? string.Empty).Split(',');
+        if (focusPlayer.Length == 2
+            && int.TryParse(focusPlayer[0], out int focusIndex)
+            && float.TryParse(focusPlayer[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float playerDistance)
+            && !_terrainView.FocusOnPlayer(focusIndex, playerDistance))
+        {
+            GD.PrintErr($"Player {focusIndex} has no units on this map");
         }
 
         string? frameText = GetArgument("--frames=");
