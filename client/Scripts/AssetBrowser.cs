@@ -762,7 +762,7 @@ public partial class AssetBrowser : Control
 
     /// <summary>
     /// Automated check used for testing: <c>-- --select=&lt;virtual path&gt; --screenshot=&lt;png path&gt;</c>
-    /// opens one file (<c>--focus=column,row,distance</c> or <c>--focus-player=index,distance</c> places the map camera), saves a picture of the window and quits.
+    /// opens one file (<c>--focus=column,row,distance[,yaw,pitch]</c> or <c>--focus-player=index,distance</c> places the map camera), saves a picture of the window and quits.
     /// </summary>
     private async void RunAutomationIfRequested()
     {
@@ -783,12 +783,14 @@ public partial class AssetBrowser : Control
         }
 
         string[] focus = (GetArgument("--focus=") ?? string.Empty).Split(',');
-        if (focus.Length == 3
+        if (focus.Length >= 3
             && float.TryParse(focus[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float focusColumn)
             && float.TryParse(focus[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float focusRow)
             && float.TryParse(focus[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float focusDistance))
         {
-            _terrainView.FocusOn(focusColumn, focusRow, focusDistance);
+            float? focusYaw = focus.Length > 3 && float.TryParse(focus[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float yawValue) ? yawValue : null;
+            float? focusPitch = focus.Length > 4 && float.TryParse(focus[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float pitchValue) ? pitchValue : null;
+            _terrainView.FocusOn(focusColumn, focusRow, focusDistance, focusYaw, focusPitch);
         }
 
         string[] focusPlayer = (GetArgument("--focus-player=") ?? string.Empty).Split(',');

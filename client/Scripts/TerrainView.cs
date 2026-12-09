@@ -158,7 +158,7 @@ void fragment() {
 
         _sun.DirectionalShadowMaxDistance = Math.Max(120f, span * 1.6f);
         _target = new Vector3(center.X, 0f, center.Z);
-        _distance = Math.Max(20f, span * 0.95f);
+        _distance = Math.Max(20f, span * 1.55f);
         _yaw = 0.6f;
         _pitch = 0.75f;
         UpdateCamera();
@@ -620,7 +620,7 @@ void fragment() {
         _scenery = new Node3D();
         _viewport.AddChild(_scenery);
 
-        _camera = new Camera3D { Fov = 40f, Near = 0.2f, Far = 6000f, Current = true };
+        _camera = new Camera3D { Fov = 25f, Near = 0.2f, Far = 6000f, Current = true };
         _viewport.AddChild(_camera);
     }
 
@@ -649,10 +649,12 @@ void fragment() {
     }
 
     /// <summary>Moves the camera to look at one grid position from the given distance.</summary>
-    public void FocusOn(float column, float row, float distance)
+    public void FocusOn(float column, float row, float distance, float? yaw = null, float? pitch = null)
     {
         _target = ToWorld(column, row, 0f);
         _distance = distance;
+        _yaw = yaw ?? _yaw;
+        _pitch = pitch ?? _pitch;
         UpdateCamera();
     }
 
