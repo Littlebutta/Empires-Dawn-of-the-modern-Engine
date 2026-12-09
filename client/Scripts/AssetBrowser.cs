@@ -70,6 +70,7 @@ public partial class AssetBrowser : Control
     public override void _Ready()
     {
         BuildInterface();
+        BuildMenu();
 
         string? saved = LoadSavedPath();
         string? requested = GetArgument("--game=") ?? saved;
@@ -80,6 +81,11 @@ public partial class AssetBrowser : Control
                 "Press \"Choose game folder\" and pick the folder that contains Empires_DMW.exe.");
         }
 
+        ShowSetup(false);
+
+        // Automated checks go straight to what they test; "--menu" keeps the menu up for them.
+        bool automated = GetArgument("--select=") is not null || GetArgument("--screenshot=") is not null || GetArgument("--skirmish=") is not null;
+        _menu.Visible = !automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
         RunAutomationIfRequested();
     }
 
@@ -109,7 +115,10 @@ public partial class AssetBrowser : Control
 
         var topBar = new HBoxContainer();
         root.AddChild(topBar);
-        topBar.AddChild(new Label { Text = "OpenEDMW asset viewer" });
+        _menuButton = new Button { Text = "Main menu" };
+        _menuButton.Pressed += ShowMenu;
+        topBar.AddChild(_menuButton);
+        topBar.AddChild(new Label { Text = "OpenEDMW" });
         topBar.AddChild(new VSeparator());
         _installLabel = new Label
         {
@@ -129,6 +138,7 @@ public partial class AssetBrowser : Control
         root.AddChild(split);
 
         var left = new VBoxContainer { CustomMinimumSize = new Vector2(300, 0) };
+        _leftPanel = left;
         split.AddChild(left);
         _searchBox = new LineEdit { PlaceholderText = "Filter by name, for example infantry", ClearButtonEnabled = true };
         _searchBox.TextChanged += _ => RefreshFileList();
@@ -839,6 +849,7 @@ public partial class AssetBrowser : Control
     /// Automated check used for testing: <c>-- --select=&lt;virtual path&gt; --screenshot=&lt;png path&gt;</c>
     /// opens one file (<c>--focus=column,row,distance[,yaw,pitch]</c> or <c>--focus-player=index,distance</c> places the map camera;
     /// <c>--play-test=player,column,row</c> starts the play test and orders that player's units to a tile;
+    /// <c>--skirmish=tiles,players,map number</c> starts a skirmish match and <c>--menu</c> shows the main menu;
     /// <c>--play-gather</c> sends every citizen to the nearest resource;
     /// <c>--play-follow=name text,distance</c> keeps the camera on one of its units), saves a picture of the window and quits.
     /// </summary>
@@ -846,7 +857,13 @@ public partial class AssetBrowser : Control
     {
         string? select = GetArgument("--select=");
         string? screenshot = GetArgument("--screenshot=");
-        if (select is null && screenshot is null)
+        string[] skirmish = (GetArgument("--skirmish=") ?? string.Empty).Split(',');
+        bool skirmishRequested = skirmish.Length == 3
+            && int.TryParse(skirmish[0], out int skirmishTiles)
+            && int.TryParse(skirmish[1], out int skirmishPlayers)
+            && int.TryParse(skirmish[2], out int skirmishSeed)
+            && StartSkirmish(skirmishTiles, skirmishPlayers, skirmishSeed);
+        if (select is null && screenshot is null && !skirmishRequested)
         {
             return;
         }
@@ -908,7 +925,7 @@ public partial class AssetBrowser : Control
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
 
-        if (gatherTest || playTest.Length == 3)
+        if (gatherTest || playTest.Length == 3 || skirmishRequested)
         {
             GD.Print(_terrainView.PlaySummary());
         }

@@ -297,6 +297,45 @@ public class SimTests
         Assert.NotEqual(world.GetPosition(a), world.GetPosition(b));
     }
 
+    [Fact]
+    public void Skirmish_maps_are_repeatable_and_give_every_player_a_fair_start()
+    {
+        SkirmishMap map = SkirmishMap.Generate(42, 96, 3);
+        SkirmishMap again = SkirmishMap.Generate(42, 96, 3);
+        SkirmishMap other = SkirmishMap.Generate(43, 96, 3);
+
+        Assert.Equal(97, map.PointsPerSide);
+        Assert.Equal(3, map.Starts.Count);
+        Assert.Equal(map.Objects, again.Objects);
+        Assert.NotEqual(map.Objects, other.Objects);
+        for (int row = 0; row < map.PointsPerSide; row++)
+        {
+            for (int column = 0; column < map.PointsPerSide; column++)
+            {
+                Assert.Equal(map.GetHeight(column, row), again.GetHeight(column, row));
+                Assert.InRange(map.GetHeight(column, row), 1, 4 * SkirmishMap.HeightScale);
+            }
+        }
+
+        for (int player = 1; player <= 3; player++)
+        {
+            Assert.Equal(1, map.Objects.Count(o => o.Kind == MapObjectKind.TownCenter && o.Player == player));
+            Assert.Equal(5, map.Objects.Count(o => o.Kind == MapObjectKind.Citizen && o.Player == player));
+
+            // The ground under a town centre is level.
+            (int x, int y) = map.Starts[player - 1];
+            Assert.Equal(map.GetHeight(x, y), map.GetHeight(x + 5, y - 5));
+        }
+
+        Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.Tree) > 150);
+        Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.GoldMine) >= 3);
+        Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.StoneMine) >= 3);
+        Assert.Equal(18, map.Objects.Count(o => o.Kind == MapObjectKind.ForageBush));
+        SkirmishMap clamped = SkirmishMap.Generate(1, 10, 9);
+        Assert.Equal(SkirmishMap.MaxPlayers, clamped.Starts.Count);
+        Assert.Equal(SkirmishMap.MinTiles, clamped.Tiles);
+    }
+
     private static NavGrid Grid(params string[] rows)
     {
         var cells = new bool[rows.Length * rows[0].Length];

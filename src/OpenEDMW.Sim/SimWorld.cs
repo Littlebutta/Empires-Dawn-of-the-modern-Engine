@@ -160,6 +160,22 @@ public sealed class SimWorld
         _siteReach.Add(Fix64.Max(MeleeReach, reach));
     }
 
+    /// <summary>Gives a player resources, for example the stock a match starts with.</summary>
+    public void AddToStockpile(int player, ResourceKind kind, int amount)
+    {
+        if (player < 0 || amount <= 0)
+        {
+            return;
+        }
+
+        while (_stockpiles.Count <= player)
+        {
+            _stockpiles.Add(new int[ResourceKindCount]);
+        }
+
+        _stockpiles[player][(int)kind] += amount;
+    }
+
     /// <summary>How much of a resource a player has stockpiled.</summary>
     public int GetStockpile(int player, ResourceKind kind) =>
         (uint)player < (uint)_stockpiles.Count ? _stockpiles[player][(int)kind] : 0;

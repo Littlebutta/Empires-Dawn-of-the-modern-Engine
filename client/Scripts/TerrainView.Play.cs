@@ -20,6 +20,15 @@ public partial class TerrainView
         "   Drag to select, right-click to move or attack, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
 
     /// <summary>Object table speeds are small numbers; this turns them into tiles per second. Not checked against the game.</summary>
+    private const string SkirmishHelp =
+        "   Drag to select your units, right-click to move, attack or gather, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
+
+    // What every player starts a skirmish with. Guesses until db/dbstartingresources.dat is used.
+    private const int StartingWood = 200;
+    private const int StartingFood = 200;
+    private const int StartingStone = 100;
+    private const int StartingGold = 100;
+
     private const float SpeedScale = 4f;
     private const float WaterLine = -0.15f;
 
@@ -97,6 +106,9 @@ public partial class TerrainView
     private Node3D? _unitNodes;
     private double _tickAccumulator;
     private int _followUnit = -1;
+
+    /// <summary>The player the person at the keyboard commands; -1 in the play test, where they command everyone.</summary>
+    private int _humanPlayer = -1;
     private MultiMesh? _selectionRings;
     private MultiMeshInstance3D? _selectionNode;
     private MultiMesh? _healthBars;
@@ -144,7 +156,7 @@ public partial class TerrainView
         if (_labelTick != _world.Tick)
         {
             _labelTick = _world.Tick;
-            _helpLabel.Text = PlayHelp + "   " + StockpileText();
+            _helpLabel.Text = "   " + StockpileText() + (_humanPlayer >= 0 ? SkirmishHelp : PlayHelp);
         }
 
         if (_orderMarker is not null && _orderMarker.Visible)
@@ -197,6 +209,82 @@ public partial class TerrainView
         }
 
         return $"No play test unit is named like '{nameText}'";
+    }
+
+    /// <summary>
+    /// Starts a skirmish match on the map that is shown: the person commands one player, everyone
+    /// gets starting resources and the computer's citizens go gathering. Returns a one-line summary.
+    /// </summary>
+    public string StartSkirmish(int humanPlayer, Vector2 startTile)
+    {
+        StopPlay();
+        _playBox.ButtonPressed = true;
+        if (_world is null)
+        {
+            return "The match could not start";
+        }
+
+        _humanPlayer = humanPlayer;
+        _playBox.Visible = false;
+        var players = new SortedSet<int>();
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            players.Add(_world.GetOwner(id));
+        }
+
+        foreach (int player in players)
+        {
+            if (player == SimWorld.NeutralPlayer)
+            {
+                continue;
+            }
+
+            _world.AddToStockpile(player, ResourceKind.Wood, StartingWood);
+            _world.AddToStockpile(player, ResourceKind.Food, StartingFood);
+            _world.AddToStockpile(player, ResourceKind.Stone, StartingStone);
+            _world.AddToStockpile(player, ResourceKind.Gold, StartingGold);
+        }
+
+        // The computer's opening move for now: every citizen works the nearest resource.
+        int sent = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsGatherer(id) && _world.GetOwner(id) != humanPlayer)
+            {
+                sent += SendToNearestNode(id) ? 1 : 0;
+            }
+        }
+
+        FocusOn(startTile.X, startTile.Y, 32f);
+        return $"Skirmish started: {players.Count} players, {_playUnits.Count} units, {_world.ResourceNodeCount} resource nodes, {sent} computer citizens gathering.";
+    }
+
+    private bool SendToNearestNode(int unitId)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        int nearest = -1;
+        float nearestDistance = float.MaxValue;
+        for (int node = 0; node < _world.ResourceNodeCount; node++)
+        {
+            float distance = ToVector(_world.GetNodePosition(node)).DistanceSquaredTo(_playUnits[unitId].Current);
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearest = node;
+            }
+        }
+
+        if (nearest < 0)
+        {
+            return false;
+        }
+
+        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(unitId), CommandType.Gather, new[] { unitId }, FixVector2.Zero, nearest));
+        return true;
     }
 
     private void StartPlay()
@@ -337,6 +425,8 @@ public partial class TerrainView
         _nodeObjects.Clear();
         _nodeShown.Clear();
         _world = null;
+        _humanPlayer = -1;
+        _playBox.Visible = true;
         _followUnit = -1;
         _playUnits.Clear();
         _selected.Clear();
@@ -452,15 +542,15 @@ public partial class TerrainView
             return string.Empty;
         }
 
-        if (_selected.Count == 0)
+        if (_selected.Count == 0 && _humanPlayer < 0)
         {
             return $"{_playUnits.Count:N0} movable units. You command every player in this test.";
         }
 
-        int player = _world.GetOwner(_selected[0]);
-        return $"Player {player}: wood {_world.GetStockpile(player, ResourceKind.Wood)}, stone {_world.GetStockpile(player, ResourceKind.Stone)}, "
-            + $"food {_world.GetStockpile(player, ResourceKind.Food)}, gold {_world.GetStockpile(player, ResourceKind.Gold)}, "
-            + $"iron {_world.GetStockpile(player, ResourceKind.Iron)}. Right-click a tree, bush or mine with citizens selected to gather.";
+        int player = _humanPlayer >= 0 ? _humanPlayer : _world.GetOwner(_selected[0]);
+        return $"Player {player}:  Wood {_world.GetStockpile(player, ResourceKind.Wood)}   Food {_world.GetStockpile(player, ResourceKind.Food)}   "
+            + $"Stone {_world.GetStockpile(player, ResourceKind.Stone)}   Gold {_world.GetStockpile(player, ResourceKind.Gold)}   "
+            + $"Iron {_world.GetStockpile(player, ResourceKind.Iron)}.";
     }
 
     /// <summary>
@@ -484,23 +574,7 @@ public partial class TerrainView
             }
 
             gatherers++;
-            int nearest = -1;
-            float nearestDistance = float.MaxValue;
-            for (int node = 0; node < _world.ResourceNodeCount; node++)
-            {
-                float distance = ToVector(_world.GetNodePosition(node)).DistanceSquaredTo(_playUnits[id].Current);
-                if (distance < nearestDistance)
-                {
-                    nearestDistance = distance;
-                    nearest = node;
-                }
-            }
-
-            if (nearest >= 0)
-            {
-                _world.Enqueue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(id), CommandType.Gather, new[] { id }, FixVector2.Zero, nearest));
-                sent++;
-            }
+            sent += SendToNearestNode(id) ? 1 : 0;
         }
 
         return $"Gather test: {_world.ResourceNodeCount} resource nodes, {gatherers} citizens, {sent} sent to gather";
@@ -1094,7 +1168,7 @@ public partial class TerrainView
         float nearestDistance = ClickRadiusPixels;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_playUnits[id].Dead)
+            if (_playUnits[id].Dead || (_humanPlayer >= 0 && _world is not null && _world.GetOwner(id) != _humanPlayer))
             {
                 continue;
             }

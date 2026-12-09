@@ -47,6 +47,15 @@ Maps live in the campaign archives, so keep "Include campaign archives" ticked.
 
 The viewer also shows `db/dbtechtree.dat` as a typed table (epoch, kind, costs, build time and which objects build each entry), and `tools/OpenEDMW.Tools.ScnInfo` lists the object types placed in a scenario.
 
+## Skirmish (Milestone 2, in progress)
+
+The program opens on a main menu. **Skirmish** asks for a map size, the number of opponents and a map number,
+then generates a map (the same number always gives the same map) and starts a match: you are player 1 with a
+town centre and five citizens, and every player starts with some resources. Drag to select your units,
+right-click to move, attack an enemy or gather from a tree, bush or mine. The computer's citizens gather on
+their own; it does not build or attack yet. Training units and placing buildings are the next steps.
+**Main menu** in the top bar leaves the match.
+
 ## Play test (Milestone 2, first step)
 
 Open a map in the viewer and tick **Play test**. The units placed on the map become simulation units:

@@ -86,6 +86,35 @@ public sealed class ScenarioTerrain
         return used.ToArray();
     }
 
+    /// <summary>
+    /// Builds a square terrain from plain arrays, for maps that are generated and not read from a
+    /// scenario. Every grid point belongs to the map.
+    /// </summary>
+    /// <param name="tiles">Map side in tiles; the arrays hold (tiles + 1) squared values, row by row.</param>
+    /// <param name="heights">Ground height at each grid point.</param>
+    /// <param name="terrainIds">Terrain type at each grid point.</param>
+    /// <param name="environmentName">Lighting environment name, or an empty string.</param>
+    /// <exception cref="ArgumentException">An array has the wrong length.</exception>
+    public static ScenarioTerrain Create(int tiles, float[] heights, byte[] terrainIds, string environmentName)
+    {
+        int gridSize = tiles + 1;
+        int count = gridSize * gridSize;
+        if (tiles < 1 || heights.Length != count || terrainIds.Length != count)
+        {
+            throw new ArgumentException("The arrays must hold (tiles + 1) squared values.");
+        }
+
+        var present = new bool[count];
+        Array.Fill(present, true);
+        var normals = new ushort[count];
+        Array.Fill(normals, CemNormalTable.None);
+        int width = tiles / 2;
+        return new ScenarioTerrain(width, tiles - width, SupportedVersion, present, (float[])heights.Clone(), normals, (byte[])terrainIds.Clone(), environmentName)
+        {
+            PointCount = count,
+        };
+    }
+
     /// <summary>Decodes an unpacked terrain block.</summary>
     /// <exception cref="InvalidDataException">The block is damaged or has an unknown version.</exception>
     public static ScenarioTerrain Read(ReadOnlySpan<byte> data)

@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Godot;
+using OpenEDMW.Assets.Database;
+using OpenEDMW.Assets.Scenarios;
+using OpenEDMW.Assets.Vfs;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// The main menu and the skirmish setup screen, and the code that turns a generated
+/// <see cref="SkirmishMap"/> into terrain and objects made from the installed game's own files.
+/// </summary>
+public partial class AssetBrowser
+{
+    private const int TreeFamily = 34;
+    private const int CitizenFamily = 36;
+    private const int MaxTreeModels = 6;
+
+    private static readonly (string Label, int Tiles)[] MapSizes =
+    {
+        ("Small (80 x 80)", 80),
+        ("Medium (120 x 120)", 120),
+        ("Large (160 x 160)", 160),
+    };
+
+    private static readonly (string Name, Color Color)[] PlayerSetup =
+    {
+        ("World", new Color(0.75f, 0.75f, 0.75f)),
+        ("You", new Color(0.2f, 0.4f, 1f)),
+        ("Red", new Color(0.9f, 0.15f, 0.15f)),
+        ("Green", new Color(0.15f, 0.75f, 0.2f)),
+        ("Yellow", new Color(0.95f, 0.85f, 0.15f)),
+    };
+
+    private Control _leftPanel = null!;
+    private Control _menu = null!;
+    private Control _menuButtons = null!;
+    private Control _setupPanel = null!;
+    private Label _menuNote = null!;
+    private OptionButton _sizeBox = null!;
+    private OptionButton _opponentBox = null!;
+    private SpinBox _seedBox = null!;
+    private Button _menuButton = null!;
+
+    /// <summary>Builds the menu that covers the window when the program starts.</summary>
+    private void BuildMenu()
+    {
+        _menu = new ColorRect { Color = new Color(0.07f, 0.08f, 0.1f) };
+        _menu.SetAnchorsPreset(LayoutPreset.FullRect);
+        AddChild(_menu);
+
+        var center = new CenterContainer();
+        center.SetAnchorsPreset(LayoutPreset.FullRect);
+        _menu.AddChild(center);
+        var column = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
+        column.AddThemeConstantOverride("separation", 14);
+        center.AddChild(column);
+
+        var title = new Label { Text = "OpenEDMW", HorizontalAlignment = HorizontalAlignment.Center };
+        title.AddThemeFontSizeOverride("font_size", 56);
+        column.AddChild(title);
+        column.AddChild(new Label
+        {
+            Text = "An open engine for Empires: Dawn of the Modern World",
+            HorizontalAlignment = HorizontalAlignment.Center,
+        });
+        _menuNote = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Modulate = new Color(1f, 0.8f, 0.4f),
+        };
+        column.AddChild(_menuNote);
+
+        _menuButtons = new VBoxContainer();
+        _menuButtons.AddThemeConstantOverride("separation", 10);
+        column.AddChild(_menuButtons);
+        AddMenuButton(_menuButtons, "Skirmish", () => ShowSetup(true));
+        AddMenuButton(_menuButtons, "Asset viewer", () => _menu.Visible = false);
+        AddMenuButton(_menuButtons, "Choose game folder", () => _folderDialog.PopupCenteredRatio(0.6f));
+        AddMenuButton(_menuButtons, "Quit", () => GetTree().Quit());
+
+        _setupPanel = new VBoxContainer { Visible = false };
+        _setupPanel.AddThemeConstantOverride("separation", 10);
+        column.AddChild(_setupPanel);
+        var heading = new Label { Text = "Skirmish", HorizontalAlignment = HorizontalAlignment.Center };
+        heading.AddThemeFontSizeOverride("font_size", 28);
+        _setupPanel.AddChild(heading);
+
+        var grid = new GridContainer { Columns = 2 };
+        grid.AddThemeConstantOverride("h_separation", 16);
+        grid.AddThemeConstantOverride("v_separation", 8);
+        _setupPanel.AddChild(grid);
+        grid.AddChild(new Label { Text = "Map size" });
+        _sizeBox = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        foreach ((string label, _) in MapSizes)
+        {
+            _sizeBox.AddItem(label);
+        }
+
+        _sizeBox.Selected = 1;
+        grid.AddChild(_sizeBox);
+        grid.AddChild(new Label { Text = "Opponents" });
+        _opponentBox = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        for (int opponents = 1; opponents < SkirmishMap.MaxPlayers; opponents++)
+        {
+            _opponentBox.AddItem(opponents.ToString(CultureInfo.InvariantCulture));
+        }
+
+        grid.AddChild(_opponentBox);
+        grid.AddChild(new Label { Text = "Map number" });
+        _seedBox = new SpinBox { MinValue = 1, MaxValue = 999999, Value = 1 + (GD.Randi() % 999999), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        grid.AddChild(_seedBox);
+        _setupPanel.AddChild(new Label
+        {
+            Text = "The same map number always gives the same map.",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Modulate = new Color(1f, 1f, 1f, 0.6f),
+        });
+        AddMenuButton(_setupPanel, "Start match", () =>
+            StartSkirmish(MapSizes[Math.Max(0, _sizeBox.Selected)].Tiles, Math.Max(0, _opponentBox.Selected) + 2, (int)_seedBox.Value));
+        AddMenuButton(_setupPanel, "Back", () => ShowSetup(false));
+    }
+
+    private static void AddMenuButton(Control parent, string text, Action pressed)
+    {
+        var button = new Button { Text = text, CustomMinimumSize = new Vector2(0, 44) };
+        button.Pressed += pressed;
+        parent.AddChild(button);
+    }
+
+    private void ShowSetup(bool setup)
+    {
+        _menuButtons.Visible = !setup;
+        _setupPanel.Visible = setup;
+        _menuNote.Text = _fileSystem is null
+            ? "The game was not found. Choose the folder that contains Empires_DMW.exe first."
+            : string.Empty;
+    }
+
+    /// <summary>Leaves a match or the viewer and shows the main menu again.</summary>
+    private void ShowMenu()
+    {
+        _terrainView.ClearTerrain();
+        _leftPanel.Visible = true;
+        ShowMessage("Select a file on the left.");
+        ShowSetup(false);
+        _menu.Visible = true;
+    }
+
+    /// <summary>
+    /// Generates a map and starts a match on it: the human is player 1, the other players are
+    /// run by the computer. Returns false, with a note on the menu, when the game files are missing.
+    /// </summary>
+    private bool StartSkirmish(int tiles, int players, int seed)
+    {
+        if (_fileSystem is null || !_fileSystem.TryGetFile("db/dbterrain.dat", out GameFile? terrainTable))
+        {
+            ShowSetup(true);
+            return false;
+        }
+
+        LoadSceneryTables();
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players);
+        IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
+        byte grass = FindTerrain(types, "Base Grass", 0);
+        byte sand = FindTerrain(types, "GrassySand", grass);
+
+        int side = map.PointsPerSide;
+        var heights = new float[side * side];
+        var ground = new byte[side * side];
+        for (int row = 0; row < side; row++)
+        {
+            for (int column = 0; column < side; column++)
+            {
+                heights[(row * side) + column] = map.GetHeight(column, row) / (float)SkirmishMap.HeightScale;
+                ground[(row * side) + column] = map.IsSand(column, row) ? sand : grass;
+            }
+        }
+
+        ScenarioTerrain terrain = ScenarioTerrain.Create(map.Tiles, heights, ground, "grasslands");
+
+        // Pick the game objects that stand in for each kind of map object.
+        List<int> trees = FindObjects(item => item.FamilyId == TreeFamily, MaxTreeModels);
+        var typeFor = new Dictionary<MapObjectKind, int>
+        {
+            [MapObjectKind.GoldMine] = FindObject("Res - Gold Mine"),
+            [MapObjectKind.StoneMine] = FindObject("Res - Stone Mine"),
+            [MapObjectKind.ForageBush] = FindObject("Res - Forage Bush"),
+            [MapObjectKind.TownCenter] = FindObject("Town Center (English)", "Town Center"),
+            [MapObjectKind.Citizen] = FindObject("Citizen (English)", "Citizen"),
+        };
+
+        var placed = new List<ScenarioObject>();
+        var missing = new SortedSet<string>();
+        for (int i = 0; i < map.Objects.Count; i++)
+        {
+            MapObject item = map.Objects[i];
+            int typeId = item.Kind == MapObjectKind.Tree
+                ? (trees.Count > 0 ? trees[item.Variant % trees.Count] : -1)
+                : typeFor[item.Kind];
+            if (typeId < 0)
+            {
+                missing.Add(item.Kind.ToString());
+                continue;
+            }
+
+            float x = item.X.ToFloat();
+            float y = item.Y.ToFloat();
+            bool isUnit = item.Kind is MapObjectKind.TownCenter or MapObjectKind.Citizen;
+            float angle = item.Kind == MapObjectKind.Tree ? item.Variant * (Mathf.Tau / 1024f) : 0f;
+            placed.Add(new ScenarioObject(typeId, i + 1, x, y, GroundHeight(heights, side, x, y), angle, isUnit, item.Player));
+        }
+
+        var playerList = new List<ScenarioPlayer>();
+        for (int player = 0; player <= players; player++)
+        {
+            (string name, Color color) = PlayerSetup[player];
+            playerList.Add(new ScenarioPlayer(name, color.R, color.G, color.B, 0));
+        }
+
+        _menu.Visible = false;
+        _leftPanel.Visible = false;
+        _fileLabel.Text = $"Skirmish, map number {seed}, {map.Tiles} x {map.Tiles} tiles, {players} players";
+        ShowOnly(_terrainView);
+        _terrainView.ShowTerrain(terrain, types, LoadImageByName);
+        _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
+        (int startX, int startY) = map.Starts[0];
+        string summary = _terrainView.StartSkirmish(1, new Vector2(startX, startY));
+        if (missing.Count > 0)
+        {
+            summary += $" Not found in the game files: {string.Join(", ", missing)}.";
+        }
+
+        GD.Print(summary);
+        return true;
+    }
+
+    private static byte FindTerrain(IReadOnlyList<TerrainType> types, string name, byte fallback)
+    {
+        foreach (TerrainType type in types)
+        {
+            if (type.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && type.Id is >= 0 and <= byte.MaxValue)
+            {
+                return (byte)type.Id;
+            }
+        }
+
+        return fallback;
+    }
+
+    /// <summary>
+    /// The id of the first object whose name ends with one of the texts and whose model can be
+    /// loaded, trying the texts in order; -1 when there is none.
+    /// </summary>
+    private int FindObject(params string[] nameEndings)
+    {
+        foreach (string ending in nameEndings)
+        {
+            List<int> found = FindObjects(
+                item => item.Name.EndsWith(ending, StringComparison.OrdinalIgnoreCase)
+                    || item.Name.Contains(ending + " ", StringComparison.OrdinalIgnoreCase),
+                1);
+            if (found.Count > 0)
+            {
+                return found[0];
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>The ids, in ascending order, of up to <paramref name="limit"/> matching objects whose models load.</summary>
+    private List<int> FindObjects(Func<GameObject, bool> matches, int limit)
+    {
+        var ids = new List<int>();
+        if (_objectsById is null)
+        {
+            return ids;
+        }
+
+        var candidates = new List<int>();
+        foreach ((int id, GameObject item) in _objectsById)
+        {
+            if (matches(item))
+            {
+                candidates.Add(id);
+            }
+        }
+
+        candidates.Sort();
+        foreach (int id in candidates)
+        {
+            if (ids.Count >= limit)
+            {
+                break;
+            }
+
+            if (ResolveScenery(id) is not null)
+            {
+                ids.Add(id);
+            }
+        }
+
+        return ids;
+    }
+
+    private static float GroundHeight(float[] heights, int side, float x, float y)
+    {
+        int column = Math.Clamp((int)MathF.Floor(x), 0, side - 2);
+        int row = Math.Clamp((int)MathF.Floor(y), 0, side - 2);
+        float fx = Math.Clamp(x - column, 0f, 1f);
+        float fy = Math.Clamp(y - row, 0f, 1f);
+        float top = Mathf.Lerp(heights[(row * side) + column], heights[(row * side) + column + 1], fx);
+        float bottom = Mathf.Lerp(heights[((row + 1) * side) + column], heights[((row + 1) * side) + column + 1], fx);
+        return Mathf.Lerp(top, bottom, fy);
+    }
+}

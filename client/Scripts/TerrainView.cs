@@ -690,7 +690,8 @@ void fragment() {
         };
         bar.AddChild(_playBox);
 
-        _helpLabel = new Label { Text = ViewHelp };
+        // Clipped so a long line can never push the window's layout wider than the screen.
+        _helpLabel = new Label { Text = ViewHelp, ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         bar.AddChild(_helpLabel);
 
         _infoLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
