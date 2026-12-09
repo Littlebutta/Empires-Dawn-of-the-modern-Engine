@@ -113,23 +113,30 @@ public class ScenarioTests
     }
 
     [Fact]
-    public void ScenarioObjects_finds_scenery_records_and_ignores_noise()
+    public void ScenarioObjects_finds_players_scenery_and_units()
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
         writer.Write(new byte[200]);
-        WriteObject(writer, typeId: 1779, column: 28, row: 33, instanceId: 0x900, x: 28.4f, y: 33.2f, z: 0.21f, angle: 0.785f, padding: 78);
-        writer.Write(-6); // a stray marker without a valid record before it
-        WriteObject(writer, typeId: 1726, column: 5, row: 6, instanceId: 0x901, x: 5.5f, y: 6.5f, z: -0.1f, angle: 3f, padding: 62);
-        WriteObject(writer, typeId: 1726, column: 500, row: 6, instanceId: 0x902, x: 500.5f, y: 6.5f, z: 0f, angle: 0f, padding: 62);
-        writer.Write(new byte[16]);
+        WritePlayer(writer, "World", 1f, 1f, 1f, 2);
+        writer.Write(1);
+        WriteObject(writer, typeId: 1779, kind: 0, column: 28, row: 33, instanceId: 0x900, x: 28.4f, y: 33.2f, z: 0.21f, angle: 0.785f, padding: 78);
+        writer.Write(0);
+        writer.Write(-6);
+        WriteObject(writer, typeId: 1726, kind: 0, column: 500, row: 6, instanceId: 0x902, x: 500.5f, y: 6.5f, z: 0f, angle: 0f, padding: 62);
+        WritePlayer(writer, "Korea", 0.8f, 0.6f, 0f, 1);
+        WriteObject(writer, typeId: 359, kind: 1, column: 18, row: 62, instanceId: 0x9AF, x: 17.8f, y: 62.4f, z: 1.9f, angle: 0.3f, padding: 62);
+        writer.Write(new byte[900]);
+        writer.Write(-6);
+        writer.Write(new byte[200]);
 
-        IReadOnlyList<ScenarioObject> objects = ScenarioObjects.Read(stream.ToArray(), gridSize: 53);
+        ScenarioObjectSet set = ScenarioObjects.Read(stream.ToArray(), gridSize: 131, maxTypeId: 1990);
 
-        Assert.Equal(2, objects.Count);
-        Assert.Equal(new ScenarioObject(1779, 0x900, 28.4f, 33.2f, 0.21f, 0.785f), objects[0]);
-        Assert.Equal(1726, objects[1].TypeId);
-        Assert.Equal(0x901, objects[1].InstanceId);
+        Assert.Equal(new[] { "World", "Korea" }, set.Players.Select(player => player.Name));
+        Assert.Equal(new ScenarioPlayer("Korea", 0.8f, 0.6f, 0f, 1), set.Players[1]);
+        Assert.Equal(2, set.Objects.Count);
+        Assert.Equal(new ScenarioObject(1779, 0x900, 28.4f, 33.2f, 0.21f, 0.785f, false, 0), set.Objects[0]);
+        Assert.Equal(new ScenarioObject(359, 0x9AF, 17.8f, 62.4f, 1.9f, 0.3f, true, 1), set.Objects[1]);
     }
 
     [Fact]
@@ -188,10 +195,21 @@ public class ScenarioTests
         writer.Write(new byte[616]);
     }
 
-    private static void WriteObject(BinaryWriter writer, int typeId, int column, int row, int instanceId, float x, float y, float z, float angle, int padding)
+    private static void WritePlayer(BinaryWriter writer, string name, float red, float green, float blue, int count)
+    {
+        writer.Write((byte)0xFF);
+        writer.Write(red);
+        writer.Write(green);
+        writer.Write(blue);
+        WritePrefixed(writer, name);
+        writer.Write(count);
+    }
+
+    private static void WriteObject(BinaryWriter writer, int typeId, byte kind, int column, int row, int instanceId, float x, float y, float z, float angle, int padding)
     {
         writer.Write(typeId);
-        writer.Write((ushort)1);
+        writer.Write((byte)1);
+        writer.Write(kind);
         writer.Write(column);
         writer.Write(row);
         writer.Write(instanceId);
@@ -200,8 +218,6 @@ public class ScenarioTests
         writer.Write(y);
         writer.Write(z);
         writer.Write(angle);
-        writer.Write(0);
-        writer.Write(-6);
     }
 
     private static void WriteChunk(BinaryWriter writer, int type, byte[] payload)

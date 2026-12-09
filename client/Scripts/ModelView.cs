@@ -13,7 +13,7 @@ public partial class ModelView : VBoxContainer
 {
     private const double PlaybackFramesPerSecond = 15.0;
 
-    private const string ModelShaderCode = @"
+    internal const string ModelShaderCode = @"
 shader_type spatial;
 render_mode cull_back;
 

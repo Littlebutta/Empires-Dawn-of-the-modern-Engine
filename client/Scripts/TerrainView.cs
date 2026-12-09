@@ -11,7 +11,8 @@ namespace OpenEDMW.Client;
 /// <param name="Model">The decoded model.</param>
 /// <param name="Scale">Uniform scale from the object table.</param>
 /// <param name="TextureName">Texture to use when a material does not name one.</param>
-public sealed record SceneryModel(CemModel Model, float Scale, string TextureName);
+/// <param name="Name">Internal name of the object type.</param>
+public sealed record SceneryModel(CemModel Model, float Scale, string TextureName, string Name);
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.
@@ -55,6 +56,7 @@ void fragment() {
 ";
 
     private readonly Shader _shader = new() { Code = TerrainShaderCode };
+    private readonly Shader _objectShader = new() { Code = ModelView.ModelShaderCode };
 
     private SubViewportContainer _container = null!;
     private SubViewport _viewport = null!;
@@ -169,41 +171,54 @@ void fragment() {
     }
 
     /// <summary>
-    /// Places scenery objects on the terrain. <paramref name="resolve"/> returns the model for an
-    /// object type or null when it has none; one instanced mesh is built per type.
+    /// Places the scenario's objects on the terrain. <paramref name="resolve"/> returns the model for
+    /// an object type or null when it has none. One instanced mesh is built per type and player.
     /// </summary>
-    public void ShowObjects(IReadOnlyList<ScenarioObject> objects, Func<int, SceneryModel?> resolve, Func<string, Texture2D?> textureLoader)
+    public void ShowObjects(ScenarioObjectSet set, Func<int, SceneryModel?> resolve, Func<string, Texture2D?> textureLoader)
     {
         ClearScenery();
-        var byType = new Dictionary<int, List<ScenarioObject>>();
-        foreach (ScenarioObject item in objects)
+        var groups = new Dictionary<(int TypeId, int Player), List<ScenarioObject>>();
+        foreach (ScenarioObject item in set.Objects)
         {
-            if (!byType.TryGetValue(item.TypeId, out List<ScenarioObject>? list))
+            // Scenery never shows a team colour, so all of it shares one group per type.
+            (int, int) key = (item.TypeId, item.IsUnit ? item.PlayerIndex : -1);
+            if (!groups.TryGetValue(key, out List<ScenarioObject>? list))
             {
                 list = new List<ScenarioObject>();
-                byType[item.TypeId] = list;
+                groups[key] = list;
             }
 
             list.Add(item);
         }
 
-        int shown = 0;
-        foreach ((int typeId, List<ScenarioObject> items) in byType)
+        int scenery = 0;
+        int units = 0;
+        int helpers = 0;
+        foreach (((int typeId, int playerIndex), List<ScenarioObject> items) in groups)
         {
-            SceneryModel? scenery = resolve(typeId);
-            if (scenery is null)
+            SceneryModel? model = resolve(typeId);
+            if (model is null)
             {
                 continue;
             }
 
+            if (IsEditorHelper(model.Name))
+            {
+                helpers += items.Count;
+                continue;
+            }
+
+            Color teamColor = playerIndex >= 0 && playerIndex < set.Players.Count
+                ? new Color(set.Players[playerIndex].Red, set.Players[playerIndex].Green, set.Players[playerIndex].Blue)
+                : new Color(0.75f, 0.75f, 0.75f);
             var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
-            CollectParts(scenery.Model, scenery.TextureName, textureLoader, null, parts);
+            CollectParts(model.Model, model.TextureName, textureLoader, null, teamColor, parts);
             if (parts.Count == 0)
             {
                 continue;
             }
 
-            float scale = scenery.Scale > 0.01f && float.IsFinite(scenery.Scale) ? scenery.Scale : 1f;
+            float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
             foreach ((ArrayMesh mesh, Transform3D local) in parts)
             {
                 var multiMesh = new MultiMesh
@@ -224,13 +239,52 @@ void fragment() {
                 _scenery.AddChild(new MultiMeshInstance3D { Multimesh = multiMesh });
             }
 
-            shown += items.Count;
+            if (items[0].IsUnit)
+            {
+                units += items.Count;
+            }
+            else
+            {
+                scenery += items.Count;
+            }
         }
 
         _scenery.Visible = _sceneryBox.ButtonPressed;
-        _infoLabel.Text += objects.Count == 0
-            ? "   No scenery objects found."
-            : $"   Scenery: {shown:N0} of {objects.Count:N0} objects shown ({byType.Count} kinds). Units and buildings are not decoded yet.";
+        if (set.Objects.Count == 0)
+        {
+            _infoLabel.Text += "   No objects found.";
+            return;
+        }
+
+        var playerNames = new List<string>();
+        for (int i = 0; i < set.Players.Count; i++)
+        {
+            int owned = 0;
+            foreach (ScenarioObject item in set.Objects)
+            {
+                if (item.PlayerIndex == i && item.IsUnit)
+                {
+                    owned++;
+                }
+            }
+
+            if (owned > 0)
+            {
+                playerNames.Add($"{set.Players[i].Name} ({owned})");
+            }
+        }
+
+        _infoLabel.Text +=
+            $"   Objects: {scenery:N0} scenery and {units:N0} units and buildings shown of {set.Objects.Count:N0} found " +
+            $"({helpers:N0} editor helpers hidden).   Players: {string.Join(", ", playerNames)}.";
+    }
+
+    /// <summary>Cameras, markers and other invisible editor objects that the game never draws.</summary>
+    private static bool IsEditorHelper(string name)
+    {
+        string lower = name.ToLowerInvariant();
+        return lower.Contains("camera") || lower.Contains("marker") || lower.Contains("impassable")
+            || lower.Contains("flare") || lower.Contains("invisible") || lower.StartsWith("zzz x", StringComparison.Ordinal);
     }
 
     private void ClearScenery()
@@ -242,11 +296,12 @@ void fragment() {
         }
     }
 
-    private static void CollectParts(
+    private void CollectParts(
         CemModel model,
         string fallbackTextureName,
         Func<string, Texture2D?> textureLoader,
         Texture2D? inherited,
+        Color teamColor,
         List<(ArrayMesh Mesh, Transform3D Local)> parts)
     {
         Texture2D? shared = null;
@@ -264,6 +319,12 @@ void fragment() {
 
         shared ??= inherited ?? textureLoader(fallbackTextureName);
 
+        bool hasPlayerColor = false;
+        foreach (CemMaterial material in model.Materials)
+        {
+            hasPlayerColor |= material.IsPlayerColor;
+        }
+
         if (model.Frames.Count > 0 && model.LodTriangles.Count > 0)
         {
             var mesh = new ArrayMesh();
@@ -274,17 +335,21 @@ void fragment() {
                 Texture2D? texture = !material.IsPlayerColor && material.Name.Length > 0
                     ? textureLoader(material.Name) ?? shared
                     : shared;
-                bool cutOut = texture is not null && texture.HasAlpha();
-                mesh.SurfaceSetMaterial(s, new StandardMaterial3D
+                bool textureHasAlpha = texture is not null && texture.HasAlpha();
+                int mode = material.IsPlayerColor
+                    ? (textureHasAlpha ? 1 : 2)
+                    : textureHasAlpha ? (hasPlayerColor ? 1 : 3) : 0;
+
+                var shaderMaterial = new ShaderMaterial { Shader = _objectShader };
+                shaderMaterial.SetShaderParameter("has_texture", texture is not null);
+                shaderMaterial.SetShaderParameter("mode", mode);
+                shaderMaterial.SetShaderParameter("team_color", teamColor);
+                if (texture is not null)
                 {
-                    AlbedoTexture = texture,
-                    AlbedoColor = texture is null ? new Color(0.45f, 0.5f, 0.4f) : Colors.White,
-                    Roughness = 0.9f,
-                    Transparency = cutOut ? BaseMaterial3D.TransparencyEnum.AlphaScissor : BaseMaterial3D.TransparencyEnum.Disabled,
-                    AlphaScissorThreshold = 0.5f,
-                    CullMode = cutOut ? BaseMaterial3D.CullModeEnum.Disabled : BaseMaterial3D.CullModeEnum.Back,
-                    TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
-                });
+                    shaderMaterial.SetShaderParameter("albedo_texture", texture);
+                }
+
+                mesh.SurfaceSetMaterial(s, shaderMaterial);
             }
 
             if (surfaces.Count > 0)
@@ -295,7 +360,7 @@ void fragment() {
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, fallbackTextureName, textureLoader, shared, parts);
+            CollectParts(child, fallbackTextureName, textureLoader, shared, teamColor, parts);
         }
     }
 
@@ -563,7 +628,7 @@ void fragment() {
         _waterBox.Toggled += pressed => _water.Visible = pressed && !_waterBox.Disabled;
         bar.AddChild(_waterBox);
 
-        _sceneryBox = new CheckBox { Text = "Scenery", ButtonPressed = true };
+        _sceneryBox = new CheckBox { Text = "Objects", ButtonPressed = true };
         _sceneryBox.Toggled += pressed => _scenery.Visible = pressed;
         bar.AddChild(_sceneryBox);
 

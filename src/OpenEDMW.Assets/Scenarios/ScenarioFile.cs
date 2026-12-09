@@ -76,11 +76,11 @@ public sealed class ScenarioFile
         return ScenarioTerrain.Read(chunk.Data);
     }
 
-    /// <summary>Finds the scenery objects placed on the map; empty when the scenario has no player block.</summary>
-    public IReadOnlyList<ScenarioObject> ReadObjects(int gridSize, int maxTypeId = ushort.MaxValue)
+    /// <summary>Finds the players and the objects placed on the map; empty when the scenario has no player block.</summary>
+    public ScenarioObjectSet ReadObjects(int gridSize, int maxTypeId = ushort.MaxValue)
     {
         ScenarioChunk? chunk = FindChunk(ScenarioObjects.PlayersChunkType);
-        return chunk is null ? Array.Empty<ScenarioObject>() : ScenarioObjects.Read(chunk.Data, gridSize, maxTypeId);
+        return chunk is null ? ScenarioObjectSet.Empty : ScenarioObjects.Read(chunk.Data, gridSize, maxTypeId);
     }
 
     private static int FindFirstChunk(ReadOnlySpan<byte> data)

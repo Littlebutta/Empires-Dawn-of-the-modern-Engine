@@ -390,19 +390,31 @@ public partial class AssetBrowser : Control
         ShowOnly(_terrainView);
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
 
-        IReadOnlyList<ScenarioObject> placed = scenario.ReadObjects(terrain.GridSize);
         LoadSceneryTables();
+        int maxTypeId = 0;
+        foreach (int id in _objectsById!.Keys)
+        {
+            maxTypeId = Math.Max(maxTypeId, id);
+        }
+
+        ScenarioObjectSet placed = scenario.ReadObjects(terrain.GridSize, maxTypeId);
         _terrainView.ShowObjects(placed, ResolveScenery, LoadTextureByName);
     }
 
     private void LoadSceneryTables()
     {
-        if (_objectsById is not null || _fileSystem is null)
+        if (_objectsById is not null)
         {
             return;
         }
 
         _objectsById = new Dictionary<int, GameObject>();
+        if (_fileSystem is null)
+        {
+            _graphics = Array.Empty<GraphicEntry>();
+            return;
+        }
+
         _graphics = Array.Empty<GraphicEntry>();
         try
         {
@@ -461,7 +473,7 @@ public partial class AssetBrowser : Control
                 if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
-                    result = new SceneryModel(model, item.ModelScale, textureName);
+                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name);
                 }
             }
         }
