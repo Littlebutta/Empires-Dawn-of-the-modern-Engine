@@ -235,3 +235,60 @@ public class UiTests
         return module;
     }
 }
+
+public class SoundTests
+{
+    [Fact]
+    public void SoundDefinitionReadsFileVolumeRangeAndLoop()
+    {
+        var bytes = new List<byte>();
+        bytes.AddRange("SSTR"u8.ToArray());
+        bytes.AddRange(BitConverter.GetBytes(1));
+        byte[] name = System.Text.Encoding.ASCII.GetBytes("beep.wav\0\0");
+        bytes.AddRange(BitConverter.GetBytes(name.Length));
+        bytes.AddRange(name);
+        bytes.AddRange(BitConverter.GetBytes(0.5f));
+        bytes.AddRange(BitConverter.GetBytes(2));
+        bytes.AddRange(BitConverter.GetBytes(1));
+        bytes.AddRange(BitConverter.GetBytes(40));
+        bytes.Add(1);
+        bytes.Add(0);
+
+        var sound = OpenEDMW.Assets.Sounds.SoundDefinition.Read(bytes.ToArray());
+
+        Assert.Equal(new[] { "beep.wav" }, sound.Files);
+        Assert.Equal(0.5f, sound.Volume);
+        Assert.Equal(40, sound.Range);
+        Assert.True(sound.Loop);
+        Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Sounds.SoundDefinition.Read(new byte[12]));
+    }
+
+    [Fact]
+    public void WaveFileReadsPlainSamplesAndRejectsCompressed()
+    {
+        byte[] Wave(ushort format)
+        {
+            var bytes = new List<byte>();
+            bytes.AddRange("RIFF"u8.ToArray());
+            bytes.AddRange(BitConverter.GetBytes(36 + 4));
+            bytes.AddRange("WAVEfmt "u8.ToArray());
+            bytes.AddRange(BitConverter.GetBytes(16));
+            bytes.AddRange(BitConverter.GetBytes(format));
+            bytes.AddRange(BitConverter.GetBytes((ushort)1));
+            bytes.AddRange(BitConverter.GetBytes(22050));
+            bytes.AddRange(BitConverter.GetBytes(44100));
+            bytes.AddRange(BitConverter.GetBytes((ushort)2));
+            bytes.AddRange(BitConverter.GetBytes((ushort)16));
+            bytes.AddRange("data"u8.ToArray());
+            bytes.AddRange(BitConverter.GetBytes(4));
+            bytes.AddRange(new byte[] { 1, 2, 3, 4 });
+            return bytes.ToArray();
+        }
+
+        Assert.True(OpenEDMW.Assets.Sounds.WaveFile.TryRead(Wave(1), out var wave));
+        Assert.Equal(22050, wave!.SampleRate);
+        Assert.Equal(16, wave.BitsPerSample);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, wave.Samples);
+        Assert.False(OpenEDMW.Assets.Sounds.WaveFile.TryRead(Wave(2), out _));
+    }
+}

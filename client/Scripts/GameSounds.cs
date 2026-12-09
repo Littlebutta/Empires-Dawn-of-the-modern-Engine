@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Assets.Sounds;
+using OpenEDMW.Assets.Vfs;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Plays the game's own sound effects and ambiences, read from the install at run time. A sound
+/// is named as the game names it ("cit-wood chop 1", "ve_citizen_s1", "amb-country"): its
+/// definition is <c>sounds/&lt;name&gt;.sdf</c> and the wave it points at is in <c>sounds/high</c>.
+/// Nothing here affects the match; it only listens to what the view reports.
+/// </summary>
+public partial class GameSounds : Node
+{
+    private const int Voices = 12;
+    private const float FadePerSecond = 0.6f;
+
+    private readonly Dictionary<string, (SoundDefinition Definition, AudioStream? Stream)?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<AudioStreamPlayer> _players = new();
+    private readonly Random _random = new();
+    private GameFileSystem? _fileSystem;
+    private AudioStreamPlayer? _ambient;
+    private AudioStreamPlayer? _ambientOld;
+    private string _ambientName = string.Empty;
+    private float _ambientVolume;
+    private int _next;
+
+    /// <summary>How many sounds were started since the files were mounted; shown by automated runs.</summary>
+    public int Played { get; private set; }
+
+    /// <summary>Name of the ambience that is playing, or empty.</summary>
+    public string Ambient => _ambientName;
+
+    /// <summary>False silences everything, for automated runs.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Uses the files of this install from now on.</summary>
+    public void Mount(GameFileSystem? fileSystem)
+    {
+        _fileSystem = fileSystem;
+        _cache.Clear();
+        Played = 0;
+        StopAll();
+    }
+
+    /// <summary>True when the install has a sound of this name.</summary>
+    public bool Has(string name) => Find(name) is not null;
+
+    /// <summary>
+    /// Plays a sound once. <paramref name="gain"/> scales the loudness the game gives it, for
+    /// example for distance. Returns false when the install has no such sound.
+    /// </summary>
+    public bool Play(string name, float gain = 1f)
+    {
+        (SoundDefinition Definition, AudioStream? Stream)? sound = Find(name);
+        if (sound is null || sound.Value.Stream is null)
+        {
+            return false;
+        }
+
+        Played++;
+        float volume = sound.Value.Definition.Volume * gain;
+        if (!Enabled || volume <= 0.003f)
+        {
+            return true;
+        }
+
+        if (_players.Count < Voices)
+        {
+            var created = new AudioStreamPlayer();
+            AddChild(created);
+            _players.Add(created);
+        }
+
+        // A free voice if there is one, else the next in turn is cut short.
+        AudioStreamPlayer? player = _players.Find(candidate => !candidate.Playing);
+        if (player is null)
+        {
+            player = _players[_next];
+            _next = (_next + 1) % _players.Count;
+        }
+
+        player.Stream = sound.Value.Stream;
+        player.VolumeDb = Mathf.LinearToDb(Math.Clamp(volume, 0f, 1f));
+        player.Play();
+        return true;
+    }
+
+    /// <summary>Plays the first of these sounds that the install has, picked at random among equals.</summary>
+    public bool PlayAny(IReadOnlyList<string> names, float gain = 1f)
+    {
+        if (names.Count == 0)
+        {
+            return false;
+        }
+
+        int start = _random.Next(names.Count);
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (Play(names[(start + i) % names.Count], gain))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Makes this the repeating background sound, fading from the one before. An empty name
+    /// fades to silence.
+    /// </summary>
+    public void SetAmbient(string name)
+    {
+        if (string.Equals(name, _ambientName, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        (SoundDefinition Definition, AudioStream? Stream)? sound = name.Length > 0 ? Find(name) : null;
+        if (name.Length > 0 && (sound is null || sound.Value.Stream is null))
+        {
+            return;
+        }
+
+        _ambientName = name;
+        _ambientOld?.Stop();
+        (_ambientOld, _ambient) = (_ambient, _ambientOld);
+        if (sound is null)
+        {
+            return;
+        }
+
+        if (_ambient is null)
+        {
+            _ambient = new AudioStreamPlayer();
+            AddChild(_ambient);
+        }
+
+        _ambientVolume = sound.Value.Definition.Volume;
+        _ambient.Stream = Looping(sound.Value.Stream!);
+        _ambient.VolumeDb = -60f;
+        if (Enabled)
+        {
+            _ambient.Play();
+        }
+    }
+
+    /// <summary>Stops every sound and the ambience.</summary>
+    public void StopAll()
+    {
+        foreach (AudioStreamPlayer player in _players)
+        {
+            player.Stop();
+        }
+
+        _ambient?.Stop();
+        _ambientOld?.Stop();
+        _ambientName = string.Empty;
+    }
+
+    /// <inheritdoc/>
+    public override void _Process(double delta)
+    {
+        float step = (float)delta * FadePerSecond;
+        if (_ambient is not null && _ambient.Playing && _ambientName.Length > 0)
+        {
+            float now = Mathf.DbToLinear(_ambient.VolumeDb);
+            _ambient.VolumeDb = Mathf.LinearToDb(Math.Max(0.001f, Math.Min(_ambientVolume, now + (step * _ambientVolume))));
+        }
+
+        if (_ambientOld is not null && _ambientOld.Playing)
+        {
+            float now = Mathf.DbToLinear(_ambientOld.VolumeDb) - step;
+            if (now <= 0.002f)
+            {
+                _ambientOld.Stop();
+            }
+            else
+            {
+                _ambientOld.VolumeDb = Mathf.LinearToDb(now);
+            }
+        }
+    }
+
+    private (SoundDefinition Definition, AudioStream? Stream)? Find(string name)
+    {
+        if (_cache.TryGetValue(name, out (SoundDefinition Definition, AudioStream? Stream)? known))
+        {
+            return known;
+        }
+
+        (SoundDefinition Definition, AudioStream? Stream)? found = null;
+        if (_fileSystem is not null && _fileSystem.TryGetFile($"sounds/{name}.sdf", out GameFile? file))
+        {
+            try
+            {
+                SoundDefinition definition = SoundDefinition.Read(_fileSystem.ReadAllBytes(file));
+                AudioStream? stream = definition.Files.Count > 0 ? LoadStream(definition.Files[0], definition.Loop) : null;
+                found = (definition, stream);
+            }
+            catch (Exception exception) when (exception is System.IO.InvalidDataException or System.IO.IOException)
+            {
+                GD.PrintErr($"Sound '{name}' could not be read: {exception.Message}");
+            }
+        }
+
+        _cache[name] = found;
+        return found;
+    }
+
+    private AudioStream? LoadStream(string fileName, bool loop)
+    {
+        if (_fileSystem is null)
+        {
+            return null;
+        }
+
+        foreach (string folder in new[] { "sounds/high/", "sounds/low/", "sounds/" })
+        {
+            if (!_fileSystem.TryGetFile(folder + fileName, out GameFile? file))
+            {
+                continue;
+            }
+
+            byte[] data = _fileSystem.ReadAllBytes(file);
+            if (fileName.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+            {
+                return new AudioStreamMP3 { Data = data, Loop = loop };
+            }
+
+            if (!WaveFile.TryRead(data, out WaveFile? wave) || wave is null)
+            {
+                GD.PrintErr($"Sound file '{fileName}' is not a plain wave; skipped.");
+                return null;
+            }
+
+            byte[] samples = wave.Samples;
+            if (wave.BitsPerSample == 8)
+            {
+                // Wave files hold 8-bit samples unsigned; Godot wants them signed.
+                samples = new byte[wave.Samples.Length];
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    samples[i] = (byte)(wave.Samples[i] - 128);
+                }
+            }
+
+            int frames = samples.Length / (wave.Channels * wave.BitsPerSample / 8);
+            return new AudioStreamWav
+            {
+                Format = wave.BitsPerSample == 8 ? AudioStreamWav.FormatEnum.Format8Bits : AudioStreamWav.FormatEnum.Format16Bits,
+                MixRate = wave.SampleRate,
+                Stereo = wave.Channels == 2,
+                Data = samples,
+                LoopMode = loop ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled,
+                LoopBegin = 0,
+                LoopEnd = frames,
+            };
+        }
+
+        return null;
+    }
+
+    /// <summary>An ambience repeats even when its definition does not say so.</summary>
+    private static AudioStream Looping(AudioStream stream)
+    {
+        if (stream is AudioStreamWav wave && wave.LoopMode == AudioStreamWav.LoopModeEnum.Disabled)
+        {
+            var copy = (AudioStreamWav)wave.Duplicate();
+            copy.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
+            copy.LoopBegin = 0;
+            copy.LoopEnd = wave.Data.Length / ((wave.Stereo ? 2 : 1) * (wave.Format == AudioStreamWav.FormatEnum.Format8Bits ? 1 : 2));
+            return copy;
+        }
+
+        if (stream is AudioStreamMP3 mp3 && !mp3.Loop)
+        {
+            return new AudioStreamMP3 { Data = mp3.Data, Loop = true };
+        }
+
+        return stream;
+    }
+}

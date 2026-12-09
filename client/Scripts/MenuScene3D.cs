@@ -53,11 +53,20 @@ void fragment() {
     private readonly Shader _opaqueShader = new() { Code = ShaderHead + "}\n" };
     private readonly Shader _blendShader = new() { Code = ShaderHead + "    ALPHA = texel.a;\n}\n" };
 
-    // The nation tokens in the corners sit between a backing disc and a mask. Cut-out edges with
-    // depth let those layers hide each other by where they really are, whatever order they are drawn in.
-    private readonly Shader _cutoutShader = new()
+    // The nation tokens in a corner are a stack of one-sided cards in the same place: the one that
+    // faces the camera is the one on show, and a token leaves by turning its back. So these are
+    // drawn one-sided, with cut-out edges and depth. (The model's front faces wind the other way
+    // round from Godot's.)
+    private readonly Shader _tokenShader = new()
     {
-        Code = ShaderHead + "    ALPHA = texel.a;\n    ALPHA_SCISSOR_THRESHOLD = 0.5;\n    ALPHA_ANTIALIASING_EDGE = 0.3;\n}\n",
+        Code = ShaderHead.Replace("cull_disabled", "cull_back", StringComparison.Ordinal)
+            + "    ALPHA = texel.a;\n    ALPHA_SCISSOR_THRESHOLD = 0.5;\n    ALPHA_ANTIALIASING_EDGE = 0.3;\n}\n",
+    };
+
+    // The soft shadow ball over a token and the mask around its hole: blended, one-sided.
+    private readonly Shader _shadeShader = new()
+    {
+        Code = ShaderHead.Replace("cull_disabled", "cull_back", StringComparison.Ordinal) + "    ALPHA = texel.a;\n}\n",
     };
 
     private readonly List<Part> _parts = new();
@@ -289,7 +298,9 @@ void fragment() {
                 bool blend = texture is not null && HasTransparency(texture);
                 var shaderMaterial = new ShaderMaterial
                 {
-                    Shader = !blend ? _opaqueShader : sceneModel.Animation >= 0 ? _cutoutShader : _blendShader,
+                    // Animated pieces without light of their own are the soft shadow ball that swells
+                    // over a turning token and the mask around the hole; both are blended on top.
+                    Shader = !blend ? _opaqueShader : sceneModel.Animation >= 0 && ambient.LengthSquared() > 0f ? _tokenShader : sceneModel.Animation >= 0 ? _shadeShader : _blendShader,
                     RenderPriority = Math.Clamp(order - 64, -128, 127),
                 };
                 shaderMaterial.SetShaderParameter("has_texture", texture is not null);

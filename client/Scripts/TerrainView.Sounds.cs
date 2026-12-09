@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Assets.Database;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// What a match sounds like: unit voices on selection, orders and death, the tools of working
+/// citizens, and a background ambience that follows what the camera looks at. Only reports to
+/// <see cref="GameSounds"/>; nothing here changes the match.
+/// </summary>
+public partial class TerrainView
+{
+    private const float AmbientReach = 9f;
+
+    private static readonly string[] ChopSounds = { "cit-wood chop 1", "cit-wood chop 2", "cit-wood chop 3", "cit-wood chop 4", "cit-wood chop 5" };
+    private static readonly string[] MineSounds = { "cit-mine 1", "cit-mine 2", "cit-mine 3", "cit-mine 4", "cit-mine 5" };
+    private static readonly string[] ForageSounds = { "cit-forage", "cit-forage 2", "cit-forage 3" };
+
+    // The nation in a unit's name, and the letters its voice files start with.
+    private static readonly (string Tag, string Voice)[] NationVoices =
+    {
+        ("(English)", "ve"), ("(ENG)", "ve"), ("(UK)", "vb"), ("(France)", "vfr"), ("(FRA)", "vfr"),
+        ("(French)", "vf"), ("(FRE)", "vf"), ("(German)", "vg"), ("(GER)", "vg"), ("(Germany)", "vg"),
+        ("(Russia)", "vr"), ("(RUS)", "vr"), ("(Korea)", "vk"), ("(KOR)", "vk"), ("(China)", "vc"),
+        ("(CHI)", "vc"), ("(USA)", "vus"),
+    };
+
+    private double _ambientCheck;
+    private double _voiceQuiet;
+
+    /// <summary>Where sounds go. Null leaves the match silent.</summary>
+    public GameSounds? Sounds { get; set; }
+
+    /// <summary>The names a unit's voice lines may have, for "s" (selected), "c" (ordered) or "d" (dying).</summary>
+    private static List<string> VoiceNames(SceneryModel model, string kind)
+    {
+        var names = new List<string>();
+        foreach ((string tag, string voice) in NationVoices)
+        {
+            if (!model.Name.Contains(tag, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string unit = model.Name[..model.Name.IndexOf('(', StringComparison.Ordinal)].Trim().Replace(" ", string.Empty).ToLowerInvariant();
+            names.Add($"{voice}_{unit}_{kind}1");
+            names.Add($"{voice}_{unit}_{kind}2");
+            break;
+        }
+
+        return names;
+    }
+
+    /// <summary>How loud something at a tile is for the camera: 1 at the centre of the view, 0 out of earshot.</summary>
+    private float Loudness(Vector2 tile)
+    {
+        float reach = 10f + (_distance * 0.9f);
+        float away = new Vector2(tile.X - _target.X, tile.Y + _target.Z).Length();
+        float near = Math.Clamp(1f - (away / reach), 0f, 1f);
+
+        // From high above everything is fainter.
+        float height = Math.Clamp(40f / Math.Max(40f, _distance), 0.25f, 1f);
+        return near * near * height;
+    }
+
+    private void PlaySelectionSound()
+    {
+        if (Sounds is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        PlayUnit unit = _playUnits[_selected[0]];
+        if (unit.Building)
+        {
+            Sounds.Play("game-select building");
+        }
+        else if (!Sounds.PlayAny(VoiceNames(unit.Group.Model, "s")))
+        {
+            Sounds.Play("game-select unit");
+        }
+
+        _voiceQuiet = 0.4;
+    }
+
+    private void PlayOrderSound()
+    {
+        if (Sounds is null || _selected.Count == 0 || _voiceQuiet > 0)
+        {
+            return;
+        }
+
+        foreach (int id in _selected)
+        {
+            if (!_playUnits[id].Building)
+            {
+                Sounds.PlayAny(VoiceNames(_playUnits[id].Group.Model, "c"));
+                _voiceQuiet = 0.6;
+                return;
+            }
+        }
+    }
+
+    private void PlayDeathSound(PlayUnit unit)
+    {
+        Sounds?.PlayAny(VoiceNames(unit.Group.Model, "d"), Loudness(unit.Current));
+    }
+
+    /// <summary>One tool sound per swing of a working citizen, timed to the middle of the animation loop.</summary>
+    private void PlayWorkSound(PlayUnit unit, int id, AnimationRange action)
+    {
+        if (Sounds is null || _world is null || !action.IsValid)
+        {
+            return;
+        }
+
+        double loop = action.FrameCount * action.MillisecondsPerFrame / 1000.0;
+        if (loop <= 0.05)
+        {
+            return;
+        }
+
+        int beat = (int)Math.Floor((unit.AnimationTime / loop) + 0.5);
+        if (beat == unit.WorkBeat)
+        {
+            return;
+        }
+
+        unit.WorkBeat = beat;
+        float loudness = Loudness(unit.Current);
+        if (loudness <= 0.01f)
+        {
+            return;
+        }
+
+        string[] sounds = _world.GetNodeKind(_world.GetGatherNode(id)) switch
+        {
+            ResourceKind.Wood => ChopSounds,
+            ResourceKind.Food => ForageSounds,
+            _ => MineSounds,
+        };
+        Sounds.PlayAny(sounds, loudness);
+    }
+
+    private void PlayTrainedSound(int owner, SceneryModel model)
+    {
+        if (Sounds is null || (_humanPlayer >= 0 && owner != _humanPlayer))
+        {
+            return;
+        }
+
+        if (model.Name.Contains("Citizen", StringComparison.OrdinalIgnoreCase))
+        {
+            Sounds.Play("obj-create citizen");
+        }
+    }
+
+    /// <summary>
+    /// Picks the background sound from what is near the centre of the view: a town, a forest,
+    /// open water or plain country. The names are the ones dbambientsounds points at.
+    /// </summary>
+    private void UpdateAmbience(double delta)
+    {
+        _voiceQuiet = Math.Max(0, _voiceQuiet - delta);
+        if (Sounds is null)
+        {
+            return;
+        }
+
+        _ambientCheck -= delta;
+        if (_ambientCheck > 0)
+        {
+            return;
+        }
+
+        _ambientCheck = 1.5;
+        var centre = new Vector2(_target.X, -_target.Z);
+        float reach = AmbientReach + (_distance * 0.25f);
+        if (_water is not null && _water.Visible && GroundHeight(centre.X, centre.Y) < _water.Position.Y - 0.3f)
+        {
+            Sounds.SetAmbient("amb-ocean");
+            return;
+        }
+
+        int trees = 0;
+        bool town = false;
+        foreach (PlacedGroup group in _placedGroups)
+        {
+            bool building = group.Model.FamilyId == BuildingFamily;
+            if (!building && group.Model.FamilyId != TreeFamily)
+            {
+                continue;
+            }
+
+            foreach (OpenEDMW.Assets.Scenarios.ScenarioObject item in group.Items)
+            {
+                if (new Vector2(item.X - centre.X, item.Y - centre.Y).LengthSquared() > reach * reach)
+                {
+                    continue;
+                }
+
+                town |= building;
+                trees += building ? 0 : 1;
+            }
+        }
+
+        Sounds.SetAmbient(town ? "amb-village" : trees >= 8 ? "amb-jungle" : "amb-country");
+    }
+}

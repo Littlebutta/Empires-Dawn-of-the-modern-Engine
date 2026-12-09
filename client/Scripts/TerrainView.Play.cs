@@ -96,6 +96,9 @@ public partial class TerrainView
 
         public bool Dead { get; set; }
 
+        /// <summary>Which swing of the work animation last made a sound.</summary>
+        public int WorkBeat { get; set; } = -1;
+
         /// <summary>Seconds since the unit died; its body is removed after <see cref="CorpseSeconds"/>.</summary>
         public double DeadFor { get; set; }
 
@@ -161,6 +164,7 @@ public partial class TerrainView
         }
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        UpdateAmbience(delta);
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
             PlayUnit followed = _playUnits[_followUnit];
@@ -408,6 +412,7 @@ public partial class TerrainView
 
     private void StopPlay()
     {
+        Sounds?.StopAll();
         if (_world is null)
         {
             return;
@@ -669,6 +674,11 @@ public partial class TerrainView
             {
                 text.Append($"; player {player} wood {wood} stone {stone} food {food} gold {gold}");
             }
+        }
+
+        if (Sounds is not null)
+        {
+            text.Append($"; {Sounds.Played} sounds played, ambience '{Sounds.Ambient}'");
         }
 
         return text.ToString();
@@ -1053,6 +1063,10 @@ public partial class TerrainView
             {
                 unit.AnimationTime += delta;
                 ShowAnimation(unit, action, unit.AnimationTime);
+                if (_world.IsHarvesting(id))
+                {
+                    PlayWorkSound(unit, id, action);
+                }
             }
             else
             {
@@ -1089,6 +1103,7 @@ public partial class TerrainView
         {
             unit.Dead = true;
             unit.DeadFor = 0;
+            PlayDeathSound(unit);
             _selected.Remove(id);
         }
 
@@ -1312,24 +1327,28 @@ public partial class TerrainView
             }
 
             SelectUnits(new Rect2(_dragStart, button.Position - _dragStart).Abs(), button.ShiftPressed);
+            PlaySelectionSound();
         }
         else if (button.ButtonIndex == MouseButton.Right && button.Pressed)
         {
             int enemy = PickUnit(button.Position, ownOnly: false, othersOnly: true);
             if (enemy >= 0 && OrderAttack(enemy))
             {
+                PlayOrderSound();
                 return;
             }
 
             int node = PickNode(button.Position);
             if (node >= 0 && OrderGather(node))
             {
+                PlayOrderSound();
                 return;
             }
 
             if (TryPickGround(button.Position, out Vector2 tile))
             {
                 OrderMove(tile);
+                PlayOrderSound();
             }
         }
     }

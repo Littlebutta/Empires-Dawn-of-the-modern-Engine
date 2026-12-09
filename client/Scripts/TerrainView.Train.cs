@@ -182,6 +182,7 @@ public partial class TerrainView
             unit.AnimationTime = (id * 37 % 1000) / 1000.0;
             ShowFrame(unit, IdleFrame(unit));
             PlaceUnit(unit, at.X, at.Y, GroundHeight(at.X, at.Y), 0f);
+            PlayTrainedSound(owner, group.Model);
         }
     }
 

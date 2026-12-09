@@ -68,6 +68,7 @@ public partial class AssetBrowser : Control
     private Control _audioPanel = null!;
     private AudioStreamPlayer _audioPlayer = null!;
     private MusicPlayer _music = null!;
+    private GameSounds _sounds = null!;
     private Label _messageLabel = null!;
     private FileDialog _folderDialog = null!;
 
@@ -234,6 +235,8 @@ public partial class AssetBrowser : Control
         AddChild(_audioPlayer);
         _music = new MusicPlayer();
         AddChild(_music);
+        _sounds = new GameSounds();
+        AddChild(_sounds);
 
         _folderDialog = new FileDialog
         {
@@ -287,6 +290,9 @@ public partial class AssetBrowser : Control
         // Automated checks run silent unless they ask for music.
         bool quiet = (GetArgument("--screenshot=") is not null || GetArgument("--select=") is not null || GetArgument("--skirmish=") is not null)
             && !Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--music");
+        _sounds.Mount(fileSystem);
+        _sounds.Enabled = !quiet;
+        _terrainView.Sounds = _sounds;
         if (!quiet)
         {
             _music.Start(install, fileSystem);
