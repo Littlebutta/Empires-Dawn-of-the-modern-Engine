@@ -44,3 +44,5 @@ Pick a file on the left to preview it: textures, 3D models (drag to orbit, wheel
 animation frames, detail levels, team colour), maps (`.scn`, rendered as 3D terrain with
 water, sun shadows and the scenery placed on the map), database tables (unit stats for `db/dbobjects.dat`), sounds and text.
 Maps live in the campaign archives, so keep "Include campaign archives" ticked.
+
+The viewer also shows `db/dbtechtree.dat` as a typed table (epoch, kind, costs, build time and which objects build each entry), and `tools/OpenEDMW.Tools.ScnInfo` lists the object types placed in a scenario.

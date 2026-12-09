@@ -1,0 +1,172 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace OpenEDMW.Assets.Database;
+
+/// <summary>What a tech tree entry stands for. Values not listed here exist but are not understood yet.</summary>
+public enum TechKind
+{
+    /// <summary>Scaffolding, hotkeys and other helper entries.</summary>
+    Other = 0,
+
+    /// <summary>A unit or building that can be produced.</summary>
+    Object = 1,
+
+    /// <summary>The entry that advances to an epoch.</summary>
+    Epoch = 2,
+
+    /// <summary>A command button such as move or stop.</summary>
+    Action = 3,
+
+    /// <summary>A calamity.</summary>
+    Calamity = 5,
+
+    /// <summary>A wall or gate segment.</summary>
+    Wall = 6,
+
+    /// <summary>An upgrade of a unit line.</summary>
+    Upgrade = 7,
+
+    /// <summary>A civilization power.</summary>
+    CivilizationPower = 11,
+
+    /// <summary>A civilization.</summary>
+    Civilization = 12,
+}
+
+/// <summary>One entry of <c>db/dbtechtree.dat</c>.</summary>
+/// <param name="Id">Unique tech id.</param>
+/// <param name="Name">Editor name, for example "b  Barracks (English)".</param>
+/// <param name="Kind">What the entry stands for.</param>
+/// <param name="EpochIndex">Index of the epoch block that holds the entry (0 is the first epoch).</param>
+/// <param name="ObjectId">Object type in <c>dbobjects.dat</c> that the entry produces, or 0 or less for none.</param>
+/// <param name="Wood">Wood cost.</param>
+/// <param name="Stone">Stone cost.</param>
+/// <param name="Food">Food cost.</param>
+/// <param name="Gold">Gold cost.</param>
+/// <param name="BuildTimeMilliseconds">Time to build, train or research.</param>
+/// <param name="BuiltByObjectIds">Object types that can build, train or research the entry.</param>
+/// <param name="ExtraValues">A second list of numbers whose meaning is not known yet.</param>
+public sealed record TechEntry(
+    int Id,
+    string Name,
+    TechKind Kind,
+    int EpochIndex,
+    int ObjectId,
+    int Wood,
+    int Stone,
+    int Food,
+    int Gold,
+    int BuildTimeMilliseconds,
+    IReadOnlyList<int> BuiltByObjectIds,
+    IReadOnlyList<int> ExtraValues)
+{
+    /// <summary>True when the entry is the epoch advance itself.</summary>
+    public bool IsEpoch => Kind == TechKind.Epoch;
+}
+
+/// <summary>
+/// Reads <c>db/dbtechtree.dat</c>.
+/// <para>
+/// Layout: one block per epoch until the end of the file. A block is a count N followed by N + 1
+/// entries, the first being the epoch itself. An entry is a 100-byte name, 336 bytes of values,
+/// a counted list of object ids that can produce it and a second counted list of numbers.
+/// </para>
+/// </summary>
+public static class TechTreeTable
+{
+    private const int NameSize = 100;
+    private const int FixedSize = 436;
+    private const int IdOffset = 100;
+    private const int WoodOffset = 124;
+    private const int StoneOffset = 128;
+    private const int FoodOffset = 132;
+    private const int GoldOffset = 140;
+    private const int BuildTimeOffset = 144;
+    private const int ObjectIdOffset = 164;
+    private const int KindOffset = 180;
+    private const int MaxListLength = 4096;
+
+    /// <summary>Reads every entry in file order.</summary>
+    /// <exception cref="InvalidDataException">The table is damaged.</exception>
+    public static IReadOnlyList<TechEntry> Read(ReadOnlySpan<byte> data)
+    {
+        var entries = new List<TechEntry>();
+        int position = 0;
+        int epochIndex = 0;
+        while (position < data.Length)
+        {
+            int count = ReadInt(data, ref position);
+            if (count < 0 || count > 65536)
+            {
+                throw new InvalidDataException("Tech tree has an invalid entry count.");
+            }
+
+            for (int i = 0; i <= count; i++)
+            {
+                if (position + (long)FixedSize > data.Length)
+                {
+                    throw new InvalidDataException("Tech tree ended early.");
+                }
+
+                ReadOnlySpan<byte> record = data.Slice(position, FixedSize);
+                position += FixedSize;
+                int[] builtBy = ReadList(data, ref position);
+                int[] extra = ReadList(data, ref position);
+                entries.Add(new TechEntry(
+                    BinaryPrimitives.ReadInt32LittleEndian(record[IdOffset..]),
+                    ReadText(record[..NameSize]),
+                    (TechKind)BinaryPrimitives.ReadInt32LittleEndian(record[KindOffset..]),
+                    epochIndex,
+                    BinaryPrimitives.ReadInt32LittleEndian(record[ObjectIdOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[WoodOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[StoneOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[FoodOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[GoldOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[BuildTimeOffset..]),
+                    builtBy,
+                    extra));
+            }
+
+            epochIndex++;
+        }
+
+        return entries;
+    }
+
+    private static int[] ReadList(ReadOnlySpan<byte> data, ref int position)
+    {
+        int length = ReadInt(data, ref position);
+        if (length < 0 || length > MaxListLength || position + ((long)length * 4) > data.Length)
+        {
+            throw new InvalidDataException("Tech tree has an invalid list.");
+        }
+
+        var values = new int[length];
+        for (int i = 0; i < length; i++)
+        {
+            values[i] = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
+            position += 4;
+        }
+
+        return values;
+    }
+
+    private static int ReadInt(ReadOnlySpan<byte> data, ref int position)
+    {
+        if (position + 4 > data.Length)
+        {
+            throw new InvalidDataException("Tech tree ended early.");
+        }
+
+        int value = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
+        position += 4;
+        return value;
+    }
+
+    private static string ReadText(ReadOnlySpan<byte> bytes)
+    {
+        int end = bytes.IndexOf((byte)0);
+        return Encoding.Latin1.GetString(end < 0 ? bytes : bytes[..end]).Trim();
+    }
+}

@@ -87,6 +87,58 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void TechTreeTable_reads_epoch_blocks_costs_and_lists()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(1);
+        WriteTechEntry(writer, "Epoch Middle", 8, 2, -1, 0, 0, 725, 1450, 145000, new[] { 35, 41 }, Array.Empty<int>());
+        WriteTechEntry(writer, "Cav06 - Knight (English)", 1521, 1, 810, 0, 0, 85, 65, 45000, new[] { 806 }, new[] { 7, 9 });
+        writer.Write(0);
+        WriteTechEntry(writer, "Epoch Renaissance", 9, 2, -1, 0, 0, 825, 1650, 150000, Array.Empty<int>(), Array.Empty<int>());
+
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(stream.ToArray());
+
+        Assert.Equal(3, entries.Count);
+        Assert.True(entries[0].IsEpoch);
+        Assert.Equal(new[] { 35, 41 }, entries[0].BuiltByObjectIds);
+        TechEntry knight = entries[1];
+        Assert.Equal((1521, "Cav06 - Knight (English)", TechKind.Object, 0, 810), (knight.Id, knight.Name, knight.Kind, knight.EpochIndex, knight.ObjectId));
+        Assert.Equal((0, 0, 85, 65, 45000), (knight.Wood, knight.Stone, knight.Food, knight.Gold, knight.BuildTimeMilliseconds));
+        Assert.Equal(new[] { 806 }, knight.BuiltByObjectIds);
+        Assert.Equal(new[] { 7, 9 }, knight.ExtraValues);
+        Assert.Equal(1, entries[2].EpochIndex);
+        Assert.Throws<InvalidDataException>(() => TechTreeTable.Read(stream.ToArray().AsSpan(0, 500)));
+    }
+
+    private static void WriteTechEntry(
+        BinaryWriter writer, string name, int id, int kind, int objectId, int wood, int stone, int food, int gold, int time, int[] builtBy, int[] extra)
+    {
+        var record = new byte[436];
+        Encoding.Latin1.GetBytes(name, record);
+        BitConverter.TryWriteBytes(record.AsSpan(100), id);
+        BitConverter.TryWriteBytes(record.AsSpan(124), wood);
+        BitConverter.TryWriteBytes(record.AsSpan(128), stone);
+        BitConverter.TryWriteBytes(record.AsSpan(132), food);
+        BitConverter.TryWriteBytes(record.AsSpan(140), gold);
+        BitConverter.TryWriteBytes(record.AsSpan(144), time);
+        BitConverter.TryWriteBytes(record.AsSpan(164), objectId);
+        BitConverter.TryWriteBytes(record.AsSpan(180), kind);
+        writer.Write(record);
+        writer.Write(builtBy.Length);
+        foreach (int value in builtBy)
+        {
+            writer.Write(value);
+        }
+
+        writer.Write(extra.Length);
+        foreach (int value in extra)
+        {
+            writer.Write(value);
+        }
+    }
+
+    [Fact]
     public void GameObjectTable_reads_mapped_fields_and_skips_unused_slots()
     {
         var data = new byte[4 + (GameObjectTable.RecordSize * 2)];

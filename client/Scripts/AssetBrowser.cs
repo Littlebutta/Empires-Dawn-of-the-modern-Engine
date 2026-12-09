@@ -590,8 +590,72 @@ public partial class AssetBrowser : Control
         ShowOnly(_tableView);
     }
 
+    private void ShowTechTree(byte[] data)
+    {
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(data);
+        LoadSceneryTables();
+        var epochNames = new Dictionary<int, string>();
+        foreach (TechEntry entry in entries)
+        {
+            if (entry.IsEpoch && !epochNames.ContainsKey(entry.EpochIndex))
+            {
+                epochNames[entry.EpochIndex] = entry.Name;
+            }
+        }
+
+        string[] titles = { "Id", "Name", "Kind", "Epoch", "Wood", "Stone", "Food", "Gold", "Seconds", "Built by" };
+        _tableView.Clear();
+        _tableView.Columns = titles.Length;
+        for (int c = 0; c < titles.Length; c++)
+        {
+            _tableView.SetColumnTitle(c, titles[c]);
+            _tableView.SetColumnExpand(c, c == 1 || c == 9);
+            _tableView.SetColumnCustomMinimumWidth(c, c == 1 || c == 9 ? 280 : c == 2 || c == 3 ? 150 : 70);
+        }
+
+        TreeItem root = _tableView.CreateItem();
+        foreach (TechEntry entry in entries)
+        {
+            var builders = new List<string>();
+            foreach (int objectId in entry.BuiltByObjectIds)
+            {
+                builders.Add(_objectsById is not null && _objectsById.TryGetValue(objectId, out GameObject? builder)
+                    ? builder.Name
+                    : objectId.ToString());
+            }
+
+            TreeItem row = _tableView.CreateItem(root);
+            row.SetText(0, entry.Id.ToString());
+            row.SetText(1, entry.Name);
+            row.SetText(2, Enum.IsDefined(entry.Kind) ? entry.Kind.ToString() : ((int)entry.Kind).ToString());
+            row.SetText(3, epochNames.TryGetValue(entry.EpochIndex, out string? epoch) ? epoch : entry.EpochIndex.ToString());
+            row.SetText(4, entry.Wood.ToString());
+            row.SetText(5, entry.Stone.ToString());
+            row.SetText(6, entry.Food.ToString());
+            row.SetText(7, entry.Gold.ToString());
+            row.SetText(8, (entry.BuildTimeMilliseconds / 1000f).ToString("0.#"));
+            row.SetText(9, string.Join(", ", builders));
+        }
+
+        _fileLabel.Text += $"   {entries.Count} tech tree entries in {epochNames.Count} epochs (mapped fields only)";
+        ShowOnly(_tableView);
+    }
+
     private void ShowTable(GameFile file, byte[] data)
     {
+        if (Path.GetFileNameWithoutExtension(file.Path).Equals("dbtechtree", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                ShowTechTree(data);
+                return;
+            }
+            catch (InvalidDataException ex)
+            {
+                GD.PushWarning($"Tech tree could not be read as typed data: {ex.Message}");
+            }
+        }
+
         if (Path.GetFileNameWithoutExtension(file.Path).Equals("dbobjects", StringComparison.OrdinalIgnoreCase)
             && data.Length >= 4 && (data.Length - 4) % GameObjectTable.RecordSize == 0)
         {
