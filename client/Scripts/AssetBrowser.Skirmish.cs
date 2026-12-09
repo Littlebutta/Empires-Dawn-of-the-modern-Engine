@@ -45,6 +45,126 @@ public partial class AssetBrowser
     private OptionButton _typeBox = null!;
     private SpinBox _seedBox = null!;
     private Button _menuButton = null!;
+    private OriginalMenu? _originalMenu;
+    private AudioStreamPlayer? _themePlayer;
+    private bool _musicQuiet;
+
+    /// <summary>
+    /// Puts the original game's own main menu over the plain one when the installed game has the
+    /// menu tables; the plain menu stays underneath for the skirmish setup and as a fallback.
+    /// </summary>
+    private void BuildOriginalMenu(OpenEDMW.Assets.Install.GameInstall install, GameFileSystem fileSystem)
+    {
+        if (_originalMenu is not null)
+        {
+            _menu.RemoveChild(_originalMenu);
+            _originalMenu.QueueFree();
+            _originalMenu = null;
+        }
+
+        _themePlayer?.Stop();
+        if (_themePlayer is not null)
+        {
+            _themePlayer.Stream = null;
+        }
+
+        _musicQuiet = (GetArgument("--screenshot=") is not null || GetArgument("--select=") is not null || GetArgument("--skirmish=") is not null)
+            && !Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--music");
+        OriginalMenu? menu = OriginalMenu.Create(fileSystem, install, LoadTextureByName);
+        if (menu is null || !menu.ShowForm("Main Menu Screen"))
+        {
+            menu?.Free();
+            return;
+        }
+
+        _originalMenu = menu;
+        _menu.AddChild(menu);
+        menu.ControlPressed += OnOriginalMenuPressed;
+        GD.Print($"Original menu: {menu.StringCount} strings, form '{menu.Form?.Name}'.");
+    }
+
+    /// <summary>
+    /// The original plays its theme song on the title screen and the menus and the adaptive
+    /// pieces during a match. The theme is read from the installed game each time it is needed.
+    /// </summary>
+    private void UpdateMenuMusic()
+    {
+        bool inMenu = _menu.Visible && _originalMenu is not null;
+        _music.MatchMusic = !inMenu;
+        if (inMenu == (_themePlayer?.Playing ?? false) || _musicQuiet)
+        {
+            return;
+        }
+
+        if (!inMenu)
+        {
+            _themePlayer?.Stop();
+            return;
+        }
+
+        if (_themePlayer is null)
+        {
+            _themePlayer = new AudioStreamPlayer();
+            AddChild(_themePlayer);
+        }
+
+        if (_themePlayer.Stream is null)
+        {
+            // dbuiforms names it "Empires Theme.mp3"; the archive stores it without the space.
+            string music = (_originalMenu?.Form?.Music ?? string.Empty).Replace(" ", string.Empty).ToLowerInvariant();
+            if (music.Length == 0 || music == "none")
+            {
+                music = "empirestheme.mp3";
+            }
+
+            foreach (string folder in new[] { "sounds/high/", "sounds/low/", "sounds/" })
+            {
+                if (_fileSystem is not null && _fileSystem.TryGetFile(folder + music, out GameFile? file))
+                {
+                    _themePlayer.Stream = new AudioStreamMP3 { Data = _fileSystem.ReadAllBytes(file), Loop = true };
+                    break;
+                }
+            }
+
+            if (_themePlayer.Stream is null)
+            {
+                _musicQuiet = true;
+                return;
+            }
+        }
+
+        _themePlayer.Play();
+    }
+
+    private void OnOriginalMenuPressed(OpenEDMW.Assets.Ui.UiControl control)
+    {
+        if (_originalMenu is null)
+        {
+            return;
+        }
+
+        switch (control.Name)
+        {
+            case "Single Player Button":
+                _originalMenu.ShowForm("Single Player Menu");
+                break;
+            case "SP Main Menu (back) Button":
+                _originalMenu.ShowForm("Main Menu Screen");
+                break;
+            case "SP Play Random Map Button":
+                ShowSetup(true);
+                break;
+            case "Game Tools Button":
+                _menu.Visible = false;
+                break;
+            case "Exit Game Button":
+                GetTree().Quit();
+                break;
+            default:
+                _originalMenu.SetNote("This part of the game is not available in OpenEDMW yet.");
+                break;
+        }
+    }
 
     /// <summary>Builds the menu that covers the window when the program starts.</summary>
     private void BuildMenu()
@@ -146,6 +266,11 @@ public partial class AssetBrowser
     {
         _menuButtons.Visible = !setup;
         _setupPanel.Visible = setup;
+        if (_originalMenu is not null)
+        {
+            _originalMenu.Visible = !setup;
+        }
+
         _menuNote.Text = _fileSystem is null
             ? "The game was not found. Choose the folder that contains Empires_DMW.exe first."
             : string.Empty;

@@ -1,0 +1,237 @@
+using System.Buffers.Binary;
+using System.Text;
+using OpenEDMW.Assets.Install;
+using OpenEDMW.Assets.Ui;
+using Xunit;
+
+namespace OpenEDMW.Assets.Tests;
+
+public class UiTests
+{
+    [Fact]
+    public void UiTables_ReadFormsControlsBackgroundsAndFonts()
+    {
+        byte[] forms = Table(308, 2, (record, index) =>
+        {
+            if (index == 1)
+            {
+                Name(record, 0, "Main Menu Screen");
+                Name(record, 100, "Empires Theme.mp3");
+                Int(record, 204, 12);
+                Int(record, 208, 11);
+                Int(record, 232, 1024);
+                Int(record, 236, 768);
+                Int(record, 240, 2000);
+            }
+        });
+        byte[] controls = Table(944, 3, (record, index) =>
+        {
+            if (index == 0)
+            {
+                return;
+            }
+
+            Name(record, 0, index == 1 ? "Exit Game Button" : "Single Player Button");
+            Single(record, 632, 0.305f);
+            Single(record, 636, 0.695f);
+            Single(record, 640, 0.4954f);
+            Single(record, 644, 0.3911f);
+            Int(record, 656, 454);
+            Int(record, 664, 12);
+            Int(record, 672, UiControlKind.Button);
+            Int(record, 680, index == 1 ? 4 : 0);
+            Int(record, 720, 30200);
+            Int(record, 728, 47);
+            Int(record, 732, 255);
+            Int(record, 736, 254);
+            Int(record, 740, 253);
+            Int(record, 744, 2);
+            Int(record, 848, 236);
+            Int(record, 852, 201);
+            Int(record, 856, 8);
+            Int(record, 876, 8550);
+        });
+        byte[] backgrounds = Table(564, 1, (record, _) =>
+        {
+            Name(record, 0, "Diplomacy Background");
+            Name(record, 100, "textures\\SilverRivetBorderT");
+            Single(record, 400, 0.083f);
+            Single(record, 404, 0.722f);
+            Single(record, 408, 0.121f);
+            Single(record, 412, 0.882f);
+            Single(record, 416, 0.5f);
+            Int(record, 428, 22);
+            Int(record, 436, 12);
+            Int(record, 448, 256);
+            Int(record, 452, 256);
+            Int(record, 456, 36);
+            Int(record, 488, UiBackgroundKind.Frame);
+            Int(record, 516, 3);
+            Int(record, 536, 18);
+            Int(record, 540, 18);
+        });
+        byte[] fonts = Table(128, 2, (record, index) =>
+        {
+            if (index == 1)
+            {
+                Name(record, 0, "Times New Roman36-bold/shadow");
+                Int(record, 112, 36);
+                Int(record, 120, 0x01000001);
+            }
+        });
+
+        UiTables tables = UiTables.Read(forms, controls, backgrounds, fonts);
+
+        UiForm form = Assert.Single(tables.Forms);
+        Assert.Equal(new UiForm(12, "Main Menu Screen", "Empires Theme.mp3", 11, new UiRect(0, 0, 0, 0), 1024, 768, 2000), form);
+        Assert.Same(form, tables.FindForm("main menu screen"));
+
+        IReadOnlyList<UiControl> ordered = tables.ControlsOf(12);
+        Assert.Equal(new[] { "Single Player Button", "Exit Game Button" }, ordered.Select(c => c.Name));
+        UiControl button = ordered[0];
+        Assert.Equal(new UiRect(0.305f, 0.3911f, 0.695f, 0.4954f), button.Rect);
+        Assert.Equal((30200, 47, 2, 8550), (button.TextId, button.FontId, button.Alignment, button.TooltipId));
+        Assert.Equal(new UiColor(255, 254, 253), button.TextColor);
+        Assert.Equal(new UiColor(236, 201, 8), button.HighlightColor);
+
+        UiBackground background = Assert.Single(tables.BackgroundsOf(12));
+        Assert.Equal("silverrivetbordert", background.TextureName);
+        Assert.Equal(new UiRect(0.121f, 0.083f, 0.882f, 0.722f), background.Rect);
+        Assert.Equal((UiBackgroundKind.Frame, 256, 256, 36, 3, 18), (background.Kind, background.SourceRight, background.SourceBottom, background.SourceInset, background.Layer, background.BorderWidth));
+
+        UiFont font = Assert.Single(tables.Fonts);
+        Assert.Equal(new UiFont(1, "Times New Roman36-bold/shadow", "Times New Roman", 36, true, true), font);
+        Assert.Same(font, tables.FindFont(1));
+    }
+
+    [Fact]
+    public void UiTables_RejectAWrongRecordSize()
+    {
+        byte[] good = Table(308, 1, (_, _) => { });
+        Assert.Throws<InvalidDataException>(() => UiTables.Read(Table(300, 1, (_, _) => { }), good, good, good));
+    }
+
+    [Fact]
+    public void LanguageStrings_ReadStringResourcesOfAModule()
+    {
+        LanguageStrings strings = LanguageStrings.Read(BuildModule(1888, new Dictionary<int, string>
+        {
+            [8] = "Single Player",
+            [9] = "© 2002 /fbStudio/fd, Inc.",
+        }));
+
+        Assert.Equal(2, strings.Count);
+        Assert.Equal("Single Player", strings.Find(30200));
+        Assert.Equal("© 2002 Studio, Inc.", strings.Text(30201));
+        Assert.Equal("fallback", strings.Text(5, "fallback"));
+        Assert.Null(strings.Find(5));
+    }
+
+    [Fact]
+    public void LanguageStrings_RejectDataThatIsNotAModule()
+    {
+        Assert.Throws<InvalidDataException>(() => LanguageStrings.Read(new byte[200]));
+        Assert.Equal(0, LanguageStrings.Load(Path.Combine(Path.GetTempPath(), "no-such-openedmw-folder")).Count);
+    }
+
+    [Fact]
+    public void Background3DScene_ParsesCameraAndModels()
+    {
+        const string Xml = """
+            <?xml version="1.0" encoding="iso-8859-1"?>
+            <Background3DScene FieldOfView="45.0" TagPointFileName="Tags" Duration="100">
+              <ClearScreen Red="1" Green="2" Blue="3"/>
+              <Camera Position="Camera 01" Direction="Camera 02"/>
+              <AddModel UDFFileName="Globe" Scale="2" Red="40" Green="40" Blue="40">
+                <DirectionalLight Position="Direct 01" Intensity="85" Direction="Direct 02" Range=".001"/>
+              </AddModel>
+              <AddModel Opacity="100" UDFFileName="Icons" Scale="1" Position="P 02">
+                <AmbientLight Intensity="0"/>
+                <PlayAnimation Animation="0" LoopAnimation="true"/>
+              </AddModel>
+            </Background3DScene>
+            """;
+
+        Background3DScene scene = Background3DScene.Parse(Xml.TrimStart());
+
+        Assert.Equal((45f, "Tags", "Camera 01", "Camera 02"), (scene.FieldOfView, scene.TagPointModel, scene.CameraPositionTag, scene.CameraDirectionTag));
+        Assert.Equal(new UiColor(1, 2, 3), scene.ClearColor);
+        Assert.Equal(2, scene.Models.Count);
+        Assert.Equal(new SceneModel("Globe", 2f, "", -1f, 40, 40, 40, new SceneLight("Direct 01", "Direct 02", 85f), -1, false), scene.Models[0]);
+        Assert.Equal(new SceneModel("Icons", 1f, "P 02", 0f, 0, 0, 0, null, 0, true), scene.Models[1]);
+        Assert.Throws<InvalidDataException>(() => Background3DScene.Parse("<Other/>"));
+        Assert.Throws<InvalidDataException>(() => Background3DScene.Parse("not xml"));
+    }
+
+    private static byte[] Table(int recordSize, int count, Action<byte[], int> fill)
+    {
+        var data = new byte[4 + (recordSize * count)];
+        BinaryPrimitives.WriteInt32LittleEndian(data, count);
+        for (int i = 0; i < count; i++)
+        {
+            var record = new byte[recordSize];
+            fill(record, i);
+            record.CopyTo(data, 4 + (i * recordSize));
+        }
+
+        return data;
+    }
+
+    private static void Name(byte[] record, int offset, string text) => Encoding.Latin1.GetBytes(text).CopyTo(record, offset);
+
+    private static void Int(byte[] record, int offset, int value) => BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(offset), value);
+
+    private static void Single(byte[] record, int offset, float value) => BinaryPrimitives.WriteSingleLittleEndian(record.AsSpan(offset), value);
+
+    /// <summary>A minimal 32-bit Windows module with one section that holds one block of string resources.</summary>
+    private static byte[] BuildModule(int blockId, Dictionary<int, string> strings)
+    {
+        const int SectionAddress = 0x1000;
+        const int SectionOffset = 0x200;
+        var block = new MemoryStream();
+        var blockWriter = new BinaryWriter(block);
+        for (int i = 0; i < 16; i++)
+        {
+            string text = strings.TryGetValue(i, out string? value) ? value : string.Empty;
+            blockWriter.Write((ushort)text.Length);
+            blockWriter.Write(Encoding.Unicode.GetBytes(text));
+        }
+
+        // Three directory levels (type, block, language) of one entry each, then the data entry.
+        var resources = new MemoryStream();
+        var writer = new BinaryWriter(resources);
+        void Directory(int id, int target)
+        {
+            writer.Write(new byte[12]);
+            writer.Write((ushort)0);
+            writer.Write((ushort)1);
+            writer.Write(id);
+            writer.Write(target);
+        }
+
+        Directory(6, unchecked((int)0x80000018));
+        Directory(blockId, unchecked((int)0x80000030));
+        Directory(1033, 0x48);
+        writer.Write(SectionAddress + 0x58);
+        writer.Write((int)block.Length);
+        writer.Write(0L);
+        writer.Write(block.ToArray());
+
+        var module = new byte[SectionOffset + (int)resources.Length];
+        module[0] = (byte)'M';
+        module[1] = (byte)'Z';
+        BinaryPrimitives.WriteInt32LittleEndian(module.AsSpan(0x3C), 0x40);
+        "PE\0\0"u8.CopyTo(module.AsSpan(0x40));
+        BinaryPrimitives.WriteUInt16LittleEndian(module.AsSpan(0x46), 1);       // sections
+        BinaryPrimitives.WriteUInt16LittleEndian(module.AsSpan(0x54), 224);     // optional header size
+        BinaryPrimitives.WriteUInt16LittleEndian(module.AsSpan(0x58), 0x10B);   // 32-bit
+        BinaryPrimitives.WriteInt32LittleEndian(module.AsSpan(0x58 + 96 + 16), SectionAddress);
+        int section = 0x58 + 224;
+        BinaryPrimitives.WriteInt32LittleEndian(module.AsSpan(section + 8), (int)resources.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(module.AsSpan(section + 12), SectionAddress);
+        BinaryPrimitives.WriteInt32LittleEndian(module.AsSpan(section + 16), (int)resources.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(module.AsSpan(section + 20), SectionOffset);
+        resources.ToArray().CopyTo(module, SectionOffset);
+        return module;
+    }
+}

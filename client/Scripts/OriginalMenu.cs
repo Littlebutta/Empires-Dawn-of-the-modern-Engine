@@ -1,0 +1,583 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Godot;
+using OpenEDMW.Assets.Install;
+using OpenEDMW.Assets.Ui;
+using OpenEDMW.Assets.Vfs;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Shows one of the original game's screens, built at run time from the installed game's own
+/// form, control, background and font tables and its language files. The forms were laid out for
+/// a 4:3 screen: they are drawn in a centred 4:3 area as tall as the window, and a 3D background
+/// scene fills the whole window behind it, so wide screens such as 21:9 work.
+/// </summary>
+public partial class OriginalMenu : Control
+{
+    private const float DesignAspect = 4f / 3f;
+    private const int TileSize = 256;
+    private const float PointsToPixels = 96f / 72f;
+
+    private readonly Dictionary<string, MenuScene3D?> _scenes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Font> _fonts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Placed> _placed = new();
+
+    private GameFileSystem _fileSystem = null!;
+    private string _dataPath = string.Empty;
+    private UiTables _tables = null!;
+    private LanguageStrings _strings = LanguageStrings.Empty;
+    private Func<string, Texture2D?> _loadTexture = _ => null;
+    private Control _sceneLayer = null!;
+    private Control _area = null!;
+    private Label? _help;
+    private readonly ColorRect[] _bars = new ColorRect[4];
+    private bool _framedScene;
+    private UiForm? _form;
+    private float _designHeight = 768f;
+
+    /// <summary>Raised when a button of the shown form is clicked.</summary>
+    public event Action<UiControl>? ControlPressed;
+
+    /// <summary>The form on screen, or null.</summary>
+    public UiForm? Form => _form;
+
+    /// <summary>
+    /// Reads the menu tables of an installed game. Returns null when the game does not have them,
+    /// so the caller can fall back to its own plain menu.
+    /// </summary>
+    public static OriginalMenu? Create(GameFileSystem fileSystem, GameInstall install, Func<string, Texture2D?> loadTexture)
+    {
+        UiTables tables;
+        try
+        {
+            if (!fileSystem.Exists("db/dbuiforms.dat") || !fileSystem.Exists("db/dbuicontrols.dat")
+                || !fileSystem.Exists("db/dbuiback.dat") || !fileSystem.Exists("db/dbuifonts.dat"))
+            {
+                return null;
+            }
+
+            tables = UiTables.Read(
+                fileSystem.ReadAllBytes("db/dbuiforms.dat"),
+                fileSystem.ReadAllBytes("db/dbuicontrols.dat"),
+                fileSystem.ReadAllBytes("db/dbuiback.dat"),
+                fileSystem.ReadAllBytes("db/dbuifonts.dat"));
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"The game's menu tables could not be read: {exception.Message}");
+            return null;
+        }
+
+        var menu = new OriginalMenu
+        {
+            _fileSystem = fileSystem,
+            _dataPath = install.DataPath,
+            _tables = tables,
+            _strings = LanguageStrings.Load(install.RootPath),
+            _loadTexture = loadTexture,
+            ClipContents = true,
+        };
+        menu.SetAnchorsPreset(LayoutPreset.FullRect);
+        menu._sceneLayer = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        menu._sceneLayer.SetAnchorsPreset(LayoutPreset.FullRect);
+        menu.AddChild(menu._sceneLayer);
+        for (int i = 0; i < menu._bars.Length; i++)
+        {
+            menu._bars[i] = new ColorRect { Color = Colors.Black, MouseFilter = MouseFilterEnum.Ignore, Visible = false };
+            menu.AddChild(menu._bars[i]);
+        }
+
+        menu._area = new Control { MouseFilter = MouseFilterEnum.Ignore };
+        menu.AddChild(menu._area);
+        menu.Resized += menu.Arrange;
+        return menu;
+    }
+
+    /// <summary>Number of strings found in the game's language files.</summary>
+    public int StringCount => _strings.Count;
+
+    /// <summary>Shows the form with a designer name such as "Main Menu Screen"; false when the game has no such form.</summary>
+    public bool ShowForm(string name)
+    {
+        UiForm? form = _tables.FindForm(name);
+        if (form is null)
+        {
+            return false;
+        }
+
+        _form = form;
+        _designHeight = form.DesignHeight > 0 ? form.DesignHeight : 768f;
+        foreach (Node child in _area.GetChildren())
+        {
+            _area.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        _placed.Clear();
+        _help = null;
+        foreach (MenuScene3D? scene in _scenes.Values)
+        {
+            if (scene is not null)
+            {
+                scene.Visible = false;
+            }
+        }
+
+        _framedScene = false;
+        bool hasScene = false;
+        foreach (UiBackground background in _tables.BackgroundsOf(form.Id))
+        {
+            hasScene |= AddBackground(background);
+        }
+
+        if (!hasScene)
+        {
+            // Without a 3D scene the bars beside the 4:3 area are plain black.
+            var black = new ColorRect { Color = Colors.Black, MouseFilter = MouseFilterEnum.Ignore, ZIndex = -1 };
+            Place(black, UiRect.Full, null, wholeWindow: true);
+        }
+
+        foreach (UiControl control in _tables.ControlsOf(form.Id))
+        {
+            AddControl(control);
+        }
+
+        Arrange();
+        return true;
+    }
+
+    /// <summary>Shows a line of text where the form shows its help or tool tip text.</summary>
+    public void SetNote(string text)
+    {
+        if (_help is not null)
+        {
+            _help.Text = text;
+        }
+    }
+
+    private bool AddBackground(UiBackground background)
+    {
+        UiRect rect = background.Rect.IsEmpty ? UiRect.Full : background.Rect;
+        if (background.Kind == UiBackgroundKind.Scene3D)
+        {
+            if (!_scenes.TryGetValue(background.Texture, out MenuScene3D? scene))
+            {
+                scene = MenuScene3D.Create(_fileSystem, _dataPath, background.Texture, _loadTexture);
+                _scenes[background.Texture] = scene;
+                if (scene is not null)
+                {
+                    _sceneLayer.AddChild(scene);
+                }
+            }
+
+            if (scene is not null)
+            {
+                scene.Visible = true;
+                _framedScene = scene.Framed;
+                return true;
+            }
+
+            return false;
+        }
+
+        var picture = new BackgroundPicture(background, _loadTexture, () => Size.Y > 0 ? AreaHeight() / 768f : 1f);
+        if (!picture.HasTexture)
+        {
+            picture.Free();
+            return false;
+        }
+
+        Place(picture, rect, null);
+        return false;
+    }
+
+    private void AddControl(UiControl control)
+    {
+        if (control.Rect.IsEmpty || control.Rect.Right > 1.0005f || control.Rect.Bottom > 1.0005f
+            || control.Name.Contains("Test", StringComparison.OrdinalIgnoreCase))
+        {
+            // Left-overs of the designers: test buttons and controls parked off the screen.
+            return;
+        }
+
+        UiFont? font = _tables.FindFont(control.FontId);
+        string text = control.TextId > 0 ? _strings.Text(control.TextId) : string.Empty;
+        var color = new Color(control.TextColor.Red / 255f, control.TextColor.Green / 255f, control.TextColor.Blue / 255f);
+        if (control.TextColor is { Red: 0, Green: 0, Blue: 0 })
+        {
+            color = Colors.White;
+        }
+
+        switch (control.Kind)
+        {
+            case UiControlKind.Button:
+                if (text.Length == 0)
+                {
+                    return;
+                }
+
+                var highlight = control.HighlightColor is { Red: 0, Green: 0, Blue: 0 }
+                    ? new Color(0.93f, 0.79f, 0.03f)
+                    : new Color(control.HighlightColor.Red / 255f, control.HighlightColor.Green / 255f, control.HighlightColor.Blue / 255f);
+                var button = new TextButton
+                {
+                    Text = text,
+                    TextFont = FontFor(font),
+                    Color = color,
+                    HoverColor = highlight,
+                    Shadow = font?.Shadow ?? true,
+                    Alignment = control.Alignment,
+                };
+                button.Pressed += () => ControlPressed?.Invoke(control);
+                string tip = control.TooltipId > 0 ? _strings.Text(control.TooltipId) : string.Empty;
+                button.MouseEntered += () => SetNote(tip);
+                button.MouseExited += () => SetNote(string.Empty);
+                Place(button, control.Rect, font);
+                break;
+
+            case UiControlKind.Label:
+                if (text.Length == 0)
+                {
+                    return;
+                }
+
+                Place(MakeLabel(text, font, color, control.Alignment, wrap: false), control.Rect, font);
+                break;
+
+            case UiControlKind.TextBox:
+            case UiControlKind.MultiLineLabel:
+                Label box = MakeLabel(string.Empty, font, color, control.Alignment, wrap: true);
+                _help ??= box;
+                Place(box, control.Rect, font);
+                break;
+
+            case UiControlKind.EditBox:
+                var edit = new LineEdit { Text = "Player", MaxLength = 24 };
+                edit.AddThemeFontOverride("font", FontFor(font));
+                Place(edit, control.Rect, font);
+                break;
+        }
+    }
+
+    private Label MakeLabel(string text, UiFont? font, Color color, int alignment, bool wrap)
+    {
+        var label = new Label
+        {
+            Text = text,
+            ClipText = !wrap,
+            AutowrapMode = wrap ? TextServer.AutowrapMode.WordSmart : TextServer.AutowrapMode.Off,
+            VerticalAlignment = wrap ? VerticalAlignment.Top : VerticalAlignment.Center,
+            HorizontalAlignment = (alignment & 3) switch
+            {
+                2 => HorizontalAlignment.Center,
+                3 => HorizontalAlignment.Right,
+                _ => HorizontalAlignment.Left,
+            },
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        label.AddThemeFontOverride("font", FontFor(font));
+        label.AddThemeColorOverride("font_color", color);
+        if (font?.Shadow ?? false)
+        {
+            label.AddThemeColorOverride("font_shadow_color", new Color(0f, 0f, 0f, 0.85f));
+            label.AddThemeConstantOverride("shadow_offset_x", 2);
+            label.AddThemeConstantOverride("shadow_offset_y", 2);
+        }
+
+        return label;
+    }
+
+    private Font FontFor(UiFont? font)
+    {
+        string face = font?.Face ?? "Tahoma";
+        bool bold = font?.Bold ?? false;
+        string key = face + (bold ? "|b" : "|r");
+        if (_fonts.TryGetValue(key, out Font? cached))
+        {
+            return cached;
+        }
+
+        bool serif = face.StartsWith("Times", StringComparison.OrdinalIgnoreCase)
+            || face.Contains("Roman", StringComparison.OrdinalIgnoreCase)
+            || face.Contains("Garamond", StringComparison.OrdinalIgnoreCase);
+        var system = new SystemFont
+        {
+            FontNames = serif
+                ? new[] { face, "Times New Roman", "Liberation Serif", "DejaVu Serif", "serif" }
+                : new[] { face, "Tahoma", "Verdana", "DejaVu Sans", "sans-serif" },
+            FontWeight = bold ? 700 : 400,
+            Antialiasing = TextServer.FontAntialiasing.Gray,
+        };
+        _fonts[key] = system;
+        return system;
+    }
+
+    private void Place(Control control, UiRect rect, UiFont? font, bool wholeWindow = false)
+    {
+        (wholeWindow ? this : _area).AddChild(control);
+        if (wholeWindow)
+        {
+            control.SetAnchorsPreset(LayoutPreset.FullRect);
+            MoveChild(control, 0);
+            return;
+        }
+
+        _placed.Add(new Placed(control, rect, font?.Size ?? 12));
+    }
+
+    private float AreaHeight() => Mathf.Min(Size.Y, Size.X / DesignAspect);
+
+    /// <summary>Lays the form out again for the current window size.</summary>
+    private void Arrange()
+    {
+        float height = AreaHeight();
+        float width = height * DesignAspect;
+        _area.Position = new Vector2((Size.X - width) / 2f, (Size.Y - height) / 2f);
+        _area.Size = new Vector2(width, height);
+        ArrangeBars(width, height);
+        float scale = height / _designHeight;
+        foreach (Placed placed in _placed)
+        {
+            placed.Control.Position = new Vector2(placed.Rect.Left * width, placed.Rect.Top * height);
+            placed.Control.Size = new Vector2((placed.Rect.Right - placed.Rect.Left) * width, (placed.Rect.Bottom - placed.Rect.Top) * height);
+            int fontSize = Math.Max(8, Mathf.RoundToInt(placed.FontPoints * PointsToPixels * scale));
+            switch (placed.Control)
+            {
+                case TextButton button:
+                    button.FontSize = fontSize;
+                    button.QueueRedraw();
+                    break;
+                case Label or LineEdit:
+                    placed.Control.AddThemeFontSizeOverride("font_size", fontSize);
+                    break;
+                default:
+                    placed.Control.QueueRedraw();
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A framed scene is a picture of 7 by 5 tiles of 256 pixels around a 1600 by 1200 screen;
+    /// what the camera sees beyond that frame on a wider or taller window is blacked out.
+    /// </summary>
+    private void ArrangeBars(float width, float height)
+    {
+        float extraX = width * ((7f * TileSize / 1600f) - 1f) / 2f;
+        float extraY = height * ((5f * TileSize / 1200f) - 1f) / 2f;
+        float left = _area.Position.X - extraX;
+        float right = _area.Position.X + width + extraX;
+        float top = _area.Position.Y - extraY;
+        float bottom = _area.Position.Y + height + extraY;
+        var rects = new[]
+        {
+            new Rect2(0f, 0f, left, Size.Y),
+            new Rect2(right, 0f, Size.X - right, Size.Y),
+            new Rect2(0f, 0f, Size.X, top),
+            new Rect2(0f, bottom, Size.X, Size.Y - bottom),
+        };
+        for (int i = 0; i < _bars.Length; i++)
+        {
+            bool needed = _framedScene && rects[i].Size.X > 0.5f && rects[i].Size.Y > 0.5f;
+            _bars[i].Visible = needed;
+            if (needed)
+            {
+                _bars[i].Position = rects[i].Position;
+                _bars[i].Size = rects[i].Size;
+            }
+        }
+    }
+
+    private sealed record Placed(Control Control, UiRect Rect, int FontPoints);
+
+    /// <summary>A caption that lights up under the pointer and can be clicked, as on the original menus.</summary>
+    private sealed partial class TextButton : Control
+    {
+        private bool _hover;
+        private bool _down;
+
+        public event Action? Pressed;
+
+        public string Text { get; init; } = string.Empty;
+
+        public Font TextFont { get; init; } = ThemeDB.FallbackFont;
+
+        public int FontSize { get; set; } = 16;
+
+        public Color Color { get; init; } = Colors.White;
+
+        public Color HoverColor { get; init; } = Colors.Yellow;
+
+        public bool Shadow { get; init; }
+
+        public int Alignment { get; init; } = 2;
+
+        public override void _Ready()
+        {
+            MouseDefaultCursorShape = CursorShape.PointingHand;
+            MouseEntered += () =>
+            {
+                _hover = true;
+                QueueRedraw();
+            };
+            MouseExited += () =>
+            {
+                _hover = false;
+                _down = false;
+                QueueRedraw();
+            };
+        }
+
+        public override void _GuiInput(InputEvent inputEvent)
+        {
+            if (inputEvent is InputEventMouseButton { ButtonIndex: MouseButton.Left } click)
+            {
+                if (click.Pressed)
+                {
+                    _down = true;
+                }
+                else if (_down)
+                {
+                    _down = false;
+                    Pressed?.Invoke();
+                }
+
+                QueueRedraw();
+                AcceptEvent();
+            }
+        }
+
+        public override void _Draw()
+        {
+            HorizontalAlignment alignment = (Alignment & 3) switch
+            {
+                2 => HorizontalAlignment.Center,
+                3 => HorizontalAlignment.Right,
+                _ => HorizontalAlignment.Left,
+            };
+            float ascent = TextFont.GetAscent(FontSize);
+            float descent = TextFont.GetDescent(FontSize);
+            var origin = new Vector2(0f, ((Size.Y - ascent - descent) / 2f) + ascent + (_down ? 1f : 0f));
+            if (Shadow)
+            {
+                float offset = Mathf.Max(1f, FontSize / 18f);
+                DrawString(TextFont, origin + new Vector2(offset, offset), Text, alignment, Size.X, FontSize, new Color(0f, 0f, 0f, 0.85f));
+            }
+
+            DrawString(TextFont, origin, Text, alignment, Size.X, FontSize, _hover ? HoverColor : Color);
+        }
+    }
+
+    /// <summary>A flat background of a form: a picture, a part of a picture, or a frame with a fixed border.</summary>
+    private sealed partial class BackgroundPicture : Control
+    {
+        private readonly UiBackground _background;
+        private readonly Func<float> _scale;
+        private readonly Texture2D? _single;
+        private readonly List<(Texture2D Texture, int Row, int Column)> _tiles = new();
+
+        public BackgroundPicture(UiBackground background, Func<string, Texture2D?> loadTexture, Func<float> scale)
+        {
+            _background = background;
+            _scale = scale;
+            MouseFilter = MouseFilterEnum.Ignore;
+            string name = background.TextureName;
+            _single = loadTexture(name);
+            if (_single is null && background.Kind == UiBackgroundKind.Image)
+            {
+                // Large pictures are cut into 256 pixel tiles named name_row_column, counted from 1.
+                int rows = Math.Max(1, (background.SourceBottom - background.SourceTop + TileSize - 1) / TileSize);
+                int columns = Math.Max(1, (background.SourceRight - background.SourceLeft + TileSize - 1) / TileSize);
+                for (int row = 0; row < rows; row++)
+                {
+                    for (int column = 0; column < columns; column++)
+                    {
+                        Texture2D? tile = loadTexture($"{name}_{row + 1}_{column + 1}");
+                        if (tile is not null)
+                        {
+                            _tiles.Add((tile, row, column));
+                        }
+                    }
+                }
+            }
+
+            float alpha = background.Alpha > 0f && background.Kind == UiBackgroundKind.Frame ? background.Alpha : 1f;
+            Modulate = new Color(1f, 1f, 1f, alpha);
+        }
+
+        public bool HasTexture => _single is not null || _tiles.Count > 0;
+
+        public override void _Draw()
+        {
+            var whole = new Rect2(Vector2.Zero, Size);
+            float sourceWidth = _background.SourceRight - _background.SourceLeft;
+            float sourceHeight = _background.SourceBottom - _background.SourceTop;
+            if (_tiles.Count > 0 && sourceWidth > 0f && sourceHeight > 0f)
+            {
+                var unit = new Vector2(Size.X / sourceWidth, Size.Y / sourceHeight);
+                foreach ((Texture2D texture, int row, int column) in _tiles)
+                {
+                    float left = column * TileSize;
+                    float top = row * TileSize;
+                    float width = Mathf.Min(TileSize, sourceWidth - left);
+                    float height = Mathf.Min(TileSize, sourceHeight - top);
+                    var target = new Rect2(left * unit.X, top * unit.Y, (width * unit.X) + 0.5f, (height * unit.Y) + 0.5f);
+                    var source = new Rect2(0f, 0f, width * texture.GetWidth() / TileSize, height * texture.GetHeight() / TileSize);
+                    DrawTextureRectRegion(texture, target, source);
+                }
+
+                return;
+            }
+
+            if (_single is null)
+            {
+                return;
+            }
+
+            Vector2 textureSize = _single.GetSize();
+            if (_background.Kind == UiBackgroundKind.Frame)
+            {
+                float inset = _background.SourceInset > 0 ? _background.SourceInset : _background.BorderWidth;
+                float border = Mathf.Max(1f, _background.BorderWidth * _scale());
+                DrawFrame(_single, whole, textureSize, Mathf.Min(inset, textureSize.X / 2f - 1f), Mathf.Min(border, Mathf.Min(Size.X, Size.Y) / 2f));
+                return;
+            }
+
+            if (sourceWidth > 0f && sourceHeight > 0f && sourceWidth <= textureSize.X && sourceHeight <= textureSize.Y)
+            {
+                DrawTextureRectRegion(_single, whole, new Rect2(_background.SourceLeft, _background.SourceTop, sourceWidth, sourceHeight));
+                return;
+            }
+
+            DrawTextureRect(_single, whole, false);
+        }
+
+        private void DrawFrame(Texture2D texture, Rect2 target, Vector2 textureSize, float inset, float border)
+        {
+            if (inset <= 0f || border <= 0f)
+            {
+                DrawTextureRect(texture, target, false);
+                return;
+            }
+
+            float[] sourceX = { 0f, inset, textureSize.X - inset, textureSize.X };
+            float[] sourceY = { 0f, inset, textureSize.Y - inset, textureSize.Y };
+            float[] targetX = { target.Position.X, target.Position.X + border, target.End.X - border, target.End.X };
+            float[] targetY = { target.Position.Y, target.Position.Y + border, target.End.Y - border, target.End.Y };
+            for (int row = 0; row < 3; row++)
+            {
+                for (int column = 0; column < 3; column++)
+                {
+                    var from = new Rect2(sourceX[column], sourceY[row], sourceX[column + 1] - sourceX[column], sourceY[row + 1] - sourceY[row]);
+                    var to = new Rect2(targetX[column], targetY[row], targetX[column + 1] - targetX[column], targetY[row + 1] - targetY[row]);
+                    if (to.Size.X > 0f && to.Size.Y > 0f)
+                    {
+                        DrawTextureRectRegion(texture, to, from);
+                    }
+                }
+            }
+        }
+    }
+}

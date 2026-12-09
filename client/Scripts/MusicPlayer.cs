@@ -41,6 +41,7 @@ public partial class MusicPlayer : Node
     private double _sinceUpdate;
     private double _pieceTime;
     private bool _ending;
+    private bool _matchMusic;
 
     /// <summary>What the player is doing, for the status line; empty until something was tried.</summary>
     public string Status { get; private set; } = string.Empty;
@@ -139,7 +140,42 @@ public partial class MusicPlayer : Node
             Send($"path {reverb}");
         }
 
-        PlayNextPiece();
+        if (_matchMusic)
+        {
+            PlayNextPiece();
+        }
+    }
+
+    /// <summary>
+    /// True while a match is on screen. The adaptive pieces belong to matches; the menus play
+    /// the theme song instead, so the pieces stop while this is false.
+    /// </summary>
+    public bool MatchMusic
+    {
+        get => _matchMusic;
+        set
+        {
+            if (_matchMusic == value)
+            {
+                return;
+            }
+
+            _matchMusic = value;
+            if (!IsRunning || _pieces.Count == 0)
+            {
+                return;
+            }
+
+            if (value)
+            {
+                PlayNextPiece();
+            }
+            else if (_currentPiece.Length > 0)
+            {
+                Send("call Stop");
+                _currentPiece = string.Empty;
+            }
+        }
     }
 
     /// <summary>Stops the music and the host.</summary>

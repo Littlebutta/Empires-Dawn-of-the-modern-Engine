@@ -90,6 +90,12 @@ public partial class AssetBrowser : Control
         // Automated checks go straight to what they test; "--menu" keeps the menu up for them.
         bool automated = GetArgument("--select=") is not null || GetArgument("--screenshot=") is not null || GetArgument("--skirmish=") is not null;
         _menu.Visible = !automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
+        string? form = GetArgument("--menu-form=");
+        if (form is not null && _originalMenu is not null)
+        {
+            _originalMenu.ShowForm(form);
+        }
+
         RunAutomationIfRequested();
     }
 
@@ -97,6 +103,7 @@ public partial class AssetBrowser : Control
     {
         // Presentation only: the music follows how much fighting the match shows.
         _music.Action = _terrainView.BattleIntensity();
+        UpdateMenuMusic();
     }
 
     public override void _ExitTree()
@@ -288,6 +295,8 @@ public partial class AssetBrowser : Control
                 GD.Print(_music.Status);
             }
         }
+
+        BuildOriginalMenu(install, fileSystem);
 
         _allFiles.Clear();
         _allFiles.AddRange(fileSystem.Files.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase));
