@@ -179,6 +179,8 @@ public partial class AssetBrowser
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte sand = FindTerrain(types, "Grass Sand", FindTerrain(types, "Sand Grassy", grass));
         byte beach = FindTerrain(types, "Grass Beach", FindTerrain(types, "Sand Base", sand));
+        byte seaBed = FindTerrain(types, "Water Deep", beach);
+        byte shallows = FindTerrain(types, "Sand Shallows", FindTerrain(types, "Sand Wet", beach));
         byte cliff = grass;
         foreach (TerrainType terrainType in types)
         {
@@ -203,6 +205,8 @@ public partial class AssetBrowser
             {
                 heights[(row * side) + column] = map.GetHeight(column, row) / (float)SkirmishMap.HeightScale;
                 ground[(row * side) + column] = map.IsCliff(column, row) ? cliff
+                    : map.GetHeight(column, row) < -300 ? seaBed
+                    : map.GetHeight(column, row) < 0 ? shallows
                     : map.GetHeight(column, row) < 110 ? beach
                     : map.IsSand(column, row) ? sand : grass;
             }
