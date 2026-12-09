@@ -42,6 +42,7 @@ public partial class AssetBrowser
     private Label _menuNote = null!;
     private OptionButton _sizeBox = null!;
     private OptionButton _opponentBox = null!;
+    private OptionButton _typeBox = null!;
     private SpinBox _seedBox = null!;
     private Button _menuButton = null!;
 
@@ -103,6 +104,15 @@ public partial class AssetBrowser
 
         _sizeBox.Selected = 1;
         grid.AddChild(_sizeBox);
+        grid.AddChild(new Label { Text = "Map type" });
+        _typeBox = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        foreach (SkirmishMapType type in Enum.GetValues<SkirmishMapType>())
+        {
+            _typeBox.AddItem(type == SkirmishMapType.Islands ? "Islands (no ships yet)" : type.ToString());
+        }
+
+        _typeBox.Selected = (int)SkirmishMapType.Continental;
+        grid.AddChild(_typeBox);
         grid.AddChild(new Label { Text = "Opponents" });
         _opponentBox = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         for (int opponents = 1; opponents < SkirmishMap.MaxPlayers; opponents++)
@@ -121,7 +131,7 @@ public partial class AssetBrowser
             Modulate = new Color(1f, 1f, 1f, 0.6f),
         });
         AddMenuButton(_setupPanel, "Start match", () =>
-            StartSkirmish(MapSizes[Math.Max(0, _sizeBox.Selected)].Tiles, Math.Max(0, _opponentBox.Selected) + 2, (int)_seedBox.Value));
+            StartSkirmish(MapSizes[Math.Max(0, _sizeBox.Selected)].Tiles, Math.Max(0, _opponentBox.Selected) + 2, (int)_seedBox.Value, (SkirmishMapType)Math.Max(0, _typeBox.Selected)));
         AddMenuButton(_setupPanel, "Back", () => ShowSetup(false));
     }
 
@@ -155,7 +165,7 @@ public partial class AssetBrowser
     /// Generates a map and starts a match on it: the human is player 1, the other players are
     /// run by the computer. Returns false, with a note on the menu, when the game files are missing.
     /// </summary>
-    private bool StartSkirmish(int tiles, int players, int seed)
+    private bool StartSkirmish(int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains)
     {
         if (_fileSystem is null || !_fileSystem.TryGetFile("db/dbterrain.dat", out GameFile? terrainTable))
         {
@@ -164,10 +174,25 @@ public partial class AssetBrowser
         }
 
         LoadSceneryTables();
-        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players);
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type);
         IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte sand = FindTerrain(types, "Grass Sand", FindTerrain(types, "Sand Grassy", grass));
+        byte beach = FindTerrain(types, "Grass Beach", FindTerrain(types, "Sand Base", sand));
+        byte cliff = grass;
+        foreach (TerrainType terrainType in types)
+        {
+            // Cliff ground is what the play rules treat as impassable.
+            if (terrainType.IsCliff && terrainType.Id is >= 0 and <= byte.MaxValue)
+            {
+                cliff = (byte)terrainType.Id;
+                if (terrainType.Name.StartsWith("Grasslands", StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+            }
+        }
+
 
         int side = map.PointsPerSide;
         var heights = new float[side * side];
@@ -177,7 +202,9 @@ public partial class AssetBrowser
             for (int column = 0; column < side; column++)
             {
                 heights[(row * side) + column] = map.GetHeight(column, row) / (float)SkirmishMap.HeightScale;
-                ground[(row * side) + column] = map.IsSand(column, row) ? sand : grass;
+                ground[(row * side) + column] = map.IsCliff(column, row) ? cliff
+                    : map.GetHeight(column, row) < 110 ? beach
+                    : map.IsSand(column, row) ? sand : grass;
             }
         }
 

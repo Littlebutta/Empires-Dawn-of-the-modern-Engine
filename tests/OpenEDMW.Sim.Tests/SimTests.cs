@@ -336,6 +336,57 @@ public class SimTests
         Assert.Equal(SkirmishMap.MinTiles, clamped.Tiles);
     }
 
+    [Theory]
+    [InlineData(SkirmishMapType.Highlands, true, false)]
+    [InlineData(SkirmishMapType.Continental, true, true)]
+    [InlineData(SkirmishMapType.Islands, false, true)]
+    public void Map_types_make_mountains_and_sea_and_keep_starts_on_dry_level_ground(SkirmishMapType type, bool mountains, bool sea)
+    {
+        SkirmishMap map = SkirmishMap.Generate(7, 128, 4, type);
+        SkirmishMap again = SkirmishMap.Generate(7, 128, 4, type);
+        int cliffs = 0;
+        int water = 0;
+        int highest = 0;
+        for (int row = 0; row < map.PointsPerSide; row++)
+        {
+            for (int column = 0; column < map.PointsPerSide; column++)
+            {
+                Assert.Equal(map.GetHeight(column, row), again.GetHeight(column, row));
+                cliffs += map.IsCliff(column, row) ? 1 : 0;
+                water += map.IsUnderWater(column, row) ? 1 : 0;
+                highest = Math.Max(highest, map.GetHeight(column, row));
+            }
+        }
+
+        int points = map.PointsPerSide * map.PointsPerSide;
+        Assert.Equal(mountains, cliffs > points / 200);
+        Assert.Equal(mountains, highest > 5 * SkirmishMap.HeightScale);
+        Assert.Equal(sea, water > points / 8);
+        if (type == SkirmishMapType.Islands)
+        {
+            Assert.True(water > points / 3);
+        }
+
+        foreach ((int x, int y) in map.Starts)
+        {
+            Assert.True(map.GetHeight(x, y) > 100);
+            Assert.Equal(map.GetHeight(x, y), map.GetHeight(x + 5, y - 5));
+            Assert.False(map.IsCliff(x, y));
+        }
+
+        // Nothing is placed in the sea or on a cliff.
+        foreach (MapObject item in map.Objects)
+        {
+            int column = item.X.FloorToInt();
+            int row = item.Y.FloorToInt();
+            Assert.True(map.GetHeight(column, row) > 0, $"{item.Kind} at {column},{row} is under water");
+            Assert.False(map.IsCliff(column, row));
+        }
+
+        Assert.Equal(4, map.Objects.Count(o => o.Kind == MapObjectKind.TownCenter));
+        Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.Tree) > 150);
+    }
+
     [Fact]
     public void Buildings_train_units_when_the_player_can_pay()
     {

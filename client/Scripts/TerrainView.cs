@@ -342,7 +342,8 @@ void fragment() {
         Func<string, Texture2D?> textureLoader,
         Texture2D? inherited,
         Color teamColor,
-        List<(ArrayMesh Mesh, Transform3D Local)> parts)
+        List<(ArrayMesh Mesh, Transform3D Local)> parts,
+        int nextFrame = -1)
     {
         Texture2D? shared = null;
         foreach (CemMaterial material in model.Materials)
@@ -370,7 +371,8 @@ void fragment() {
             // Parts can have fewer frames than the body; they hold their last one.
             int partFrame = Math.Clamp(frame, 0, model.Frames.Count - 1);
             var mesh = new ArrayMesh();
-            List<int> surfaces = GodotAssetConverter.BuildMesh(model, partFrame, 0, mesh);
+            int partNext = nextFrame < 0 ? -1 : Math.Clamp(nextFrame, 0, model.Frames.Count - 1);
+            List<int> surfaces = GodotAssetConverter.BuildMesh(model, partFrame, 0, mesh, partNext);
             for (int s = 0; s < surfaces.Count; s++)
             {
                 CemMaterial material = model.Materials[surfaces[s]];
@@ -402,7 +404,7 @@ void fragment() {
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts);
+            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame);
         }
     }
 

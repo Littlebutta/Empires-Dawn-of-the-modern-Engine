@@ -43,7 +43,7 @@ public static class GodotAssetConverter
     /// Builds one mesh surface per material for a frame and level of detail.
     /// Returns the surface index to material index mapping (empty materials are skipped).
     /// </summary>
-    public static List<int> BuildMesh(CemModel model, int frame, int lod, ArrayMesh mesh)
+    public static List<int> BuildMesh(CemModel model, int frame, int lod, ArrayMesh mesh, int nextFrame = -1)
     {
         mesh.ClearSurfaces();
         var surfaceMaterials = new List<int>();
@@ -55,6 +55,7 @@ public static class GodotAssetConverter
         frame = Math.Clamp(frame, 0, model.Frames.Count - 1);
         lod = Math.Clamp(lod, 0, model.LodTriangles.Count - 1);
         CemFrame frameData = model.Frames[frame];
+        CemFrame? nextData = nextFrame >= 0 && nextFrame != frame ? model.Frames[Math.Clamp(nextFrame, 0, model.Frames.Count - 1)] : null;
         ushort[] triangles = model.LodTriangles[lod];
 
         for (int m = 0; m < model.Materials.Count; m++)
@@ -69,6 +70,8 @@ public static class GodotAssetConverter
             var positions = new Vector3[material.VertexCount];
             var normals = new Vector3[material.VertexCount];
             var uvs = new Vector2[material.VertexCount];
+            float[]? nextPositions = nextData is null ? null : new float[material.VertexCount * 3];
+            float[]? nextNormals = nextData is null ? null : new float[material.VertexCount * 3];
             for (int i = 0; i < material.VertexCount; i++)
             {
                 int vertex = material.VertexOffset + i;
@@ -76,6 +79,17 @@ public static class GodotAssetConverter
                 normals[i] = ToGodot(CemNormalTable.Decode(frameData.NormalIndices[vertex]));
                 System.Numerics.Vector2 uv = model.TexCoords[vertex];
                 uvs[i] = new Vector2(uv.X, uv.Y);
+                if (nextData is not null)
+                {
+                    Vector3 nextPosition = ToGodot(model.Points[nextData.PointIndices[vertex]]);
+                    Vector3 nextNormal = ToGodot(CemNormalTable.Decode(nextData.NormalIndices[vertex]));
+                    nextPositions![i * 3] = nextPosition.X;
+                    nextPositions[(i * 3) + 1] = nextPosition.Y;
+                    nextPositions[(i * 3) + 2] = nextPosition.Z;
+                    nextNormals![i * 3] = nextNormal.X;
+                    nextNormals[(i * 3) + 1] = nextNormal.Y;
+                    nextNormals[(i * 3) + 2] = nextNormal.Z;
+                }
             }
 
             var indices = new int[range.Count * 3];
@@ -104,7 +118,19 @@ public static class GodotAssetConverter
             arrays[(int)Mesh.ArrayType.Normal] = normals;
             arrays[(int)Mesh.ArrayType.TexUV] = uvs;
             arrays[(int)Mesh.ArrayType.Index] = indices;
-            mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+            if (nextData is null)
+            {
+                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+            }
+            else
+            {
+                // The next keyframe rides along in two custom streams; the shader blends toward it.
+                arrays[(int)Mesh.ArrayType.Custom0] = nextPositions!;
+                arrays[(int)Mesh.ArrayType.Custom1] = nextNormals!;
+                var flags = (Mesh.ArrayFormat)(((long)Mesh.ArrayCustomFormat.RgbFloat << (int)Mesh.ArrayFormat.FormatCustom0Shift)
+                    | ((long)Mesh.ArrayCustomFormat.RgbFloat << (int)Mesh.ArrayFormat.FormatCustom1Shift));
+                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, null, null, flags);
+            }
             surfaceMaterials.Add(m);
         }
 

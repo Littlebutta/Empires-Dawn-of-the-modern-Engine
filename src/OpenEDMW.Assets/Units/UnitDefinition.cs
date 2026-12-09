@@ -54,11 +54,11 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
     /// <summary>Frames of hammering on a building site (citizens, kneeling with a hammer).</summary>
     public AnimationRange Build => Slot(1);
 
-    /// <summary>Frames of digging with a shovel (citizens).</summary>
-    public AnimationRange Dig => Slot(3);
+    /// <summary>Frames of chopping wood with an axe swung overhead (citizens).</summary>
+    public AnimationRange Chop => Slot(3);
 
-    /// <summary>Frames of chopping wood (citizens).</summary>
-    public AnimationRange Chop => Slot(6);
+    /// <summary>Frames of farm work with a long-handled scythe or hoe (citizens).</summary>
+    public AnimationRange Farm => Slot(6);
 
     /// <summary>Frames of mining with a pickaxe (citizens).</summary>
     public AnimationRange Mine => Slot(9);

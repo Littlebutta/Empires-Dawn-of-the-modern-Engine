@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Godot;
+using OpenEDMW.Sim;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Install;
 using OpenEDMW.Assets.Models;
@@ -871,11 +872,13 @@ public partial class AssetBrowser : Control
         string? select = GetArgument("--select=");
         string? screenshot = GetArgument("--screenshot=");
         string[] skirmish = (GetArgument("--skirmish=") ?? string.Empty).Split(',');
-        bool skirmishRequested = skirmish.Length == 3
+        SkirmishMapType skirmishType = SkirmishMapType.Plains;
+        bool skirmishRequested = skirmish.Length is 3 or 4
             && int.TryParse(skirmish[0], out int skirmishTiles)
             && int.TryParse(skirmish[1], out int skirmishPlayers)
             && int.TryParse(skirmish[2], out int skirmishSeed)
-            && StartSkirmish(skirmishTiles, skirmishPlayers, skirmishSeed);
+            && (skirmish.Length == 3 || Enum.TryParse(skirmish[3], ignoreCase: true, out skirmishType))
+            && StartSkirmish(skirmishTiles, skirmishPlayers, skirmishSeed, skirmishType);
         if (select is null && screenshot is null && !skirmishRequested)
         {
             return;

@@ -22,6 +22,22 @@ public enum MapObjectKind
     Citizen = 5,
 }
 
+/// <summary>The lay of the land a generated map has.</summary>
+public enum SkirmishMapType
+{
+    /// <summary>Rolling grassland, all of it walkable.</summary>
+    Plains = 0,
+
+    /// <summary>Grassland cut by mountain ridges that cannot be crossed.</summary>
+    Highlands = 1,
+
+    /// <summary>One landmass with mountains, surrounded by sea.</summary>
+    Continental = 2,
+
+    /// <summary>An island for every player and smaller ones between them.</summary>
+    Islands = 3,
+}
+
 /// <summary>One thing placed on a generated map.</summary>
 /// <param name="Kind">What it is.</param>
 /// <param name="Player">Owning player, counted from 1; 0 for trees and other things nobody owns.</param>
@@ -62,6 +78,7 @@ public sealed class SkirmishMap
 
     private readonly int[] _heights;
     private readonly bool[] _sand;
+    private readonly bool[] _cliff;
     private readonly List<MapObject> _objects = new();
     private readonly List<(int X, int Y)> _starts = new();
     private readonly HashSet<(int, int)> _taken = new();
@@ -72,7 +89,11 @@ public sealed class SkirmishMap
         PointsPerSide = tiles + 1;
         _heights = new int[PointsPerSide * PointsPerSide];
         _sand = new bool[PointsPerSide * PointsPerSide];
+        _cliff = new bool[PointsPerSide * PointsPerSide];
     }
+
+    /// <summary>The lay of the land.</summary>
+    public SkirmishMapType Type { get; private set; }
 
     /// <summary>Map side in tiles.</summary>
     public int Tiles { get; }
@@ -86,21 +107,28 @@ public sealed class SkirmishMap
     /// <summary>The start tile of each player; entry 0 is player 1.</summary>
     public IReadOnlyList<(int X, int Y)> Starts => _starts;
 
-    /// <summary>Ground height at a grid point in 1/<see cref="HeightScale"/> of a tile; always above water.</summary>
+    /// <summary>Ground height at a grid point in 1/<see cref="HeightScale"/> of a tile; the sea is at 0 and the sea bed is below it.</summary>
     public int GetHeight(int column, int row) => _heights[(row * PointsPerSide) + column];
 
     /// <summary>True where the ground is sand instead of grass. Looks only; it does not change movement.</summary>
     public bool IsSand(int column, int row) => _sand[(row * PointsPerSide) + column];
 
+    /// <summary>True where the ground is rock too steep to walk on.</summary>
+    public bool IsCliff(int column, int row) => _cliff[(row * PointsPerSide) + column];
+
+    /// <summary>True where the ground lies under the sea.</summary>
+    public bool IsUnderWater(int column, int row) => GetHeight(column, row) < 0;
+
     /// <summary>Makes a map.</summary>
     /// <param name="seed">Any number; the same seed gives the same map.</param>
     /// <param name="tiles">Map side in tiles; clamped to <see cref="MinTiles"/>..<see cref="MaxTiles"/>.</param>
     /// <param name="players">Number of players; clamped to <see cref="MinPlayers"/>..<see cref="MaxPlayers"/>.</param>
-    public static SkirmishMap Generate(int seed, int tiles, int players)
+    /// <param name="type">The lay of the land.</param>
+    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains)
     {
         tiles = Math.Clamp(tiles, MinTiles, MaxTiles);
         players = Math.Clamp(players, MinPlayers, MaxPlayers);
-        var map = new SkirmishMap(tiles);
+        var map = new SkirmishMap(tiles) { Type = type };
         var random = new SimRandom(seed);
         int hillSeed = random.Next(1 << 20);
         int sandSeed = random.Next(1 << 20);
@@ -112,6 +140,27 @@ public sealed class SkirmishMap
         }
 
         map.ShapeGround(hillSeed, sandSeed);
+        if (type != SkirmishMapType.Plains)
+        {
+            // Drawn after the plain ground so that plains maps stay exactly as they were.
+            var shapeRandom = new SimRandom(seed ^ 0x5F3759DF);
+            if (type != SkirmishMapType.Islands)
+            {
+                map.RaiseMountains(shapeRandom.Next(1 << 20), shapeRandom.Next(1 << 20));
+            }
+
+            if (type == SkirmishMapType.Continental)
+            {
+                map.SinkCoast(shapeRandom.Next(1 << 20));
+            }
+            else if (type == SkirmishMapType.Islands)
+            {
+                map.SinkBetweenIslands(shapeRandom);
+            }
+
+            map.MarkCliffs();
+        }
+
         for (int player = 0; player < players; player++)
         {
             map.PlaceStart(player + 1, map._starts[player], random);
@@ -161,6 +210,169 @@ public sealed class SkirmishMap
                 }
             }
         }
+    }
+
+    /// <summary>How far a point is from the nearest start, in tiles.</summary>
+    private int DistanceToStart(int column, int row)
+    {
+        int nearest = int.MaxValue;
+        foreach ((int startX, int startY) in _starts)
+        {
+            nearest = Math.Min(nearest, Math.Max(Math.Abs(column - startX), Math.Abs(row - startY)));
+        }
+
+        return nearest;
+    }
+
+    /// <summary>Adds ridges of high, steep ground away from the starts.</summary>
+    private void RaiseMountains(int ridgeSeed, int rangeSeed)
+    {
+        for (int row = 0; row < PointsPerSide; row++)
+        {
+            for (int column = 0; column < PointsPerSide; column++)
+            {
+                // A ridge runs where the noise crosses its middle value; ranges exist only in some regions.
+                int noise = Noise(ridgeSeed, column, row, 22);
+                int ridge = 1023 - Math.Abs((2 * noise) - 1023);
+                int range = Noise(rangeSeed, column, row, 40);
+                int crest = Math.Max(0, ridge - 800) * Math.Clamp(range - 380, 0, 200) / 200;
+                int fade = Math.Clamp(DistanceToStart(column, row) - StartClearRadius - 2, 0, 8);
+                _heights[(row * PointsPerSide) + column] += crest * 34 * fade / 8;
+            }
+        }
+    }
+
+    /// <summary>Lowers the ground toward the sea bed where <paramref name="landness"/> (in 1/1024 tile inland) runs out.</summary>
+    private void Sink(int column, int row, int landness)
+    {
+        const int Beach = 3 * 1024;
+        const int ShoreHeight = 70;
+        const int SeaBed = -900;
+        int index = (row * PointsPerSide) + column;
+        if (landness >= Beach || DistanceToStart(column, row) <= StartFlatRadius + 2)
+        {
+            return;
+        }
+
+        if (landness >= 0)
+        {
+            _heights[index] = ShoreHeight + (int)((long)(_heights[index] - ShoreHeight) * landness / Beach);
+            _sand[index] = landness < Beach * 2 / 3;
+        }
+        else
+        {
+            int depth = Math.Min(-landness, Beach);
+            _heights[index] = ShoreHeight + (int)((long)(SeaBed - ShoreHeight) * depth / Beach);
+            _sand[index] = true;
+        }
+    }
+
+    /// <summary>Puts the sea around the edge of the map, with an uneven coast.</summary>
+    private void SinkCoast(int coastSeed)
+    {
+        int widest = Math.Max(3, Tiles / 9);
+        for (int row = 0; row < PointsPerSide; row++)
+        {
+            for (int column = 0; column < PointsPerSide; column++)
+            {
+                int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
+                int shore = 1024 + (Noise(coastSeed, column, row, 18) * widest);
+                Sink(column, row, (edge * 1024) - shore);
+            }
+        }
+    }
+
+    /// <summary>Leaves an island around every start and a few smaller ones, and sinks the rest.</summary>
+    private void SinkBetweenIslands(SimRandom random)
+    {
+        var islands = new List<(int X, int Y, int Radius)>();
+        foreach ((int x, int y) in _starts)
+        {
+            islands.Add((x, y, Math.Max(StartClearRadius + 6, Tiles * 19 / 100)));
+        }
+
+        int extra = 1 + (Tiles / 40);
+        for (int i = 0; i < extra; i++)
+        {
+            islands.Add((Tiles / 5 + random.Next(Tiles * 3 / 5), Tiles / 5 + random.Next(Tiles * 3 / 5), 6 + random.Next(Math.Max(1, Tiles / 12))));
+        }
+
+        int shapeSeed = random.Next(1 << 20);
+        for (int row = 0; row < PointsPerSide; row++)
+        {
+            for (int column = 0; column < PointsPerSide; column++)
+            {
+                int landness = int.MinValue;
+                foreach ((int x, int y, int radius) in islands)
+                {
+                    long dx = column - x;
+                    long dy = row - y;
+                    int distance = (int)IntegerSqrt(((dx * dx) + (dy * dy)) << 20);
+                    landness = Math.Max(landness, (radius * 1024) - distance);
+                }
+
+                landness += (Noise(shapeSeed, column, row, 12) - 512) * 5;
+                int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
+                Sink(column, row, Math.Min(landness, (edge - 2) * 1024));
+            }
+        }
+    }
+
+    /// <summary>Marks the points where the ground is too steep to walk on.</summary>
+    private void MarkCliffs()
+    {
+        const int Steepest = 720;
+        for (int row = 0; row < PointsPerSide; row++)
+        {
+            for (int column = 0; column < PointsPerSide; column++)
+            {
+                int here = GetHeight(column, row);
+                int steep = 0;
+                if (column > 0) steep = Math.Max(steep, Math.Abs(here - GetHeight(column - 1, row)));
+                if (column < Tiles) steep = Math.Max(steep, Math.Abs(here - GetHeight(column + 1, row)));
+                if (row > 0) steep = Math.Max(steep, Math.Abs(here - GetHeight(column, row - 1)));
+                if (row < Tiles) steep = Math.Max(steep, Math.Abs(here - GetHeight(column, row + 1)));
+                _cliff[(row * PointsPerSide) + column] = steep > Steepest && here > 0;
+            }
+        }
+    }
+
+    private static long IntegerSqrt(long value)
+    {
+        if (value <= 0)
+        {
+            return 0;
+        }
+
+        long root = (long)Math.Sqrt(value);
+        while (root * root > value)
+        {
+            root--;
+        }
+
+        while ((root + 1) * (root + 1) <= value)
+        {
+            root++;
+        }
+
+        return root;
+    }
+
+    /// <summary>True when nothing can stand on the tile: sea, shore line or cliff at any of its corners.</summary>
+    private bool IsBadGround(int x, int y)
+    {
+        for (int dy = 0; dy <= 1; dy++)
+        {
+            for (int dx = 0; dx <= 1; dx++)
+            {
+                if (GetHeight(x + dx, y + dy) < 40 || IsCliff(x + dx, y + dy))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private void PlaceStart(int player, (int X, int Y) start, SimRandom random)
@@ -251,6 +463,11 @@ public sealed class SkirmishMap
     private void Add(MapObjectKind kind, int player, int x, int y, int variant, bool half, bool force = false)
     {
         if (x < 2 || y < 2 || x > Tiles - 3 || y > Tiles - 3)
+        {
+            return;
+        }
+
+        if (!force && IsBadGround(x, y))
         {
             return;
         }

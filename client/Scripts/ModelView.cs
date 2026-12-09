@@ -22,6 +22,15 @@ uniform vec3 team_color : source_color = vec3(0.1, 0.3, 0.9);
 uniform bool has_texture = false;
 // 0: plain texture, 1: texture alpha marks team-coloured areas, 2: tint the whole surface, 3: alpha cut-out
 uniform int mode = 0;
+// How far to move from this keyframe toward the next one (stored in CUSTOM0 and CUSTOM1).
+instance uniform float frame_blend = 0.0;
+
+void vertex() {
+    if (frame_blend > 0.0) {
+        VERTEX = mix(VERTEX, CUSTOM0.xyz, frame_blend);
+        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));
+    }
+}
 
 void fragment() {
     vec4 texel = has_texture ? texture(albedo_texture, UV) : vec4(0.72, 0.72, 0.72, 1.0);

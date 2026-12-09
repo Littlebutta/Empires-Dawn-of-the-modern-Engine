@@ -29,7 +29,7 @@ public partial class TerrainView
     private const int StartingStone = 100;
     private const int StartingGold = 100;
 
-    private const float SpeedScale = 4f;
+    private const float SpeedScale = 1f;
     private const float WaterLine = -0.15f;
 
     /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
@@ -61,6 +61,9 @@ public partial class TerrainView
     {
         /// <summary>Meshes of single animation frames, built the first time a frame is shown.</summary>
         public Dictionary<int, List<(ArrayMesh Mesh, Transform3D Local)>> FrameMeshes { get; } = new();
+
+        /// <summary>Ground covered by one loop of the walk cycle, in tiles; below 0 until measured.</summary>
+        public float WalkStride { get; set; } = -1f;
     }
 
     private sealed class PlayUnit
@@ -81,6 +84,13 @@ public partial class TerrainView
         public List<MeshInstance3D> Nodes { get; } = new();
 
         public int ShownFrame { get; set; } = -1;
+
+        /// <summary>The keyframe pair on show; see <see cref="FrameMeshes"/>.</summary>
+        public int ShownKey { get; set; } = -1;
+
+        public float ShownBlend { get; set; }
+
+        public List<(ArrayMesh Mesh, Transform3D Local)> ShownParts { get; set; } = new();
 
         public double AnimationTime { get; set; }
 
@@ -802,53 +812,106 @@ public partial class TerrainView
         }
     }
 
-    private List<(ArrayMesh Mesh, Transform3D Local)> FrameMeshes(PlacedGroup group, int frame)
+    /// <summary>
+    /// The meshes of one keyframe. With <paramref name="next"/> they also carry the following
+    /// keyframe, so the shader can blend between the two.
+    /// </summary>
+    private List<(ArrayMesh Mesh, Transform3D Local)> FrameMeshes(PlacedGroup group, int frame, int next = -1)
     {
-        if (!group.FrameMeshes.TryGetValue(frame, out List<(ArrayMesh, Transform3D)>? parts))
+        int key = frame | ((next + 1) << 16);
+        if (!group.FrameMeshes.TryGetValue(key, out List<(ArrayMesh, Transform3D)>? parts))
         {
             parts = new List<(ArrayMesh, Transform3D)>();
             if (_textureLoader is not null)
             {
-                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts);
+                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts, next);
             }
 
-            group.FrameMeshes[frame] = parts;
+            group.FrameMeshes[key] = parts;
         }
 
         return parts;
     }
 
-    private void ShowFrame(PlayUnit unit, int frame)
+    /// <summary>Shows a keyframe, or a pose part of the way from it to the next keyframe.</summary>
+    private void ShowFrame(PlayUnit unit, int frame, int next = -1, float blend = 0f)
     {
-        if (unit.ShownFrame == frame || _unitNodes is null)
+        if (_unitNodes is null)
         {
             return;
         }
 
-        unit.ShownFrame = frame;
-        List<(ArrayMesh Mesh, Transform3D Local)> parts = FrameMeshes(unit.Group, frame);
-        while (unit.Nodes.Count < parts.Count)
+        if (next == frame)
         {
-            var node = new MeshInstance3D();
-            _unitNodes.AddChild(node);
-            unit.Nodes.Add(node);
+            next = -1;
         }
 
-        for (int i = 0; i < unit.Nodes.Count; i++)
+        int key = frame | ((next + 1) << 16);
+        if (unit.ShownKey != key)
         {
-            unit.Nodes[i].Mesh = i < parts.Count ? parts[i].Mesh : null;
+            unit.ShownKey = key;
+            unit.ShownFrame = frame;
+            unit.ShownParts = FrameMeshes(unit.Group, frame, next);
+            while (unit.Nodes.Count < unit.ShownParts.Count)
+            {
+                var node = new MeshInstance3D();
+                _unitNodes.AddChild(node);
+                unit.Nodes.Add(node);
+            }
+
+            for (int i = 0; i < unit.Nodes.Count; i++)
+            {
+                unit.Nodes[i].Mesh = i < unit.ShownParts.Count ? unit.ShownParts[i].Mesh : null;
+            }
+        }
+
+        float amount = next < 0 ? 0f : Math.Clamp(blend, 0f, 1f);
+        if (unit.ShownBlend != amount)
+        {
+            unit.ShownBlend = amount;
+            foreach (MeshInstance3D node in unit.Nodes)
+            {
+                node.SetInstanceShaderParameter("frame_blend", amount);
+            }
         }
     }
 
-    private static int AnimationFrame(AnimationRange range, int frameCount, double time)
+    /// <summary>Shows the pose of a looping animation at a time, blended between its keyframes.</summary>
+    private void ShowAnimation(PlayUnit unit, AnimationRange range, double time)
     {
+        int frameCount = unit.Group.Model.Model.Frames.Count;
         if (!range.IsValid || range.LastFrame >= frameCount)
         {
-            return 0;
+            ShowFrame(unit, 0);
+            return;
         }
 
-        int step = (int)(time * 1000.0 / range.MillisecondsPerFrame);
-        return range.FirstFrame + (step % range.FrameCount);
+        double position = time * 1000.0 / range.MillisecondsPerFrame;
+        int step = (int)position;
+        int frame = range.FirstFrame + (step % range.FrameCount);
+        int next = range.FirstFrame + ((step + 1) % range.FrameCount);
+        ShowFrame(unit, frame, next, (float)(position - step));
+    }
+
+    /// <summary>
+    /// How fast to play a walk cycle so the feet keep up with the ground: 1 when the unit moves
+    /// exactly as far as its stride per loop.
+    /// </summary>
+    private static float WalkRate(PlayUnit unit, AnimationRange walk, float tilesPerSecond)
+    {
+        PlacedGroup group = unit.Group;
+        if (group.WalkStride < 0f)
+        {
+            group.WalkStride = CemGait.MeasureStride(group.Model.Model, group.Model.Walk) * group.Scale;
+        }
+
+        if (group.WalkStride < 0.05f || !walk.IsValid)
+        {
+            return 1f;
+        }
+
+        float cycleSeconds = walk.FrameCount * walk.MillisecondsPerFrame / 1000f;
+        return Math.Clamp(tilesPerSecond * cycleSeconds / group.WalkStride, 0.25f, 3f);
     }
 
     private static int IdleFrame(PlayUnit unit)
@@ -919,10 +982,17 @@ public partial class TerrainView
                 action = model.AttackAnimation;
             }
 
-            if (moving || IsUsable(action, model))
+            if (moving)
+            {
+                // The legs follow the ground actually covered, so they neither slide nor race on slopes.
+                float speed = step.Length() / (float)TickSeconds;
+                unit.AnimationTime += delta * WalkRate(unit, model.Walk, speed);
+                ShowAnimation(unit, action, unit.AnimationTime);
+            }
+            else if (IsUsable(action, model))
             {
                 unit.AnimationTime += delta;
-                ShowFrame(unit, AnimationFrame(action, model.Model.Frames.Count, unit.AnimationTime));
+                ShowAnimation(unit, action, unit.AnimationTime);
             }
             else
             {
@@ -975,8 +1045,10 @@ public partial class TerrainView
             return;
         }
 
-        int step = (int)(unit.DeadFor * 1000.0 / model.Death.MillisecondsPerFrame);
-        ShowFrame(unit, model.Death.FirstFrame + Math.Min(step, model.Death.FrameCount - 1));
+        double fall = unit.DeadFor * 1000.0 / model.Death.MillisecondsPerFrame;
+        int step = (int)fall;
+        int last = model.Death.FrameCount - 1;
+        ShowFrame(unit, model.Death.FirstFrame + Math.Min(step, last), model.Death.FirstFrame + Math.Min(step + 1, last), (float)(fall - step));
         PlaceUnit(unit, unit.Current.X, unit.Current.Y, GroundHeight(unit.Current.X, unit.Current.Y), unit.Yaw);
     }
 
@@ -989,7 +1061,7 @@ public partial class TerrainView
     private void PlaceUnit(PlayUnit unit, float column, float row, float height, float yaw)
     {
         Transform3D placement = Placement(unit.Group.Scale, column, row, height, yaw);
-        List<(ArrayMesh Mesh, Transform3D Local)> parts = FrameMeshes(unit.Group, Math.Max(unit.ShownFrame, 0));
+        List<(ArrayMesh Mesh, Transform3D Local)> parts = unit.ShownParts;
         for (int i = 0; i < unit.Nodes.Count && i < parts.Count; i++)
         {
             unit.Nodes[i].Transform = placement * parts[i].Local;
