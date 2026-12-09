@@ -234,7 +234,10 @@ void fragment() {
                 {
                     ScenarioObject item = items[i];
                     Basis basis = new Basis(Vector3.Up, item.Angle).Scaled(new Vector3(scale, scale, scale));
-                    var placement = new Transform3D(basis, ToWorld(item.X, item.Y, item.Z));
+
+                    // Scenario files store the seabed height for ships; they float at the water level (0).
+                    float height = item.IsUnit ? Math.Max(item.Z, 0f) : item.Z;
+                    var placement = new Transform3D(basis, ToWorld(item.X, item.Y, height));
                     multiMesh.SetInstanceTransform(i, placement * local);
                 }
 
