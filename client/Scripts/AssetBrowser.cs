@@ -474,7 +474,7 @@ public partial class AssetBrowser : Control
                 if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
-                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed);
+                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, graphic.Walk, graphic.Idle);
                 }
             }
         }

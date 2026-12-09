@@ -73,13 +73,16 @@ public class ScenarioTests
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
-        writer.Write(2);
+        writer.Write(3);
         WriteTerrainType(writer, "\0\0", string.Empty, string.Empty, 0);
         WriteTerrainType(writer, "textures\\Base Grass\0\0", "Grass Base", "textures\\UI_xBasegrass_00", 12);
+        WriteTerrainType(writer, "textures\\GrasslandsCliff\0", "Grasslands Cliff //", "textures\\UI_x", 17, surfaceClass: 9);
 
         IReadOnlyList<TerrainType> types = TerrainTable.Read(stream.ToArray());
 
-        Assert.Equal(2, types.Count);
+        Assert.Equal(3, types.Count);
+        Assert.True(types[2].IsCliff);
+        Assert.False(types[1].IsCliff);
         Assert.Equal(string.Empty, types[0].TextureName);
         Assert.Equal(new TerrainType(1, "Grass Base", "Base Grass", "UI_xBasegrass_00", 12), types[1]);
         Assert.False(types[1].IsWater);
@@ -196,14 +199,19 @@ public class ScenarioTests
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
-        writer.Write(2);
+        writer.Write(3);
         WriteGraphic(writer, "Airfield (runway)", "models\\fx_runway_00", "XXXAirfield (runway)");
         WriteGraphic(writer, "Q Amb - Fern 2", string.Empty, "amb_xfern02");
+        WriteGraphic(writer, "Q Citizen (English)", string.Empty, "men_xecitizen_06", walkLastFrame: 15);
 
         IReadOnlyList<GraphicEntry> graphics = GraphicsTable.Read(stream.ToArray());
 
         Assert.Equal(new GraphicEntry(0, "Airfield (runway)", string.Empty, "models\\fx_runway_00"), graphics[0]);
         Assert.Equal(new GraphicEntry(1, "Q Amb - Fern 2", "amb_xfern02", string.Empty), graphics[1]);
+        Assert.False(graphics[1].Walk.IsValid);
+        Assert.Equal(new AnimationRange(0, 15, 69), graphics[2].Walk);
+        Assert.Equal(16, graphics[2].Walk.FrameCount);
+        Assert.Equal(new AnimationRange(16, 18, 1166), graphics[2].Idle);
         Assert.Throws<InvalidDataException>(() => GraphicsTable.Read(stream.ToArray().AsSpan(0, 300)));
 
         using var unitStream = new MemoryStream();
@@ -233,7 +241,7 @@ public class ScenarioTests
         writer.Write(bytes);
     }
 
-    private static void WriteGraphic(BinaryWriter writer, string name, string modelPath, string unitFile)
+    private static void WriteGraphic(BinaryWriter writer, string name, string modelPath, string unitFile, int walkLastFrame = 0)
     {
         WritePrefixed(writer, name);
         WritePrefixed(writer, modelPath);
@@ -244,7 +252,18 @@ public class ScenarioTests
 
         writer.Write(Fixed(name, 100));
         writer.Write(Fixed(unitFile, 100));
-        writer.Write(new byte[616]);
+        var rest = new byte[616];
+        if (walkLastFrame > 0)
+        {
+            // Offsets are from the start of the 816-byte block; 200 bytes of names come first.
+            BitConverter.TryWriteBytes(rest.AsSpan(264 - 200 + 4), walkLastFrame);
+            BitConverter.TryWriteBytes(rest.AsSpan(264 - 200 + 8), 69);
+            BitConverter.TryWriteBytes(rest.AsSpan(304 - 200), walkLastFrame + 1);
+            BitConverter.TryWriteBytes(rest.AsSpan(304 - 200 + 4), walkLastFrame + 3);
+            BitConverter.TryWriteBytes(rest.AsSpan(304 - 200 + 8), 1166);
+        }
+
+        writer.Write(rest);
     }
 
     private static void WritePlayer(BinaryWriter writer, string name, float red, float green, float blue, int count)
@@ -281,7 +300,7 @@ public class ScenarioTests
         writer.Write(payload);
     }
 
-    private static void WriteTerrainType(BinaryWriter writer, string texture, string name, string uiTexture, int group)
+    private static void WriteTerrainType(BinaryWriter writer, string texture, string name, string uiTexture, int group, int surfaceClass = 0)
     {
         writer.Write(texture.Length);
         writer.Write(Encoding.Latin1.GetBytes(texture));
@@ -289,6 +308,7 @@ public class ScenarioTests
         writer.Write(Fixed(uiTexture, 100));
         var values = new byte[104];
         BitConverter.TryWriteBytes(values.AsSpan(8), group);
+        BitConverter.TryWriteBytes(values.AsSpan(20), surfaceClass);
         writer.Write(values);
     }
 

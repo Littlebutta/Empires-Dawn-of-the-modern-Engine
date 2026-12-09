@@ -12,19 +12,46 @@ public sealed class NavGrid
         (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1),
     };
 
+    /// <summary>Speed on level ground, in thousandths.</summary>
+    public const int FullSpeed = 1000;
+
+    /// <summary>The slowest a slope can make a unit, in thousandths of its normal speed.</summary>
+    public const int SlowestSpeed = 250;
+
     private readonly bool[] _walkable;
+    private readonly int[]? _speed;
 
     /// <summary>Creates a grid. <paramref name="walkable"/> is stored row by row.</summary>
-    public NavGrid(int width, int height, bool[] walkable)
+    /// <param name="width">Number of cells along X.</param>
+    /// <param name="height">Number of cells along Y.</param>
+    /// <param name="walkable">One entry per cell, row by row.</param>
+    /// <param name="speedPermille">
+    /// Optional walking speed of each cell in thousandths of a unit's normal speed (see
+    /// <see cref="SpeedForSlope"/>); values are clamped to <see cref="SlowestSpeed"/>..<see cref="FullSpeed"/>.
+    /// </param>
+    public NavGrid(int width, int height, bool[] walkable, int[]? speedPermille = null)
     {
         if (width <= 0 || height <= 0 || walkable.Length != width * height)
         {
             throw new ArgumentException("The walkable array must hold width * height cells.");
         }
 
+        if (speedPermille is not null && speedPermille.Length != walkable.Length)
+        {
+            throw new ArgumentException("The speed array must hold width * height cells.");
+        }
+
         Width = width;
         Height = height;
         _walkable = (bool[])walkable.Clone();
+        if (speedPermille is not null)
+        {
+            _speed = new int[speedPermille.Length];
+            for (int i = 0; i < _speed.Length; i++)
+            {
+                _speed[i] = Math.Clamp(speedPermille[i], SlowestSpeed, FullSpeed);
+            }
+        }
     }
 
     /// <summary>Number of cells along X.</summary>
@@ -36,6 +63,27 @@ public sealed class NavGrid
     /// <summary>True when the cell exists and units may stand on it.</summary>
     public bool IsWalkable(int x, int y) =>
         (uint)x < (uint)Width && (uint)y < (uint)Height && _walkable[(y * Width) + x];
+
+    /// <summary>
+    /// Walking speed on a cell in thousandths of a unit's normal speed; <see cref="FullSpeed"/> on
+    /// level ground and outside the map.
+    /// </summary>
+    public int GetSpeedPermille(int x, int y) =>
+        _speed is not null && (uint)x < (uint)Width && (uint)y < (uint)Height ? _speed[(y * Width) + x] : FullSpeed;
+
+    /// <summary>
+    /// The walking speed for a cell from the ground heights at its four corners (heights use the
+    /// same unit as cell sizes). Speed is 1 / (1 + slope): a 45 degree slope halves it, which
+    /// follows the slope angle closely without needing trigonometry.
+    /// </summary>
+    public static int SpeedForSlope(Fix64 height00, Fix64 height10, Fix64 height01, Fix64 height11)
+    {
+        Fix64 alongX = ((height10 + height11) - (height00 + height01)) * Fix64.Half;
+        Fix64 alongY = ((height01 + height11) - (height00 + height10)) * Fix64.Half;
+        Fix64 slope = new FixVector2(alongX, alongY).Length;
+        Fix64 speed = Fix64.FromInt(FullSpeed) / (Fix64.One + slope);
+        return Math.Clamp(speed.FloorToInt(), SlowestSpeed, FullSpeed);
+    }
 
     /// <summary>The centre of a cell.</summary>
     public static FixVector2 CellCenter(int x, int y) =>
@@ -69,7 +117,7 @@ public sealed class NavGrid
     }
 
     /// <summary>
-    /// Finds a shortest path between two walkable cells with A*. Diagonal steps never cut a blocked
+    /// Finds the quickest path between two walkable cells with A*; slow (steep) cells cost more. Diagonal steps never cut a blocked
     /// corner. The result lists the cells after the start, ending with the goal; it is empty when
     /// start equals goal, and null when there is no path. Ties are broken in a fixed order, so the
     /// same input always gives the same path.
@@ -136,7 +184,8 @@ public sealed class NavGrid
                 }
 
                 int next = (ny * Width) + nx;
-                int newCost = cost[current] + (diagonal ? DiagonalCost : StraightCost);
+                int stepCost = (diagonal ? DiagonalCost : StraightCost) * FullSpeed / GetSpeedPermille(nx, ny);
+                int newCost = cost[current] + stepCost;
                 if (closed[next] || newCost >= cost[next])
                 {
                     continue;

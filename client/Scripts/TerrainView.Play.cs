@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Models;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Sim;
@@ -20,7 +21,6 @@ public partial class TerrainView
 
     /// <summary>Object table speeds are small numbers; this turns them into tiles per second. Not checked against the game.</summary>
     private const float SpeedScale = 4f;
-    private const float MaxWalkableSlope = 0.45f;
     private const float WaterLine = -0.15f;
     private const float ClickRadiusPixels = 22f;
     private const double TickSeconds = 1.0 / SimWorld.TicksPerSecond;
@@ -29,7 +29,12 @@ public partial class TerrainView
         SceneryModel Model,
         List<ScenarioObject> Items,
         List<(MultiMesh Instances, Transform3D Local)> Parts,
-        float Scale);
+        float Scale,
+        Color TeamColor)
+    {
+        /// <summary>Meshes of single animation frames, built the first time a frame is shown.</summary>
+        public Dictionary<int, List<(ArrayMesh Mesh, Transform3D Local)>> FrameMeshes { get; } = new();
+    }
 
     private sealed class PlayUnit
     {
@@ -44,6 +49,13 @@ public partial class TerrainView
         public float Yaw { get; set; }
 
         public bool WasMoving { get; set; }
+
+        /// <summary>One node per model part, used while the play test runs so each unit can animate on its own.</summary>
+        public List<MeshInstance3D> Nodes { get; } = new();
+
+        public int ShownFrame { get; set; } = -1;
+
+        public double AnimationTime { get; set; }
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -53,6 +65,7 @@ public partial class TerrainView
     private CheckBox _playBox = null!;
     private Label _helpLabel = null!;
     private SimWorld? _world;
+    private Node3D? _unitNodes;
     private double _tickAccumulator;
     private MultiMesh? _selectionRings;
     private MultiMeshInstance3D? _selectionNode;
@@ -84,7 +97,7 @@ public partial class TerrainView
             }
         }
 
-        DrawUnits((float)(_tickAccumulator / TickSeconds));
+        DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         DrawSelection();
         if (_orderMarker is not null && _orderMarker.Visible)
         {
@@ -129,11 +142,23 @@ public partial class TerrainView
         ScenarioTerrain terrain = _terrain;
         int size = terrain.GridSize;
         var walkable = new bool[size * size];
+        var groundSpeed = new int[size * size];
+        Array.Fill(groundSpeed, NavGrid.FullSpeed);
         for (int row = 0; row < size - 1; row++)
         {
             for (int column = 0; column < size - 1; column++)
             {
-                walkable[(row * size) + column] = IsLandCell(terrain, column, row);
+                bool land = IsLandCell(terrain, column, row);
+                walkable[(row * size) + column] = land;
+                if (land)
+                {
+                    // Steeper ground is slower to cross, as in the original game.
+                    groundSpeed[(row * size) + column] = NavGrid.SpeedForSlope(
+                        Fix64.FromFloatData(terrain.GetHeight(column, row)),
+                        Fix64.FromFloatData(terrain.GetHeight(column + 1, row)),
+                        Fix64.FromFloatData(terrain.GetHeight(column, row + 1)),
+                        Fix64.FromFloatData(terrain.GetHeight(column + 1, row + 1)));
+                }
             }
         }
 
@@ -151,7 +176,7 @@ public partial class TerrainView
             }
         }
 
-        _world = new SimWorld(new NavGrid(size, size, walkable));
+        _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
         _playUnits.Clear();
         _selected.Clear();
         foreach (PlacedGroup group in _placedGroups)
@@ -179,6 +204,7 @@ public partial class TerrainView
 
         _tickAccumulator = 0;
         BuildPlayNodes();
+        BuildUnitNodes();
         _helpLabel.Text = PlayHelp + $"   {_playUnits.Count:N0} movable units. You command every player in this test.";
     }
 
@@ -189,12 +215,19 @@ public partial class TerrainView
             return;
         }
 
-        // Put every unit back where the scenario placed it.
+        // Put every unit back where the scenario placed it, drawn by the shared instanced meshes again.
         foreach (PlayUnit unit in _playUnits)
         {
             ScenarioObject item = unit.Group.Items[unit.Index];
-            SetUnitTransform(unit, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
+            Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
+            foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+            {
+                instances.SetInstanceTransform(unit.Index, placement * local);
+            }
         }
+
+        _unitNodes?.QueueFree();
+        _unitNodes = null;
 
         _world = null;
         _playUnits.Clear();
@@ -217,10 +250,13 @@ public partial class TerrainView
     private static bool IsMobile(PlacedGroup group) =>
         group.Items.Count > 0 && group.Items[0].IsUnit && group.Model.Speed > 0.01f && float.IsFinite(group.Model.Speed);
 
-    private static bool IsLandCell(ScenarioTerrain terrain, int column, int row)
+    /// <summary>
+    /// Whether land units may stand on a cell. As in the original game this depends on the kind of
+    /// ground, not on how steep it is: cliff faces and water block, everything else is open.
+    /// </summary>
+    private bool IsLandCell(ScenarioTerrain terrain, int column, int row)
     {
-        float low = float.MaxValue;
-        float high = float.MinValue;
+        int blockedCorners = 0;
         for (int dy = 0; dy <= 1; dy++)
         {
             for (int dx = 0; dx <= 1; dx++)
@@ -230,13 +266,18 @@ public partial class TerrainView
                     return false;
                 }
 
-                float height = terrain.GetHeight(column + dx, row + dy);
-                low = Math.Min(low, height);
-                high = Math.Max(high, height);
+                int id = terrain.GetTerrainId(column + dx, row + dy);
+                TerrainType? type = id < _terrainTypes.Count ? _terrainTypes[id] : null;
+                bool water = type is not null && type.IsWater && terrain.GetHeight(column + dx, row + dy) < WaterLine;
+                if (type is not null && (type.IsCliff || water))
+                {
+                    blockedCorners++;
+                }
             }
         }
 
-        return low > WaterLine && high - low <= MaxWalkableSlope;
+        // A cliff or shore line usually runs through a cell; it blocks once it covers half of it.
+        return blockedCorners < 2;
     }
 
     private static void BlockFootprint(bool[] walkable, int size, PlacedGroup group, ScenarioObject item)
@@ -340,7 +381,86 @@ public partial class TerrainView
         _container.AddChild(_dragBox);
     }
 
-    private void DrawUnits(float blend)
+    /// <summary>
+    /// Gives every simulation unit its own nodes and hides its copy in the shared instanced meshes,
+    /// so that each unit can show a different animation frame.
+    /// </summary>
+    private void BuildUnitNodes()
+    {
+        _unitNodes = new Node3D();
+        _scenery.AddChild(_unitNodes);
+        var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
+        foreach (PlayUnit unit in _playUnits)
+        {
+            foreach ((MultiMesh instances, _) in unit.Group.Parts)
+            {
+                instances.SetInstanceTransform(unit.Index, hidden);
+            }
+
+            ScenarioObject item = unit.Group.Items[unit.Index];
+            unit.AnimationTime = (item.InstanceId * 37 % 1000) / 1000.0;
+            ShowFrame(unit, IdleFrame(unit));
+            PlaceUnit(unit, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
+        }
+    }
+
+    private List<(ArrayMesh Mesh, Transform3D Local)> FrameMeshes(PlacedGroup group, int frame)
+    {
+        if (!group.FrameMeshes.TryGetValue(frame, out List<(ArrayMesh, Transform3D)>? parts))
+        {
+            parts = new List<(ArrayMesh, Transform3D)>();
+            if (_textureLoader is not null)
+            {
+                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts);
+            }
+
+            group.FrameMeshes[frame] = parts;
+        }
+
+        return parts;
+    }
+
+    private void ShowFrame(PlayUnit unit, int frame)
+    {
+        if (unit.ShownFrame == frame || _unitNodes is null)
+        {
+            return;
+        }
+
+        unit.ShownFrame = frame;
+        List<(ArrayMesh Mesh, Transform3D Local)> parts = FrameMeshes(unit.Group, frame);
+        while (unit.Nodes.Count < parts.Count)
+        {
+            var node = new MeshInstance3D();
+            _unitNodes.AddChild(node);
+            unit.Nodes.Add(node);
+        }
+
+        for (int i = 0; i < unit.Nodes.Count; i++)
+        {
+            unit.Nodes[i].Mesh = i < parts.Count ? parts[i].Mesh : null;
+        }
+    }
+
+    private static int AnimationFrame(AnimationRange range, int frameCount, double time)
+    {
+        if (!range.IsValid || range.LastFrame >= frameCount)
+        {
+            return 0;
+        }
+
+        int step = (int)(time * 1000.0 / range.MillisecondsPerFrame);
+        return range.FirstFrame + (step % range.FrameCount);
+    }
+
+    private static int IdleFrame(PlayUnit unit)
+    {
+        SceneryModel model = unit.Group.Model;
+        AnimationRange idle = model.Idle;
+        return idle.IsValid && idle.LastFrame < model.Model.Frames.Count ? idle.FirstFrame : 0;
+    }
+
+    private void DrawUnits(float blend, double delta)
     {
         if (_world is null)
         {
@@ -366,18 +486,34 @@ public partial class TerrainView
                 unit.Yaw = Mathf.LerpAngle(unit.Yaw, wanted, 0.25f);
             }
 
-            SetUnitTransform(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
+            SceneryModel model = unit.Group.Model;
+            if (moving)
+            {
+                unit.AnimationTime += delta;
+                ShowFrame(unit, AnimationFrame(model.Walk, model.Model.Frames.Count, unit.AnimationTime));
+            }
+            else
+            {
+                ShowFrame(unit, IdleFrame(unit));
+            }
+
+            PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
         }
     }
 
-    private void SetUnitTransform(PlayUnit unit, float column, float row, float height, float yaw)
+    private static Transform3D Placement(float scale, float column, float row, float height, float yaw)
     {
-        float scale = unit.Group.Scale;
         Basis basis = new Basis(Vector3.Up, yaw).Scaled(new Vector3(scale, scale, scale));
-        var placement = new Transform3D(basis, ToWorld(column, row, height));
-        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        return new Transform3D(basis, ToWorld(column, row, height));
+    }
+
+    private void PlaceUnit(PlayUnit unit, float column, float row, float height, float yaw)
+    {
+        Transform3D placement = Placement(unit.Group.Scale, column, row, height, yaw);
+        List<(ArrayMesh Mesh, Transform3D Local)> parts = FrameMeshes(unit.Group, Math.Max(unit.ShownFrame, 0));
+        for (int i = 0; i < unit.Nodes.Count && i < parts.Count; i++)
         {
-            instances.SetInstanceTransform(unit.Index, placement * local);
+            unit.Nodes[i].Transform = placement * parts[i].Local;
         }
     }
 

@@ -286,7 +286,14 @@ public sealed class SimWorld
     private void MoveUnit(int unit)
     {
         List<FixVector2> waypoints = _waypoints[unit];
-        Fix64 remaining = _speedPerTick[unit];
+        if (_waypointIndex[unit] >= waypoints.Count)
+        {
+            return;
+        }
+
+        // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
+        int groundSpeed = Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        Fix64 remaining = _speedPerTick[unit] * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {
             FixVector2 target = waypoints[_waypointIndex[unit]];

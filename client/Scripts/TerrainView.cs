@@ -13,7 +13,16 @@ namespace OpenEDMW.Client;
 /// <param name="TextureName">Texture to use when a material does not name one.</param>
 /// <param name="Name">Internal name of the object type.</param>
 /// <param name="Speed">Walking speed from the object table; 0 for things that never move.</param>
-public sealed record SceneryModel(CemModel Model, float Scale, string TextureName, string Name, float Speed = 0f);
+/// <param name="Walk">Frames of the walk cycle, when the object has one.</param>
+/// <param name="Idle">Frames shown while standing, when the object has them.</param>
+public sealed record SceneryModel(
+    CemModel Model,
+    float Scale,
+    string TextureName,
+    string Name,
+    float Speed = 0f,
+    AnimationRange Walk = default,
+    AnimationRange Idle = default);
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.
@@ -77,6 +86,8 @@ void fragment() {
     private Vector3 _target = Vector3.Zero;
     private ScenarioObjectSet _objects = ScenarioObjectSet.Empty;
     private ScenarioTerrain? _terrain;
+    private IReadOnlyList<TerrainType> _terrainTypes = Array.Empty<TerrainType>();
+    private Func<string, Texture2D?>? _textureLoader;
 
     /// <summary>The viewport that renders the terrain, for screenshots.</summary>
     public SubViewport Viewport => _viewport;
@@ -115,6 +126,7 @@ void fragment() {
     {
         StopPlay();
         _terrain = terrain;
+        _terrainTypes = types;
         IReadOnlyList<byte> usedIds = terrain.GetUsedTerrainIds();
         var layerOfId = new Dictionary<byte, int>();
         var images = new Godot.Collections.Array<Image>();
@@ -183,6 +195,7 @@ void fragment() {
     {
         ClearScenery();
         _objects = set;
+        _textureLoader = textureLoader;
         var groups = new Dictionary<(int TypeId, int Player), List<ScenarioObject>>();
         foreach (ScenarioObject item in set.Objects)
         {
@@ -218,7 +231,7 @@ void fragment() {
                 ? new Color(set.Players[playerIndex].Red, set.Players[playerIndex].Green, set.Players[playerIndex].Blue)
                 : new Color(0.75f, 0.75f, 0.75f);
             var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
-            CollectParts(model.Model, model.TextureName, textureLoader, null, teamColor, parts);
+            CollectParts(model.Model, 0, model.TextureName, textureLoader, null, teamColor, parts);
             if (parts.Count == 0)
             {
                 continue;
@@ -250,7 +263,7 @@ void fragment() {
                 groupParts.Add((multiMesh, local));
             }
 
-            _placedGroups.Add(new PlacedGroup(model, items, groupParts, scale));
+            _placedGroups.Add(new PlacedGroup(model, items, groupParts, scale, teamColor));
 
             if (items[0].IsUnit)
             {
@@ -313,6 +326,7 @@ void fragment() {
 
     private void CollectParts(
         CemModel model,
+        int frame,
         string fallbackTextureName,
         Func<string, Texture2D?> textureLoader,
         Texture2D? inherited,
@@ -342,8 +356,10 @@ void fragment() {
 
         if (model.Frames.Count > 0 && model.LodTriangles.Count > 0)
         {
+            // Parts can have fewer frames than the body; they hold their last one.
+            int partFrame = Math.Clamp(frame, 0, model.Frames.Count - 1);
             var mesh = new ArrayMesh();
-            List<int> surfaces = GodotAssetConverter.BuildMesh(model, 0, 0, mesh);
+            List<int> surfaces = GodotAssetConverter.BuildMesh(model, partFrame, 0, mesh);
             for (int s = 0; s < surfaces.Count; s++)
             {
                 CemMaterial material = model.Materials[surfaces[s]];
@@ -369,13 +385,13 @@ void fragment() {
 
             if (surfaces.Count > 0)
             {
-                parts.Add((mesh, GodotAssetConverter.ToGodot(model.Frames[0].Transform)));
+                parts.Add((mesh, GodotAssetConverter.ToGodot(model.Frames[partFrame].Transform)));
             }
         }
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, fallbackTextureName, textureLoader, shared, teamColor, parts);
+            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts);
         }
     }
 

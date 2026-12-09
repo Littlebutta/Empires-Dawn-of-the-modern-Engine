@@ -137,6 +137,49 @@ public class SimTests
         Assert.NotEqual(reference, other.ComputeChecksum());
     }
 
+    [Fact]
+    public void SlopesSlowUnitsDown()
+    {
+        Assert.Equal(1000, NavGrid.SpeedForSlope(Fix64.One, Fix64.One, Fix64.One, Fix64.One));
+        Assert.Equal(500, NavGrid.SpeedForSlope(Fix64.Zero, Fix64.One, Fix64.Zero, Fix64.One));
+        Assert.Equal(NavGrid.SlowestSpeed, NavGrid.SpeedForSlope(Fix64.Zero, Fix64.FromInt(9), Fix64.Zero, Fix64.FromInt(9)));
+
+        var walkable = new bool[20];
+        Array.Fill(walkable, true);
+        var steep = new int[20];
+        Array.Fill(steep, 500);
+        var flat = new SimWorld(new NavGrid(20, 1, walkable));
+        var hill = new SimWorld(new NavGrid(20, 1, walkable, steep));
+        foreach (SimWorld world in new[] { flat, hill })
+        {
+            int unit = world.SpawnUnit(0, 1, NavGrid.CellCenter(0, 0), Fix64.FromInt(2));
+            world.Enqueue(new PlayerCommand(0, 0, CommandType.Move, new[] { unit }, NavGrid.CellCenter(19, 0)));
+            for (int tick = 0; tick < 40; tick++)
+            {
+                world.Step();
+            }
+        }
+
+        Fix64 start = NavGrid.CellCenter(0, 0).X;
+        Fix64 tolerance = Fix64.FromRatio(1, 1000);
+        Assert.True(Fix64.Abs(flat.GetPosition(0).X - start - Fix64.FromInt(4)) < tolerance);
+        Assert.True(Fix64.Abs(hill.GetPosition(0).X - start - Fix64.FromInt(2)) < tolerance);
+    }
+
+    [Fact]
+    public void PathsGoAroundSteepGround()
+    {
+        var walkable = new bool[9];
+        Array.Fill(walkable, true);
+        var speed = new int[9];
+        Array.Fill(speed, 1000);
+        speed[4] = 250;
+        var grid = new NavGrid(3, 3, walkable, speed);
+        List<(int X, int Y)>? path = grid.FindPath(0, 1, 2, 1);
+        Assert.NotNull(path);
+        Assert.DoesNotContain((1, 1), path!);
+    }
+
     private static NavGrid Grid(params string[] rows)
     {
         var cells = new bool[rows.Length * rows[0].Length];

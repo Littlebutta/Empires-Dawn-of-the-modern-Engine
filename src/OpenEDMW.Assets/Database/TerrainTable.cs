@@ -9,8 +9,12 @@ namespace OpenEDMW.Assets.Database;
 /// <param name="TextureName">Ground texture without folder or extension, for example "Base Grass".</param>
 /// <param name="UiTextureName">Editor button texture without folder or extension.</param>
 /// <param name="TextureGroup">Types that share a ground texture share this number.</param>
-public sealed record TerrainType(int Id, string Name, string TextureName, string UiTextureName, int TextureGroup)
+/// <param name="SurfaceClass">Kind of ground: 0 grass and water, 2 gravel, 8 floors, 9 cliff, 11 sand.</param>
+public sealed record TerrainType(int Id, string Name, string TextureName, string UiTextureName, int TextureGroup, int SurfaceClass = 0)
 {
+    /// <summary>True for cliff faces, which nothing can walk on.</summary>
+    public bool IsCliff => SurfaceClass == 9;
+
     /// <summary>True for the water types, which are drawn below the water surface.</summary>
     public bool IsWater => Name.StartsWith("Water", StringComparison.OrdinalIgnoreCase)
         || Name.StartsWith("Coral", StringComparison.OrdinalIgnoreCase);
@@ -66,9 +70,10 @@ public static class TerrainTable
             string uiTexture = ReadText(data.Slice(position, NameSize));
             position += NameSize;
             int group = BinaryPrimitives.ReadInt32LittleEndian(data[(position + 8)..]);
+            int surfaceClass = BinaryPrimitives.ReadInt32LittleEndian(data[(position + 20)..]);
             position += ValuesSize;
 
-            types.Add(new TerrainType(index, name, StripFolder(texture), StripFolder(uiTexture), group));
+            types.Add(new TerrainType(index, name, StripFolder(texture), StripFolder(uiTexture), group, surfaceClass));
         }
 
         return types;
