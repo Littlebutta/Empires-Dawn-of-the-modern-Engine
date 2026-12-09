@@ -140,8 +140,7 @@ void fragment() {
 
         Vector3 center = bounds.GetCenter();
         float span = Math.Max(bounds.Size.X, bounds.Size.Z);
-        _water.Mesh = new PlaneMesh { Size = new Vector2(bounds.Size.X, bounds.Size.Z) };
-        _water.Position = new Vector3(center.X, 0f, center.Z);
+        _water.Mesh = hasWater ? BuildWaterMesh(terrain) : null;
         _waterBox.Disabled = !hasWater;
         _water.Visible = hasWater && _waterBox.ButtonPressed;
 
@@ -282,6 +281,57 @@ void fragment() {
         arrays[(int)Mesh.ArrayType.TexUV] = layers.ToArray();
         arrays[(int)Mesh.ArrayType.TexUV2] = extraLayers.ToArray();
         arrays[(int)Mesh.ArrayType.Color] = weights.ToArray();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    /// <summary>A flat sheet at sea level that covers only the map cells that dip below it.</summary>
+    private static ArrayMesh BuildWaterMesh(ScenarioTerrain terrain)
+    {
+        int size = terrain.GridSize;
+        var vertices = new List<Vector3>();
+        var normals = new List<Vector3>();
+
+        for (int row = 0; row < size - 1; row++)
+        {
+            for (int column = 0; column < size - 1; column++)
+            {
+                if (!terrain.HasPoint(column, row) || !terrain.HasPoint(column + 1, row)
+                    || !terrain.HasPoint(column + 1, row + 1) || !terrain.HasPoint(column, row + 1))
+                {
+                    continue;
+                }
+
+                float lowest = Math.Min(
+                    Math.Min(terrain.GetHeight(column, row), terrain.GetHeight(column + 1, row)),
+                    Math.Min(terrain.GetHeight(column + 1, row + 1), terrain.GetHeight(column, row + 1)));
+                if (lowest >= 0f)
+                {
+                    continue;
+                }
+
+                var a = new Vector3(column * GridSpacing, 0f, row * GridSpacing);
+                var b = new Vector3((column + 1) * GridSpacing, 0f, row * GridSpacing);
+                var c = new Vector3((column + 1) * GridSpacing, 0f, (row + 1) * GridSpacing);
+                var d = new Vector3(column * GridSpacing, 0f, (row + 1) * GridSpacing);
+                vertices.AddRange(new[] { a, b, c, a, c, d });
+                for (int i = 0; i < 6; i++)
+                {
+                    normals.Add(Vector3.Up);
+                }
+            }
+        }
+
+        var mesh = new ArrayMesh();
+        if (vertices.Count == 0)
+        {
+            return mesh;
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
+        arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
     }
