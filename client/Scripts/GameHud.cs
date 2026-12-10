@@ -50,6 +50,8 @@ public sealed partial class GameHud : Control
     private Rect2 _mapArea;
     private Rect2 _menuArea;
     private Rect2 _idleArea;
+    private readonly List<(string? Icon, float Health)> _selectedUnits = new();
+    private readonly List<Rect2> _unitAreas = new();
     private Rect2 _speedArea;
     private Vector2 _pointer = new(-1f, -1f);
     private bool _draggingMap;
@@ -209,6 +211,15 @@ public sealed partial class GameHud : Control
             }
         }
 
+        for (int i = 0; i < _unitAreas.Count; i++)
+        {
+            if (_unitAreas[i].HasPoint(button.Position))
+            {
+                Source.HudSelectOnly(i);
+                return;
+            }
+        }
+
         if (_mapArea.HasPoint(button.Position))
         {
             _draggingMap = true;
@@ -246,9 +257,11 @@ public sealed partial class GameHud : Control
 
         _solid.Clear();
         _buttonAreas.Clear();
+        _unitAreas.Clear();
         DrawPanels();
         DrawNumbers(source);
         DrawSelection(source);
+        DrawSelectedUnits(source);
         DrawButtons(source);
         DrawMap(source);
         DrawSideButtons(source);
@@ -508,6 +521,41 @@ public sealed partial class GameHud : Control
             DrawRect(area, new Color(0.1f, 0.08f, 0.06f, 0.9f));
             DrawRect(new Rect2(area.Position, new Vector2(area.Size.X * part, area.Size.Y)), new Color(1f - part, 0.25f + (0.5f * part), 0.1f).Darkened(0.15f));
             DrawText(bar, $"{selection.HitPoints}/{selection.MaxHitPoints}", Colors.White, 2);
+        }
+    }
+
+    /// <summary>
+    /// With more than one unit selected, a row of their small pictures along the bottom of the screen
+    /// ("SRMUnit Icon Bar"), each with a health strip; clicking one keeps only that unit selected.
+    /// </summary>
+    private void DrawSelectedUnits(IHudSource source)
+    {
+        source.HudSelectedUnits(_selectedUnits);
+        if (_selectedUnits.Count < 2 || Find("SRMUnit Icon Bar") is not { } bar)
+        {
+            return;
+        }
+
+        Rect2 strip = Place(bar.Rect);
+        float side = strip.Size.Y;
+        int fits = Math.Max(1, (int)(strip.Size.X / side));
+        for (int i = 0; i < _selectedUnits.Count && i < fits; i++)
+        {
+            (string? icon, float health) = _selectedUnits[i];
+            var cell = new Rect2(strip.Position.X + (i * side), strip.Position.Y, side, side);
+            DrawRect(cell, new Color(0.08f, 0.07f, 0.05f, 0.85f));
+            if (icon is not null && TextureOf(icon) is { } picture)
+            {
+                DrawTextureRect(picture, cell.Grow(-1f), false);
+            }
+
+            float barHeight = Mathf.Max(2f, side * 0.1f);
+            var healthArea = new Rect2(cell.Position.X + 1f, cell.End.Y - barHeight - 1f, cell.Size.X - 2f, barHeight);
+            DrawRect(healthArea, new Color(0.1f, 0.08f, 0.06f, 0.9f));
+            DrawRect(new Rect2(healthArea.Position, new Vector2(healthArea.Size.X * health, barHeight)), new Color(1f - health, 0.25f + (0.5f * health), 0.1f));
+            DrawRect(cell, new Color(0.82f, 0.68f, 0.2f), false, 1f);
+            _unitAreas.Add(cell);
+            _solid.Add(cell);
         }
     }
 

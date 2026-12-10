@@ -99,6 +99,12 @@ public interface IHudSource
 
     /// <summary>How many citizens of the human player have nothing to do.</summary>
     int HudIdleCitizens { get; }
+
+    /// <summary>Collects the picture and the health (0 to 1) of every selected unit, in selection order.</summary>
+    void HudSelectedUnits(List<(string? Icon, float Health)> into);
+
+    /// <summary>Keeps only one of the selected units selected, by its place in the selection.</summary>
+    void HudSelectOnly(int place);
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
@@ -310,6 +316,36 @@ public partial class TerrainView : IHudSource
         _world is not null && !_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer
         && _world.IsGatherer(id) && !_world.IsGathering(id) && !_world.IsMoving(id)
         && _world.GetBuildJob(id) < 0 && _world.GetTarget(id) < 0;
+
+    /// <inheritdoc />
+    public void HudSelectedUnits(List<(string? Icon, float Health)> into)
+    {
+        into.Clear();
+        if (_world is null)
+        {
+            return;
+        }
+
+        foreach (int id in _selected)
+        {
+            int most = Math.Max(1, _world.GetMaxHitPoints(id));
+            into.Add((ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon, Math.Clamp(_world.GetHitPoints(id) / (float)most, 0f, 1f)));
+        }
+    }
+
+    /// <inheritdoc />
+    public void HudSelectOnly(int place)
+    {
+        if (place < 0 || place >= _selected.Count)
+        {
+            return;
+        }
+
+        int id = _selected[place];
+        _selected.Clear();
+        _selected.Add(id);
+        PlaySelectionSound();
+    }
 
     /// <inheritdoc />
     public bool HudSelectIdleCitizen()
