@@ -33,9 +33,6 @@ public sealed class MapTypePicker : IMenuFormHost
 
         /// <summary>Any map type, chosen by chance.</summary>
         Random,
-
-        /// <summary>One of the tournament map types, chosen by chance.</summary>
-        Tournament,
     }
 
     /// <summary>
@@ -58,11 +55,11 @@ public sealed class MapTypePicker : IMenuFormHost
         ("Oceania", "oceania", null, 26912, Pick.One),
         ("Peloponnese", "defaultrandommap", null, 26916, Pick.One),
         ("Random", "random", null, 26914, Pick.Random),
-        ("Tourney", "tournament random", null, 26915, Pick.Tournament),
+        ("True Random", "tournament random", SkirmishMapType.TrueRandom, 0, Pick.One),
     };
 
-    /// <summary>The tournament map types OpenEDMW can generate (the game's list also has Coastal, Mediterranean and Rivers).</summary>
-    private static readonly SkirmishMapType[] TournamentTypes = { SkirmishMapType.Continental, SkirmishMapType.Plains };
+    /// <summary>What the window says about True Random, which replaced the game's Tourney slot.</summary>
+    private const string TrueRandomHelp = "A world made from scratch, mixing the other map types: mountains, coasts, lakes, rivers and islands may all turn up, and no two maps are alike.";
 
     private readonly Func<int, string?> _text;
     private int _entry = -1;
@@ -125,9 +122,6 @@ public sealed class MapTypePicker : IMenuFormHost
             case Pick.Random:
                 type = Enum.GetValues<SkirmishMapType>()[Random.Shared.Next(Enum.GetValues<SkirmishMapType>().Length)];
                 break;
-            case Pick.Tournament:
-                type = TournamentTypes[Random.Shared.Next(TournamentTypes.Length)];
-                break;
             default:
                 if (Entries[entry].Type is not SkirmishMapType one)
                 {
@@ -179,7 +173,7 @@ public sealed class MapTypePicker : IMenuFormHost
             }
 
             (string title, _, _, int helpId, Pick pick) = Entries[_entry];
-            string help = _text(helpId)?.Trim() ?? string.Empty;
+            string help = helpId > 0 ? _text(helpId)?.Trim() ?? string.Empty : TrueRandomHelp;
             if (_refused is not null)
             {
                 return title + ": " + help + " (OpenEDMW cannot generate this map yet.)";
