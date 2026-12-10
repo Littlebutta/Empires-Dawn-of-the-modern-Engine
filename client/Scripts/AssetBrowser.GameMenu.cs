@@ -304,7 +304,10 @@ public partial class AssetBrowser
         var shown = new HashSet<(int Button, int Epoch)>();
         foreach (TechEntry entry in TechEntries())
         {
-            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || entry.Epoch < TerrainView.FirstEpoch || !seen.Add(entry.ObjectId)
+            // Epoch 0 marks units a building makes in every epoch, such as the Korean town
+            // centre's Falcon; buildings filed that way are editor or scenario pieces.
+            bool everyEpoch = entry.Epoch == 0 && entry.LastEpoch >= TerrainView.FirstEpoch && !entry.Name.StartsWith("b ", StringComparison.Ordinal);
+            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || (entry.Epoch < TerrainView.FirstEpoch && !everyEpoch) || !seen.Add(entry.ObjectId)
                 || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal))
             {
                 continue;

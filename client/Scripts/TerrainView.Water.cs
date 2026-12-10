@@ -103,7 +103,7 @@ void fragment() {
 
     vec2 fog = fog_state(place);
     ALBEDO = fog_albedo(colour, fog);
-    EMISSION = fog_haze(fog);
+    EMISSION = fog_haze(fog, place);
     ALPHA = mix(1.0, alpha, fog.x);
     ROUGHNESS = 0.25;
     METALLIC = 0.0;
