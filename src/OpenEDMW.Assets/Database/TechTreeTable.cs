@@ -47,6 +47,9 @@ public enum TechKind
 /// <param name="BuildTimeMilliseconds">Time to build, train or research.</param>
 /// <param name="BuiltByObjectIds">Object types that can build, train or research the entry.</param>
 /// <param name="ExtraValues">A second list of numbers whose meaning is not known yet.</param>
+/// <param name="ButtonIndex">Row of <c>db/dbbuttons.dat</c> with the picture and place of the entry's button; 0 or less for none.</param>
+/// <param name="NameStringId">String number of the name people see; 0 for none.</param>
+/// <param name="Epoch">Number of the epoch the entry belongs to as the table states it (5 to 7 are the medieval ones).</param>
 public sealed record TechEntry(
     int Id,
     string Name,
@@ -59,7 +62,10 @@ public sealed record TechEntry(
     int Gold,
     int BuildTimeMilliseconds,
     IReadOnlyList<int> BuiltByObjectIds,
-    IReadOnlyList<int> ExtraValues)
+    IReadOnlyList<int> ExtraValues,
+    int ButtonIndex = 0,
+    int NameStringId = 0,
+    int Epoch = 0)
 {
     /// <summary>True when the entry is the epoch advance itself.</summary>
     public bool IsEpoch => Kind == TechKind.Epoch;
@@ -85,6 +91,9 @@ public static class TechTreeTable
     private const int BuildTimeOffset = 144;
     private const int ObjectIdOffset = 164;
     private const int KindOffset = 180;
+    private const int ButtonOffset = 168;
+    private const int NameStringOffset = 176;
+    private const int EpochOffset = 108;
     private const int MaxListLength = 4096;
 
     /// <summary>Reads every entry in file order.</summary>
@@ -125,7 +134,10 @@ public static class TechTreeTable
                     BinaryPrimitives.ReadInt32LittleEndian(record[GoldOffset..]),
                     BinaryPrimitives.ReadInt32LittleEndian(record[BuildTimeOffset..]),
                     builtBy,
-                    extra));
+                    extra,
+                    BinaryPrimitives.ReadInt32LittleEndian(record[ButtonOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[NameStringOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[EpochOffset..])));
             }
 
             epochIndex++;

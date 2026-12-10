@@ -370,6 +370,7 @@ public partial class AssetBrowser
     private void ShowMenu()
     {
         _terrainView.ClearTerrain();
+        ShowViewerChrome(true);
         _leftPanel.Visible = true;
         ShowMessage("Select a file on the left.");
         ShowSetup(false);
@@ -479,6 +480,7 @@ public partial class AssetBrowser
 
         _menu.Visible = false;
         _leftPanel.Visible = false;
+        ShowViewerChrome(false);
         _fileLabel.Text = $"Skirmish, map number {seed}, {map.Tiles} x {map.Tiles} tiles, {players} players";
         ShowOnly(_terrainView);
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);

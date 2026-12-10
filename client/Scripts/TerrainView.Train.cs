@@ -228,7 +228,7 @@ public partial class TerrainView
             building = _selected[0];
         }
 
-        if (building < 0)
+        if (building < 0 || (HasHud && _humanPlayer >= 0))
         {
             if (_trainPanel is not null)
             {

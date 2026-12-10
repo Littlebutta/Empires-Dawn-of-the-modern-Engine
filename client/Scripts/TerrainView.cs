@@ -90,6 +90,7 @@ void fragment() {
     private CheckBox _waterBox = null!;
     private HSlider _sunSlider = null!;
     private Label _infoLabel = null!;
+    private Control _controlBar = null!;
 
     private float _yaw = 0.6f;
     private float _pitch = 0.75f;
@@ -668,6 +669,7 @@ void fragment() {
     private void BuildControls()
     {
         var bar = new HBoxContainer();
+        _controlBar = bar;
         AddChild(bar);
 
         _waterBox = new CheckBox { Text = "Water", ButtonPressed = true };

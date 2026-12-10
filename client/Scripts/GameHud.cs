@@ -1,0 +1,606 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Godot;
+using OpenEDMW.Assets.Ui;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// The original game's in-game bar, drawn over a match from the game's own "Scott Main Game
+/// Form": its panel art, the places of the resource numbers, the unit box, the button places and
+/// the small map all come from the installed game's tables. The form was laid out for a 4:3
+/// screen; on wider screens the left part stays at the left edge, the small map at the right
+/// edge, and the bottom bar is filled in between, so nothing is stretched.
+/// </summary>
+public sealed partial class GameHud : Control
+{
+    private const float DesignWidth = 1600f;
+    private const float DesignHeight = 1200f;
+    private const float PointsToPixels = 96f / 72f;
+    private const string PanelTexture = "uib_xcbackground_06t";
+    private const int FrameKind = 101;
+
+    private enum Side
+    {
+        Left,
+        Centre,
+        Right,
+    }
+
+    private static readonly (string Control, ResourceKind Kind)[] ResourceControls =
+    {
+        ("SRMResource Food", ResourceKind.Food),
+        ("SRMResource Wood", ResourceKind.Wood),
+        ("SRMResource Gold", ResourceKind.Gold),
+        ("SRMResource Stone", ResourceKind.Stone),
+    };
+
+    private readonly List<UiBackground> _backgrounds = new();
+    private readonly Dictionary<string, UiControl> _controls = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Texture2D?> _textures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Func<int, UiFont?> _findFont;
+    private readonly Func<UiFont?, Font> _fontFor;
+    private readonly Func<string, Texture2D?> _loadTexture;
+    private readonly List<Rect2> _solid = new();
+    private readonly List<(Rect2 Area, int Index)> _buttonAreas = new();
+    private readonly List<(Vector2 Tile, Color Color, bool Building)> _dots = new();
+    private IReadOnlyList<HudButton> _buttons = Array.Empty<HudButton>();
+    private Rect2 _mapArea;
+    private Rect2 _menuArea;
+    private Rect2 _idleArea;
+    private Vector2 _pointer = new(-1f, -1f);
+    private bool _draggingMap;
+
+    /// <summary>Builds the bar from the controls and backgrounds of the game's in-game form.</summary>
+    public GameHud(
+        IReadOnlyList<UiBackground> backgrounds,
+        IReadOnlyList<UiControl> controls,
+        Func<int, UiFont?> findFont,
+        Func<UiFont?, Font> fontFor,
+        Func<string, Texture2D?> loadTexture)
+    {
+        _findFont = findFont;
+        _fontFor = fontFor;
+        _loadTexture = loadTexture;
+        foreach (UiBackground background in backgrounds)
+        {
+            if (background.Kind != FrameKind && !background.Rect.IsEmpty)
+            {
+                _backgrounds.Add(background);
+            }
+        }
+
+        _backgrounds.Sort((a, b) => a.Layer != b.Layer ? a.Layer.CompareTo(b.Layer) : a.Index.CompareTo(b.Index));
+        foreach (UiControl control in controls)
+        {
+            _controls.TryAdd(control.Name.TrimEnd('*', ' '), control);
+        }
+
+        MouseFilter = MouseFilterEnum.Stop;
+        Visible = false;
+    }
+
+    /// <summary>The match the bar shows.</summary>
+    public IHudSource? Source { get; set; }
+
+    /// <summary>The letters of the nation in the names of the game's panel textures ("e" for England).</summary>
+    public string NationCode { get; set; } = "e";
+
+    /// <summary>The age part of those names: "06" for the medieval nations, "09" for the modern ones.</summary>
+    public string NationAge { get; set; } = "06";
+
+    /// <summary>The name of the human player's nation.</summary>
+    public string NationName { get; set; } = string.Empty;
+
+    /// <summary>Raised when the options button of the bar is clicked.</summary>
+    public event Action? MenuPressed;
+
+    /// <summary>How many of the form's backgrounds found their texture at the last draw; for automated checks.</summary>
+    public int DrawnPanels { get; private set; }
+
+    public override void _Process(double delta)
+    {
+        bool show = Source?.HudActive ?? false;
+        if (Visible != show)
+        {
+            Visible = show;
+        }
+
+        if (show)
+        {
+            QueueRedraw();
+        }
+    }
+
+    /// <summary>Only the panels and buttons take the mouse; everywhere else the click goes to the map.</summary>
+    public override bool _HasPoint(Vector2 point)
+    {
+        if (_draggingMap)
+        {
+            return true;
+        }
+
+        foreach (Rect2 area in _solid)
+        {
+            if (area.HasPoint(point))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public override string _GetTooltip(Vector2 atPosition)
+    {
+        foreach ((Rect2 area, int index) in _buttonAreas)
+        {
+            if (area.HasPoint(atPosition) && index < _buttons.Count)
+            {
+                return _buttons[index].Tip;
+            }
+        }
+
+        if (_menuArea.HasPoint(atPosition))
+        {
+            return "Game menu (Escape)";
+        }
+
+        return _idleArea.HasPoint(atPosition) ? "Select a citizen with nothing to do" : string.Empty;
+    }
+
+    public override void _GuiInput(InputEvent inputEvent)
+    {
+        if (Source is null)
+        {
+            return;
+        }
+
+        if (inputEvent is InputEventMouseMotion motion)
+        {
+            _pointer = motion.Position;
+            if (_draggingMap)
+            {
+                Source.HudLookAt(MapTileAt(motion.Position));
+            }
+
+            AcceptEvent();
+            return;
+        }
+
+        if (inputEvent is not InputEventMouseButton button)
+        {
+            return;
+        }
+
+        AcceptEvent();
+        if (button.ButtonIndex != MouseButton.Left)
+        {
+            return;
+        }
+
+        if (!button.Pressed)
+        {
+            _draggingMap = false;
+            return;
+        }
+
+        foreach ((Rect2 area, int index) in _buttonAreas)
+        {
+            if (area.HasPoint(button.Position))
+            {
+                if (index < _buttons.Count && _buttons[index].Enabled)
+                {
+                    Source.HudPress(index);
+                }
+
+                return;
+            }
+        }
+
+        if (_mapArea.HasPoint(button.Position))
+        {
+            _draggingMap = true;
+            Source.HudLookAt(MapTileAt(button.Position));
+        }
+        else if (_menuArea.HasPoint(button.Position))
+        {
+            MenuPressed?.Invoke();
+        }
+        else if (_idleArea.HasPoint(button.Position))
+        {
+            Source.HudSelectIdleCitizen();
+        }
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationMouseExit)
+        {
+            _pointer = new Vector2(-1f, -1f);
+        }
+    }
+
+    public override void _Draw()
+    {
+        IHudSource? source = Source;
+        if (source is null || !source.HudActive)
+        {
+            return;
+        }
+
+        _solid.Clear();
+        _buttonAreas.Clear();
+        DrawPanels();
+        DrawNumbers(source);
+        DrawSelection(source);
+        DrawButtons(source);
+        DrawMap(source);
+        DrawSideButtons();
+        DrawClock(source);
+    }
+
+    /// <summary>The height in pixels that one whole form height takes: the window's, or less on a screen narrower than 4:3.</summary>
+    private float Unit => Mathf.Min(Size.Y, Size.X * 3f / 4f);
+
+    private static Side SideOf(UiRect rect)
+    {
+        if (rect.Top < 0.5f)
+        {
+            return rect.Left >= 0.75f ? Side.Right : rect.Right <= 0.3f ? Side.Left : Side.Centre;
+        }
+
+        return rect.Left >= 0.75f || (rect.Left >= 0.505f && rect.Top >= 0.9f) ? Side.Right : Side.Left;
+    }
+
+    /// <summary>Where a rectangle of the form is in the window.</summary>
+    private Rect2 Place(UiRect rect) => Place(rect, SideOf(rect));
+
+    private Rect2 Place(UiRect rect, Side side)
+    {
+        float unit = Unit;
+        float wide = unit * 4f / 3f;
+        float left = side switch
+        {
+            Side.Left => rect.Left * wide,
+            Side.Right => Size.X - ((1f - rect.Left) * wide),
+            _ => (Size.X / 2f) + ((rect.Left - 0.5f) * wide),
+        };
+        float top = rect.Top < 0.5f ? rect.Top * unit : Size.Y - ((1f - rect.Top) * unit);
+        return new Rect2(left, top, (rect.Right - rect.Left) * wide, (rect.Bottom - rect.Top) * unit);
+    }
+
+    private Texture2D? TextureOf(string name)
+    {
+        if (!_textures.TryGetValue(name, out Texture2D? texture))
+        {
+            texture = _loadTexture(name);
+            _textures[name] = texture;
+        }
+
+        return texture;
+    }
+
+    /// <summary>
+    /// The texture of a panel piece. The table names one stand-in texture for all of them; the
+    /// game swaps in the human player's nation: the large sheet ("...ta") for the bars and edges
+    /// and the small one ("...tb") for the boxes behind the unit picture and the small map.
+    /// </summary>
+    private Texture2D? PanelTextureOf(UiBackground background, out float designSize)
+    {
+        bool box = background.SourceLeft == 0 && background.SourceTop == 0 && background.SourceRight == 256 && background.SourceBottom == 256;
+        designSize = box ? 256f : 512f;
+        if (!string.Equals(background.TextureName, PanelTexture, StringComparison.OrdinalIgnoreCase))
+        {
+            return TextureOf(background.TextureName);
+        }
+
+        string nation = $"uib_x{NationCode}background_{NationAge}t{(box ? "b" : "a")}";
+        return TextureOf(nation) ?? TextureOf($"uib_xcbackground_06t{(box ? "b" : "a")}") ?? TextureOf(background.TextureName);
+    }
+
+    private void DrawPanels()
+    {
+        int drawn = 0;
+        bool filled = false;
+        foreach (UiBackground background in _backgrounds)
+        {
+            Texture2D? texture = PanelTextureOf(background, out float designSize);
+            if (texture is null)
+            {
+                continue;
+            }
+
+            float scale = texture.GetWidth() / designSize;
+            if (!filled && background.Rect.Top >= 0.9f)
+            {
+                // The gap that a wide screen leaves in the bottom bar takes a plain slice of the bar.
+                filled = true;
+                Rect2 leftEnd = Place(new UiRect(0.5f, 0.904f, 0.511f, 1f), Side.Left);
+                Rect2 rightStart = Place(new UiRect(0.511f, 0.904f, 0.52f, 1f), Side.Right);
+                if (rightStart.Position.X > leftEnd.End.X + 0.5f)
+                {
+                    var gap = new Rect2(leftEnd.End.X - 1f, leftEnd.Position.Y, rightStart.Position.X - leftEnd.End.X + 2f, leftEnd.Size.Y);
+                    // A plain stretch of the bottom strip, repeated at its own size.
+                    const float PlainLeft = 160f;
+                    const float PlainWidth = 150f;
+                    float tile = PlainWidth * Unit / DesignHeight;
+                    for (float x = gap.Position.X; x < gap.End.X; x += tile)
+                    {
+                        float part = Mathf.Min(1f, (gap.End.X - x) / tile);
+                        DrawTextureRectRegion(
+                            texture,
+                            new Rect2(x, gap.Position.Y, (tile * part) + 0.5f, gap.Size.Y),
+                            new Rect2(PlainLeft * scale, 397f * scale, PlainWidth * part * scale, 115f * scale));
+                    }
+
+                    _solid.Add(gap);
+                }
+            }
+
+            Rect2 target = Place(background.Rect);
+            var source = new Rect2(
+                background.SourceLeft * scale,
+                background.SourceTop * scale,
+                (background.SourceRight - background.SourceLeft) * scale,
+                (background.SourceBottom - background.SourceTop) * scale);
+            DrawTextureRectRegion(texture, target.Grow(0.5f), source);
+            if (background.Rect.Top >= 0.5f)
+            {
+                _solid.Add(target);
+            }
+
+            drawn++;
+        }
+
+        DrawnPanels = drawn;
+    }
+
+    private UiControl? Find(string name) => _controls.TryGetValue(name, out UiControl? control) ? control : null;
+
+    private void DrawText(UiControl control, string text, Color? color = null, int? alignment = null)
+    {
+        UiFont? font = _findFont(control.FontId);
+        Font face = _fontFor(font);
+        Rect2 area = Place(control.Rect);
+        // Never taller than its line, never wider than its place.
+        int size = Math.Max(8, Mathf.RoundToInt(Mathf.Min((font?.Size ?? 10) * PointsToPixels * Unit / DesignHeight, area.Size.Y * 0.8f)));
+        float width = face.GetStringSize(text, HorizontalAlignment.Left, -1f, size).X;
+        if (width > area.Size.X && width > 0f)
+        {
+            size = Math.Max(7, Mathf.FloorToInt(size * area.Size.X / width));
+        }
+
+        HorizontalAlignment align = (alignment ?? control.Alignment) switch
+        {
+            2 => HorizontalAlignment.Center,
+            3 => HorizontalAlignment.Right,
+            _ => HorizontalAlignment.Left,
+        };
+        Color ink = color ?? new Color(control.TextColor.Red / 255f, control.TextColor.Green / 255f, control.TextColor.Blue / 255f);
+        if (ink.R + ink.G + ink.B < 0.2f)
+        {
+            // The table leaves many colours black; the game draws these numbers light on the dark slots.
+            ink = new Color(0.95f, 0.93f, 0.85f);
+        }
+
+        float baseline = area.Position.Y + ((area.Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f);
+        DrawString(face, new Vector2(area.Position.X + 1f, baseline + 1f), text, align, area.Size.X, size, new Color(0f, 0f, 0f, 0.8f));
+        DrawString(face, new Vector2(area.Position.X, baseline), text, align, area.Size.X, size, ink);
+    }
+
+    private void DrawNumbers(IHudSource source)
+    {
+        foreach ((string name, ResourceKind kind) in ResourceControls)
+        {
+            if (Find(name) is { } control)
+            {
+                DrawText(control, source.HudStock(kind).ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        if (Find("SRMPopulation") is { } population)
+        {
+            DrawText(population, source.HudPopulation.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void DrawSelection(IHudSource source)
+    {
+        if (Find("SRMSB: Civ Name") is { } nation && NationName.Length > 0)
+        {
+            DrawText(nation, NationName);
+        }
+
+        HudSelection? selection = source.HudSelection;
+        if (selection is null)
+        {
+            return;
+        }
+
+        if (Find("SRMSB: Civ Unit Name") is { } name)
+        {
+            DrawText(name, selection.Count > 1 ? $"{selection.Name} ({selection.Count})" : selection.Name);
+        }
+
+        if (Find("SRMSB: Portrait") is { } portrait && selection.Icon is not null && TextureOf(selection.Icon) is { } picture)
+        {
+            DrawTextureRect(picture, Fit(Place(portrait.Rect), picture.GetSize()), false);
+        }
+
+        if (Find("SRMSB: HitPoints") is { } bar && selection.MaxHitPoints > 0)
+        {
+            Rect2 area = Place(bar.Rect).Grow(-2f);
+            float part = Math.Clamp(selection.HitPoints / (float)selection.MaxHitPoints, 0f, 1f);
+            DrawRect(area, new Color(0.1f, 0.08f, 0.06f, 0.9f));
+            DrawRect(new Rect2(area.Position, new Vector2(area.Size.X * part, area.Size.Y)), new Color(1f - part, 0.25f + (0.5f * part), 0.1f).Darkened(0.15f));
+            DrawText(bar, $"{selection.HitPoints}/{selection.MaxHitPoints}", Colors.White, 2);
+        }
+    }
+
+    /// <summary>The largest rectangle with the picture's shape that fits an area, centred.</summary>
+    private static Rect2 Fit(Rect2 area, Vector2 picture)
+    {
+        if (picture.X <= 0f || picture.Y <= 0f)
+        {
+            return area;
+        }
+
+        float scale = Mathf.Min(area.Size.X / picture.X, area.Size.Y / picture.Y);
+        Vector2 size = picture * scale;
+        return new Rect2(area.Position + ((area.Size - size) / 2f), size);
+    }
+
+    private void DrawButtons(IHudSource source)
+    {
+        _buttons = source.HudButtons;
+        for (int i = 0; i < _buttons.Count; i++)
+        {
+            HudButton button = _buttons[i];
+            UiControl? place = Find($"SRMTrain/Research Button {button.Slot:000}");
+            if (place is null)
+            {
+                continue;
+            }
+
+            Rect2 area = Place(place.Rect).Grow(-1f);
+            bool hover = area.HasPoint(_pointer) && button.Enabled;
+            DrawRect(area, new Color(0.08f, 0.07f, 0.06f, 0.85f));
+            Texture2D? picture = button.Icon is null ? null : TextureOf(button.Icon);
+            Color tint = button.Enabled ? (hover ? new Color(1.25f, 1.25f, 1.15f) : Colors.White) : new Color(0.4f, 0.4f, 0.4f);
+            if (picture is not null)
+            {
+                DrawTextureRect(picture, Fit(area.Grow(-2f), picture.GetSize()), false, tint);
+            }
+            else
+            {
+                Font face = _fontFor(_findFont(place.FontId));
+                int size = Math.Max(8, Mathf.RoundToInt(area.Size.Y * 0.2f));
+                DrawMultilineString(
+                    face, new Vector2(area.Position.X + 2f, area.Position.Y + size + 2f), button.Name, HorizontalAlignment.Center,
+                    area.Size.X - 4f, size, 3, button.Enabled ? Colors.White : Colors.Gray);
+            }
+
+            DrawRect(area, hover ? new Color(0.95f, 0.8f, 0.2f) : new Color(0.55f, 0.42f, 0.28f), false, hover ? 2f : 1f);
+            if (button.Queued > 0)
+            {
+                Font face = _fontFor(null);
+                int size = Math.Max(9, Mathf.RoundToInt(area.Size.Y * 0.28f));
+                string text = button.Queued.ToString(CultureInfo.InvariantCulture);
+                var at = new Vector2(area.Position.X + 3f, area.End.Y - 3f);
+                DrawString(face, at + Vector2.One, text, HorizontalAlignment.Left, -1f, size, Colors.Black);
+                DrawString(face, at, text, HorizontalAlignment.Left, -1f, size, new Color(1f, 0.9f, 0.3f));
+            }
+
+            _buttonAreas.Add((area, i));
+            _solid.Add(area);
+        }
+    }
+
+    private float MapScale(IHudSource source)
+    {
+        float yaw = source.HudCameraYaw;
+        float span = source.HudMapTiles * (Mathf.Abs(Mathf.Cos(yaw)) + Mathf.Abs(Mathf.Sin(yaw)));
+        return Mathf.Min(_mapArea.Size.X, _mapArea.Size.Y) / Mathf.Max(1f, span);
+    }
+
+    /// <summary>
+    /// Where a tile is on the small map. The map is turned like the view, so what is ahead of the
+    /// camera is up on the small map as well.
+    /// </summary>
+    private Vector2 MapPoint(IHudSource source, Vector2 tile)
+    {
+        float half = source.HudMapTiles / 2f;
+        float yaw = source.HudCameraYaw;
+        float x = tile.X - half;
+        float y = tile.Y - half;
+        var turned = new Vector2((x * Mathf.Cos(yaw)) + (y * Mathf.Sin(yaw)), (x * Mathf.Sin(yaw)) - (y * Mathf.Cos(yaw)));
+        return _mapArea.GetCenter() + (turned * MapScale(source));
+    }
+
+    private Vector2 MapTileAt(Vector2 point)
+    {
+        IHudSource source = Source!;
+        float half = source.HudMapTiles / 2f;
+        float yaw = source.HudCameraYaw;
+        Vector2 turned = (point - _mapArea.GetCenter()) / Mathf.Max(0.0001f, MapScale(source));
+        float x = (turned.X * Mathf.Cos(yaw)) + (turned.Y * Mathf.Sin(yaw));
+        float y = (turned.X * Mathf.Sin(yaw)) - (turned.Y * Mathf.Cos(yaw));
+        return new Vector2(x + half, y + half);
+    }
+
+    private void DrawMap(IHudSource source)
+    {
+        UiControl? control = Find("SRMMiniMap");
+        if (control is null)
+        {
+            return;
+        }
+
+        _mapArea = Place(control.Rect);
+        _solid.Add(_mapArea);
+        DrawRect(_mapArea, new Color(0.03f, 0.03f, 0.04f));
+        Texture2D? picture = source.HudMapPicture;
+        float scale = MapScale(source);
+        float tiles = source.HudMapTiles;
+        if (picture is not null)
+        {
+            DrawSetTransform(_mapArea.GetCenter(), source.HudCameraYaw, new Vector2(scale, scale));
+            DrawTextureRect(picture, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+            DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
+        }
+
+        _dots.Clear();
+        source.HudDots(_dots);
+        float dot = Mathf.Max(2f, _mapArea.Size.X / 70f);
+        foreach ((Vector2 tile, Color color, bool building) in _dots)
+        {
+            float size = building ? dot * 1.8f : dot;
+            Vector2 at = MapPoint(source, tile);
+            DrawRect(new Rect2(at - new Vector2(size / 2f, size / 2f), new Vector2(size, size)), color);
+        }
+
+        Vector2 camera = MapPoint(source, source.HudCameraTile);
+        var view = new Vector2(_mapArea.Size.X * 0.16f, _mapArea.Size.X * 0.11f);
+        DrawRect(new Rect2(camera - (view / 2f), view), Colors.White, false, 1f);
+    }
+
+    /// <summary>The options button and the idle citizen button beside the small map.</summary>
+    private void DrawSideButtons()
+    {
+        _menuArea = Find("SRMIngame Options") is { } menu ? Place(menu.Rect) : default;
+        _idleArea = Find("SRMIdle Citizen Button") is { } idle ? Place(idle.Rect) : default;
+        DrawSideButton(_menuArea, "Menu");
+        DrawSideButton(_idleArea, "Idle");
+    }
+
+    private void DrawSideButton(Rect2 area, string text)
+    {
+        if (area.Size.X <= 0f)
+        {
+            return;
+        }
+
+        bool hover = area.HasPoint(_pointer);
+        DrawRect(area, new Color(0.12f, 0.1f, 0.08f, 0.9f));
+        DrawRect(area, hover ? new Color(0.95f, 0.8f, 0.2f) : new Color(0.55f, 0.42f, 0.28f), false, 1f);
+        Font face = _fontFor(null);
+        int size = Math.Max(8, Mathf.RoundToInt(area.Size.X * 0.3f));
+        float baseline = area.Position.Y + ((area.Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f);
+        DrawString(face, new Vector2(area.Position.X, baseline), text, HorizontalAlignment.Center, area.Size.X, size, hover ? Colors.Yellow : Colors.White);
+        _solid.Add(area);
+    }
+
+    private void DrawClock(IHudSource source)
+    {
+        if (Find("SRM Game Clock") is not { } clock)
+        {
+            return;
+        }
+
+        int seconds = (int)source.HudSeconds;
+        DrawText(clock, $"{seconds / 3600:00}:{seconds / 60 % 60:00}:{seconds % 60:00}", Colors.White, 3);
+    }
+}

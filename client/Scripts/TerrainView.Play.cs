@@ -261,6 +261,8 @@ public partial class TerrainView
 
         _humanPlayer = humanPlayer;
         _playBox.Visible = false;
+        _controlBar.Visible = !HasHud;
+        _infoLabel.Visible = !HasHud;
         var players = new SortedSet<int>();
         for (int id = 0; id < _playUnits.Count; id++)
         {
@@ -471,6 +473,8 @@ public partial class TerrainView
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
+        _controlBar.Visible = true;
+        _infoLabel.Visible = true;
         _followUnit = -1;
         _playUnits.Clear();
         _selected.Clear();

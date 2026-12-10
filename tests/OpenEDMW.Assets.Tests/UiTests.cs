@@ -370,3 +370,29 @@ public class EffectDefinitionTests
         bytes.AddRange(BitConverter.GetBytes(turn));
     }
 }
+
+public class ButtonTableTests
+{
+    [Fact]
+    public void UsedButtonsAreReadWithPictureAndPlace()
+    {
+        var bytes = new byte[4 + (2 * 228)];
+        BitConverter.GetBytes(2).CopyTo(bytes, 0);
+        // The first record is unused: no name and an index below zero.
+        BitConverter.GetBytes(-1).CopyTo(bytes, 4 + 204);
+        int second = 4 + 228;
+        System.Text.Encoding.Latin1.GetBytes("Q Citizen (English)").CopyTo(bytes, second);
+        System.Text.Encoding.Latin1.GetBytes("textures\\but_xEcitizen_06T").CopyTo(bytes, second + 100);
+        BitConverter.GetBytes(1619).CopyTo(bytes, second + 200);
+        BitConverter.GetBytes(1507).CopyTo(bytes, second + 204);
+        BitConverter.GetBytes(1).CopyTo(bytes, second + 216);
+
+        var buttons = OpenEDMW.Assets.Ui.ButtonTable.Read(bytes);
+
+        Assert.Single(buttons);
+        Assert.Equal("but_xecitizen_06t", buttons[1507].TextureName);
+        Assert.Equal(1, buttons[1507].Slot);
+        Assert.Equal(1619, buttons[1507].Id);
+        Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Ui.ButtonTable.Read(new byte[] { 9, 0, 0, 0 }));
+    }
+}

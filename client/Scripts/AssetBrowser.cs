@@ -139,6 +139,7 @@ public partial class AssetBrowser : Control
         AddChild(background);
 
         var margin = new MarginContainer();
+        _margin = margin;
         margin.SetAnchorsPreset(LayoutPreset.FullRect);
         foreach (string side in new[] { "margin_left", "margin_right", "margin_top", "margin_bottom" })
         {
@@ -151,6 +152,7 @@ public partial class AssetBrowser : Control
         margin.AddChild(root);
 
         var topBar = new HBoxContainer();
+        _topBar = topBar;
         root.AddChild(topBar);
         _menuButton = new Button { Text = "Main menu" };
         _menuButton.Pressed += ShowMenu;

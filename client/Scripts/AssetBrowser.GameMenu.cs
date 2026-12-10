@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Ui;
 using OpenEDMW.Assets.Vfs;
 using OpenEDMW.Sim;
@@ -58,6 +59,7 @@ public partial class AssetBrowser
         AddChild(menu);
         menu.ControlPressed += OnGameMenuPressed;
         _gameMenu = menu;
+        BuildHud(menu);
     }
 
     private void OpenGameMenu()
@@ -119,6 +121,122 @@ public partial class AssetBrowser
                 _gameMenu?.SetNote("This part of the game is not available in OpenEDMW yet.");
                 break;
         }
+    }
+
+    private GameHud? _hud;
+    private Control _margin = null!;
+    private Control _topBar = null!;
+    private IReadOnlyList<TechEntry>? _techEntries;
+    private IReadOnlyDictionary<int, GameButton>? _gameButtons;
+
+    /// <summary>Puts the original in-game bar over the map view; it shows itself during matches.</summary>
+    private void BuildHud(OriginalMenu menu)
+    {
+        _techEntries = null;
+        _gameButtons = null;
+        if (_hud is not null)
+        {
+            _hud.GetParent()?.RemoveChild(_hud);
+            _hud.QueueFree();
+            _hud = null;
+        }
+
+        GameHud? hud = menu.CreateHud();
+        if (hud is null)
+        {
+            return;
+        }
+
+        hud.Source = _terrainView;
+        hud.NationName = "England";
+        hud.MenuPressed += () =>
+        {
+            if (_gameMenu is not null && !_gameMenu.Visible && _terrainView.MatchRunning)
+            {
+                OpenGameMenu();
+            }
+        };
+        _terrainView.AttachHud(hud);
+        _terrainView.ButtonLookup = FindButton;
+        _hud = hud;
+    }
+
+    /// <summary>
+    /// During a match the window belongs to the game: the viewer's own bars and margins go, and
+    /// come back with the main menu.
+    /// </summary>
+    private void ShowViewerChrome(bool show)
+    {
+        bool keep = show || _hud is null;
+        _topBar.Visible = keep;
+        _fileLabel.Visible = keep;
+        foreach (string side in new[] { "margin_left", "margin_right", "margin_top", "margin_bottom" })
+        {
+            _margin.AddThemeConstantOverride(side, keep ? 8 : 0);
+        }
+    }
+
+    /// <summary>Every entry of the game's technology table, read once.</summary>
+    private IReadOnlyList<TechEntry> TechEntries()
+    {
+        if (_techEntries is not null)
+        {
+            return _techEntries;
+        }
+
+        _techEntries = Array.Empty<TechEntry>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbtechtree.dat", out GameFile? file))
+        {
+            try
+            {
+                _techEntries = TechTreeTable.Read(_fileSystem.ReadAllBytes(file));
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+            {
+                GD.PushWarning($"The technology table could not be read: {exception.Message}");
+            }
+        }
+
+        return _techEntries;
+    }
+
+    /// <summary>The game's button table, read once.</summary>
+    private IReadOnlyDictionary<int, GameButton> GameButtons()
+    {
+        if (_gameButtons is not null)
+        {
+            return _gameButtons;
+        }
+
+        _gameButtons = new Dictionary<int, GameButton>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbbuttons.dat", out GameFile? file))
+        {
+            try
+            {
+                _gameButtons = ButtonTable.Read(_fileSystem.ReadAllBytes(file));
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+            {
+                GD.PushWarning($"The button table could not be read: {exception.Message}");
+            }
+        }
+
+        return _gameButtons;
+    }
+
+    /// <summary>The picture and the place on the bar of the button that makes an object type.</summary>
+    private (string? Icon, int Slot) FindButton(int typeId)
+    {
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind == TechKind.Object && entry.ObjectId == typeId && entry.ButtonIndex > 0
+                && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? button))
+            {
+                return (button.TextureName, button.Slot);
+            }
+        }
+
+        return (null, 0);
     }
 }
 
