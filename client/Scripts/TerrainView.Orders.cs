@@ -192,7 +192,7 @@ public partial class TerrainView
         var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
         foreach ((int owner, List<int> buildings) in byOwner)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.SetRally, buildings, target));
+            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.SetRally, buildings, target));
         }
 
         if (byOwner.Count > 0)

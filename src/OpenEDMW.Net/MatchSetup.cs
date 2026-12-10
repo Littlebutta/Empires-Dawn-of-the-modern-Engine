@@ -1,0 +1,188 @@
+namespace OpenEDMW.Net;
+
+/// <summary>What sits in a lobby seat.</summary>
+public enum SeatKind : byte
+{
+    /// <summary>Nobody plays here.</summary>
+    Closed = 0,
+
+    /// <summary>Waiting for a person to join.</summary>
+    Open = 1,
+
+    /// <summary>A computer player, run by the host.</summary>
+    Computer = 2,
+
+    /// <summary>A person, on the computer named by the seat's peer id.</summary>
+    Human = 3,
+}
+
+/// <summary>One lobby seat.</summary>
+/// <param name="Kind">Who sits here.</param>
+/// <param name="PeerId">The person's network id (their Steam id over Steam); 0 for other seats.</param>
+/// <param name="Name">Name to show.</param>
+/// <param name="Nation">Place in the client's nation list.</param>
+/// <param name="Color">Place in the lobby's 30-colour palette.</param>
+/// <param name="Team">Team number; 0 plays for itself.</param>
+public sealed record SeatInfo(SeatKind Kind, ulong PeerId, string Name, int Nation, int Color, int Team)
+{
+    /// <summary>True when somebody, person or computer, plays from this seat.</summary>
+    public bool Plays => Kind is SeatKind.Computer or SeatKind.Human;
+}
+
+/// <summary>
+/// Everything every computer in a match must agree on before the first tick: the map, and who
+/// plays which seat. Player numbers in the simulation are the playing seats counted from 1, in
+/// seat order, so all computers number the players the same way.
+/// </summary>
+public sealed class MatchSetup
+{
+    /// <summary>Seats in every lobby.</summary>
+    public const int SeatCount = 20;
+
+    /// <summary>Creates a lobby with every seat closed.</summary>
+    public MatchSetup()
+    {
+        for (int i = 0; i < SeatCount; i++)
+        {
+            Seats.Add(new SeatInfo(SeatKind.Closed, 0, string.Empty, 0, i, 0));
+        }
+    }
+
+    /// <summary>Network id of the host.</summary>
+    public ulong HostId { get; set; }
+
+    /// <summary>Map number; the same number always makes the same map.</summary>
+    public int Seed { get; set; }
+
+    /// <summary>Kind of map, a <c>SkirmishMapType</c> value.</summary>
+    public int MapType { get; set; }
+
+    /// <summary>Place of the chosen size in the lobby's size list.</summary>
+    public int SizeIndex { get; set; } = 1;
+
+    /// <summary>Side of the map in tiles, settled when the match starts.</summary>
+    public int Tiles { get; set; }
+
+    /// <summary>The seats, first to last.</summary>
+    public List<SeatInfo> Seats { get; } = new(SeatCount);
+
+    /// <summary>The playing seats in player order: the first is player 1.</summary>
+    public IReadOnlyList<SeatInfo> Players => Seats.Where(seat => seat.Plays).ToList();
+
+    /// <summary>The simulation player number of the seat a person sits in; 0 when they have none.</summary>
+    public int PlayerOf(ulong peerId)
+    {
+        int player = 0;
+        foreach (SeatInfo seat in Seats)
+        {
+            if (seat.Plays)
+            {
+                player++;
+                if (seat.Kind == SeatKind.Human && seat.PeerId == peerId)
+                {
+                    return player;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>The seat index a person sits in; -1 when they have none.</summary>
+    public int SeatOf(ulong peerId) => Seats.FindIndex(seat => seat.Kind == SeatKind.Human && seat.PeerId == peerId);
+
+    /// <summary>
+    /// Which simulation players each computer may give orders for: every person their own
+    /// player, and the host also every computer player.
+    /// </summary>
+    public Dictionary<ulong, HashSet<int>> CommandRights()
+    {
+        var rights = new Dictionary<ulong, HashSet<int>> { [HostId] = new HashSet<int>() };
+        int player = 0;
+        foreach (SeatInfo seat in Seats)
+        {
+            if (!seat.Plays)
+            {
+                continue;
+            }
+
+            player++;
+            ulong owner = seat.Kind == SeatKind.Human ? seat.PeerId : HostId;
+            if (!rights.TryGetValue(owner, out HashSet<int>? players))
+            {
+                players = new HashSet<int>();
+                rights[owner] = players;
+            }
+
+            players.Add(player);
+        }
+
+        return rights;
+    }
+
+    /// <summary>A copy that can be changed without touching this one.</summary>
+    public MatchSetup Clone()
+    {
+        var copy = new MatchSetup { HostId = HostId, Seed = Seed, MapType = MapType, SizeIndex = SizeIndex, Tiles = Tiles };
+        copy.Seats.Clear();
+        copy.Seats.AddRange(Seats);
+        return copy;
+    }
+
+    /// <summary>Writes the setup.</summary>
+    public void Write(PacketWriter writer)
+    {
+        writer.WriteUInt64(HostId);
+        writer.WriteInt32(Seed);
+        writer.WriteInt32(MapType);
+        writer.WriteInt32(SizeIndex);
+        writer.WriteInt32(Tiles);
+        writer.WriteByte((byte)Seats.Count);
+        foreach (SeatInfo seat in Seats)
+        {
+            writer.WriteByte((byte)seat.Kind);
+            writer.WriteUInt64(seat.PeerId);
+            writer.WriteString(seat.Name);
+            writer.WriteByte((byte)seat.Nation);
+            writer.WriteByte((byte)seat.Color);
+            writer.WriteByte((byte)seat.Team);
+        }
+    }
+
+    /// <summary>Reads a setup written by <see cref="Write"/>.</summary>
+    public static MatchSetup Read(ref PacketReader reader)
+    {
+        var setup = new MatchSetup
+        {
+            HostId = reader.ReadUInt64(),
+            Seed = reader.ReadInt32(),
+            MapType = reader.ReadInt32(),
+            SizeIndex = reader.ReadInt32(),
+            Tiles = reader.ReadInt32(),
+        };
+        int count = reader.ReadByte();
+        if (count > SeatCount)
+        {
+            throw new InvalidDataException("The lobby has too many seats.");
+        }
+
+        setup.Seats.Clear();
+        for (int i = 0; i < count; i++)
+        {
+            var kind = (SeatKind)reader.ReadByte();
+            if (!Enum.IsDefined(kind))
+            {
+                throw new InvalidDataException("Unknown seat kind.");
+            }
+
+            setup.Seats.Add(new SeatInfo(kind, reader.ReadUInt64(), reader.ReadString(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte()));
+        }
+
+        while (setup.Seats.Count < SeatCount)
+        {
+            setup.Seats.Add(new SeatInfo(SeatKind.Closed, 0, string.Empty, 0, setup.Seats.Count, 0));
+        }
+
+        return setup;
+    }
+}

@@ -58,7 +58,7 @@ public partial class TerrainView
                 int typeId = _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? can) && can.Count > 0 ? can[0].TypeId : _trainableTypeId;
                 for (int i = 0; i < count; i++)
                 {
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, typeId));
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, typeId));
                 }
 
                 return $"Train test: {count} of type {typeId} ordered at building {id} of player {player}";
@@ -295,7 +295,7 @@ public partial class TerrainView
         }
 
         int building = _selected[0];
-        _world.Enqueue(new PlayerCommand(
+        Issue(new PlayerCommand(
             _world.Tick + 1, _world.GetOwner(building), CommandType.Train, new[] { building }, FixVector2.Zero, _trainableTypeId));
     }
 

@@ -74,7 +74,7 @@ public partial class TerrainView
             {
                 if (research.Effect is not null && research.FromEpoch == _world.GetEpoch(_humanPlayer) && _techTestOrdered.Add(research.Id))
                 {
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _techTestBuilt }, FixVector2.Zero, research.Id));
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _techTestBuilt }, FixVector2.Zero, research.Id));
                     _techTestLog.Add($"ordered '{research.Name}' ({research.Effect.Kind} {research.Effect.Group} +{research.Effect.Percent}%, icon {research.Icon ?? "none"}, place {research.Slot})");
                 }
             }
@@ -98,7 +98,7 @@ public partial class TerrainView
                     && _world.GetInnovation(_humanPlayer, _world.GetTypeId(id)) is null)
                 {
                     int before = _world.GetMaxHitPoints(id);
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.GiveInnovation, new[] { id }, FixVector2.Zero, research));
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.GiveInnovation, new[] { id }, FixVector2.Zero, research));
                     _techTestLog.Add($"gave innovation {research} to {_playUnits[id].Group.Model.Name.Trim()} (unit {id}, {before} hp) at tick {_world.Tick}");
                     _selected.Clear();
                     _selected.Add(id);
@@ -198,7 +198,7 @@ public partial class TerrainView
         };
         int units = _world.UnitCount;
         int nodes = _world.ResourceNodeCount;
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, target >= 0 ? new[] { target } : Array.Empty<int>(), place, research));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, target >= 0 ? new[] { target } : Array.Empty<int>(), place, research));
         _techTestLog.Add($"used project {FindKnownResearch(research)?.Name} ({kind}) at {place.X.ToFloat():0.#},{place.Y.ToFloat():0.#} target {target}, tick {_world.Tick}, {units} units, {nodes} nodes");
     }
 

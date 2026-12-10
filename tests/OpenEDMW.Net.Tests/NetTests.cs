@@ -1,0 +1,444 @@
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Net.Tests;
+
+public class CodecTests
+{
+    [Fact]
+    public void Commands_and_setups_survive_the_trip_bit_for_bit()
+    {
+        var command = new PlayerCommand(42, 3, CommandType.Build, new[] { 5, 9, 1000 }, new FixVector2(Fix64.FromRaw(-123456789), Fix64.FromRatio(7, 3)), 881);
+        var writer = new PacketWriter();
+        CommandCodec.Write(writer, command);
+        var reader = new PacketReader(writer.Written);
+        PlayerCommand back = CommandCodec.Read(ref reader);
+        Assert.Equal(command.ExecuteTick, back.ExecuteTick);
+        Assert.Equal(command.PlayerId, back.PlayerId);
+        Assert.Equal(command.Type, back.Type);
+        Assert.Equal(command.UnitIds, back.UnitIds);
+        Assert.Equal(command.Target, back.Target);
+        Assert.Equal(command.TargetUnitId, back.TargetUnitId);
+        Assert.Equal(0, reader.Remaining);
+
+        var setup = new MatchSetup { HostId = 77, Seed = 1234, MapType = 2, SizeIndex = 3, Tiles = 160 };
+        setup.Seats[0] = new SeatInfo(SeatKind.Human, 77, "Hôst", 4, 7, 1);
+        setup.Seats[5] = new SeatInfo(SeatKind.Computer, 0, "Computer", 2, 11, 2);
+        writer.Clear();
+        setup.Write(writer);
+        var setupReader = new PacketReader(writer.Written);
+        MatchSetup copy = MatchSetup.Read(ref setupReader);
+        Assert.Equal(setup.Seats, copy.Seats);
+        Assert.Equal((77UL, 1234, 2, 3, 160), (copy.HostId, copy.Seed, copy.MapType, copy.SizeIndex, copy.Tiles));
+        Assert.Equal(2, copy.PlayerOf(0) == 0 ? copy.Players.Count : -1);
+        Assert.Equal(1, copy.PlayerOf(77));
+    }
+
+    [Fact]
+    public void Damaged_messages_throw_instead_of_reading_rubbish()
+    {
+        var writer = new PacketWriter();
+        CommandCodec.Write(writer, new PlayerCommand(1, 1, CommandType.Move, new[] { 1 }, FixVector2.Zero));
+        byte[] cut = writer.ToArray()[..10];
+        Assert.Throws<InvalidDataException>(() =>
+        {
+            var reader = new PacketReader(cut);
+            CommandCodec.Read(ref reader);
+        });
+    }
+}
+
+public class LobbyTests
+{
+    [Fact]
+    public void Joiners_take_open_seats_pick_colours_chat_and_start_together()
+    {
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "test", NewLobby(1));
+        var alice = new MultiplayerSession(hub.Join(2, 1), "Alice", "test");
+        var bob = new MultiplayerSession(hub.Join(3, 1), "Bob", "test");
+        var heard = new List<string>();
+        bob.ChatReceived += (who, text) => heard.Add($"{who}: {text}");
+        Run(hub, host, alice, bob);
+
+        Assert.True(alice.Seated);
+        Assert.True(bob.Seated);
+        Assert.Equal("Alice", host.Setup.Seats[1].Name);
+        Assert.Equal("Bob", host.Setup.Seats[2].Name);
+        Assert.Equal(SeatKind.Human, bob.Setup.Seats[1].Kind);
+
+        // Alice asks for the host's colour: they swap.
+        int hostColor = host.Setup.Seats[0].Color;
+        int aliceColor = host.Setup.Seats[1].Color;
+        alice.ChangeSeat(1, 3, hostColor, 1);
+        alice.Say("hello");
+        Run(hub, host, alice, bob);
+        Assert.Equal(hostColor, bob.Setup.Seats[1].Color);
+        Assert.Equal(aliceColor, bob.Setup.Seats[0].Color);
+        Assert.Equal(3, bob.Setup.Seats[1].Nation);
+        Assert.Contains("Alice: hello", heard);
+
+        host.SetSeatKind(3, SeatKind.Computer, "Computer");
+        MatchSetup? started = null;
+        bob.MatchStarted += setup => started = setup;
+        Assert.True(host.Start(99, 120));
+        Run(hub, host, alice, bob);
+        Assert.NotNull(started);
+        Assert.Equal(4, started!.Players.Count);
+        Assert.Equal(99, started.Seed);
+        Assert.Equal(3, bob.Match!.LocalPlayer);
+        Assert.Equal(1, host.Match!.LocalPlayer);
+        Assert.Equal(SeatKind.Closed, started.Seats[4].Kind);
+    }
+
+    [Fact]
+    public void Wrong_versions_and_full_games_are_turned_away()
+    {
+        var hub = new LoopbackHub();
+        MatchSetup lobby = NewLobby(1);
+        lobby.Seats[2] = lobby.Seats[2] with { Kind = SeatKind.Closed };
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "v2", lobby);
+        var old = new MultiplayerSession(hub.Join(2, 1), "Old", "v1");
+        Run(hub, host, old);
+        Assert.False(old.Seated);
+        Assert.Contains("same version", old.RefusedReason);
+
+        var first = new MultiplayerSession(hub.Join(3, 1), "First", "v2");
+        var late = new MultiplayerSession(hub.Join(4, 1), "Late", "v2");
+        Run(hub, host, first, late);
+        Assert.True(first.Seated);
+        Assert.False(late.Seated);
+        Assert.Contains("full", late.RefusedReason);
+
+        hub.Drop(3);
+        Run(hub, host, first, late);
+        Assert.Equal(SeatKind.Open, host.Setup.Seats[1].Kind);
+    }
+
+    internal static MatchSetup NewLobby(ulong hostId)
+    {
+        var setup = new MatchSetup();
+        setup.Seats[0] = new SeatInfo(SeatKind.Human, hostId, "Host", 0, 0, 0);
+        setup.Seats[1] = setup.Seats[1] with { Kind = SeatKind.Open };
+        setup.Seats[2] = setup.Seats[2] with { Kind = SeatKind.Open };
+        return setup;
+    }
+
+    internal static void Run(LoopbackHub hub, params MultiplayerSession[] sessions)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            hub.Pump();
+            foreach (MultiplayerSession session in sessions)
+            {
+                session.Poll();
+            }
+        }
+    }
+}
+
+public class LockstepTests
+{
+    [Fact]
+    public void Three_computers_giving_orders_under_lag_keep_identical_games()
+    {
+        var hub = new LoopbackHub { Delay = 3 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+
+        var orders = new Random(5);
+        for (int frame = 0; frame < 600; frame++)
+        {
+            hub.Pump();
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                LockstepSession match = sessions[i].Match!;
+                if (orders.Next(8) == 0)
+                {
+                    int player = match.LocalPlayer;
+                    var target = FixVector2.FromInts(orders.Next(1, 23), orders.Next(1, 23));
+                    match.Submit(new PlayerCommand(0, player, orders.Next(3) == 0 ? CommandType.Attack : CommandType.Move, UnitsOf(worlds[i], player), target, orders.Next(0, 9)));
+                }
+
+                match.TryStep(worlds[i]);
+            }
+        }
+
+        // Let everyone reach the same tick.
+        int goal = worlds.Min(world => world.Tick);
+        Assert.True(goal > 300, $"only reached tick {goal}");
+        foreach (SimWorld world in worlds)
+        {
+            Assert.True(world.Tick >= goal);
+        }
+
+        Assert.All(sessions, session => Assert.False(session.Match!.Desynced));
+
+        // Every world passed through the same states: compare at the lowest tick reached.
+        ulong[] sums = new ulong[3];
+        for (int i = 0; i < 3; i++)
+        {
+            sums[i] = ChecksumAt(sessions, worlds, i, goal, hub);
+        }
+
+        Assert.Equal(sums[0], sums[1]);
+        Assert.Equal(sums[0], sums[2]);
+        Assert.NotEqual(World().ComputeChecksum(), sums[0]);
+    }
+
+    [Fact]
+    public void A_joiner_cannot_give_orders_for_someone_else()
+    {
+        var hub = new LoopbackHub();
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
+        Assert.False(sessions[1].Match!.Submit(new PlayerCommand(0, 1, CommandType.Move, UnitsOf(worlds[1], 1), FixVector2.FromInts(5, 5))));
+        Assert.True(sessions[1].Match!.Submit(new PlayerCommand(0, 2, CommandType.Move, UnitsOf(worlds[1], 2), FixVector2.FromInts(5, 5))));
+        Assert.True(sessions[0].Match!.Submit(new PlayerCommand(0, 3, CommandType.Move, UnitsOf(worlds[0], 3), FixVector2.FromInts(9, 9))), "the host commands the computer player");
+    }
+
+    [Fact]
+    public void A_drifted_game_is_noticed_by_everyone()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        worlds[2].AddToStockpile(2, ResourceKind.Gold, 1);
+        var seen = new List<(int Turn, int Player)>();
+        sessions[1].Match!.DesyncDetected += (turn, player) => seen.Add((turn, player));
+        Play(hub, sessions, worlds, 200);
+        Assert.True(sessions[0].Match!.Desynced);
+        Assert.Single(seen);
+        Assert.Equal(3, seen[0].Player);
+    }
+
+    [Fact]
+    public void The_host_waits_for_a_frozen_joiner_and_goes_on_when_it_leaves()
+    {
+        var hub = new LoopbackHub();
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
+        int left = 0;
+        sessions[0].Match!.PlayerLeft += player => left = player;
+
+        // Only the host plays: it may not run far ahead.
+        for (int frame = 0; frame < 400; frame++)
+        {
+            hub.Pump();
+            sessions[0].Poll();
+            sessions[0].Match!.TryStep(worlds[0]);
+        }
+
+        int frozenAt = worlds[0].Tick;
+        Assert.InRange(frozenAt, 1, (LockstepSession.MaxLeadTurns + 1) * LockstepSession.TicksPerTurn);
+        Assert.Equal("Player 2", sessions[0].Match!.WaitingFor);
+
+        hub.Drop(2);
+        Play(hub, sessions[..1], worlds[..1], 100);
+        Assert.Equal(2, left);
+        Assert.True(worlds[0].Tick > frozenAt + 50);
+    }
+
+    [Fact]
+    public void A_joiner_stops_when_the_host_is_gone()
+    {
+        var hub = new LoopbackHub();
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
+        bool lost = false;
+        sessions[1].Match!.HostLost += () => lost = true;
+        Play(hub, sessions, worlds, 50);
+        hub.Drop(1);
+        Play(hub, sessions[1..], worlds[1..], 50);
+        Assert.True(lost);
+        int tick = worlds[1].Tick;
+        Play(hub, sessions[1..], worlds[1..], 50);
+        Assert.Equal(tick, worlds[1].Tick);
+    }
+
+    [Fact]
+    public void Direct_connections_carry_a_lobby_and_a_match()
+    {
+        using TcpTransport hostTransport = TcpTransport.Host(0);
+        using TcpTransport joinTransport = TcpTransport.Join("127.0.0.1", hostTransport.Port);
+        MatchSetup lobby = LobbyTests.NewLobby(hostTransport.LocalId);
+        var host = new MultiplayerSession(hostTransport, "Host", "t", lobby);
+        var joiner = new MultiplayerSession(joinTransport, "Joiner", "t");
+        Wait(() => joiner.Seated, host, joiner);
+        host.SetSeatKind(2, SeatKind.Computer, "Computer");
+        Assert.True(host.Start(5, 64));
+        Wait(() => joiner.Match is not null, host, joiner);
+
+        SimWorld[] worlds = { World(), World() };
+        MultiplayerSession[] sessions = { host, joiner };
+        joiner.Match!.Submit(new PlayerCommand(0, 2, CommandType.Move, UnitsOf(worlds[1], 2), FixVector2.FromInts(20, 20)));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while ((worlds[0].Tick < 200 || worlds[1].Tick < 200) && clock.ElapsedMilliseconds < 10000)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                sessions[i].Poll();
+                if (worlds[i].Tick < 200)
+                {
+                    sessions[i].Match!.TryStep(worlds[i]);
+                }
+            }
+
+            Thread.Sleep(1);
+        }
+
+        Assert.Equal(200, worlds[0].Tick);
+        Assert.Equal(200, worlds[1].Tick);
+        Assert.Equal(worlds[0].ComputeChecksum(), worlds[1].ComputeChecksum());
+        Assert.False(host.Match!.Desynced);
+    }
+
+    private static void Wait(Func<bool> done, params MultiplayerSession[] sessions)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!done() && clock.ElapsedMilliseconds < 5000)
+        {
+            foreach (MultiplayerSession session in sessions)
+            {
+                session.Poll();
+            }
+
+            Thread.Sleep(2);
+        }
+
+        Assert.True(done());
+    }
+
+    private static ulong ChecksumAt(MultiplayerSession[] sessions, SimWorld[] worlds, int index, int tick, LoopbackHub hub)
+    {
+        // The worlds are stepped on together to the same tick before comparing.
+        int guard = 0;
+        while (worlds.Any(world => world.Tick < tick) && guard++ < 1000)
+        {
+            hub.Pump();
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                if (worlds[i].Tick < tick)
+                {
+                    sessions[i].Match!.TryStep(worlds[i]);
+                }
+            }
+        }
+
+        Assert.Equal(tick, worlds[index].Tick);
+        return worlds[index].ComputeChecksum();
+    }
+
+    private static void Play(LoopbackHub hub, MultiplayerSession[] sessions, SimWorld[] worlds, int frames)
+    {
+        for (int frame = 0; frame < frames; frame++)
+        {
+            hub.Pump();
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                sessions[i].Match?.TryStep(worlds[i]);
+            }
+        }
+    }
+
+    private static (MultiplayerSession[] Sessions, SimWorld[] Worlds) StartMatch(LoopbackHub hub, int people)
+    {
+        MatchSetup lobby = LobbyTests.NewLobby(1);
+        lobby.Seats[2] = lobby.Seats[2] with { Kind = people > 2 ? SeatKind.Open : SeatKind.Computer, Name = people > 2 ? string.Empty : "Computer" };
+        lobby.Seats[3] = lobby.Seats[3] with { Kind = people > 2 ? SeatKind.Computer : SeatKind.Closed, Name = "Computer" };
+        var sessions = new MultiplayerSession[people];
+        sessions[0] = new MultiplayerSession(hub.CreateHost(1), "Host", "t", lobby);
+        for (int i = 1; i < people; i++)
+        {
+            sessions[i] = new MultiplayerSession(hub.Join((ulong)i + 1, 1), $"Player {i + 1}", "t");
+        }
+
+        LobbyTests.Run(hub, sessions);
+        Assert.True(sessions[0].Start(1, 24, 2));
+        LobbyTests.Run(hub, sessions);
+        Assert.All(sessions, session => Assert.NotNull(session.Match));
+        return (sessions, Enumerable.Range(0, people).Select(_ => World()).ToArray());
+    }
+
+    private static int[] UnitsOf(SimWorld world, int player)
+    {
+        var units = new List<int>();
+        for (int id = 0; world.IsAlive(id) || id < 9; id++)
+        {
+            if (world.IsAlive(id) && world.GetOwner(id) == player)
+            {
+                units.Add(id);
+            }
+        }
+
+        return units.ToArray();
+    }
+
+    private static SimWorld World()
+    {
+        var cells = new bool[24 * 24];
+        Array.Fill(cells, true);
+        var world = new SimWorld(new NavGrid(24, 24, cells));
+        var stats = new UnitStats(50, 4, Fix64.FromRatio(3, 2), Fix64.FromInt(6), 20);
+        for (int player = 1; player <= 3; player++)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                world.SpawnUnit(player, 100 + player, NavGrid.CellCenter((player * 6) + i, 4 + (player * 4)), Fix64.FromInt(2), stats);
+            }
+        }
+
+        return world;
+    }
+}
+
+public class BandwidthTests
+{
+    [Fact]
+    public void A_huge_selection_costs_about_a_byte_a_unit_and_comes_back_whole()
+    {
+        int[] units = Enumerable.Range(5000, 200_000).ToArray();
+        units[10] = 3;
+        var command = new PlayerCommand(8, 2, CommandType.Move, units, FixVector2.FromInts(40, 50));
+        var writer = new PacketWriter();
+        CommandCodec.WriteList(writer, new[] { command, command });
+        Assert.InRange(writer.Length, 400_000, 420_000);
+
+        var reader = new PacketReader(writer.Written);
+        List<PlayerCommand> back = CommandCodec.ReadList(ref reader);
+        Assert.Equal(2, back.Count);
+        Assert.Equal(units, back[1].UnitIds);
+    }
+
+    [Fact]
+    public void Direct_connections_carry_messages_of_many_megabytes()
+    {
+        using TcpTransport host = TcpTransport.Host(0);
+        using TcpTransport joiner = TcpTransport.Join("127.0.0.1", host.Port);
+        var big = new byte[6 * 1024 * 1024];
+        new Random(3).NextBytes(big);
+        byte[]? got = null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool sent = false;
+        while (got is null && clock.ElapsedMilliseconds < 10000)
+        {
+            while (host.TryReceive(out NetEvent hostEvent))
+            {
+                if (hostEvent.Kind == NetEventKind.Connected && !sent)
+                {
+                    host.Send(hostEvent.Peer, big);
+                    sent = true;
+                }
+            }
+
+            while (joiner.TryReceive(out NetEvent joinEvent))
+            {
+                if (joinEvent.Kind == NetEventKind.Data)
+                {
+                    got = joinEvent.Data;
+                }
+            }
+
+            Thread.Sleep(2);
+        }
+
+        Assert.Equal(big, got);
+    }
+}

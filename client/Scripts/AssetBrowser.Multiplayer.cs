@@ -1,0 +1,302 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Sockets;
+using Godot;
+using OpenEDMW.Net;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Multiplayer from the main menu: hosting a game (a friends-only Steam lobby, or a direct
+/// connection when Steam is not there), joining from a Steam invite or by address, the shared
+/// lobby screen, and starting the match on every computer from the host's setup.
+/// </summary>
+public partial class AssetBrowser
+{
+    /// <summary>Host and joiners must run the same network build.</summary>
+    private const string NetworkBuild = "openedmw-dev-1";
+
+    private MultiplayerSession? _net;
+    private NetworkLobby? _netLobby;
+    private bool _netLobbyDirty;
+    private bool _netOverSteam;
+
+    /// <summary>
+    /// Starts Steam (unless <c>--no-steam</c>), listens for invites, and acts on
+    /// <c>+connect_lobby</c>, <c>--host-steam</c>, <c>--host-direct[=port]</c> and <c>--join=address[:port]</c>.
+    /// </summary>
+    private void StartNetworking()
+    {
+        BuildChat();
+        var arguments = new List<string>(OS.GetCmdlineArgs());
+        arguments.AddRange(OS.GetCmdlineUserArgs());
+        if (!arguments.Contains("--no-steam"))
+        {
+            // Godot does not search its build folder for native libraries, so the client says where steam_api64.dll is.
+            var folders = new List<string>
+            {
+                ProjectSettings.GlobalizePath("res://.godot/mono/temp/bin/Debug"),
+                ProjectSettings.GlobalizePath("res://.godot/mono/temp/bin/Release"),
+                System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".",
+            };
+            if (SteamService.TryStart(SteamAppId(), folders))
+            {
+                GD.Print($"Steam: signed in as {SteamService.PlayerName}.");
+                SteamService.JoinRequested += lobby => JoinSteamLobby(lobby);
+            }
+            else
+            {
+                GD.Print($"Steam: not available. {SteamService.Error}");
+            }
+        }
+
+        ulong invited = SteamService.LobbyFromArguments(arguments);
+        if (invited != 0)
+        {
+            JoinSteamLobby(invited);
+        }
+        else if (GetArgument("--join=") is string address)
+        {
+            JoinDirect(address);
+        }
+        else if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--host-steam"))
+        {
+            HostMultiplayer();
+        }
+        else if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument.StartsWith("--host-direct", StringComparison.Ordinal)))
+        {
+            _ = int.TryParse(GetArgument("--host-direct="), out int port);
+            HostMultiplayer(true, port > 0 ? port : TcpTransport.DefaultPort);
+        }
+    }
+
+    /// <summary>
+    /// The Steam app id: <c>steam_appid.txt</c> beside the program or the game project, else
+    /// Valve's test app until OpenEDMW has its own.
+    /// </summary>
+    private static uint SteamAppId()
+    {
+        foreach (string path in new[] { System.IO.Path.Combine(System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".", "steam_appid.txt"), ProjectSettings.GlobalizePath("res://steam_appid.txt") })
+        {
+            try
+            {
+                if (System.IO.File.Exists(path) && uint.TryParse(System.IO.File.ReadAllText(path).Trim(), out uint id) && id > 0)
+                {
+                    return id;
+                }
+            }
+            catch (System.IO.IOException)
+            {
+            }
+        }
+
+        return SteamService.DevelopmentAppId;
+    }
+
+    /// <summary>Lets Steam and the session do their work; called every frame.</summary>
+    private void PollNetwork()
+    {
+        SteamService.RunCallbacks();
+        _net?.Poll();
+        UpdateChat();
+
+        // Automated check: the host starts once enough people sit in the lobby.
+        if (_net is { IsHost: true, Match: null } && int.TryParse(GetArgument("--net-autostart="), out int people))
+        {
+            int seated = 0;
+            foreach (SeatInfo seat in _net.Setup.Seats)
+            {
+                seated += seat.Kind == SeatKind.Human ? 1 : 0;
+            }
+
+            if (seated >= people)
+            {
+                StartNetworkGame();
+            }
+        }
+
+        if (_netLobbyDirty && _netLobby is not null && _net?.Match is null && _menu.Visible)
+        {
+            _netLobbyDirty = false;
+            ShowLobby();
+        }
+    }
+
+    /// <summary>Opens a game for others to join and shows its lobby with the host in seat 1.</summary>
+    private async void HostMultiplayer(bool direct = false, int port = TcpTransport.DefaultPort)
+    {
+        LeaveMultiplayer();
+        INetTransport transport;
+        bool steam = !direct && SteamService.IsRunning;
+        string status;
+        if (steam)
+        {
+            _originalMenu?.SetNote("Making a Steam lobby...");
+            Steamworks.Data.Lobby? lobby = await SteamService.HostLobbyAsync(MatchSetup.SeatCount);
+            if (lobby is not Steamworks.Data.Lobby made)
+            {
+                _originalMenu?.SetNote("Steam could not make a lobby. Try again in a moment.");
+                return;
+            }
+
+            transport = new SteamTransport(made);
+            status = "Hosting on Steam. Press Invite Friends; friends can also join from your name in their friends list.";
+        }
+        else
+        {
+            try
+            {
+                transport = TcpTransport.Host(port);
+            }
+            catch (SocketException exception)
+            {
+                _originalMenu?.SetNote($"Could not open port {port}: {exception.Message}");
+                return;
+            }
+
+            status = $"Hosting a direct game on port {port}{(SteamService.Error is null ? string.Empty : " (Steam is not running)")}. Others start OpenEDMW with --join=<this computer's address>.";
+        }
+
+        var setup = new MatchSetup();
+        setup.Seats[0] = new SeatInfo(SeatKind.Human, transport.LocalId, SteamService.PlayerName, 0, 0, 0);
+        setup.Seats[1] = setup.Seats[1] with { Kind = SeatKind.Open };
+        OpenSession(new MultiplayerSession(transport, SteamService.PlayerName, NetworkBuild, setup), steam, status);
+    }
+
+    /// <summary>Joins the Steam lobby a friend invited this player to.</summary>
+    private async void JoinSteamLobby(ulong lobbyId)
+    {
+        if (_net?.Match is not null)
+        {
+            return;
+        }
+
+        LeaveMultiplayer();
+        ShowMenuForLobby();
+        _originalMenu?.SetNote("Joining the Steam lobby...");
+        Steamworks.Data.Lobby? lobby = await SteamService.JoinLobbyAsync(lobbyId);
+        if (lobby is not Steamworks.Data.Lobby entered)
+        {
+            _originalMenu?.SetNote("The Steam lobby could not be joined. It may be full or closed.");
+            return;
+        }
+
+        var transport = new SteamTransport(entered);
+        OpenSession(new MultiplayerSession(transport, SteamService.PlayerName, NetworkBuild), true, $"Joined {entered.Owner.Name}'s game. Waiting for the host to start.");
+    }
+
+    /// <summary>Joins a direct game by address, "host" or "host:port".</summary>
+    private void JoinDirect(string address)
+    {
+        LeaveMultiplayer();
+        ShowMenuForLobby();
+        int port = TcpTransport.DefaultPort;
+        int colon = address.LastIndexOf(':');
+        if (colon > 0 && int.TryParse(address[(colon + 1)..], out int given))
+        {
+            port = given;
+            address = address[..colon];
+        }
+
+        OpenSession(new MultiplayerSession(TcpTransport.Join(address, port), SteamService.PlayerName, NetworkBuild), false, $"Connected to {address}:{port}. Waiting for the host to start.");
+    }
+
+    private void OpenSession(MultiplayerSession session, bool steam, string status)
+    {
+        _net = session;
+        _netOverSteam = steam;
+        _netLobby = new NetworkLobby(session, steam) { Status = status };
+        session.SetupChanged += () => _netLobbyDirty = true;
+        session.ChatReceived += (_, _) => _netLobbyDirty = true;
+        session.ChatReceived += OnNetworkChat;
+        session.MatchStarted += StartNetworkMatch;
+        session.Refused += reason =>
+        {
+            LeaveMultiplayer();
+            ShowMenuForLobby();
+            _originalMenu?.ShowForm("Main Menu Screen");
+            _originalMenu?.SetNote(reason);
+        };
+        session.HostLeft += () =>
+        {
+            LeaveMultiplayer();
+            _originalMenu?.ShowForm("Main Menu Screen");
+            _originalMenu?.SetNote("The host closed the game.");
+        };
+        ShowLobby();
+    }
+
+    /// <summary>The main menu, without throwing away a match that is not running anyway.</summary>
+    private void ShowMenuForLobby()
+    {
+        if (!_menu.Visible)
+        {
+            ShowMenu();
+        }
+    }
+
+    /// <summary>Host: starts the match from the lobby on every computer.</summary>
+    private void StartNetworkGame()
+    {
+        if (_net is null || _netLobby is null || !_net.IsHost)
+        {
+            return;
+        }
+
+        if (!_net.Start(1 + (int)(GD.Randi() % 999999), _netLobby.Tiles))
+        {
+            _originalMenu?.SetNote("A match needs at least two players: open a seat for a friend or add a computer player.");
+        }
+    }
+
+    /// <summary>Every computer builds the same map from the host's setup and plays its own seat.</summary>
+    private void StartNetworkMatch(MatchSetup setup)
+    {
+        if (_net?.Match is not LockstepSession match)
+        {
+            return;
+        }
+
+        if (_netOverSteam && _net.Transport is SteamTransport steam)
+        {
+            SteamService.CloseLobby(steam.Lobby);
+        }
+
+        IReadOnlyList<SeatInfo> players = setup.Players;
+        var colors = new List<Color>();
+        var nations = new List<int>();
+        var names = new List<string>();
+        var remote = new HashSet<int>();
+        for (int i = 0; i < players.Count; i++)
+        {
+            SeatInfo seat = players[i];
+            colors.Add(SkirmishLobby.Palette[Math.Clamp(seat.Color, 0, SkirmishLobby.Palette.Count - 1)]);
+            nations.Add(Math.Clamp(seat.Nation, 0, Nation.Medieval.Count - 1));
+            names.Add(seat.Kind == SeatKind.Computer ? $"Computer {i + 1}" : seat.Name);
+            if (seat.Kind == SeatKind.Human && i + 1 != match.LocalPlayer)
+            {
+                remote.Add(i + 1);
+            }
+        }
+
+        _mapPicker = null;
+        _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int orderTick) ? orderTick : 0;
+        GD.Print($"Network match: seed {setup.Seed}, {setup.Tiles} tiles, {players.Count} players, this computer plays {match.LocalPlayer}{(match.IsHost ? " and hosts" : string.Empty)}.");
+        StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names);
+    }
+
+    /// <summary>Leaves the network game, if any: the connection closes and the next match is local.</summary>
+    private void LeaveMultiplayer()
+    {
+        _net?.Dispose();
+        _net = null;
+        _netLobby = null;
+        _netLobbyDirty = false;
+        _terrainView.UseNetwork(null, null);
+        if (_originalMenu is not null)
+        {
+            _originalMenu.RestingNote = string.Empty;
+        }
+    }
+}

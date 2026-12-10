@@ -70,6 +70,19 @@ public enum CommandType
     /// is the building, <c>TargetUnitId</c> the item's place in the queue (0 is the one being made).
     /// </summary>
     CancelQueued = 14,
+
+    /// <summary>
+    /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
+    /// is switched on or off for the player who typed it.
+    /// </summary>
+    Cheat = 100,
+}
+
+/// <summary>The cheats a player can switch on from the chat.</summary>
+public enum CheatCode
+{
+    /// <summary>"/gooch": stockpiles never run out, and building, training and research take one tick.</summary>
+    Gooch = 1,
 }
 
 /// <summary>

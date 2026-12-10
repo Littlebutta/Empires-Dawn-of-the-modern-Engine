@@ -43,6 +43,12 @@ public sealed class SkirmishLobby : IMenuFormHost
         ("Huge (240 x 240)", 240),
     };
 
+    /// <summary>The size choices as the size drop-down shows them.</summary>
+    public static IReadOnlyList<string> SizeLabels { get; } = Array.ConvertAll(Sizes, size => size.Label);
+
+    /// <summary>Side in tiles of a size choice.</summary>
+    public static int SizeTiles(int index) => Sizes[Math.Clamp(index, 0, Sizes.Length - 1)].Tiles;
+
     private static readonly string[] ComputerChoices = { "Computer", "Closed" };
 
     private static readonly HashSet<string> Fixed = new(StringComparer.OrdinalIgnoreCase)
@@ -438,10 +444,10 @@ public sealed class SkirmishLobby : IMenuFormHost
     }
 
     /// <summary>A seat control's name without its seat number, such as "M-SS Name Combo Player ".</summary>
-    private static string KindOf(string name) => name[..(name.LastIndexOf("Player ", StringComparison.Ordinal) + 7)];
+    internal static string KindOf(string name) => name[..(name.LastIndexOf("Player ", StringComparison.Ordinal) + 7)];
 
     /// <summary>The seat number at the end of a name such as "M-SS Name Combo Player 03"; 0 when there is none.</summary>
-    private static int SeatOf(string name)
+    internal static int SeatOf(string name)
     {
         int at = name.LastIndexOf("Player ", StringComparison.Ordinal);
         return at >= 0 && int.TryParse(name.AsSpan(at + 7), out int seat) ? seat : 0;

@@ -47,6 +47,23 @@ Maps live in the campaign archives, so keep "Include campaign archives" ticked.
 
 The viewer also shows `db/dbtechtree.dat` as a typed table (epoch, kind, costs, build time and which objects build each entry), and `tools/OpenEDMW.Tools.ScnInfo` lists the object types placed in a scenario.
 
+## Multiplayer (Milestone 3, in progress)
+
+Matches over the network use deterministic lockstep (`src/OpenEDMW.Net`): orders are sealed by
+the host into 100 ms turns a few turns ahead, every computer runs the same orders on the same
+tick, and checksums are compared every half second. Computer players run on the host only.
+
+- **Steam:** press Multiplayer on the main menu. OpenEDMW makes a friends-only Steam lobby and
+  shows the game's lobby screen with an Invite Friends button (Steam's invite window). Friends
+  join by accepting the invite or with "Join Game" in the friends list. Until OpenEDMW has its own
+  Steam app id it uses Valve's test app 480 ("Spacewar"); put another id in
+  `client/steam_appid.txt` to change it. The Steam overlay (Shift+Tab) only appears when Steam
+  starts the program: add Godot as a non-Steam game with the launch options
+  `--path "<this folder>\client"` and start it from the Steam library.
+- **Direct:** `run-multiplayer-test.bat` opens two windows on one computer, a host and a joiner
+  (`--host-direct[=port]` and `--join=address[:port]`, port 27615 by default; `--no-steam`
+  skips Steam).
+
 ## Skirmish (Milestone 2, in progress)
 
 The program opens on a main menu. **Skirmish** asks for a map size, the number of opponents and a map number,

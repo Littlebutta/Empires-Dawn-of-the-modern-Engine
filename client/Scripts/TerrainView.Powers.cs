@@ -64,7 +64,7 @@ public partial class TerrainView
             return;
         }
 
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UsePower, _selected.ToArray(), FixVector2.Zero, (int)power));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UsePower, _selected.ToArray(), FixVector2.Zero, (int)power));
         Sounds?.Play("game-rally point");
     }
 }
