@@ -189,11 +189,19 @@ public partial class TerrainView
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
-        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * GameSpeeds[_gameSpeed].Rate * CheckRate;
+        // In a network match the clock waits whenever this computer lacks the orders of the next turn.
+        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+        bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
+            if (!StepWorld())
+            {
+                _tickAccumulator = Math.Min(_tickAccumulator, TickSeconds);
+                stalled = true;
+                break;
+            }
+
             _tickAccumulator -= TickSeconds;
-            _world.Step();
             RunComputerPlayers();
             StepTechTest();
             StepMoveTest();
@@ -210,6 +218,7 @@ public partial class TerrainView
             WatchEpoch();
         }
 
+        UpdateNetworkLabel(delta, stalled);
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         DrawShots((float)(_tickAccumulator / TickSeconds));
         UpdateAmbience(delta);
@@ -334,7 +343,7 @@ public partial class TerrainView
         int sent = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_world.IsGatherer(id) && _world.GetOwner(id) != humanPlayer)
+            if (RunsComputers && _world.IsGatherer(id) && _world.GetOwner(id) != humanPlayer && !RemotePlayers.Contains(_world.GetOwner(id)))
             {
                 sent += SendToNearestNode(id) ? 1 : 0;
             }
@@ -368,7 +377,7 @@ public partial class TerrainView
             return false;
         }
 
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(unitId), CommandType.Gather, new[] { unitId }, FixVector2.Zero, nearest));
+        Issue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(unitId), CommandType.Gather, new[] { unitId }, FixVector2.Zero, nearest));
         return true;
     }
 
@@ -1795,7 +1804,7 @@ void fragment() {
 
         foreach ((int owner, List<int> units) in byOwner)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Gather, units, FixVector2.Zero, node));
+            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Gather, units, FixVector2.Zero, node));
         }
 
         Vector2 tile = ToVector(_world.GetNodePosition(node));
@@ -1847,7 +1856,7 @@ void fragment() {
 
         foreach ((int owner, List<int> units) in byOwner)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Attack, units, FixVector2.Zero, targetId));
+            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Attack, units, FixVector2.Zero, targetId));
         }
 
         Vector2 tile = _playUnits[targetId].Current;
@@ -1891,7 +1900,7 @@ void fragment() {
         var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
         foreach ((int owner, List<int> units) in byOwner)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target));
+            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target));
         }
 
         if (byOwner.Count > 0 && ShowMoveArrows(tile))

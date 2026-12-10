@@ -62,7 +62,7 @@ public partial class TerrainView
         if (_world.IsMobileBuilding(_movingBuilding) && TryPickGround(screenPoint, out Vector2 tile))
         {
             var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, new[] { _movingBuilding }, target));
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, new[] { _movingBuilding }, target));
             ShowMoveArrows(tile);
         }
 
@@ -199,7 +199,7 @@ public partial class TerrainView
     {
         FixVector2 from = _world!.GetPosition(id);
         var target = new FixVector2(from.X + Fix64.FromFloatData(dx), from.Y + Fix64.FromFloatData(dy));
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, new[] { id }, target));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, new[] { id }, target));
         _selected.Clear();
         _selected.Add(id);
         return $"Move building test: {_playUnits[id].Group.Model.Name.Trim()} (unit {id}) from {ToVector(from)} to {ToVector(target)}";

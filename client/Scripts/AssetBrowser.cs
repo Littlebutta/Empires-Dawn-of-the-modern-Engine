@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Godot;
+using OpenEDMW.Net;
 using OpenEDMW.Sim;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Effects;
@@ -116,6 +117,7 @@ public partial class AssetBrowser : Control
         }
 
         RunAutomationIfRequested();
+        StartNetworking();
     }
 
     public override void _Process(double delta)
@@ -123,10 +125,13 @@ public partial class AssetBrowser : Control
         // Presentation only: the music follows how much fighting the match shows.
         _music.Action = _terrainView.BattleIntensity();
         UpdateMenuMusic();
+        PollNetwork();
     }
 
     public override void _ExitTree()
     {
+        LeaveMultiplayer();
+        SteamService.Stop();
         _music.Shutdown();
         _fileSystem?.Dispose();
         _fileSystem = null;

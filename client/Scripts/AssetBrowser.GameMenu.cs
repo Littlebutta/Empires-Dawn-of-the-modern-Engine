@@ -84,7 +84,9 @@ public partial class AssetBrowser
         }
 
         _gameMenu.Visible = true;
-        _terrainView.Paused = true;
+
+        // A network match goes on behind the menu; only the host's pause stops everyone.
+        _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
     }
 
     private void CloseGameMenu()
@@ -105,6 +107,12 @@ public partial class AssetBrowser
             case "IGO Return to Game Button":
                 CloseGameMenu();
                 break;
+            case "IGO Pause-unpause Button" when _net?.Match is not null && !_net.IsHost:
+                _gameMenu?.SetNote("Only the host can pause a network game.");
+                break;
+            case "IGO Restart Game Button" when _net?.Match is not null:
+                _gameMenu?.SetNote("A network game cannot be restarted; leave it and host a new one.");
+                break;
             case "IGO Pause-unpause Button":
                 _pausedByPlayer = !_pausedByPlayer;
                 CloseGameMenu();
@@ -123,6 +131,7 @@ public partial class AssetBrowser
                 // Resigning ends the match as a loss; until there is a score screen both lead to the main menu.
                 _pausedByPlayer = false;
                 CloseGameMenu();
+                LeaveMultiplayer();
                 ShowMenu();
                 _originalMenu?.ShowForm("Main Menu Screen");
                 break;

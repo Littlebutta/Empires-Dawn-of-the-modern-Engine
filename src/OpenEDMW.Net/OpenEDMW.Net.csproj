@@ -12,7 +12,12 @@
 
   <ItemGroup>
     <!-- Windows x64 build of Steamworks; it ships steam_api64.dll as content next to the program. -->
-    <PackageReference Include="Facepunch.Steamworks" Version="2.3.3" />
+    <PackageReference Include="Facepunch.Steamworks" Version="2.3.3" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The package keeps the native Steam library in "content", which SDK projects do not copy on their own. -->
+    <None Include="$(PkgFacepunch_Steamworks)/content/steam_api64.dll" Link="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>

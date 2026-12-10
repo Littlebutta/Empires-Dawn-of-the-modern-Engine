@@ -59,7 +59,7 @@ public partial class TerrainView
             if (FindKnownResearch(_storedIds[index])?.Effect is { Kind: ResearchEffectKind.Project } project
                 && ProjectAim((ProjectKind)project.Group) == Aim.None && _world is not null)
             {
-                _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, Array.Empty<int>(), FixVector2.Zero, _storedIds[index]));
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, Array.Empty<int>(), FixVector2.Zero, _storedIds[index]));
                 _givingInnovation = -1;
                 Sounds?.Play("game-rally point");
                 return;
@@ -105,7 +105,7 @@ public partial class TerrainView
         int unit = PickUnit(screenPoint, ownOnly: true, othersOnly: false, buildings: false);
         if (unit >= 0)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.GiveInnovation, new[] { unit }, FixVector2.Zero, _givingInnovation));
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.GiveInnovation, new[] { unit }, FixVector2.Zero, _givingInnovation));
             Sounds?.Play("game-rally point");
         }
 
@@ -210,7 +210,7 @@ public partial class TerrainView
             return;
         }
 
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, unit >= 0 ? new[] { unit } : Array.Empty<int>(), place, _givingInnovation));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, unit >= 0 ? new[] { unit } : Array.Empty<int>(), place, _givingInnovation));
         Sounds?.Play("game-rally point");
     }
 }

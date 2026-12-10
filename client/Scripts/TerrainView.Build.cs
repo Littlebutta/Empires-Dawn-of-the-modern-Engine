@@ -168,7 +168,7 @@ public partial class TerrainView
                     Fix64.FromInt((int)MathF.Floor(home.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
                 if (_world.CanPlaceBuilding(choice.TypeId, spot))
                 {
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
                     _selected.Clear();
                     _selected.AddRange(builders);
                     return $"Build test: {builders.Count} citizens of player {player} start '{choice.Name}' (type {choice.TypeId}, "
@@ -213,7 +213,7 @@ public partial class TerrainView
 
             _world.AddToStockpile(player, ResourceKind.Food, 5000);
             _world.AddToStockpile(player, ResourceKind.Gold, 5000);
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, research.Id));
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, research.Id));
             if (player == _humanPlayer)
             {
                 _humanAdvance = research;
@@ -743,7 +743,7 @@ public partial class TerrainView
 
         if (kind == 'p')
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Replant, Array.Empty<int>(), FixVector2.Zero, typeId));
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Replant, Array.Empty<int>(), FixVector2.Zero, typeId));
             return;
         }
 
@@ -755,7 +755,7 @@ public partial class TerrainView
                 _humanAdvance = chosen is { Effect: null } ? chosen : _humanAdvance;
             }
 
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _selected[0] }, FixVector2.Zero, typeId));
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _selected[0] }, FixVector2.Zero, typeId));
             return;
         }
 
@@ -768,7 +768,7 @@ public partial class TerrainView
         }
 
         int producer = _selected[0];
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(producer), CommandType.Train, new[] { producer }, FixVector2.Zero, typeId));
+        Issue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(producer), CommandType.Train, new[] { producer }, FixVector2.Zero, typeId));
     }
 
     /// <summary>The selected units of the human player that can build the type being placed.</summary>
@@ -841,7 +841,7 @@ public partial class TerrainView
             return true;
         }
 
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Build, builders, spot, _placingType));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Build, builders, spot, _placingType));
         PlayOrderSound();
         if (!button.ShiftPressed)
         {
@@ -950,7 +950,7 @@ public partial class TerrainView
             return false;
         }
 
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Assist, builders, FixVector2.Zero, building));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Assist, builders, FixVector2.Zero, building));
         return true;
     }
 

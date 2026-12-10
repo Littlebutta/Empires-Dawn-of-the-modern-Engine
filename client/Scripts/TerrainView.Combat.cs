@@ -252,8 +252,8 @@ public partial class TerrainView
         _fighters.Clear();
         _fighters.Add(mine[0]);
         _fighters.Add(theirs[0]);
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, 1, CommandType.Attack, mine.ToArray(), FixVector2.Zero, theirs[0]));
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, 2, CommandType.Attack, theirs.ToArray(), FixVector2.Zero, mine[0]));
+        Issue(new PlayerCommand(_world.Tick + 1, 1, CommandType.Attack, mine.ToArray(), FixVector2.Zero, theirs[0]));
+        Issue(new PlayerCommand(_world.Tick + 1, 2, CommandType.Attack, theirs.ToArray(), FixVector2.Zero, mine[0]));
         FocusOn(home.X + 11f, home.Y + 3f, 22f);
         UnitStats a = StatsFor(first);
         return $"Fight test: {count} x '{first.Name}' (wind-up {a.AttackWindupTicks}, rest {a.AttackCooldownTicks} ticks, shot {a.ProjectileType}) "

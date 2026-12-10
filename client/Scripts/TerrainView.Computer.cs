@@ -51,7 +51,7 @@ public partial class TerrainView
     /// <summary>Lets every computer player take its turn; called once after each simulation tick.</summary>
     private void RunComputerPlayers()
     {
-        if (_world is null || _world.Tick % ComputerThinkTicks != 0)
+        if (_world is null || _world.Tick % ComputerThinkTicks != 0 || !RunsComputers)
         {
             return;
         }
@@ -60,7 +60,7 @@ public partial class TerrainView
         for (int id = 0; id < _playUnits.Count; id++)
         {
             int owner = _world.GetOwner(id);
-            if (_world.IsAlive(id) && owner != SimWorld.NeutralPlayer && owner != _humanPlayer)
+            if (_world.IsAlive(id) && owner != SimWorld.NeutralPlayer && owner != _humanPlayer && !RemotePlayers.Contains(owner))
             {
                 players.Add(owner);
             }
@@ -121,7 +121,7 @@ public partial class TerrainView
                 int node = NearestNodeOfKind(id, kind);
                 if (node >= 0)
                 {
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Gather, new[] { id }, FixVector2.Zero, node));
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Gather, new[] { id }, FixVector2.Zero, node));
                     workers[kind] = workers.GetValueOrDefault(kind) + 1;
                     break;
                 }
@@ -151,7 +151,7 @@ public partial class TerrainView
                     Research pick = open[player % open.Count];
                     if (CanPay(player, pick.Cost))
                     {
-                        _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, pick.Id));
+                        Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, pick.Id));
                         advancing = true;
                         continue;
                     }
@@ -167,7 +167,7 @@ public partial class TerrainView
                     && CanPay(player, item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }));
                 if (tech is not null)
                 {
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, tech.Id));
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, tech.Id));
                     continue;
                 }
             }
@@ -182,7 +182,7 @@ public partial class TerrainView
             {
                 if (citizens < wanted && CanPay(player, citizen.Cost))
                 {
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, citizen.TypeId));
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, citizen.TypeId));
                     citizens++;
                 }
 
@@ -202,7 +202,7 @@ public partial class TerrainView
 
             if (soldier is not null)
             {
-                _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, soldier.TypeId));
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, soldier.TypeId));
             }
         }
     }
@@ -371,7 +371,7 @@ public partial class TerrainView
                         Fix64.FromInt((int)MathF.Floor(home.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
                     if (_world.CanPlaceBuilding(choice.TypeId, spot))
                     {
-                        _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
+                        Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
                         return;
                     }
                 }
@@ -433,7 +433,7 @@ public partial class TerrainView
 
         if (target >= 0)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
         }
     }
 

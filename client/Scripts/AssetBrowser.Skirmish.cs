@@ -5,6 +5,7 @@ using Godot;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Assets.Vfs;
+using OpenEDMW.Net;
 using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
@@ -167,7 +168,7 @@ public partial class AssetBrowser
         }
 
         _lobby ??= new SkirmishLobby();
-        if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _lobby))
+        if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _netLobby is not null ? _netLobby : _lobby))
         {
             ShowSetup(true);
             return;
@@ -204,11 +205,31 @@ public partial class AssetBrowser
                 _originalMenu.ShowForm("Main Menu Screen");
                 break;
             case "SP Play Random Map Button":
+                LeaveMultiplayer();
                 ShowLobby();
+                break;
+            case var multi when _netLobby is null && _originalMenu.Form?.Name == "Main Menu Screen" && multi.Contains("Multi", StringComparison.OrdinalIgnoreCase):
+                HostMultiplayer();
+                break;
+            case NetworkLobby.InviteButton:
+                if (_net?.Transport is SteamTransport steamTransport)
+                {
+                    SteamService.OpenInviteOverlay(steamTransport.Lobby);
+                }
+
                 break;
             case SkirmishLobby.MapTypeButton:
             case SkirmishLobby.MapTypePicture:
-                if (_lobby is not null)
+                if (_netLobby is not null)
+                {
+                    // Only the host picks the map.
+                    if (_net?.IsHost == true)
+                    {
+                        _mapPicker = new MapTypePicker(_netLobby.MapType, id => _originalMenu?.TextOfString(id));
+                        ShowLobby();
+                    }
+                }
+                else if (_lobby is not null)
                 {
                     _mapPicker = new MapTypePicker(_lobby.MapType, id => _originalMenu?.TextOfString(id));
                     ShowLobby();
@@ -216,7 +237,11 @@ public partial class AssetBrowser
 
                 break;
             case MapTypePicker.AcceptButton:
-                if (_lobby is not null && _mapPicker is not null)
+                if (_netLobby is not null && _mapPicker is not null)
+                {
+                    _net?.SetMap((int)_mapPicker.Selected, _net.Setup.SizeIndex);
+                }
+                else if (_lobby is not null && _mapPicker is not null)
                 {
                     _lobby.MapType = _mapPicker.Selected;
                 }
@@ -236,7 +261,19 @@ public partial class AssetBrowser
 
                 break;
             case "M-SS Cancel Button":
-                _originalMenu.ShowForm("Single Player Menu");
+                if (_netLobby is not null)
+                {
+                    LeaveMultiplayer();
+                    _originalMenu.ShowForm("Main Menu Screen");
+                }
+                else
+                {
+                    _originalMenu.ShowForm("Single Player Menu");
+                }
+
+                break;
+            case "M-SS Start Game Button" when _netLobby is not null:
+                StartNetworkGame();
                 break;
             case "M-SS Start Game Button":
                 if (_lobby is not null)
@@ -383,16 +420,27 @@ public partial class AssetBrowser
     /// run by the computer. Returns false, with a note on the menu, when the game files are missing.
     /// </summary>
     private bool StartSkirmish(
-        int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<Color>? colors = null, IReadOnlyList<int>? nations = null)
+        int tiles,
+        int players,
+        int seed,
+        SkirmishMapType type = SkirmishMapType.Plains,
+        IReadOnlyList<Color>? colors = null,
+        IReadOnlyList<int>? nations = null,
+        int localPlayer = 1,
+        OpenEDMW.Net.LockstepSession? lockstep = null,
+        IReadOnlySet<int>? remotePlayers = null,
+        IReadOnlyList<string>? names = null)
     {
         _lastSkirmish = (tiles, players, seed, type, colors, nations);
+        localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
+        _terrainView.UseNetwork(lockstep, remotePlayers);
         if (_fileSystem is not null)
         {
             // The nations are found through the object tables, so those come first.
             LoadSceneryTables();
         }
 
-        Nation human = Nation.Medieval[nations is { Count: > 0 } ? Math.Clamp(nations[0], 0, Nation.Medieval.Count - 1) : 0];
+        Nation human = Nation.Medieval[nations is not null && nations.Count >= localPlayer ? Math.Clamp(nations[localPlayer - 1], 0, Nation.Medieval.Count - 1) : 0];
         if (NationTypes(human).Citizen < 0)
         {
             // The install lacks this nation's models: the player starts as the first nation instead.
@@ -548,7 +596,9 @@ public partial class AssetBrowser
         for (int player = 0; player <= players; player++)
         {
             // Player 0 is the world; the human is player 1 and the rest are computers.
-            string name = player == 0 ? "World" : player == 1 ? "You" : $"Computer {player}";
+            string name = player == 0 ? "World"
+                : names is not null && player <= names.Count ? (player == localPlayer ? $"{names[player - 1]} (you)" : names[player - 1])
+                : player == localPlayer ? "You" : $"Computer {player}";
             Color color = player == 0
                 ? new Color(0.75f, 0.75f, 0.75f)
                 : colors is not null && player <= colors.Count
@@ -568,8 +618,8 @@ public partial class AssetBrowser
         _terrainView.PropLookup = ResolveProp;
         _terrainView.EffectLookup = ResolveEffect;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
-        (int startX, int startY) = map.Starts[0];
-        string summary = _terrainView.StartSkirmish(1, new Vector2(startX, startY));
+        (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
+        string summary = _terrainView.StartSkirmish(localPlayer, new Vector2(startX, startY));
         if (missing.Count > 0)
         {
             summary += $" Not found in the game files: {string.Join(", ", missing)}.";
