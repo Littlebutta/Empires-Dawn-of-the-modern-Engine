@@ -1,0 +1,19 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio 2012
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "OpenEDMW.Client", "OpenEDMW.Client.csproj", "{78B70BDA-6C82-41D2-81E3-3BDB7A0E07C3}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+	Debug|Any CPU = Debug|Any CPU
+	ExportDebug|Any CPU = ExportDebug|Any CPU
+	ExportRelease|Any CPU = ExportRelease|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{78B70BDA-6C82-41D2-81E3-3BDB7A0E07C3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{78B70BDA-6C82-41D2-81E3-3BDB7A0E07C3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{78B70BDA-6C82-41D2-81E3-3BDB7A0E07C3}.ExportDebug|Any CPU.ActiveCfg = ExportDebug|Any CPU
+		{78B70BDA-6C82-41D2-81E3-3BDB7A0E07C3}.ExportDebug|Any CPU.Build.0 = ExportDebug|Any CPU
+		{78B70BDA-6C82-41D2-81E3-3BDB7A0E07C3}.ExportRelease|Any CPU.ActiveCfg = ExportRelease|Any CPU
+		{78B70BDA-6C82-41D2-81E3-3BDB7A0E07C3}.ExportRelease|Any CPU.Build.0 = ExportRelease|Any CPU
+	EndGlobalSection
+EndGlobal

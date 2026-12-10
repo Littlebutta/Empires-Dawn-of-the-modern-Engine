@@ -201,7 +201,7 @@ internal sealed class MainForm : Form
             _statusLabel.Text = installed
                 ? $"Game update {update.Release.Tag} is available ({FormatSize(update.Asset.Size)}). All players need the same version."
                 : $"Game {update.Release.Tag} is ready to install ({FormatSize(update.Asset.Size)}).";
-            ConfigureAction(installed ? "Update" : "Install");
+            ConfigureAction(installed ? "Update and play" : "Install and play");
         }
         else if (result.InstalledGameVersion is not null)
         {
@@ -235,8 +235,9 @@ internal sealed class MainForm : Form
             await _service.InstallGameAsync(package, CreateProgress(), _closing.Token);
             _pendingGame = null;
             UpdateVersionLabel();
-            _statusLabel.Text = $"Game {package.Release.Tag} installed.";
+            _statusLabel.Text = $"Game {package.Release.Tag} installed. Starting...";
             ConfigureAction("Play");
+            StartGameAndExit();
         }
         catch (OperationCanceledException)
         {
