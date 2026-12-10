@@ -91,13 +91,23 @@ public partial class AssetBrowser : Control
 
         // Automated checks go straight to what they test; "--menu" keeps the menu up for them.
         bool automated = GetArgument("--select=") is not null || GetArgument("--screenshot=") is not null || GetArgument("--skirmish=") is not null;
-        _menu.Visible = !automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
+        _menu.Visible = !automated || GetArgument("--menu-form=") is not null || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
         string? form = GetArgument("--menu-form=");
         if (form is not null && _originalMenu is not null)
         {
             if (form == SkirmishLobby.FormName)
             {
                 ShowLobby();
+                if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--map-picker") && _lobby is not null)
+                {
+                    _mapPicker = new MapTypePicker(_lobby.MapType);
+                    ShowLobby();
+                }
+
+                if (int.TryParse(GetArgument("--lobby-scroll="), out int scroll) && _lobby is not null && _lobby.Scrolled(scroll))
+                {
+                    ShowLobby();
+                }
             }
             else
             {

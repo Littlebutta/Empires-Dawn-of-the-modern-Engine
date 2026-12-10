@@ -19,21 +19,21 @@ public sealed class SkirmishLobby : IMenuFormHost
     public const string FormName = "Multi/Single Setup Screen(Lobby)";
 
     /// <summary>
-    /// The button in the well under the map picture. The game shows the map's picture in the round
-    /// frame above it; until those pictures are read, the name here stands for it and a click moves
-    /// to the next map type.
+    /// The button in the well under the map picture: it carries the map type's name, and a click
+    /// on it or on the picture opens the window with all map types.
     /// </summary>
     public const string MapTypeButton = "M-SS Map/Scenario Button";
+
+    /// <summary>The round picture of the map type above that button.</summary>
+    public const string MapTypePicture = "M-SS Map Type Bitmap";
 
     /// <summary>Most seats: the human and 19 computer players.</summary>
     public const int Seats = SkirmishMap.MaxPlayers;
 
     private const int FormSeats = 16;
-    private const int UpperRows = 12;
-    private const float UpperTop = 0.079f;
-    private const float LowerTop = 0.640f;
-    private const float RowPitch = 0.041f;
-    private const float RowHeight = 0.037f;
+
+    /// <summary>Rows the form itself draws in its players panel; more seats are reached by scrolling.</summary>
+    public const int VisibleRows = 8;
 
     private static readonly (string Label, int Tiles)[] Sizes =
     {
@@ -48,13 +48,14 @@ public sealed class SkirmishLobby : IMenuFormHost
     private static readonly HashSet<string> Fixed = new(StringComparer.OrdinalIgnoreCase)
     {
         "M-SS Player Label", "M-SS Civilization Label", "M-SS Colors Label", "M-SS Map Type Title",
-        "M-SS Map Size Title", "M-SS Map Size Combo", MapTypeButton, "M-SS Help Text Box",
+        "M-SS Map Size Title", "M-SS Map Size Combo", MapTypeButton, MapTypePicture, "M-SS Help Text Box",
         "M-SS Start Game Button", "M-SS Cancel Button",
     };
 
     private readonly bool[] _closed = new bool[Seats + 1];
     private readonly int[] _color = new int[Seats + 1];
     private int _size = 1;
+    private int _scroll;
 
     /// <summary>Creates the lobby with three computer opponents; the other seats start closed.</summary>
     public SkirmishLobby()
@@ -73,7 +74,7 @@ public sealed class SkirmishLobby : IMenuFormHost
     public static IReadOnlyList<Color> Palette { get; } = BuildPalette();
 
     /// <summary>The kind of map to generate.</summary>
-    public SkirmishMapType MapType { get; private set; } = SkirmishMapType.Continental;
+    public SkirmishMapType MapType { get; set; } = SkirmishMapType.Continental;
 
     /// <summary>Side of the map in tiles: the chosen size, or more when this many players need it.</summary>
     public int Tiles => Math.Max(Sizes[_size].Tiles, SkirmishMap.SmallestSide(Players));
@@ -111,16 +112,37 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
     }
 
-    /// <summary>Moves on to the next map type; the map type button does this.</summary>
-    public void NextMapType()
+    /// <summary>The first seat on show, counted from 0; the mouse wheel moves it.</summary>
+    public int Scroll => _scroll;
+
+    /// <inheritdoc/>
+    public bool Scrolled(int steps)
     {
-        SkirmishMapType[] types = Enum.GetValues<SkirmishMapType>();
-        MapType = types[(Array.IndexOf(types, MapType) + 1) % types.Length];
+        int next = Math.Clamp(_scroll + steps, 0, Seats - VisibleRows);
+        if (next == _scroll)
+        {
+            return false;
+        }
+
+        _scroll = next;
+        return true;
     }
 
     /// <inheritdoc/>
     public IReadOnlyList<UiControl> Arrange(IReadOnlyList<UiControl> controls)
     {
+        // The form's own first eight rows are the places on show; every seat that is scrolled
+        // into view takes the place of the row it lands on, so the layout stays the game's own.
+        var places = new Dictionary<(string Kind, int Row), UiRect>();
+        foreach (UiControl control in controls)
+        {
+            int row = SeatOf(control.Name);
+            if (row >= 1 && row <= VisibleRows)
+            {
+                places[(KindOf(control.Name), row)] = control.Rect;
+            }
+        }
+
         var arranged = new List<UiControl>(controls.Count + 32);
         foreach (UiControl control in controls)
         {
@@ -131,14 +153,15 @@ public sealed class SkirmishLobby : IMenuFormHost
                 continue;
             }
 
-            arranged.Add(control with { Rect = RowRect(control.Rect, seat) });
-            if (seat == FormSeats)
+            string kind = KindOf(control.Name);
+            int last = seat == FormSeats ? Seats : seat;
+            for (int each = seat; each <= last; each++)
             {
                 // The form stops at seat 16; the seats after it are copies of that row.
-                for (int extra = FormSeats + 1; extra <= Seats; extra++)
+                if (places.TryGetValue((kind, each - _scroll), out UiRect place))
                 {
-                    string name = control.Name[..^2] + extra.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
-                    arranged.Add(control with { Name = name, Rect = RowRect(control.Rect, extra) });
+                    string name = each == seat ? control.Name : kind + each.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+                    arranged.Add(control with { Name = name, Rect = place });
                 }
             }
         }
@@ -180,12 +203,18 @@ public sealed class SkirmishLobby : IMenuFormHost
     {
         if (control.Name == MapTypeButton)
         {
-            return MapType == SkirmishMapType.Islands ? "Islands (no ships yet)" : MapType.ToString();
+            return MapTypePicker.TitleOf(MapType);
         }
 
         if (control.Name.Contains("Name Label Player", StringComparison.Ordinal))
         {
             return "You";
+        }
+
+        if (control.Name == "M-SS Player Label")
+        {
+            // Says which seats are on show; the mouse wheel moves through the rest.
+            return $"Players {_scroll + 1}-{_scroll + VisibleRows} of {Seats}";
         }
 
         // Only the English have their buildings and citizens wired up so far.
@@ -280,6 +309,13 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <inheritdoc/>
     public IReadOnlyList<Color>? PaletteOf(UiControl control) => Palette;
 
+    /// <inheritdoc/>
+    public string? PictureOf(UiControl control, out bool dimmed)
+    {
+        dimmed = false;
+        return control.Name == MapTypePicture ? MapTypePicker.TextureOf(MapType) : null;
+    }
+
     /// <summary>A seat that opens keeps its colour unless someone took it meanwhile.</summary>
     private void TakeFreeColor(int seat)
     {
@@ -298,14 +334,8 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
     }
 
-    /// <summary>Where a seat's row goes: twelve rows in the players panel, the rest below it.</summary>
-    private static UiRect RowRect(UiRect rect, int seat)
-    {
-        float top = seat <= UpperRows
-            ? UpperTop + ((seat - 1) * RowPitch)
-            : LowerTop + ((seat - UpperRows - 1) * RowPitch);
-        return new UiRect(rect.Left, top, rect.Right, top + RowHeight);
-    }
+    /// <summary>A seat control's name without its seat number, such as "M-SS Name Combo Player ".</summary>
+    private static string KindOf(string name) => name[..(name.LastIndexOf("Player ", StringComparison.Ordinal) + 7)];
 
     /// <summary>The seat number at the end of a name such as "M-SS Name Combo Player 03"; 0 when there is none.</summary>
     private static int SeatOf(string name)

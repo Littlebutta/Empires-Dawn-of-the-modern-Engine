@@ -41,6 +41,16 @@ public interface IMenuFormHost
 
     /// <summary>The colour a colour button shows; null hides it.</summary>
     Color? ColorOf(UiControl control);
+
+    /// <summary>
+    /// The texture a picture control shows (a bitmap or a picture button), by its name in the
+    /// game's textures folder; null leaves the control out. <paramref name="dimmed"/> greys a
+    /// picture that cannot be chosen.
+    /// </summary>
+    string? PictureOf(UiControl control, out bool dimmed);
+
+    /// <summary>The mouse wheel turned over the form, by a number of steps (down is positive). True when the form changed.</summary>
+    bool Scrolled(int steps);
 }
 
 /// <summary>The controls of a hosted form: drop-downs, check boxes, colour buttons and sliders.</summary>
@@ -50,11 +60,35 @@ public partial class OriginalMenu
     private const int SliderKind = 17;
     private const int ColorButtonKind = 31;
     private const int ComboKind = 36;
+    private const int BitmapKind = 0;
+    private const int PictureButtonKind = 1025;
 
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
     private UiControl? _popupControl;
     private PopupPanel? _palette;
+
+    /// <summary>The mouse wheel scrolls a hosted form that has more rows than it shows.</summary>
+    public override void _Input(InputEvent inputEvent)
+    {
+        if (_host is null || !IsVisibleInTree() || (_popup?.Visible ?? false) || (_palette?.Visible ?? false)
+            || inputEvent is not InputEventMouseButton { Pressed: true } button)
+        {
+            return;
+        }
+
+        int steps = button.ButtonIndex switch
+        {
+            MouseButton.WheelDown => 1,
+            MouseButton.WheelUp => -1,
+            _ => 0,
+        };
+        if (steps != 0 && _host.Scrolled(steps))
+        {
+            GetViewport().SetInputAsHandled();
+            HostedChange?.Invoke();
+        }
+    }
 
     /// <summary>Raised after a hosted control changed, so the host can show the form again.</summary>
     public event Action? HostedChange;
@@ -108,6 +142,29 @@ public partial class OriginalMenu
                     HostedChange?.Invoke();
                 };
                 Place(box, control.Rect, font);
+                return true;
+            }
+
+            case BitmapKind:
+            case PictureButtonKind:
+            {
+                string? name = host.PictureOf(control, out bool dimmed);
+                Texture2D? texture = name is null ? null : _loadTexture(name);
+                if (name is null)
+                {
+                    return true;
+                }
+
+                var picture = new TextureButton
+                {
+                    TextureNormal = texture,
+                    IgnoreTextureSize = true,
+                    StretchMode = TextureButton.StretchModeEnum.KeepAspectCentered,
+                    Modulate = dimmed ? new Color(0.45f, 0.45f, 0.45f) : Colors.White,
+                    MouseDefaultCursorShape = dimmed ? CursorShape.Arrow : CursorShape.PointingHand,
+                };
+                picture.Pressed += () => ControlPressed?.Invoke(control);
+                Place(picture, control.Rect, font);
                 return true;
             }
 

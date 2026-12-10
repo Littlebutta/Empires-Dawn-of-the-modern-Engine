@@ -99,7 +99,15 @@ public partial class OriginalMenu : Control
     public int StringCount => _strings.Count;
 
     /// <summary>Shows the form with a designer name such as "Main Menu Screen"; false when the game has no such form.</summary>
-    public bool ShowForm(string name, IMenuFormHost? host = null)
+    public bool ShowForm(string name, IMenuFormHost? host = null) => ShowForm(name, host, overlay: false);
+
+    /// <summary>
+    /// Shows a form as a window over the form already on show, which is dimmed and cannot be
+    /// clicked until another form is shown. The game does this for its pickers.
+    /// </summary>
+    public bool ShowFormOver(string name, IMenuFormHost? host) => ShowForm(name, host, overlay: true);
+
+    private bool ShowForm(string name, IMenuFormHost? host, bool overlay)
     {
         _host = host;
         _popup?.Hide();
@@ -112,24 +120,33 @@ public partial class OriginalMenu : Control
 
         _form = form;
         _designHeight = form.DesignHeight > 0 ? form.DesignHeight : 768f;
-        foreach (Node child in _area.GetChildren())
-        {
-            _area.RemoveChild(child);
-            child.QueueFree();
-        }
-
-        _placed.Clear();
         _help = null;
-        foreach (MenuScene3D? scene in _scenes.Values)
+        bool hasScene = overlay;
+        if (overlay)
         {
-            if (scene is not null)
+            var dim = new ColorRect { Color = new Color(0f, 0f, 0f, 0.55f), MouseFilter = MouseFilterEnum.Stop };
+            Place(dim, UiRect.Full, null);
+        }
+        else
+        {
+            foreach (Node child in _area.GetChildren())
             {
-                scene.Visible = false;
+                _area.RemoveChild(child);
+                child.QueueFree();
             }
+
+            _placed.Clear();
+            foreach (MenuScene3D? scene in _scenes.Values)
+            {
+                if (scene is not null)
+                {
+                    scene.Visible = false;
+                }
+            }
+
+            _framedScene = false;
         }
 
-        _framedScene = false;
-        bool hasScene = false;
         foreach (UiBackground background in _tables.BackgroundsOf(form.Id))
         {
             hasScene |= AddBackground(background);

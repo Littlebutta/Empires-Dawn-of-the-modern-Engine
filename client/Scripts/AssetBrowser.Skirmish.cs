@@ -27,6 +27,7 @@ public partial class AssetBrowser
     };
 
     private SkirmishLobby? _lobby;
+    private MapTypePicker? _mapPicker;
     private Control _leftPanel = null!;
     private Control _menu = null!;
     private Control _menuButtons = null!;
@@ -168,6 +169,20 @@ public partial class AssetBrowser
         if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _lobby))
         {
             ShowSetup(true);
+            return;
+        }
+
+        // The window with all map types opens over the lobby, as in the game.
+        if (_mapPicker is not null)
+        {
+            if (_originalMenu.ShowFormOver(MapTypePicker.FormName, _mapPicker))
+            {
+                _originalMenu.SetNote(_mapPicker.Note);
+            }
+            else
+            {
+                _mapPicker = null;
+            }
         }
     }
 
@@ -190,8 +205,33 @@ public partial class AssetBrowser
                 ShowLobby();
                 break;
             case SkirmishLobby.MapTypeButton:
-                _lobby?.NextMapType();
+            case SkirmishLobby.MapTypePicture:
+                if (_lobby is not null)
+                {
+                    _mapPicker = new MapTypePicker(_lobby.MapType);
+                    ShowLobby();
+                }
+
+                break;
+            case MapTypePicker.AcceptButton:
+                if (_lobby is not null && _mapPicker is not null)
+                {
+                    _lobby.MapType = _mapPicker.Selected;
+                }
+
+                _mapPicker = null;
                 ShowLobby();
+                break;
+            case MapTypePicker.CancelButton:
+                _mapPicker = null;
+                ShowLobby();
+                break;
+            case var name when _mapPicker is not null && name.StartsWith("LRMS Random Map Button", StringComparison.Ordinal):
+                if (_mapPicker.Pressed(control))
+                {
+                    ShowLobby();
+                }
+
                 break;
             case "M-SS Cancel Button":
                 _originalMenu.ShowForm("Single Player Menu");
