@@ -299,11 +299,18 @@ public partial class TerrainView
             _world.Tick + 1, _world.GetOwner(building), CommandType.Train, new[] { building }, FixVector2.Zero, _trainableTypeId));
     }
 
-    /// <summary>The object table marks entries with a letter in front ("b  Town Center (English)"); people see the rest.</summary>
+    /// <summary>The object table marks entries with a letter or kind code in front ("b  Town Center (English)", "Res - Gold Mine"); people see the rest.</summary>
     private static string DisplayName(string name)
     {
         int space = name.IndexOf(' ');
         string text = space is 1 or 2 ? name[(space + 1)..].TrimStart() : name;
+        // Short kind codes in front ("Res - Gold Mine", "Inf09 - Rifleman") are the editor's, not the player's.
+        int dash = text.IndexOf(" - ", StringComparison.Ordinal);
+        if (dash is > 0 and <= 6 && !text[..dash].Contains(' '))
+        {
+            text = text[(dash + 3)..].TrimStart();
+        }
+
         int bracket = text.IndexOf(" (", StringComparison.Ordinal);
         return bracket > 0 ? text[..bracket] : text;
     }

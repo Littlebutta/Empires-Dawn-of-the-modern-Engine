@@ -124,7 +124,7 @@ void fragment() {
     private readonly Shader _shader = FoggedShader(TerrainShaderCode);
     private readonly Shader _objectShader = FoggedShader(FoggedModelShader());
 
-    private SubViewportContainer _container = null!;
+    private MapViewContainer _container = null!;
     private SubViewport _viewport = null!;
     private Camera3D _camera = null!;
     private DirectionalLight3D _sun = null!;
@@ -153,7 +153,7 @@ void fragment() {
 
     public override void _Ready()
     {
-        _container = new SubViewportContainer
+        _container = new MapViewContainer
         {
             Stretch = true,
             SizeFlagsVertical = SizeFlags.ExpandFill,
@@ -161,6 +161,7 @@ void fragment() {
             MouseFilter = MouseFilterEnum.Stop,
         };
         _container.GuiInput += OnViewportInput;
+        _container.TipAt = at => MapTip(_container.Position + at);
         AddChild(_container);
 
         _viewport = new SubViewport

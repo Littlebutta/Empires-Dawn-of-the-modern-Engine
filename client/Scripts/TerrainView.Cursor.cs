@@ -141,4 +141,41 @@ public partial class TerrainView
 
         return PlainPointer;
     }
+    /// <summary>
+    /// The pop-up for what is under the mouse on the map, as in the original: a tree, mine or
+    /// bush gives its name and what is left in it; a unit or building its name and health.
+    /// Nothing that the fog hides is named.
+    /// </summary>
+    /// <summary>The map's pop-up text at a point of the view (for checks: <c>--tip-at=x,y</c>).</summary>
+    public string TipAt(Vector2 atPosition) => MapTip(atPosition);
+
+    private string MapTip(Vector2 atPosition)
+    {
+        if (_world is null || _humanPlayer < 0 || _placingType >= 0)
+        {
+            return string.Empty;
+        }
+
+        int unit = PickUnit(atPosition, ownOnly: false);
+        if (unit >= 0 && _world.IsAlive(unit) && (_world.GetOwner(unit) == _humanPlayer || _world.IsUnitVisibleTo(_humanPlayer, unit)))
+        {
+            string name = _typeNames.TryGetValue(_world.GetTypeId(unit), out string? known) ? known : DisplayName(_playUnits[unit].Group.Model.Name);
+            return $"{name} ({_world.GetHitPoints(unit)}/{_world.GetMaxHitPoints(unit)})";
+        }
+
+        int node = PickNode(atPosition);
+        if (node < 0)
+        {
+            return string.Empty;
+        }
+
+        Vector2 tile = ToVector(_world.GetNodePosition(node));
+        if (!_world.IsTileExplored(_humanPlayer, (int)tile.X, (int)tile.Y))
+        {
+            return string.Empty;
+        }
+
+        ResourceKind kind = _world.GetNodeKind(node);
+        return $"{DisplayName(_nodeObjects[node].Group.Model.Name)}: {_world.GetNodeAmount(node)} {kind.ToString().ToLowerInvariant()} left";
+    }
 }
