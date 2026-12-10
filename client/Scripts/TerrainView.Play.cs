@@ -751,7 +751,7 @@ public partial class TerrainView
             }
         }
 
-        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units and buildings alive, {moving} moving, {carrying} carried");
+        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units and buildings alive, {moving} moving, {carrying} carried; {_trackCount} tracks, track kinds {string.Join("", _trackState.ConvertAll(state => state.Item3 < 0 ? "-" : state.Item3.ToString()))}");
         foreach (int player in players)
         {
             int wood = _world.GetStockpile(player, ResourceKind.Wood);

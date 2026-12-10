@@ -30,8 +30,8 @@ void vertex() {
 }
 void fragment() {
     vec4 texel = kind < 0.5 ? texture(left_foot, UV) : kind < 1.5 ? texture(right_foot, UV) : kind < 2.5 ? texture(tire, UV) : texture(tank, UV);
-    ALBEDO = texel.rgb * 0.3;
-    ALPHA = texel.a * fade * 0.6;
+    ALBEDO = texel.rgb * 0.12;
+    ALPHA = texel.a * fade;
 }
 ";
 
@@ -155,11 +155,11 @@ void fragment() {
             float ground = GroundHeight(unit.Current.X, unit.Current.Y);
             if (ground > 0.01f)
             {
-                Vector3 spot = ToWorld(unit.Current.X, unit.Current.Y, ground + 0.04f);
-                Vector3 size = kind < 2 ? new Vector3(0.055f, 1f, 0.1f) : new Vector3(0.5f, 1f, stride);
+                Vector3 spot = ToWorld(unit.Current.X, unit.Current.Y, ground + 0.06f);
+                Vector3 size = kind < 2 ? new Vector3(0.2f, 1f, 0.3f) : new Vector3(0.5f, 1f, stride);
                 if (kind < 2)
                 {
-                    spot += side * (right ? 0.04f : -0.04f);
+                    spot += side * (right ? 0.05f : -0.05f);
                 }
 
                 // The picture's top edge (the toes) points the way the unit goes.
