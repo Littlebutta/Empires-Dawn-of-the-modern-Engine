@@ -631,6 +631,9 @@ public sealed partial class SimWorld
     /// <summary>The tick of a unit's latest attack, or -1 when it has never attacked.</summary>
     public int GetLastAttackTick(int unitId) => _lastAttackTick[unitId];
 
+    /// <summary>A unit's blow as it stands now (rages included); 0 for units that do not fight.</summary>
+    public int GetAttackDamage(int unitId) => AttackOf(unitId);
+
     /// <summary>True while a unit is in the middle of a swing or aiming a shot.</summary>
     public bool IsSwinging(int unitId) => _swingLeft[unitId] > 0;
 
@@ -670,6 +673,7 @@ public sealed partial class SimWorld
 
         LandProjectiles();
         StepStorms();
+        StepPowers();
         PayIncomes();
         SettleArrivedBuildings();
         Tick++;
@@ -707,6 +711,7 @@ public sealed partial class SimWorld
         }
 
         MixProjectState(Mix);
+        MixPowerState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -931,6 +936,9 @@ public sealed partial class SimWorld
                     }
 
                     break;
+                case CommandType.UsePower:
+                    UsePower(command);
+                    break;
                 case CommandType.UseProject:
                     UseProject(command);
                     break;
@@ -1081,7 +1089,7 @@ public sealed partial class SimWorld
     {
         if (_cooldownLeft[unit] > 0)
         {
-            _cooldownLeft[unit]--;
+            _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
         if (_attackDamage[unit] <= 0)
@@ -1205,7 +1213,9 @@ public sealed partial class SimWorld
         _cooldownLeft[unit] = _cooldownTicks[unit];
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
+            _hitter = unit;
             Damage(target, AttackOf(unit));
+            _hitter = -1;
             return;
         }
 
@@ -1227,7 +1237,9 @@ public sealed partial class SimWorld
             {
                 if (_alive[shot.Target] && !Misses(shot))
                 {
+                    _hitter = shot.Shooter;
                     Damage(shot.Target, shot.Damage);
+                    _hitter = -1;
                 }
 
                 continue;
@@ -1247,7 +1259,7 @@ public sealed partial class SimWorld
             return -1;
         }
 
-        Fix64 sight = IsInDarkness(owner) ? _sightRange[unit] / Fix64.FromInt(2) : _sightRange[unit];
+        Fix64 sight = SightOf(unit);
         Fix64 best = sight * sight;
         Fix64 reach = _attackRange[unit] * _attackRange[unit];
         bool confused = IsConfused(unit);
@@ -1295,6 +1307,7 @@ public sealed partial class SimWorld
             _trainQueue[unit].Clear();
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
+            OnKilled(unit);
         }
     }
 
@@ -1347,7 +1360,7 @@ public sealed partial class SimWorld
         _radius[building] = type.Radius;
         _buildTotal[building] = Math.Max(1, type.BuildTicks);
         _buildLeft[building] = _buildTotal[building];
-        _maxHitPoints[building] = _maxHitPoints[building] * (100 + GetBuildingBonus(command.PlayerId)) / 100;
+        _maxHitPoints[building] = _maxHitPoints[building] * (100 + BuildingPercent(command.PlayerId, type.TypeId)) / 100;
         _hitPoints[building] = Math.Max(1, _maxHitPoints[building] / 20);
 
         var cells = new List<(int, int)>();
@@ -1497,6 +1510,12 @@ public sealed partial class SimWorld
             return;
         }
 
+        AdvanceBuild(job);
+    }
+
+    /// <summary>One tick of work on a building; it opens for use when the last one is done.</summary>
+    private void AdvanceBuild(int job)
+    {
         _buildLeft[job]--;
         int done = _buildTotal[job] - _buildLeft[job];
         int earned = (int)((long)_maxHitPoints[job] * done / _buildTotal[job]);

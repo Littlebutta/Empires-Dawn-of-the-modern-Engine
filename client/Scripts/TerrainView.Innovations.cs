@@ -33,9 +33,11 @@ public partial class TerrainView
             {
                 Research? known = FindKnownResearch(research);
                 string name = known?.Name ?? "Innovation";
-                string tip = _givingInnovation == research
-                    ? $"{name}: now click on a unit of yours to give it to its whole type (right click to cancel)"
-                    : $"{name}: click, then click on a unit to give it to all units of that type";
+                string tip = known?.Effect is { Kind: ResearchEffectKind.Project } project
+                    ? ProjectTip(name, (ProjectKind)project.Group, _givingInnovation == research)
+                    : _givingInnovation == research
+                        ? $"{name}: now click on a unit of yours to give it to its whole type (right click to cancel)"
+                        : $"{name}: click, then click on a unit to give it to all units of that type";
                 _storedButtons.Add(new HudButton(0, known?.Icon, name, tip, true, count, _givingInnovation == research ? 1f : -1f));
                 _storedIds.Add(research);
             }
@@ -54,6 +56,15 @@ public partial class TerrainView
     {
         if (index >= 0 && index < _storedIds.Count)
         {
+            if (FindKnownResearch(_storedIds[index])?.Effect is { Kind: ResearchEffectKind.Project } project
+                && ProjectAim((ProjectKind)project.Group) == Aim.None && _world is not null)
+            {
+                _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, Array.Empty<int>(), FixVector2.Zero, _storedIds[index]));
+                _givingInnovation = -1;
+                Sounds?.Play("game-rally point");
+                return;
+            }
+
             _givingInnovation = _givingInnovation == _storedIds[index] ? -1 : _storedIds[index];
             Sounds?.Play("game-select building");
         }
@@ -84,6 +95,13 @@ public partial class TerrainView
             return false;
         }
 
+        if (FindKnownResearch(_givingInnovation)?.Effect is { Kind: ResearchEffectKind.Project } project)
+        {
+            UseProjectAt(screenPoint, (ProjectKind)project.Group);
+            _givingInnovation = -1;
+            return true;
+        }
+
         int unit = PickUnit(screenPoint, ownOnly: true, othersOnly: false, buildings: false);
         if (unit >= 0)
         {
@@ -111,5 +129,88 @@ public partial class TerrainView
             InnovationKind.Speed => "+50% speed (innovation)",
             _ => "Half cost (innovation)",
         };
+    }
+
+    private enum Aim
+    {
+        None,
+        Place,
+        EnemyUnit,
+        EnemyBuilding,
+    }
+
+    /// <summary>What a project is aimed at once chosen.</summary>
+    private static Aim ProjectAim(ProjectKind kind) => kind switch
+    {
+        ProjectKind.HealAll or ProjectKind.Mercenaries or ProjectKind.FinishQueues or ProjectKind.Embargo
+            or ProjectKind.NightOperations or ProjectKind.BlackMarket => Aim.None,
+        ProjectKind.Rebellion or ProjectKind.Plunder => Aim.EnemyUnit,
+        ProjectKind.Arson => Aim.EnemyBuilding,
+        _ => Aim.Place,
+    };
+
+    private static string ProjectTip(string name, ProjectKind kind, bool chosen)
+    {
+        string what = kind switch
+        {
+            ProjectKind.HealAll => "heals all your units",
+            ProjectKind.Mercenaries => "hires soldiers at your town centre",
+            ProjectKind.FinishQueues => "finishes every unit waiting in your queues",
+            ProjectKind.Embargo => "enemies cannot train units for a minute",
+            ProjectKind.NightOperations => "enemies see half as far for a minute",
+            ProjectKind.BlackMarket => "evens out your four resources",
+            ProjectKind.CollapseMine => "a mine cannot be worked for a while",
+            ProjectKind.Rebellion => "some of an enemy's units of one type join you",
+            ProjectKind.SlashAndBurn => "burns away the trees at a place",
+            ProjectKind.Lightning => "lightning destroys enemies at a place",
+            ProjectKind.KiHap => "enemies at a place take more damage for a while",
+            ProjectKind.Prospecting => "a new gold mine at a place",
+            ProjectKind.Arson => "sets an enemy building and its neighbours on fire",
+            ProjectKind.Plunder => "takes an enemy unit type's innovation for you",
+            ProjectKind.SpecializedTools => "a resource holds more",
+            ProjectKind.Rage => "your units at a place hit twice as hard for a while",
+            ProjectKind.Typhoon => "a storm hurts enemy units at a place",
+            ProjectKind.ChannelStorm => "a storm hurts enemy ships at a place",
+            ProjectKind.Fireworks => "enemies at a place attack anyone near them",
+            _ => "enemies at a place stop fighting for a moment",
+        };
+
+        return ProjectAim(kind) switch
+        {
+            Aim.None => $"{name}: {what} (click to use)",
+            Aim.Place when chosen => $"{name}: now click on the map (right click to cancel)",
+            Aim.EnemyUnit or Aim.EnemyBuilding when chosen => $"{name}: now click on an enemy (right click to cancel)",
+            _ => $"{name}: {what}",
+        };
+    }
+
+    /// <summary>A left click while a project is chosen: uses it on the clicked place or enemy.</summary>
+    private void UseProjectAt(Vector2 screenPoint, ProjectKind kind)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        Aim aim = ProjectAim(kind);
+        int unit = aim is Aim.EnemyUnit or Aim.EnemyBuilding
+            ? PickUnit(screenPoint, ownOnly: false, othersOnly: true, buildings: aim == Aim.EnemyBuilding)
+            : -1;
+        FixVector2 place = FixVector2.Zero;
+        if (unit >= 0)
+        {
+            place = _world.GetPosition(unit);
+        }
+        else if (aim == Aim.Place && TryPickGround(screenPoint, out Vector2 tile))
+        {
+            place = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
+        }
+        else
+        {
+            return;
+        }
+
+        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, unit >= 0 ? new[] { unit } : Array.Empty<int>(), place, _givingInnovation));
+        Sounds?.Play("game-rally point");
     }
 }

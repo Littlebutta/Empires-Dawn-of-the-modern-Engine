@@ -16,6 +16,7 @@ public partial class TerrainView
     private int _techTestBuilt = -1;
     private readonly HashSet<int> _techTestOrdered = new();
     private readonly List<string> _techTestLog = new();
+    private readonly HashSet<int> _techTestUsed = new();
 
     /// <summary>Starts the check; the building is ordered on the next tick. Returns a one-line summary.</summary>
     public string RunTechTest(string building, int epoch = 0)
@@ -81,6 +82,16 @@ public partial class TerrainView
 
         foreach ((int research, _) in _world.GetHeldInnovations(_humanPlayer))
         {
+            if (FindKnownResearch(research)?.Effect is { Kind: ResearchEffectKind.Project } project)
+            {
+                if (_techTestUsed.Add(research))
+                {
+                    UseTestProject(research, (ProjectKind)project.Group);
+                }
+
+                continue;
+            }
+
             for (int id = 0; id < _playUnits.Count; id++)
             {
                 if (!_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer
@@ -124,6 +135,93 @@ public partial class TerrainView
             researched += _world.HasResearched(_humanPlayer, id) ? 1 : 0;
         }
 
-        return $"Tech test: {string.Join("; ", _techTestLog)}; {researched} of {_techTestOrdered.Count} finished; gather bonuses: {(bonuses.Count > 0 ? string.Join(", ", bonuses) : "none")}{selected}";
+        var stillHeld = new List<string>();
+        foreach ((int research, int count) in _world.GetHeldInnovations(_humanPlayer))
+        {
+            stillHeld.Add($"{FindKnownResearch(research)?.Name ?? research.ToString(System.Globalization.CultureInfo.InvariantCulture)} x{count}");
+        }
+
+        foreach (int used in _techTestUsed)
+        {
+            researched += _world.GetInnovationsHeld(_humanPlayer, used) == 0 ? 1 : 0;
+        }
+
+        return $"Tech test: {string.Join("; ", _techTestLog)}; {researched} of {_techTestOrdered.Count} finished or used; still stored: {(stillHeld.Count > 0 ? string.Join(", ", stillHeld) : "none")}; {_world.UnitCount} units, {_world.ResourceNodeCount} nodes; gather bonuses: {(bonuses.Count > 0 ? string.Join(", ", bonuses) : "none")}{selected}";
+    }
+
+    /// <summary>Uses a stored project on the nearest enemy, or beside the test building for those aimed at the ground.</summary>
+    private void UseTestProject(int research, ProjectKind kind)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        FixVector2 home = _world.GetPosition(_techTestBuilt);
+        int enemy = -1;
+        int enemyBuilding = -1;
+        Fix64 best = Fix64.FromInt(1_000_000);
+        for (int id = 0; id < _world.UnitCount; id++)
+        {
+            int owner = _world.GetOwner(id);
+            if (!_world.IsAlive(id) || owner == _humanPlayer || owner == SimWorld.NeutralPlayer)
+            {
+                continue;
+            }
+
+            if (_playUnits.Count > id && _playUnits[id].Building)
+            {
+                enemyBuilding = enemyBuilding < 0 ? id : enemyBuilding;
+                continue;
+            }
+
+            FixVector2 at = _world.GetPosition(id);
+            Fix64 distance = new FixVector2(at.X - home.X, at.Y - home.Y).Length;
+            if (distance < best)
+            {
+                best = distance;
+                enemy = id;
+            }
+        }
+
+        int target = ProjectAim(kind) switch
+        {
+            Aim.EnemyUnit => enemy,
+            Aim.EnemyBuilding => enemyBuilding,
+            _ => -1,
+        };
+        FixVector2 place = kind switch
+        {
+            ProjectKind.Prospecting or ProjectKind.Rage => new FixVector2(home.X + Fix64.FromInt(4), home.Y),
+            ProjectKind.SlashAndBurn or ProjectKind.CollapseMine or ProjectKind.SpecializedTools => NearestNode(home, kind == ProjectKind.SlashAndBurn ? ResourceKind.Wood : ResourceKind.Gold),
+            _ => target >= 0 ? _world.GetPosition(target) : enemy >= 0 ? _world.GetPosition(enemy) : home,
+        };
+        int units = _world.UnitCount;
+        int nodes = _world.ResourceNodeCount;
+        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UseProject, target >= 0 ? new[] { target } : Array.Empty<int>(), place, research));
+        _techTestLog.Add($"used project {FindKnownResearch(research)?.Name} ({kind}) at {place.X.ToFloat():0.#},{place.Y.ToFloat():0.#} target {target}, tick {_world.Tick}, {units} units, {nodes} nodes");
+    }
+
+    private FixVector2 NearestNode(FixVector2 from, ResourceKind kind)
+    {
+        FixVector2 found = from;
+        Fix64 best = Fix64.FromInt(1_000_000);
+        for (int node = 0; node < _world!.ResourceNodeCount; node++)
+        {
+            if (_world.GetNodeKind(node) != kind || _world.GetNodeAmount(node) <= 0)
+            {
+                continue;
+            }
+
+            FixVector2 at = _world.GetNodePosition(node);
+            Fix64 distance = new FixVector2(at.X - from.X, at.Y - from.Y).Length;
+            if (distance < best)
+            {
+                best = distance;
+                found = at;
+            }
+        }
+
+        return found;
     }
 }

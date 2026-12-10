@@ -58,6 +58,78 @@ public enum CommandType
     /// used on. Projects aimed at a resource use the resource nearest to <c>Target</c>.
     /// </summary>
     UseProject = 12,
+
+    /// <summary>
+    /// Use a nation's own ability: <c>TargetUnitId</c> is the <see cref="PowerKind"/>, <c>UnitIds</c>
+    /// the units (or the temple) it is used with. Each ability rests for a while after use.
+    /// </summary>
+    UsePower = 13,
+}
+
+/// <summary>
+/// A nation's powers, from the game's manual. Most work on their own; Martial Arts, Zen Master
+/// and Monsoon are used from a button.
+/// </summary>
+[Flags]
+public enum CivPowers
+{
+    /// <summary>No powers.</summary>
+    None = 0,
+
+    /// <summary>England, Masons Guild: buildings that have been started finish themselves, slowly.</summary>
+    MasonsGuild = 1 << 0,
+
+    /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own.</summary>
+    WelshMiningCamps = 1 << 1,
+
+    /// <summary>China, Ancient Dynasties: more food from farms, foraging and fishing.</summary>
+    AncientDynasties = 1 << 2,
+
+    /// <summary>China, Monsoon: citizens can call rains that slow enemy units.</summary>
+    Monsoon = 1 << 3,
+
+    /// <summary>Korea, Bondservants: each enemy citizen killed brings a new citizen to the town centre.</summary>
+    Bondservants = 1 << 4,
+
+    /// <summary>Korea, Martial Arts: soldiers can fight and move faster for a while, then tire.</summary>
+    MartialArts = 1 << 5,
+
+    /// <summary>Korea, Zen Master: a temple makes units near it take less damage for a while.</summary>
+    ZenMaster = 1 << 6,
+
+    /// <summary>Korea, Planned Cities: buildings go up faster.</summary>
+    PlannedCities = 1 << 7,
+
+    /// <summary>Korea, Provincial Markets: hunting, fishing and gold mining are more productive.</summary>
+    ProvincialMarkets = 1 << 8,
+
+    /// <summary>Franks, Mining Guild: stone miners are more productive.</summary>
+    MiningGuild = 1 << 9,
+
+    /// <summary>Franks, Watchmen: citizens see farther.</summary>
+    Watchmen = 1 << 10,
+
+    /// <summary>Franks, University of Paris Medical School: idle units slowly heal themselves.</summary>
+    MedicalSchool = 1 << 11,
+
+    /// <summary>Franks, Buttressed Defenses: walls and towers withstand more damage.</summary>
+    ButtressedDefenses = 1 << 12,
+
+    /// <summary>Franks, Garde Nationale: a guard may escape a destroyed building to fight on.</summary>
+    GardeNationale = 1 << 13,
+}
+
+/// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>
+public enum PowerKind
+{
+    /// <summary>Korea: the chosen soldiers fight and move faster for a while, then tire.</summary>
+    MartialArts = 0,
+
+    /// <summary>Korea: the chosen temple makes the player's units around it take half damage for a while.</summary>
+    ZenMaster = 1,
+
+    /// <summary>China: rains slow every enemy unit for a while.</summary>
+    Monsoon = 2,
 }
 
 /// <summary>What a classified project does when it is used.</summary>

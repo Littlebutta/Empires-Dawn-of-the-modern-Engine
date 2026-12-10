@@ -524,6 +524,26 @@ public partial class AssetBrowser
             }
         }
 
+        // Each player's nation powers; Korea's Kinship adds citizens beside the town centre.
+        var powers = new Dictionary<int, CivPowers>();
+        int kinId = map.Objects.Count + 1000;
+        for (int player = 1; player <= players; player++)
+        {
+            int pick = nations is not null && player <= nations.Count ? Math.Clamp(nations[player - 1], 0, Nation.Medieval.Count - 1) : 0;
+            Nation nation = Nation.Medieval[pick];
+            powers[player] = nation.Powers;
+            int citizen = nationTypes.TryGetValue(pick, out (int Citizen, int TownCenter) own) ? own.Citizen : -1;
+            int firstCitizen = placed.FindIndex(item => item.PlayerIndex == player && item.TypeId == citizen);
+            for (int extra = 0; extra < nation.ExtraCitizens && citizen >= 0 && firstCitizen >= 0; extra++)
+            {
+                ScenarioObject beside = placed[firstCitizen];
+                float x = beside.X + 0.8f + (extra * 0.8f);
+                float y = beside.Y + 0.6f;
+                placed.Add(new ScenarioObject(citizen, kinId++, x, y, GroundHeight(heights, side, x, y), 0f, true, player));
+            }
+        }
+
+        _terrainView.PlayerPowers = powers;
         var playerList = new List<ScenarioPlayer>();
         for (int player = 0; player <= players; player++)
         {

@@ -423,6 +423,43 @@ public partial class AssetBrowser
         @"^IMP-(\+50% (?<what>Attack|Hit Points|Range|Speed)|50% (?<what>Cost Reduction))",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
+    private static readonly System.Text.RegularExpressions.Regex ProjectName = new(
+        @"^1Shot-(?<what>[A-Za-z ]+?)\s*(-|$)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>How much stronger Architecture (Guild Craftsmen) makes buildings, in percent. My guess; the manual gives no number.</summary>
+    private const int ArchitecturePercent = 25;
+
+    /// <summary>
+    /// The game's internal names of the University's classified projects (the shown names, such
+    /// as "Mother of Lightning", come from the language file) and what each does. "The Force" and
+    /// "Infiltration" are left out: there is no conversion or fog of war to work on yet.
+    /// </summary>
+    private static readonly Dictionary<string, ProjectKind> ProjectKinds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Pay Raise"] = ProjectKind.HealAll,
+        ["Diplomatic Ties"] = ProjectKind.Mercenaries,
+        ["Draft"] = ProjectKind.FinishQueues,
+        ["Inflation"] = ProjectKind.Embargo,
+        ["Nightfall"] = ProjectKind.NightOperations,
+        ["Mercantilism"] = ProjectKind.BlackMarket,
+        ["Mine Collapse"] = ProjectKind.CollapseMine,
+        ["Propaganda"] = ProjectKind.Rebellion,
+        ["Blight"] = ProjectKind.SlashAndBurn,
+        ["Lightning Bolt"] = ProjectKind.Lightning,
+        ["Battle Cry"] = ProjectKind.KiHap,
+        ["Battlecry"] = ProjectKind.KiHap,
+        ["Free Mine"] = ProjectKind.Prospecting,
+        ["Arson"] = ProjectKind.Arson,
+        ["Steal Technology"] = ProjectKind.Plunder,
+        ["Deep Mining"] = ProjectKind.SpecializedTools,
+        ["Rage of Fury"] = ProjectKind.Rage,
+        ["Thunderstorm"] = ProjectKind.Typhoon,
+        ["Hurricane"] = ProjectKind.ChannelStorm,
+        ["Battlefield Confusion"] = ProjectKind.Fireworks,
+        ["Panic"] = ProjectKind.WarDrums,
+    };
+
     /// <summary>
     /// The economy technologies ("Tech-Gold Gather Rate +20% - Mid - ENG") and armoury
     /// innovations ("IMP-+50% Attack - Mid - CHI") a building type offers. Their effect is read
@@ -468,6 +505,24 @@ public partial class AssetBrowser
                     _ => InnovationKind.CostReduction,
                 };
                 effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)kind, 50);
+            }
+
+            else if (entry.Kind == TechKind.Project && ProjectName.Match(entry.Name) is { Success: true } project
+                && ProjectKinds.TryGetValue(project.Groups["what"].Value.Trim(), out ProjectKind projectKind))
+            {
+                effect = new ResearchEffect(ResearchEffectKind.Project, (int)projectKind, 0);
+            }
+            else if (entry.Name.StartsWith("IMP-Ballistics", StringComparison.Ordinal))
+            {
+                effect = new ResearchEffect(ResearchEffectKind.Ballistics, 0, 0);
+            }
+            else if (entry.Name.StartsWith("Tech-Architecture", StringComparison.Ordinal))
+            {
+                effect = new ResearchEffect(ResearchEffectKind.BuildingStrength, 0, ArchitecturePercent);
+            }
+            else if (entry.Name.StartsWith("Tech-Free Enterprise", StringComparison.Ordinal))
+            {
+                effect = new ResearchEffect(ResearchEffectKind.HalfPriceResearch, 0, 0);
             }
 
             Dictionary<int, int>? conversions = null;

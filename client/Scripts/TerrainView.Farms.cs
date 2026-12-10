@@ -27,6 +27,8 @@ public partial class TerrainView
     public Func<string, int>? ObjectIdLookup { get; set; }
 
     private int _farmPlotsShown;
+    private int _prospectsShown;
+    private PlacedGroup? _prospectGroup;
 
     /// <summary>
     /// Tells the simulation which plots a granary type plants. Chinese and Korean granaries
@@ -99,20 +101,42 @@ public partial class TerrainView
             return;
         }
 
+        // Farm plots and prospected mines are nodes made during play; they are drawn in the order the
+        // simulation made them, so that node numbers and drawn objects stay in step.
         IReadOnlyList<FarmPlot> plots = _world.FarmPlots;
-        for (int i = _farmPlotsShown; i < plots.Count; i++)
+        IReadOnlyList<int> mines = _world.ProspectedMines;
+        int nextPlot = _farmPlotsShown;
+        int nextMine = _prospectsShown;
+        while (nextPlot < plots.Count || nextMine < mines.Count)
         {
-            FarmPlot plot = plots[i];
-            if (plot.Node != _nodeObjects.Count)
+            bool plotFirst = nextMine >= mines.Count || (nextPlot < plots.Count && plots[nextPlot].Node < mines[nextMine]);
+            int node = plotFirst ? plots[nextPlot].Node : mines[nextMine];
+            if (node != _nodeObjects.Count)
             {
-                // Nodes made some other way would break the order; leave this plot undrawn.
-                continue;
+                // Nodes made some other way would break the order; stop drawing new ones.
+                break;
             }
 
-            PlacedGroup? group = GroupFor(plot.TypeId, _world.GetOwner(plot.Granary));
+            PlacedGroup? group;
+            ScenarioObject item;
+            Vector2 at = ToVector(_world.GetNodePosition(node));
+            if (plotFirst)
+            {
+                FarmPlot plot = plots[nextPlot++];
+                group = GroupFor(plot.TypeId, _world.GetOwner(plot.Granary));
+                item = new ScenarioObject(plot.TypeId, 2_000_000 + node, at.X, at.Y, GroundHeight(at.X, at.Y), 0f, true, _world.GetOwner(plot.Granary));
+            }
+            else
+            {
+                nextMine++;
+                group = _prospectGroup;
+                ScenarioObject sample = group?.Items[0] ?? default;
+                item = sample with { InstanceId = 2_000_000 + node, X = at.X, Y = at.Y, Z = GroundHeight(at.X, at.Y) };
+            }
+
             if (group is null)
             {
-                continue;
+                break;
             }
 
             if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
@@ -120,14 +144,14 @@ public partial class TerrainView
                 _itemCounts.Add((group, group.Items.Count));
             }
 
-            Vector2 at = ToVector(_world.GetNodePosition(plot.Node));
-            group.Items.Add(new ScenarioObject(plot.TypeId, 2_000_000 + plot.Node, at.X, at.Y, GroundHeight(at.X, at.Y), 0f, true, _world.GetOwner(plot.Granary)));
+            group.Items.Add(item);
             ResizeInstances(group);
             _nodeObjects.Add((group, group.Items.Count - 1));
             _nodeShown.Add(true);
         }
 
-        _farmPlotsShown = plots.Count;
+        _prospectsShown = nextMine;
+        _farmPlotsShown = nextPlot;
         foreach (FarmPlot plot in plots)
         {
             if (plot.Node >= _nodeObjects.Count)

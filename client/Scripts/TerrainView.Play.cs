@@ -115,6 +115,9 @@ public partial class TerrainView
 
         /// <summary>The object type the unit is drawn as; -1 until the first look at the simulation.</summary>
         public int TypeId { get; set; } = -1;
+
+        /// <summary>The player the simulation last said owned it; -1 until first looked at.</summary>
+        public int Owner { get; set; } = -1;
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -316,6 +319,10 @@ public partial class TerrainView
             _world.AddToStockpile(player, ResourceKind.Food, StartingFood);
             _world.AddToStockpile(player, ResourceKind.Stone, StartingStone);
             _world.AddToStockpile(player, ResourceKind.Gold, StartingGold);
+            if (PlayerPowers is not null && PlayerPowers.TryGetValue(player, out CivPowers powers))
+            {
+                _world.SetCivPowers(player, powers);
+            }
         }
 
         // The computers' opening move: every citizen works the nearest resource; after that they
@@ -410,6 +417,8 @@ public partial class TerrainView
         _nodeObjects.Clear();
         _nodeShown.Clear();
         _farmPlotsShown = 0;
+        _prospectsShown = 0;
+        _prospectGroup = null;
         foreach (PlacedGroup group in _placedGroups)
         {
             if (!IsMobile(group))
@@ -505,6 +514,8 @@ public partial class TerrainView
         _nodeObjects.Clear();
         _nodeShown.Clear();
         _farmPlotsShown = 0;
+        _prospectsShown = 0;
+        _prospectGroup = null;
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
@@ -595,6 +606,13 @@ public partial class TerrainView
                 _nodeObjects.Add((group, i));
                 _nodeShown.Add(true);
             }
+        }
+
+        if (kind == ResourceKind.Gold && !dropSite && group.Items.Count > 0 && _prospectGroup is null)
+        {
+            // New mines from Prospecting look like the map's own gold mines.
+            _prospectGroup = group;
+            world.DefineProspecting(MineAmount, Fix64.FromFloatData(reach));
         }
     }
 

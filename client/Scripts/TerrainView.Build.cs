@@ -425,6 +425,17 @@ public partial class TerrainView
                 _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
                 DefineFarmsFor(world, item, model);
                 DefineMobileBuildingType(world, item.TypeId, model);
+                if (model.Name.Contains("Wall", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Tower", StringComparison.OrdinalIgnoreCase)
+                    || model.Name.Contains("Gate", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineDefensiveType(item.TypeId);
+                }
+
+                if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineMiningCampType(item.TypeId);
+                }
+
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
                     // England's food warehouse: the game gives the amount, not how often; every 10 s is my guess.
@@ -705,6 +716,8 @@ public partial class TerrainView
                 building && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f));
             _hudActions.Add((building ? 't' : 'b', item.TypeId));
         }
+
+        AddPowerButtons(first, building, used);
     }
 
     private void PressHudButton(int index)
@@ -719,6 +732,12 @@ public partial class TerrainView
         {
             _movingBuilding = _movingBuilding == typeId ? -1 : typeId;
             Sounds?.Play("game-select building");
+            return;
+        }
+
+        if (kind == 'w')
+        {
+            UsePowerButton((PowerKind)typeId);
             return;
         }
 
@@ -952,18 +971,20 @@ public partial class TerrainView
         {
             PlayUnit old = _playUnits[id];
             int typeId = _world.GetTypeId(id);
+            int owner = _world.GetOwner(id);
             if (old.TypeId < 0)
             {
                 old.TypeId = typeId;
+                old.Owner = owner;
             }
 
-            if (old.TypeId == typeId)
+            if (old.TypeId == typeId && old.Owner == owner)
             {
                 continue;
             }
 
             old.TypeId = typeId;
-            int owner = _world.GetOwner(id);
+            old.Owner = owner;
             PlacedGroup? group = old.Gone || !_world.IsAlive(id) ? null : GroupFor(typeId, owner);
             if (group is null || ReferenceEquals(group, old.Group))
             {
@@ -991,7 +1012,7 @@ public partial class TerrainView
                 resized.Add(group);
                 _playUnits[id] = new PlayUnit
                 {
-                    Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Building = true, Trained = true, TypeId = typeId,
+                    Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Building = true, Trained = true, TypeId = typeId, Owner = owner,
                 };
                 continue;
             }
@@ -999,7 +1020,7 @@ public partial class TerrainView
             group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, at.X, at.Y, 0f, 0f, true, owner));
             var unit = new PlayUnit
             {
-                Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Trained = true, TypeId = typeId,
+                Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Trained = true, TypeId = typeId, Owner = owner,
                 AnimationTime = old.AnimationTime, WasMoving = old.WasMoving,
             };
             _playUnits[id] = unit;

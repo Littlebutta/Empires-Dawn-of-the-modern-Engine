@@ -108,7 +108,7 @@ public sealed partial class SimWorld
     private int AttackOf(int unit) => IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit];
 
     /// <summary>A unit's step this tick, a little shorter while it rages.</summary>
-    private Fix64 StepOf(int unit) => IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit];
+    private Fix64 StepOf(int unit) => PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit]);
 
     private void UseProject(PlayerCommand command)
     {
@@ -381,7 +381,7 @@ public sealed partial class SimWorld
         foreach (UnitType type in _unitTypes.Values)
         {
             int price = type.Wood + type.Stone + type.Food + type.Gold;
-            if (type.CarryCapacity == 0 && type.Stats.AttackDamage > 0 && IsTypeAvailable(player, type.TypeId) && price > bestPrice && OwnsFinished(player, type.TrainedAtTypeId))
+            if (type.CarryCapacity == 0 && type.Stats.AttackDamage > 0 && IsTypeAvailable(player, type.TypeId) && price > bestPrice)
             {
                 best = type;
                 bestPrice = price;
@@ -400,19 +400,6 @@ public sealed partial class SimWorld
         }
 
         return true;
-    }
-
-    private bool OwnsFinished(int player, int typeId)
-    {
-        for (int unit = 0; unit < _alive.Count; unit++)
-        {
-            if (_alive[unit] && _owner[unit] == player && _typeId[unit] == typeId && _buildLeft[unit] == 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>Puts a new unit of a type on an open cell beside a building.</summary>

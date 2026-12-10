@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
 
@@ -17,10 +18,17 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
     /// <summary>The four nations of the medieval epochs, with which every match begins.</summary>
     public static IReadOnlyList<Nation> Medieval { get; } = new[]
     {
-        new Nation("England", "Q Citizen (English)", "e", "06", 10),
-        new Nation("Franks", "Q Citizen (France)", "fk", "06", 5),
-        new Nation("China", "Q Citizen (China)", "c", "06", 3),
-        new Nation("Korea", "Q Citizen (Korea)", "k", "06", 4),
+        new Nation("England", "Q Citizen (English)", "e", "06", 10) { Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps },
+        new Nation("Franks", "Q Citizen (France)", "fk", "06", 5)
+        {
+            Powers = CivPowers.MiningGuild | CivPowers.Watchmen | CivPowers.MedicalSchool | CivPowers.ButtressedDefenses | CivPowers.GardeNationale,
+        },
+        new Nation("China", "Q Citizen (China)", "c", "06", 3) { Powers = CivPowers.AncientDynasties | CivPowers.Monsoon },
+        new Nation("Korea", "Q Citizen (Korea)", "k", "06", 4)
+        {
+            Powers = CivPowers.Bondservants | CivPowers.MartialArts | CivPowers.ZenMaster | CivPowers.PlannedCities | CivPowers.ProvincialMarkets,
+            ExtraCitizens = 2,
+        },
     };
 
     /// <summary>
@@ -36,6 +44,12 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         new Nation("Germany", "Q Citizen (German)", "g", "09", 7) { AdvanceName = "Germany" },
         new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8) { AdvanceName = "Russia" },
     };
+
+    /// <summary>The nation's powers from the game's manual that the simulation carries out.</summary>
+    public CivPowers Powers { get; init; }
+
+    /// <summary>Citizens a player of this nation starts with beyond everyone's (Korea's Kinship); the number is my guess.</summary>
+    public int ExtraCitizens { get; init; }
 
     /// <summary>The last word of the advance that leads to this nation, for the modern ones.</summary>
     public string AdvanceName { get; init; } = string.Empty;
