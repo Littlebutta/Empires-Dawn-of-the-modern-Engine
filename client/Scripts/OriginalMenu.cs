@@ -198,9 +198,15 @@ public partial class OriginalMenu : Control
     {
         if (_help is not null)
         {
-            _help.Text = text;
+            _help.Text = text.Length > 0 ? text : RestingNote;
         }
     }
+
+    /// <summary>
+    /// What the help box shows while nothing else is said there, such as the state of a network
+    /// lobby and its chat; empty for nothing.
+    /// </summary>
+    public string RestingNote { get; set; } = string.Empty;
 
     /// <summary>
     /// The tables keep buttons the shipped game does not show (the tables have no visibility
@@ -346,7 +352,7 @@ public partial class OriginalMenu : Control
 
             case UiControlKind.TextBox:
             case UiControlKind.MultiLineLabel:
-                Label box = MakeLabel(string.Empty, font, color, control.Alignment, wrap: true);
+                Label box = MakeLabel(_help is null ? RestingNote : string.Empty, font, color, control.Alignment, wrap: true);
                 _help ??= box;
                 Place(box, control.Rect, font);
                 break;

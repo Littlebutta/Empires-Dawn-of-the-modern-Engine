@@ -291,5 +291,9 @@ public partial class AssetBrowser
         _netLobby = null;
         _netLobbyDirty = false;
         _terrainView.UseNetwork(null, null);
+        if (_originalMenu is not null)
+        {
+            _originalMenu.RestingNote = string.Empty;
+        }
     }
 }

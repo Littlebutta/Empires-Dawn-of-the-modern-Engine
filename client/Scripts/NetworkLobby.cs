@@ -56,6 +56,9 @@ public sealed class NetworkLobby : IMenuFormHost
     /// <summary>What the connection is doing, shown above the chat.</summary>
     public string Status { get; set; } = string.Empty;
 
+    /// <summary>What the help box at the foot of the screen shows: the connection's state and the latest chat.</summary>
+    public string HelpText => Status + (_chat.Count > 0 ? "\n" + string.Join("\n", _chat) : string.Empty);
+
     /// <summary>The session behind the screen.</summary>
     public MultiplayerSession Session => _session;
 
@@ -174,8 +177,6 @@ public sealed class NetworkLobby : IMenuFormHost
                 return "Invite Friends";
             case "M-SS Player Label":
                 return $"Players {_layout.Scroll + 1}-{_layout.Scroll + SkirmishLobby.VisibleRows} of {MatchSetup.SeatCount}";
-            case HelpBox:
-                return Status + (_chat.Count > 0 ? "\n" + string.Join("\n", _chat) : string.Empty);
         }
 
         int seat = SkirmishLobby.SeatOf(control.Name);
