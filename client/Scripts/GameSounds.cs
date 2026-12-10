@@ -72,7 +72,7 @@ public partial class GameSounds : Node
 
         if (_players.Count < Voices)
         {
-            var created = new AudioStreamPlayer();
+            var created = new AudioStreamPlayer { Bus = GameSettings.SoundBus };
             AddChild(created);
             _players.Add(created);
         }
@@ -89,6 +89,27 @@ public partial class GameSounds : Node
         player.VolumeDb = Mathf.LinearToDb(Math.Clamp(volume, 0f, 1f));
         player.Play();
         return true;
+    }
+
+    /// <summary>Plays one of these sounds, like <see cref="PlayAny"/>; returns how long it lasts in seconds, 0 when none was played.</summary>
+    public double PlayAnyTimed(IReadOnlyList<string> names, float gain = 1f)
+    {
+        if (names.Count == 0)
+        {
+            return 0;
+        }
+
+        int start = _random.Next(names.Count);
+        for (int i = 0; i < names.Count; i++)
+        {
+            string name = names[(start + i) % names.Count];
+            if (Find(name) is { Stream: { } stream } && Play(name, gain))
+            {
+                return Math.Max(0.2, stream.GetLength());
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>Plays the first of these sounds that the install has, picked at random among equals.</summary>
@@ -138,7 +159,7 @@ public partial class GameSounds : Node
 
         if (_ambient is null)
         {
-            _ambient = new AudioStreamPlayer();
+            _ambient = new AudioStreamPlayer { Bus = GameSettings.AmbientBus };
             AddChild(_ambient);
         }
 
@@ -156,8 +177,8 @@ public partial class GameSounds : Node
     /// <c>db/dbambientsounds.dat</c> (0.2 for "Day Town", 0.3 for "Forest"). Ambiences are a
     /// quiet bed under the other sounds; 0.3 when the table has no such entry.
     /// </summary>
-    /// <summary>Extra quietening of ambiences, by ear: Devin asked for them to be much quieter than the table's level alone.</summary>
-    private const float AmbientTrim = 0.3f;
+    /// <summary>Extra quietening of ambiences, by ear: Devin asked twice for the nature sounds to be quieter than the table's level alone.</summary>
+    private const float AmbientTrim = 0.15f;
 
     private float AmbientLevel(string tableEntry)
     {

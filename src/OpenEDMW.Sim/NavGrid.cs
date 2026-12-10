@@ -69,17 +69,38 @@ public sealed class NavGrid
     }
 
     /// <summary>
-    /// Closes cells for good, for example under a new building, and works out afresh which
-    /// cells can reach each other.
+    /// Closes cells, for example under a new building, and works out afresh which cells can
+    /// reach each other. Returns the cells that were open and are closed now.
     /// </summary>
-    public void BlockCells(IEnumerable<(int X, int Y)> cells)
+    public List<(int X, int Y)> BlockCells(IEnumerable<(int X, int Y)> cells)
     {
-        bool changed = false;
+        var closed = new List<(int X, int Y)>();
         foreach ((int x, int y) in cells)
         {
             if ((uint)x < (uint)Width && (uint)y < (uint)Height && _walkable[(y * Width) + x])
             {
                 _walkable[(y * Width) + x] = false;
+                closed.Add((x, y));
+            }
+        }
+
+        if (closed.Count > 0)
+        {
+            _region = LabelRegions();
+        }
+
+        return closed;
+    }
+
+    /// <summary>Opens cells again that <see cref="BlockCells"/> closed, as when a building moves away.</summary>
+    public void OpenCells(IEnumerable<(int X, int Y)> cells)
+    {
+        bool changed = false;
+        foreach ((int x, int y) in cells)
+        {
+            if ((uint)x < (uint)Width && (uint)y < (uint)Height && !_walkable[(y * Width) + x])
+            {
+                _walkable[(y * Width) + x] = true;
                 changed = true;
             }
         }

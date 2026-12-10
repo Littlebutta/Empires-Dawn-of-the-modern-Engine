@@ -46,6 +46,30 @@ public class BuildTests
     }
 
     [Fact]
+    public void EvenSizedBuildingsSitOnCellCornersAndCannotOverlap()
+    {
+        const int Granary = 900;
+        SimWorld world = World(out int builder);
+        world.AddToStockpile(1, ResourceKind.Wood, 500);
+        world.DefineBuildingType(new BuildingType(Granary, 400, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 25, 0, 0, 0, 40, 0, 0, false) { Width = 2, Depth = 2 });
+
+        FixVector2 snapped = world.SnapBuildingPosition(Granary, new FixVector2(Fix64.FromRatio(143, 10), Fix64.FromRatio(98, 10)));
+        Assert.Equal(new FixVector2(Fix64.FromInt(14), Fix64.FromInt(10)), snapped);
+        Assert.Equal((2, 2), world.GetBuildingCells(Granary));
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, snapped, Granary));
+        world.Step();
+        Assert.False(world.Grid.IsWalkable(13, 9));
+        Assert.False(world.Grid.IsWalkable(14, 10));
+        Assert.True(world.Grid.IsWalkable(15, 10));
+        Assert.True(world.Grid.IsWalkable(12, 10));
+
+        // A second granary one cell over would overlap; two cells over it fits beside the first.
+        Assert.False(world.CanPlaceBuilding(Granary, new FixVector2(Fix64.FromInt(15), Fix64.FromInt(10))));
+        Assert.True(world.CanPlaceBuilding(Granary, new FixVector2(Fix64.FromInt(16), Fix64.FromInt(10))));
+    }
+
+    [Fact]
     public void BuilderGoesOnToTheNextUnfinishedBuilding()
     {
         SimWorld world = World(out int builder);
@@ -102,5 +126,68 @@ public class BuildTests
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Assist, new[] { builder }, FixVector2.Zero, 1));
         world.Step();
         Assert.Equal(1, world.GetBuildJob(builder));
+    }
+
+    [Fact]
+    public void BuildersRepairADamagedBuildingAndThenStop()
+    {
+        SimWorld world = World(out int builder);
+        int enemy = world.SpawnUnit(2, 1, NavGrid.CellCenter(17, 10), Fix64.FromInt(3), new UnitStats(100, 50, Fix64.Zero, Fix64.FromInt(6), 5));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Enqueue(new PlayerCommand(0, 2, CommandType.Move, new[] { enemy }, NavGrid.CellCenter(29, 29)));
+        for (int i = 0; i < 400 && (world.Tick < 2 || world.IsUnderConstruction(2)); i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.NeedsRepair(2));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { builder }, NavGrid.CellCenter(4, 4)));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Attack, new[] { enemy }, FixVector2.Zero, 2));
+        for (int i = 0; i < 400 && world.GetHitPoints(2) > 200; i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.NeedsRepair(2));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Move, new[] { enemy }, NavGrid.CellCenter(29, 29)));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Assist, new[] { builder }, FixVector2.Zero, 2));
+        world.Step();
+        Assert.Equal(2, world.GetBuildJob(builder));
+        for (int i = 0; i < 600 && world.NeedsRepair(2); i++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(400, world.GetHitPoints(2));
+        world.Step();
+        Assert.Equal(-1, world.GetBuildJob(builder));
+    }
+
+    [Fact]
+    public void AFinishedIncomeBuildingPaysItsOwnerButAFoundationDoesNot()
+    {
+        SimWorld world = World(out int builder);
+        world.DefineIncome(new BuildingIncome(House, ResourceKind.Food, 10, 20));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Step();
+        world.Enqueue(new PlayerCommand(1, 1, CommandType.Stop, new[] { builder }, default));
+        for (int i = 0; i < 60; i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsUnderConstruction(1));
+        Assert.Equal(0, world.GetStockpile(1, ResourceKind.Food));
+
+        int warehouse = world.SpawnUnit(1, House, NavGrid.CellCenter(24, 24), Fix64.FromInt(1));
+        Assert.False(world.IsUnderConstruction(warehouse));
+        int before = world.Tick;
+        for (int i = 0; i < 100; i++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(50, world.GetStockpile(1, ResourceKind.Food));
+        Assert.Equal(before + 100, world.Tick);
     }
 }

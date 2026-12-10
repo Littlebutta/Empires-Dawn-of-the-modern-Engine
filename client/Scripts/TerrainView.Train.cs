@@ -17,6 +17,9 @@ public partial class TerrainView
 {
     private const string TrainerName = "Town Center";
     private const int BuildingHitPoints = 1500;
+
+    /// <summary>Seconds between payments from a building that makes resources by itself (a guess; the game data gives only the amount).</summary>
+    private const int IncomeIntervalSeconds = 10;
     private const float BuildingRadius = 2f;
     private const int MaxTrainedUnits = 1000;
 
@@ -55,7 +58,7 @@ public partial class TerrainView
                 int typeId = _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? can) && can.Count > 0 ? can[0].TypeId : _trainableTypeId;
                 for (int i = 0; i < count; i++)
                 {
-                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, typeId));
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, typeId));
                 }
 
                 return $"Train test: {count} of type {typeId} ordered at building {id} of player {player}";
@@ -72,8 +75,10 @@ public partial class TerrainView
         _trainableTypeId = -1;
         foreach (PlacedGroup group in _placedGroups)
         {
-            if (IsMobile(group) || group.Model.FamilyId != BuildingFamily
-                || !group.Model.Name.Contains(TrainerName, StringComparison.OrdinalIgnoreCase))
+            // Town centres, and the other buildings players start with (England's food warehouse).
+            bool trainer = group.Model.Name.Contains(TrainerName, StringComparison.OrdinalIgnoreCase);
+            if (IsMobile(group) || group.Model.FamilyId != BuildingFamily || group.Items.Count == 0
+                || (!trainer && (!group.Items[0].IsUnit || group.Items[0].PlayerIndex < 1)))
             {
                 continue;
             }
@@ -90,9 +95,15 @@ public partial class TerrainView
                     AttackCooldownTicks);
                 int id = world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.Zero, stats);
                 world.SetRadius(id, Fix64.FromFloatData(BuildingRadius));
+                if (IsMobileBuildingModel(group.Model))
+                {
+                    DefineMobileBuildingType(world, item.TypeId, group.Model);
+                    world.HoldGround(id);
+                }
+
                 Vector2 at = ToVector(position);
                 _playUnits.Add(new PlayUnit { Group = group, Index = i, Previous = at, Current = at, Yaw = item.Angle, Building = true });
-                if (_trainerTypeId < 0)
+                if (_trainerTypeId < 0 && trainer)
                 {
                     _trainerTypeId = item.TypeId;
                 }
@@ -123,7 +134,7 @@ public partial class TerrainView
 
             world.DefineUnitType(new UnitType(
                 _trainableTypeId,
-                new UnitStats(model.HitPoints, model.Attack, Fix64.FromFloatData(model.AttackRange), Fix64.FromFloatData(model.LineOfSight), AttackCooldownTicks),
+                StatsFor(model),
                 Fix64.FromFloatData(model.Speed * SpeedScale),
                 CarryCapacity,
                 TicksPerResource,
@@ -187,6 +198,7 @@ public partial class TerrainView
     /// <summary>Forgets the units trained during play when the match ends.</summary>
     private void RemoveTrainedUnits()
     {
+        _retired.Clear();
         foreach ((PlacedGroup group, int count) in _itemCounts)
         {
             if (group.Items.Count > count)
@@ -214,6 +226,12 @@ public partial class TerrainView
         foreach ((MultiMesh instances, _) in unit.Group.Parts)
         {
             instances.SetInstanceTransform(unit.Index, hidden);
+        }
+
+        if (unit.Rolling)
+        {
+            unit.Rolling = false;
+            FreeRollingNodes(unit);
         }
 
         unit.Dead = true;
@@ -277,7 +295,7 @@ public partial class TerrainView
         }
 
         int building = _selected[0];
-        _world.Enqueue(new PlayerCommand(
+        Issue(new PlayerCommand(
             _world.Tick + 1, _world.GetOwner(building), CommandType.Train, new[] { building }, FixVector2.Zero, _trainableTypeId));
     }
 

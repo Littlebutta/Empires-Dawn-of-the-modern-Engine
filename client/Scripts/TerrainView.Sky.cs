@@ -57,8 +57,72 @@ public partial class TerrainView
 
         // The box is 4 x 4 x 2 units; it stays inside the camera's far plane and outside the land in view.
         float size = Math.Clamp(_distance * 2.5f, 300f, 1300f);
-        _skyBox!.Position = new Vector3(_camera.Position.X, 0f, _camera.Position.Z);
+        // The horizon of the sky pictures lies at the middle of the box, so the box is centred on the
+        // camera: the horizon stays at eye level however high the camera is and however big the map.
+        _skyBox!.Position = _camera.Position;
         _skyBox.Scale = Vector3.One * size;
+    }
+
+    /// <summary>
+    /// The sky box model as one mesh, with two fixes to its picture mapping. One side of the game's box
+    /// shows a part of the picture whose horizon sits much higher than on the other three, so from most
+    /// heights that side was a flat teal wall; it now repeats the side next to it, mirrored so the edges
+    /// meet. Another side ran 32 pixels past its picture into blank white; it is moved back onto it. The
+    /// skirt below the horizon took a cloudy patch; it now takes the haze just under the horizon.
+    /// </summary>
+    private static ArrayMesh? SkyMesh(CemModel model)
+    {
+        if (model.Frames.Count == 0 || model.LodTriangles.Count == 0)
+        {
+            return null;
+        }
+
+        var tool = new SurfaceTool();
+        tool.Begin(Mesh.PrimitiveType.Triangles);
+        ushort[] triangles = model.LodTriangles[0];
+        for (int t = 0; t + 2 < triangles.Length; t += 3)
+        {
+            var corners = new (System.Numerics.Vector3 Point, Vector2 Uv)[3];
+            bool oddSide = true;
+            bool skirt = true;
+            bool lowPanel = true;
+            for (int k = 0; k < 3; k++)
+            {
+                int vertex = triangles[t + k];
+                System.Numerics.Vector3 point = model.GetPosition(0, vertex);
+                System.Numerics.Vector2 uv = model.TexCoords[vertex];
+                corners[k] = (point, new Vector2(uv.X, uv.Y));
+                oddSide &= point.X > 1.9f && point.Z > -0.4f;
+                skirt &= point.Z < -0.2f;
+                lowPanel &= point.Y > 1.9f && point.Z > -0.4f;
+            }
+
+            // The floor of the box (all corners at the bottom) keeps its own mapping.
+            skirt &= corners[0].Point.Z > -0.9f || corners[1].Point.Z > -0.9f || corners[2].Point.Z > -0.9f;
+            for (int k = 0; k < 3; k++)
+            {
+                (System.Numerics.Vector3 point, Vector2 uv) = corners[k];
+                if (lowPanel)
+                {
+                    // This side's picture is the third of the right-hand column, which ends 32 pixels
+                    // (of 512) above where the model's mapping ends; below it the sheet is blank white.
+                    uv = new Vector2(uv.X, uv.Y - 0.0625f);
+                }
+                else if (oddSide)
+                {
+                    uv = new Vector2(1f - uv.X, uv.Y - 0.69f);
+                }
+                else if (skirt)
+                {
+                    uv = new Vector2(0.5f + (Math.Clamp(uv.X, 0f, 0.5f) * 0.9f), 0.3f);
+                }
+
+                tool.SetUV(uv);
+                tool.AddVertex(ToWorld(point.X, point.Y, point.Z));
+            }
+        }
+
+        return tool.Commit();
     }
 
     /// <summary>Builds the sky from the game's files the first time they can be read. False when the install has none.</summary>
@@ -82,9 +146,8 @@ public partial class TerrainView
             return false;
         }
 
-        var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
-        CollectParts(model, 0, SkyTexture, _textureLoader, picture, Colors.White, parts);
-        if (parts.Count == 0)
+        ArrayMesh? mesh = SkyMesh(model);
+        if (mesh is null)
         {
             return false;
         }
@@ -100,17 +163,13 @@ public partial class TerrainView
         };
         _skyBox = new Node3D();
         _viewport.AddChild(_skyBox);
-        foreach ((ArrayMesh mesh, Transform3D local) in parts)
+        _skyBox.AddChild(new MeshInstance3D
         {
-            _skyBox.AddChild(new MeshInstance3D
-            {
-                Mesh = mesh,
-                Transform = local,
-                MaterialOverride = material,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-                ExtraCullMargin = 16000f,
-            });
-        }
+            Mesh = mesh,
+            MaterialOverride = material,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            ExtraCullMargin = 16000f,
+        });
 
         return true;
     }

@@ -34,7 +34,47 @@ public sealed record SceneryModel(
     AnimationRange Chop = default,
     AnimationRange Mine = default,
     AnimationRange Forage = default,
-    AnimationRange Hammer = default);
+    AnimationRange Hammer = default)
+{
+    /// <summary>Seconds from one attack to the next, from the object table; 0 when the table gives none.</summary>
+    public float ReloadSeconds { get; init; }
+
+    /// <summary>Object type of the shot it fires; 0 for none.</summary>
+    public int ProjectileId { get; init; }
+
+    /// <summary>Sounds of the unit's weapon from its unit definition (sword blows, bow and gun shots).</summary>
+    public IReadOnlyList<string> AttackSounds { get; init; } = Array.Empty<string>();
+
+    /// <summary>Sounds of the unit on the move (engine, hooves), from its unit file.</summary>
+    public IReadOnlyList<string> MoveSounds { get; init; } = Array.Empty<string>();
+
+    /// <summary>The citizen's farming animation (unit slot 6).</summary>
+    public AnimationRange Farm { get; init; }
+
+    /// <summary>dbobjects +412: 1 makes food by itself, 2 is a farm plot.</summary>
+    public int YieldKind { get; init; }
+
+    /// <summary>dbobjects +416: food per payment, or food in a farm plot.</summary>
+    public float YieldAmount { get; init; }
+
+    /// <summary>dbobjects +520/+524: half the width and depth of a building's ground, in tiles.</summary>
+    public float FootprintX { get; init; }
+
+    /// <inheritdoc cref="FootprintX"/>
+    public float FootprintY { get; init; }
+
+    /// <summary>dbobjects +712: people the building houses.</summary>
+    public int Housing { get; init; }
+
+    /// <summary>True for aircraft, kites and balloons.</summary>
+    public bool Flies { get; init; }
+
+    /// <summary>Seconds an aircraft stays up; 0 when it needs no fuel.</summary>
+    public int FuelSeconds { get; init; }
+
+    /// <summary>The type the Change Mode action turns this one into; 0 when none.</summary>
+    public int ModeChangeId { get; init; }
+}
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.
@@ -57,10 +97,12 @@ uniform float blend_sharpness = 2.0;
 
 varying vec3 layers;
 varying vec3 ground_position;
-
+varying vec3 fog_world;
+" + FogShaderCode + @"
 void vertex() {
     layers = vec3(UV.x, UV.y, UV2.x);
     ground_position = VERTEX;
+    fog_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
@@ -71,20 +113,24 @@ void fragment() {
     vec3 color = texture(ground_textures, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
                + texture(ground_textures, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
                + texture(ground_textures, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
-    ALBEDO = color;
+    vec2 fog = fog_state(fog_world);
+    ALBEDO = fog_albedo(color, fog);
+    EMISSION = fog_haze(fog, fog_world);
     ROUGHNESS = 1.0;
     SPECULAR = 0.1;
 }
 ";
 
-    private readonly Shader _shader = new() { Code = TerrainShaderCode };
-    private readonly Shader _objectShader = new() { Code = ModelView.ModelShaderCode };
+    private readonly Shader _shader = FoggedShader(TerrainShaderCode);
+    private readonly Shader _objectShader = FoggedShader(FoggedModelShader());
 
     private SubViewportContainer _container = null!;
     private SubViewport _viewport = null!;
     private Camera3D _camera = null!;
     private DirectionalLight3D _sun = null!;
     private MeshInstance3D _ground = null!;
+    /// <summary>Dark ground beyond the map's edge, as in the original, fading into the haze far away.</summary>
+    private MeshInstance3D? _beyond;
     private MeshInstance3D _water = null!;
     private Node3D _scenery = null!;
     private CheckBox _sceneryBox = null!;
@@ -176,11 +222,30 @@ void fragment() {
 
         var material = new ShaderMaterial { Shader = _shader };
         material.SetShaderParameter("ground_textures", textures);
+        _layerOfId = layerOfId;
         _ground.Mesh = BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater);
         _ground.MaterialOverride = material;
 
         Vector3 center = bounds.GetCenter();
         float span = Math.Max(bounds.Size.X, bounds.Size.Z);
+        if (_beyond is null)
+        {
+            _beyond = new MeshInstance3D
+            {
+                Mesh = new PlaneMesh { Size = new Vector2(1f, 1f) },
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                MaterialOverride = new StandardMaterial3D
+                {
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                    AlbedoColor = Colors.Black,
+                },
+            };
+            _viewport.AddChild(_beyond);
+        }
+
+        // Just under the lowest ground, so the map's own edge stands on it.
+        _beyond.Position = new Vector3(center.X, bounds.Position.Y - 0.05f, center.Z);
+        _beyond.Scale = new Vector3(Math.Max(4000f, span * 40f), 1f, Math.Max(4000f, span * 40f));
         _water.Mesh = hasWater ? BuildWaterMesh(terrain) : null;
         if (hasWater)
         {
@@ -351,7 +416,8 @@ void fragment() {
         Texture2D? inherited,
         Color teamColor,
         List<(ArrayMesh Mesh, Transform3D Local)> parts,
-        int nextFrame = -1)
+        int nextFrame = -1,
+        List<string>? partNames = null)
     {
         Texture2D? shared = null;
         foreach (CemMaterial material in model.Materials)
@@ -410,12 +476,13 @@ void fragment() {
             if (surfaces.Count > 0)
             {
                 parts.Add((mesh, GodotAssetConverter.ToGodot(model.Frames[partFrame].Transform)));
+                partNames?.Add(model.Name);
             }
         }
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame);
+            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames);
         }
     }
 
@@ -547,76 +614,13 @@ void fragment() {
         return mesh;
     }
 
-    private const string WaterShader = @"
-shader_type spatial;
-render_mode blend_mix, cull_back;
-uniform sampler2D waves : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
-uniform sampler2D ripples : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
-uniform bool has_ripples = false;
-varying vec3 place;
-void vertex() {
-    place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-void fragment() {
-    vec2 uv = place.xz / 10.0;
-    vec3 colour = texture(waves, uv + vec2(TIME * 0.011, TIME * 0.006)).rgb;
-    if (has_ripples) {
-        vec4 top = texture(ripples, (uv * 1.6) + vec2(-TIME * 0.017, TIME * 0.012));
-        colour = mix(colour, top.rgb, top.a * 0.45);
-    }
-    ALBEDO = colour;
-    ALPHA = 0.84;
-    ROUGHNESS = 0.12;
-    METALLIC = 0.15;
-}
-";
-
-    private Material? _plainWater;
-
-    /// <summary>
-    /// Gives the water the game's own surface: its wave picture ("water2") drifting one way and
-    /// its see-through ripple picture ("water1") another. How fast and how large is by eye. An
-    /// install without the pictures keeps the plain blue sheet.
-    /// </summary>
-    private void ShowGameWater(Func<string, Image?> imageLoader)
-    {
-        _plainWater ??= _water.MaterialOverride;
-        Image? waves = imageLoader("water2");
-        if (waves is null)
-        {
-            _water.MaterialOverride = _plainWater;
-            return;
-        }
-
-        static ImageTexture Prepared(Image image)
-        {
-            if (image.IsCompressed())
-            {
-                image.Decompress();
-            }
-
-            image.GenerateMipmaps();
-            return ImageTexture.CreateFromImage(image);
-        }
-
-        var material = new ShaderMaterial { Shader = new Shader { Code = WaterShader } };
-        material.SetShaderParameter("waves", Prepared(waves));
-        Image? ripples = imageLoader("water1");
-        if (ripples is not null)
-        {
-            material.SetShaderParameter("ripples", Prepared(ripples));
-            material.SetShaderParameter("has_ripples", true);
-        }
-
-        _water.MaterialOverride = material;
-    }
-
     /// <summary>A flat sheet at sea level that covers only the map cells that dip below it.</summary>
     private static ArrayMesh BuildWaterMesh(ScenarioTerrain terrain)
     {
         int size = terrain.GridSize;
         var vertices = new List<Vector3>();
         var normals = new List<Vector3>();
+        var depths = new List<Vector2>();
 
         for (int row = 0; row < size - 1; row++)
         {
@@ -641,6 +645,14 @@ void fragment() {
                 Vector3 c = ToWorld(column + 1, row + 1, 0f);
                 Vector3 d = ToWorld(column, row + 1, 0f);
                 vertices.AddRange(new[] { a, d, c, a, c, b });
+
+                // How deep the water is at each corner goes along, for the shore foam and for
+                // how much of the bed shows through.
+                float da = Math.Max(0f, -terrain.GetHeight(column, row));
+                float db = Math.Max(0f, -terrain.GetHeight(column + 1, row));
+                float dc = Math.Max(0f, -terrain.GetHeight(column + 1, row + 1));
+                float dd = Math.Max(0f, -terrain.GetHeight(column, row + 1));
+                depths.AddRange(new[] { new Vector2(da, 0f), new Vector2(dd, 0f), new Vector2(dc, 0f), new Vector2(da, 0f), new Vector2(dc, 0f), new Vector2(db, 0f) });
                 for (int i = 0; i < 6; i++)
                 {
                     normals.Add(Vector3.Up);
@@ -658,6 +670,7 @@ void fragment() {
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
         arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
+        arrays[(int)Mesh.ArrayType.TexUV] = depths.ToArray();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
     }

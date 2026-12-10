@@ -1,0 +1,129 @@
+using System;
+using Godot;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// The player's settings from the game's "Game Settings" screen, kept in
+/// <c>user://settings.cfg</c>: how the window is shown, volumes, ambience and map scrolling.
+/// </summary>
+public static class GameSettings
+{
+    private const string FilePath = "user://settings.cfg";
+
+    /// <summary>How the game's window is shown.</summary>
+    public enum WindowKind
+    {
+        /// <summary>An ordinary window; the mouse goes where it likes.</summary>
+        Window = 0,
+
+        /// <summary>An ordinary window that keeps the mouse inside it, so its edges scroll the map.</summary>
+        WindowKeepMouse = 1,
+
+        /// <summary>The whole screen, with the mouse kept on it.</summary>
+        FullScreen = 2,
+    }
+
+    /// <summary>The names of the window choices, as the list shows them.</summary>
+    public static readonly string[] WindowNames = { "Window", "Window, mouse kept inside", "Full screen" };
+
+    /// <summary>How the window is shown.</summary>
+    public static WindowKind Window { get; set; } = WindowKind.FullScreen;
+
+    /// <summary>Waits for the screen's refresh.</summary>
+    public static bool VSync { get; set; } = true;
+
+    /// <summary>Music volume, 0 to 10.</summary>
+    public static int MusicVolume { get; set; } = 8;
+
+    /// <summary>Volume of sounds, 0 to 10.</summary>
+    public static int SoundVolume { get; set; } = 8;
+
+    /// <summary>Nature sounds on or off.</summary>
+    public static bool Ambience { get; set; } = true;
+
+    /// <summary>How fast the map scrolls when the mouse touches an edge of the window, 0 (off) to 10.</summary>
+    public static int EdgeScrollSpeed { get; set; } = 5;
+
+    /// <summary>How fast the arrow keys scroll the map, 1 to 10.</summary>
+    public static int KeyScrollSpeed { get; set; } = 5;
+
+    /// <summary>Raised after the settings were put in place, so music and sounds can follow.</summary>
+    public static event Action? Changed;
+
+    /// <summary>Reads the saved settings, if any.</summary>
+    public static void Load()
+    {
+        var file = new ConfigFile();
+        if (file.Load(FilePath) != Error.Ok)
+        {
+            return;
+        }
+
+        Window = (WindowKind)Math.Clamp((int)file.GetValue("video", "window", (int)Window), 0, 2);
+        VSync = (bool)file.GetValue("video", "vsync", VSync);
+        MusicVolume = Math.Clamp((int)file.GetValue("audio", "music", MusicVolume), 0, 10);
+        SoundVolume = Math.Clamp((int)file.GetValue("audio", "sounds", SoundVolume), 0, 10);
+        Ambience = (bool)file.GetValue("audio", "ambience", Ambience);
+        EdgeScrollSpeed = Math.Clamp((int)file.GetValue("interface", "edge_scroll", EdgeScrollSpeed), 0, 10);
+        KeyScrollSpeed = Math.Clamp((int)file.GetValue("interface", "key_scroll", KeyScrollSpeed), 1, 10);
+    }
+
+    /// <summary>Writes the settings.</summary>
+    public static void Save()
+    {
+        var file = new ConfigFile();
+        file.SetValue("video", "window", (int)Window);
+        file.SetValue("video", "vsync", VSync);
+        file.SetValue("audio", "music", MusicVolume);
+        file.SetValue("audio", "sounds", SoundVolume);
+        file.SetValue("audio", "ambience", Ambience);
+        file.SetValue("interface", "edge_scroll", EdgeScrollSpeed);
+        file.SetValue("interface", "key_scroll", KeyScrollSpeed);
+        file.Save(FilePath);
+    }
+
+    /// <summary>Puts every setting in place: the window, the mouse and the audio buses.</summary>
+    /// <param name="window">False leaves the window and mouse alone (automated checks).</param>
+    public static void Apply(bool window = true)
+    {
+        if (window)
+        {
+            DisplayServer.WindowSetMode(Window == WindowKind.FullScreen ? DisplayServer.WindowMode.Fullscreen : DisplayServer.WindowMode.Windowed);
+            DisplayServer.WindowSetVsyncMode(VSync ? DisplayServer.VSyncMode.Enabled : DisplayServer.VSyncMode.Disabled);
+            Input.MouseMode = Window == WindowKind.Window ? Input.MouseModeEnum.Visible : Input.MouseModeEnum.Confined;
+        }
+
+        SetBus(MusicBus, MusicVolume);
+        SetBus(SoundBus, SoundVolume);
+        SetBus(AmbientBus, Ambience ? SoundVolume : 0);
+        Changed?.Invoke();
+    }
+
+    /// <summary>The audio bus of the music.</summary>
+    public const string MusicBus = "Music";
+
+    /// <summary>The audio bus of sounds.</summary>
+    public const string SoundBus = "Sounds";
+
+    /// <summary>The audio bus of the nature sounds.</summary>
+    public const string AmbientBus = "Ambience";
+
+    /// <summary>Music volume as a factor, 0 to 1.</summary>
+    public static float MusicFactor => MusicVolume / 10f;
+
+    private static void SetBus(string name, int volume)
+    {
+        int bus = AudioServer.GetBusIndex(name);
+        if (bus < 0)
+        {
+            bus = AudioServer.BusCount;
+            AudioServer.AddBus(bus);
+            AudioServer.SetBusName(bus, name);
+            AudioServer.SetBusSend(bus, "Master");
+        }
+
+        AudioServer.SetBusMute(bus, volume <= 0);
+        AudioServer.SetBusVolumeDb(bus, volume <= 0 ? -80f : Mathf.LinearToDb(volume / 10f));
+    }
+}

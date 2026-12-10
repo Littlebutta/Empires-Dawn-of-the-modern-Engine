@@ -7,10 +7,31 @@ using OpenEDMW.Sim;
 namespace OpenEDMW.Client;
 
 /// <summary>What is selected, as the in-game bar shows it.</summary>
-/// <param name="Details">Short lines beside the picture: what it carries, how hard it hits.</param>
+/// <param name="Details">Short lines beside the picture: how hard it hits, how far it reaches, how fast it goes, what it carries.</param>
 /// <param name="Progress">How far its building, training or research has come, 0 to 1; below 0 when nothing is under way.</param>
 public sealed record HudSelection(
-    string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count, IReadOnlyList<string> Details, float Progress);
+    string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count, IReadOnlyList<HudDetail> Details, float Progress);
+
+/// <summary>One stat line beside the selection's picture.</summary>
+/// <param name="Icon">Which picture of the game's stat sheet ("unit improvements_01") goes before it, or null for none.</param>
+/// <param name="Text">The value.</param>
+public sealed record HudDetail(HudStatIcon? Icon, string Text);
+
+/// <summary>The pictures of the game's stat sheet, a grid of three by three, in reading order.</summary>
+public enum HudStatIcon
+{
+    /// <summary>A sword: attack.</summary>
+    Attack = 0,
+
+    /// <summary>A winged foot: speed.</summary>
+    Speed = 1,
+
+    /// <summary>Binoculars: range.</summary>
+    Range = 2,
+
+    /// <summary>A helmet: armour.</summary>
+    Armour = 3,
+}
 
 /// <summary>One button of the in-game bar: something the selection can make.</summary>
 /// <param name="Slot">Place on the bar, from 1, as the game's button table gives it.</param>
@@ -20,7 +41,14 @@ public sealed record HudSelection(
 /// <param name="Enabled">False when it cannot be paid for.</param>
 /// <param name="Queued">How many are waiting; shown as a number on the button.</param>
 /// <param name="Progress">How far the one being made has come, 0 to 1; below 0 when none is.</param>
-public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, bool Enabled, int Queued, float Progress = -1f);
+public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, bool Enabled, int Queued, float Progress = -1f)
+{
+    /// <summary>The game's help text for the button (what it makes and does), with the game's text codes; empty when none.</summary>
+    public string Help { get; init; } = string.Empty;
+
+    /// <summary>The bar control the button sits on when it is not a numbered button place (the behaviour buttons); null for those.</summary>
+    public string? Control { get; init; }
+}
 
 /// <summary>What the in-game bar needs to know about the match it is drawn over.</summary>
 public interface IHudSource
@@ -33,6 +61,9 @@ public interface IHudSource
 
     /// <summary>How many units the human player has.</summary>
     int HudPopulation { get; }
+
+    /// <summary>How many the human player has room for; int.MaxValue for no limit.</summary>
+    int HudPopulationCapacity { get; }
 
     /// <summary>Seconds of game time since the match began.</summary>
     double HudSeconds { get; }
@@ -58,6 +89,9 @@ public interface IHudSource
     /// <summary>The picture of the land for the small map, one pixel per tile; null before a map is shown.</summary>
     Texture2D? HudMapPicture { get; }
 
+    /// <summary>Resources and the fog of war over the small map, one pixel per tile like the map picture.</summary>
+    Texture2D? HudFogPicture { get; }
+
     /// <summary>Side of the map in tiles.</summary>
     float HudMapTiles { get; }
 
@@ -73,8 +107,44 @@ public interface IHudSource
     /// <summary>Moves the camera to look at a tile.</summary>
     void HudLookAt(Vector2 tile);
 
+    /// <summary>Orders the selected units to a tile (a right-click on the small map).</summary>
+    void HudOrderAt(Vector2 tile);
+
+    /// <summary>True while the next click on the map or the small map fires a flare.</summary>
+    bool HudFlareMode { get; }
+
+    /// <summary>The flare button was clicked: the next click fires a flare.</summary>
+    void HudStartFlare();
+
+    /// <summary>Fires a flare at a tile.</summary>
+    void HudFlareAt(Vector2 tile);
+
+    /// <summary>Collects the flares on show: tile, colour of the player who fired it, seconds since.</summary>
+    void HudFlares(List<(Vector2 Tile, Color Color, float Age)> into);
+
     /// <summary>Selects the next citizen of the human player that has nothing to do. False when all are busy.</summary>
     bool HudSelectIdleCitizen();
+
+    /// <summary>How many citizens of the human player have nothing to do.</summary>
+    int HudIdleCitizens { get; }
+
+    /// <summary>Collects the picture and the health (0 to 1) of every selected unit, in selection order.</summary>
+    void HudSelectedUnits(List<(string? Icon, float Health)> into);
+
+    /// <summary>Keeps only one of the selected units selected, by its place in the selection.</summary>
+    void HudSelectOnly(int place);
+
+    /// <summary>Researched innovations waiting to be given out, shown at the top left; <c>Queued</c> is how many.</summary>
+    IReadOnlyList<HudButton> HudStored { get; }
+
+    /// <summary>The person clicked one of <see cref="HudStored"/>.</summary>
+    void HudUseStored(int index);
+
+    /// <summary>Collects the pictures of what the one selected building is making, first the one under way, with its progress (below 0 for those waiting).</summary>
+    void HudQueue(List<(string? Icon, string Name, float Progress)> into);
+
+    /// <summary>Takes the item at a place of <see cref="HudQueue"/> out of the queue, with its price back.</summary>
+    void HudCancelQueued(int place);
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
@@ -90,6 +160,9 @@ public partial class TerrainView : IHudSource
     /// tables; set by the owner of the view.
     /// </summary>
     public Func<int, (string? Icon, int Slot)>? ButtonLookup { get; set; }
+
+    /// <summary>Finds the button of a technology entry by its name, such as "ACTION - Replant Farms".</summary>
+    public Func<string, (string? Icon, int Slot)>? ActionButtonLookup { get; set; }
 
     /// <summary>True when an in-game bar is drawn over the view, so the plain panels stay away.</summary>
     public bool HasHud { get; private set; }
@@ -107,6 +180,9 @@ public partial class TerrainView : IHudSource
 
     /// <inheritdoc />
     public int HudStock(ResourceKind kind) => _world is null || _humanPlayer < 0 ? 0 : _world.GetStockpile(_humanPlayer, kind);
+
+    /// <inheritdoc />
+    public int HudPopulationCapacity => _world is null || _humanPlayer < 0 ? int.MaxValue : _world.GetPopulationCapacity(_humanPlayer);
 
     /// <inheritdoc />
     public int HudPopulation
@@ -143,15 +219,20 @@ public partial class TerrainView : IHudSource
     {
         get
         {
-            if (_world is null || _selected.Count == 0)
+            if (_world is null)
             {
                 return null;
+            }
+
+            if (_selected.Count == 0)
+            {
+                return NodeSelection();
             }
 
             int id = _selected[0];
             PlayUnit unit = _playUnits[id];
             string? icon = ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon;
-            string name = DisplayName(unit.Group.Model.Name);
+            string name = _typeNames.TryGetValue(_world.GetTypeId(id), out string? known) ? known : DisplayName(unit.Group.Model.Name);
             float progress = -1f;
             if (unit.Building && _world.IsUnderConstruction(id))
             {
@@ -162,23 +243,35 @@ public partial class TerrainView : IHudSource
                 progress = _world.GetTrainProgressPermille(id) / 1000f;
             }
 
-            var details = new List<string>();
+            var details = new List<HudDetail>();
             SceneryModel model = unit.Group.Model;
             if (!unit.Building)
             {
+                // The original shows attack, range and speed with the pictures of its stat sheet; its speed
+                // figure is the table's speed times 20 (Franks citizen: 0.65 shows as 13).
+                InnovationKind? innovation = _world.GetInnovation(_world.GetOwner(id), _world.GetTypeId(id));
+                float attack = model.Attack * (innovation == InnovationKind.Attack ? 1.5f : 1f);
+                float range = model.AttackRange * (innovation == InnovationKind.Range ? 1.5f : 1f);
+                float speed = model.Speed * (innovation == InnovationKind.Speed ? 1.5f : 1f);
                 if (model.Attack > 0)
                 {
-                    details.Add($"Attack {model.Attack}");
+                    details.Add(new HudDetail(HudStatIcon.Attack, $"{Mathf.FloorToInt(attack)}"));
+                    details.Add(new HudDetail(HudStatIcon.Range, $"{Math.Max(1, Mathf.RoundToInt(range))}"));
                 }
 
-                if (model.AttackRange > 2.5f)
+                if (model.Speed > 0.01f && float.IsFinite(model.Speed))
                 {
-                    details.Add($"Range {model.AttackRange:0.#}");
+                    details.Add(new HudDetail(HudStatIcon.Speed, $"{Mathf.RoundToInt(speed * 20f)}"));
+                }
+
+                if (InnovationText(id) is { Length: > 0 } innovationText)
+                {
+                    details.Add(new HudDetail(null, innovationText));
                 }
 
                 if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)
                 {
-                    details.Add($"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}");
+                    details.Add(new HudDetail(null, $"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}"));
                 }
             }
 
@@ -224,6 +317,124 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
+    public Texture2D? HudFogPicture
+    {
+        get
+        {
+            if (_world is null || _terrain is null)
+            {
+                return null;
+            }
+
+            ReadOnlySpan<byte> map = _humanPlayer > 0 && ShowFog ? _world.GetFogMap(_humanPlayer) : ReadOnlySpan<byte>.Empty;
+            // Redrawn when the fog changes, and at least every few seconds for used-up resources.
+            int version = _world.FogVersion + (_world.Tick / 100 * 100000);
+            if (_hudFogPicture is not null && _hudFogVersion == version)
+            {
+                return _hudFogPicture;
+            }
+
+            _hudFogVersion = version;
+            int side = Math.Max(1, _terrain.GridSize - 1);
+            int width = _world.Grid.Width;
+            var pixels = new byte[side * side * 4];
+
+            static byte FogAt(ReadOnlySpan<byte> map, int width, int column, int row)
+            {
+                int tile = (row * width) + column;
+                return map.IsEmpty ? SimWorld.FogVisible : column < width && tile < map.Length ? map[tile] : SimWorld.FogUnexplored;
+            }
+
+            // Trees, mines and bushes on explored land, as the original's small map shows them.
+            for (int node = 0; node < _world.ResourceNodeCount; node++)
+            {
+                if (_world.GetNodeAmount(node) <= 0 || _world.IsFarmPlot(node))
+                {
+                    continue;
+                }
+
+                Vector2 at = ToVector(_world.GetNodePosition(node));
+                int column = (int)MathF.Floor(at.X);
+                int row = (int)MathF.Floor(at.Y);
+                ResourceKind kind = _world.GetNodeKind(node);
+                (byte r, byte g, byte b, int size) = kind switch
+                {
+                    ResourceKind.Wood => ((byte)10, (byte)46, (byte)12, 1),
+                    ResourceKind.Gold => ((byte)236, (byte)196, (byte)40, 3),
+                    ResourceKind.Stone => ((byte)196, (byte)196, (byte)190, 3),
+                    _ => ((byte)200, (byte)60, (byte)60, 2),
+                };
+                for (int dy = 0; dy < size; dy++)
+                {
+                    for (int dx = 0; dx < size; dx++)
+                    {
+                        int x = column + dx - (size / 2);
+                        int y = row + dy - (size / 2);
+                        if ((uint)x >= (uint)side || (uint)y >= (uint)side || FogAt(map, width, x, y) == SimWorld.FogUnexplored)
+                        {
+                            continue;
+                        }
+
+                        // Rows run bottom to top, like the map picture.
+                        int at4 = (((side - 1 - y) * side) + x) * 4;
+                        pixels[at4] = r;
+                        pixels[at4 + 1] = g;
+                        pixels[at4 + 2] = b;
+                        pixels[at4 + 3] = 255;
+                    }
+                }
+            }
+
+            if (!map.IsEmpty)
+            {
+                for (int row = 0; row < side; row++)
+                {
+                    for (int column = 0; column < side; column++)
+                    {
+                        int at4 = (((side - 1 - row) * side) + column) * 4;
+                        byte fog = FogAt(map, width, column, row);
+                        if (pixels[at4 + 3] == 255)
+                        {
+                            // A resource out of sight is drawn a little darker.
+                            if (fog == SimWorld.FogExplored)
+                            {
+                                pixels[at4] = (byte)(pixels[at4] * 3 / 5);
+                                pixels[at4 + 1] = (byte)(pixels[at4 + 1] * 3 / 5);
+                                pixels[at4 + 2] = (byte)(pixels[at4 + 2] * 3 / 5);
+                            }
+
+                            continue;
+                        }
+
+                        // Unexplored land is black, as in the original; explored land out of sight is dimmed.
+                        pixels[at4 + 3] = fog switch
+                        {
+                            SimWorld.FogVisible => 0,
+                            SimWorld.FogExplored => 110,
+                            _ => 255,
+                        };
+                    }
+                }
+            }
+
+            Image image = Image.CreateFromData(side, side, false, Image.Format.Rgba8, pixels);
+            if (_hudFogPicture is null || _hudFogPicture.GetWidth() != side)
+            {
+                _hudFogPicture = ImageTexture.CreateFromImage(image);
+            }
+            else
+            {
+                _hudFogPicture.Update(image);
+            }
+
+            return _hudFogPicture;
+        }
+    }
+
+    private ImageTexture? _hudFogPicture;
+    private int _hudFogVersion = -1;
+
+    /// <inheritdoc />
     public float HudMapTiles => _terrain is null ? 1f : Math.Max(1, _terrain.GridSize - 1);
 
     /// <inheritdoc />
@@ -243,10 +454,117 @@ public partial class TerrainView : IHudSource
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
-            if (!unit.Dead && !unit.Gone && _world.IsAlive(id))
+            if (!unit.Dead && !unit.Gone && !unit.FogHidden && _world.IsAlive(id))
             {
                 into.Add((unit.Current, unit.Group.TeamColor, unit.Building));
             }
+        }
+    }
+
+    /// <inheritdoc />
+    public void HudOrderAt(Vector2 tile)
+    {
+        if (_world is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        if (_selected.TrueForAll(id => _playUnits[id].Building))
+        {
+            OrderRally(tile, 0f);
+            return;
+        }
+
+        OrderMove(tile);
+        PlayOrderSound();
+    }
+
+    /// <summary>The "Alliance and Tribute" window's host for the human player, or null outside a match.</summary>
+    public DiplomacyMenu? DiplomacyHost()
+    {
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return null;
+        }
+
+        var players = new SortedSet<int>();
+        for (int id = 0; id < _world.UnitCount; id++)
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) > SimWorld.NeutralPlayer)
+            {
+                players.Add(_world.GetOwner(id));
+            }
+        }
+
+        return new DiplomacyMenu(_world, _humanPlayer, players,
+            player => player == _humanPlayer ? "You" : PlayerNames?.Invoke(player) ?? $"Player {player}",
+            player => PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? nation) ? nation.Name : "England");
+    }
+
+    /// <summary>Gives a player's name as the lobby had it; null names them by number.</summary>
+    public Func<int, string?>? PlayerNames { get; set; }
+
+    /// <summary>The tick an order given now runs on.</summary>
+    public int NextTick => (_world?.Tick ?? 0) + 1;
+
+    /// <summary>Gives the simulation several orders of the human player at once.</summary>
+    public void IssueAll(IEnumerable<PlayerCommand> commands)
+    {
+        foreach (PlayerCommand command in commands)
+        {
+            Issue(command);
+        }
+    }
+
+    private bool _flareMode;
+    private readonly List<(int Player, FixVector2 At, int Age)> _flareList = new();
+
+    /// <inheritdoc />
+    public bool HudFlareMode => _flareMode;
+
+    /// <inheritdoc />
+    public void HudStartFlare() => _flareMode = !_flareMode;
+
+    /// <inheritdoc />
+    public void HudFlareAt(Vector2 tile)
+    {
+        _flareMode = false;
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return;
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Flare, Array.Empty<int>(),
+            new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y))));
+    }
+
+    private int _flaresHeard = -1;
+
+    /// <inheritdoc />
+    public void HudFlares(List<(Vector2 Tile, Color Color, float Age)> into)
+    {
+        into.Clear();
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return;
+        }
+
+        _world.GetFlares(_humanPlayer, _flareList);
+        int fresh = -1;
+        foreach ((int player, FixVector2 at, int age) in _flareList)
+        {
+            Color color = _objects is not null && player < _objects.Players.Count
+                ? new Color(_objects.Players[player].Red, _objects.Players[player].Green, _objects.Players[player].Blue)
+                : Colors.White;
+            into.Add((ToVector(at), color, age / (float)SimWorld.TicksPerSecond));
+            fresh = Math.Max(fresh, _world.Tick - age);
+        }
+
+        if (fresh > _flaresHeard)
+        {
+            // Each new flare is heard once.
+            _flaresHeard = fresh;
+            Sounds?.Play("game-flare");
         }
     }
 
@@ -265,6 +583,56 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
+    public int HudIdleCitizens
+    {
+        get
+        {
+            int count = 0;
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                count += IsIdleCitizen(id) ? 1 : 0;
+            }
+
+            return count;
+        }
+    }
+
+    private bool IsIdleCitizen(int id) =>
+        _world is not null && !_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer
+        && _world.IsGatherer(id) && !_world.IsGathering(id) && !_world.IsMoving(id)
+        && _world.GetBuildJob(id) < 0 && _world.GetTarget(id) < 0;
+
+    /// <inheritdoc />
+    public void HudSelectedUnits(List<(string? Icon, float Health)> into)
+    {
+        into.Clear();
+        if (_world is null)
+        {
+            return;
+        }
+
+        foreach (int id in _selected)
+        {
+            int most = Math.Max(1, _world.GetMaxHitPoints(id));
+            into.Add((ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon, Math.Clamp(_world.GetHitPoints(id) / (float)most, 0f, 1f)));
+        }
+    }
+
+    /// <inheritdoc />
+    public void HudSelectOnly(int place)
+    {
+        if (place < 0 || place >= _selected.Count)
+        {
+            return;
+        }
+
+        int id = _selected[place];
+        _selected.Clear();
+        _selected.Add(id);
+        PlaySelectionSound();
+    }
+
+    /// <inheritdoc />
     public bool HudSelectIdleCitizen()
     {
         if (_world is null || _humanPlayer < 0)
@@ -275,8 +643,7 @@ public partial class TerrainView : IHudSource
         for (int step = 1; step <= _playUnits.Count; step++)
         {
             int id = (_lastIdleCitizen + step) % _playUnits.Count;
-            if (_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != _humanPlayer
-                || !_world.IsGatherer(id) || _world.IsGathering(id) || _world.IsMoving(id))
+            if (!IsIdleCitizen(id))
             {
                 continue;
             }
@@ -342,5 +709,85 @@ public partial class TerrainView : IHudSource
         }
 
         return image;
+    }
+
+    private readonly Dictionary<int, int> _nodeFullAmount = new();
+    private int _selectedNode = -1;
+
+    /// <summary>A tree, mine or bush picked with a click: its name and what is left in it, as in the original.</summary>
+    private HudSelection? NodeSelection()
+    {
+        if (_world is null || _selectedNode < 0 || _selectedNode >= _world.ResourceNodeCount || _selectedNode >= _nodeObjects.Count)
+        {
+            return null;
+        }
+
+        int left = _world.GetNodeAmount(_selectedNode);
+        if (left <= 0)
+        {
+            _selectedNode = -1;
+            return null;
+        }
+
+        if (!_nodeFullAmount.TryGetValue(_selectedNode, out int full) || full < left)
+        {
+            full = left;
+            _nodeFullAmount[_selectedNode] = full;
+        }
+
+        ResourceKind kind = _world.GetNodeKind(_selectedNode);
+        string name = DisplayName(_nodeObjects[_selectedNode].Group.Model.Name);
+        string? icon = kind switch
+        {
+            ResourceKind.Gold => "but_xgoldminet",
+            ResourceKind.Stone => "but_xstoneminet",
+            ResourceKind.Wood => "but_xdeciduoustreet",
+            ResourceKind.Food when _world.IsFarmPlot(_selectedNode) => "but_xfarms",
+            ResourceKind.Food => "but_xapplet",
+            _ => null,
+        };
+        var details = new List<HudDetail> { new(null, $"{left} {kind.ToString().ToLowerInvariant()} left") };
+        return new HudSelection(name, left, full, icon, 1, details, -1f);
+    }
+
+    /// <inheritdoc />
+    public void HudQueue(List<(string? Icon, string Name, float Progress)> into)
+    {
+        into.Clear();
+        if (_world is null || _selected.Count != 1 || !_playUnits[_selected[0]].Building || _world.GetOwner(_selected[0]) != _humanPlayer)
+        {
+            return;
+        }
+
+        int building = _selected[0];
+        for (int place = 0; place < _world.GetTrainQueueLength(building); place++)
+        {
+            int item = _world.GetTrainQueueType(building, place);
+            float progress = place == 0 ? _world.GetTrainProgressPermille(building) / 1000f : -1f;
+            if (item < 0)
+            {
+                Research? research = FindKnownResearch(-item);
+                into.Add((research?.Icon, research?.Name ?? "Research", progress));
+            }
+            else
+            {
+                string name = _makes.TryGetValue(_world.GetTypeId(building), out List<Production>? made)
+                    ? made.Find(entry => entry.TypeId == item)?.Name ?? "Unit"
+                    : "Unit";
+                into.Add((ButtonLookup?.Invoke(item).Icon, name, progress));
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void HudCancelQueued(int place)
+    {
+        if (_world is null || _selected.Count != 1)
+        {
+            return;
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { _selected[0] }, FixVector2.Zero, place));
+        Sounds?.Play("game-select building");
     }
 }

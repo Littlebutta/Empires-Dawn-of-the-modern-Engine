@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Godot;
+using OpenEDMW.Net;
 using OpenEDMW.Sim;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Effects;
@@ -77,6 +78,11 @@ public partial class AssetBrowser : Control
     {
         BuildInterface();
         BuildMenu();
+        GameSettings.Load();
+        GameSettings.Changed += () => _music?.SetVolume(GameSettings.MusicFactor);
+
+        // Automated checks keep their window as it is asked for on the command line.
+        GameSettings.Apply(window: GetArgument("--screenshot=") is null && GetArgument("--frames=") is null);
 
         string? saved = LoadSavedPath();
         string? requested = GetArgument("--game=") ?? saved;
@@ -92,6 +98,11 @@ public partial class AssetBrowser : Control
         // Automated checks go straight to what they test; "--menu" keeps the menu up for them.
         bool automated = GetArgument("--select=") is not null || GetArgument("--screenshot=") is not null || GetArgument("--skirmish=") is not null;
         _menu.Visible = !automated || GetArgument("--menu-form=") is not null || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
+        if (!automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--startup-logo"))
+        {
+            // The game's logo on black in place of Godot's, while the menu gets ready underneath.
+            StartupLogo.Show(this, LoadTextureByName);
+        }
         string? form = GetArgument("--menu-form=");
         if (form is not null && _originalMenu is not null)
         {
@@ -100,7 +111,7 @@ public partial class AssetBrowser : Control
                 ShowLobby();
                 if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--map-picker") && _lobby is not null)
                 {
-                    _mapPicker = new MapTypePicker(_lobby.MapType);
+                    _mapPicker = new MapTypePicker(_lobby.MapType, id => _originalMenu?.TextOfString(id));
                     ShowLobby();
                 }
 
@@ -109,6 +120,15 @@ public partial class AssetBrowser : Control
                     ShowLobby();
                 }
             }
+            else if (form == SettingsMenu.FormName)
+            {
+                _menuSettings = new SettingsMenu();
+                _originalMenu.ShowForm(form, _menuSettings);
+            }
+            else if (form == RecordingList.FormName)
+            {
+                ShowReplays();
+            }
             else
             {
                 _originalMenu.ShowForm(form);
@@ -116,6 +136,7 @@ public partial class AssetBrowser : Control
         }
 
         RunAutomationIfRequested();
+        StartNetworking();
     }
 
     public override void _Process(double delta)
@@ -123,10 +144,13 @@ public partial class AssetBrowser : Control
         // Presentation only: the music follows how much fighting the match shows.
         _music.Action = _terrainView.BattleIntensity();
         UpdateMenuMusic();
+        PollNetwork();
     }
 
     public override void _ExitTree()
     {
+        LeaveMultiplayer();
+        SteamService.Stop();
         _music.Shutdown();
         _fileSystem?.Dispose();
         _fileSystem = null;
@@ -535,6 +559,12 @@ public partial class AssetBrowser : Control
             return cached;
         }
 
+        if (_objectsById is null || _graphics is null)
+        {
+            // The tables are not read yet; an answer now must not be remembered as "missing".
+            return null;
+        }
+
         SceneryModel? result = null;
         try
         {
@@ -557,6 +587,9 @@ public partial class AssetBrowser : Control
                 AnimationRange mine = default;
                 AnimationRange forage = default;
                 AnimationRange hammer = default;
+                AnimationRange farm = default;
+                IReadOnlyList<string> attackSounds = Array.Empty<string>();
+                IReadOnlyList<string> moveSounds = Array.Empty<string>();
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
                 {
@@ -569,6 +602,8 @@ public partial class AssetBrowser : Control
                     idle = unit.Idle.IsValid ? unit.Idle : idle;
                     attack = unit.Attack;
                     death = unit.Death;
+                    attackSounds = unit.AttackSounds.ToArray();
+                    moveSounds = unit.MoveSounds.ToArray();
                     if (item.FamilyId == CitizenFamilyId)
                     {
                         carryWalk = unit.CarryWalk;
@@ -576,6 +611,7 @@ public partial class AssetBrowser : Control
                         mine = unit.Mine;
                         forage = unit.Forage;
                         hammer = unit.Build;
+                        farm = unit.Farm;
                     }
                 }
                 else if (graphic.ModelPath.Length > 0)
@@ -587,7 +623,22 @@ public partial class AssetBrowser : Control
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
                     result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
-                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer);
+                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
+                    {
+                        AttackSounds = attackSounds,
+                        MoveSounds = moveSounds,
+                        ReloadSeconds = item.ReloadSeconds,
+                        ProjectileId = item.ProjectileId,
+                        Farm = farm,
+                        YieldKind = item.YieldKind,
+                        YieldAmount = item.YieldAmount,
+                        FootprintX = item.FootprintX,
+                        FootprintY = item.FootprintY,
+                        Housing = item.Housing,
+                        Flies = item.Flies,
+                        FuelSeconds = item.FuelSeconds,
+                        ModeChangeId = item.ModeChangeId,
+                    };
                 }
             }
         }
@@ -1046,10 +1097,63 @@ public partial class AssetBrowser : Control
     /// <c>--play-gather</c> sends every citizen to the nearest resource;
     /// <c>--play-follow=name text,distance</c> keeps the camera on one of its units), saves a picture of the window and quits.
     /// </summary>
+    /// <summary>
+    /// Automated checks: <c>--rules=start:8,end:8,pop:200,variant:1,deathmatch,reveal,lock,wonders,record,teams:1;1;2</c>
+    /// sets the lobby's match settings for a <c>--skirmish</c> match.
+    /// </summary>
+    private void ApplyRulesArgument()
+    {
+        string? text = GetArgument("--rules=");
+        if (text is null)
+        {
+            return;
+        }
+
+        var rules = new OpenEDMW.Sim.MatchRules();
+        foreach (string part in text.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] pair = part.Split(':');
+            int Value() => pair.Length > 1 && int.TryParse(pair[1], out int number) ? number : 0;
+            rules = pair[0] switch
+            {
+                "start" => rules with { StartEpoch = Value() },
+                "end" => rules with { EndEpoch = Value() },
+                "pop" => rules with { PopulationLimit = Value() },
+                "variant" => rules with { Variant = (OpenEDMW.Sim.GameVariant)Value() },
+                "deathmatch" => rules with { Deathmatch = true },
+                "reveal" => rules with { RevealMap = true },
+                "lock" => rules with { LockTeams = true },
+                "wonders" => rules with { WondersForVictory = true },
+                "teams" when pair.Length > 1 => rules with { Teams = Array.ConvertAll(pair[1].Split(';'), team => int.TryParse(team, out int number) ? number : 0) },
+                _ => rules,
+            };
+            if (pair[0] == "record")
+            {
+                _terrainView.RecordTo = TerrainView.NewRecordingPath();
+            }
+        }
+
+        _terrainView.Rules = rules;
+    }
+
     private async void RunAutomationIfRequested()
     {
         string? select = GetArgument("--select=");
         string? screenshot = GetArgument("--screenshot=");
+        ApplyRulesArgument();
+        _terrainView.PrintChecksums = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--checksums");
+        string? replay = GetArgument("--replay=");
+        if (replay is not null)
+        {
+            if (replay.Length == 0)
+            {
+                var list = new RecordingList(_ => null);
+                replay = list.SelectedPath ?? string.Empty;
+            }
+
+            GD.Print(PlayRecordedGame(replay) ? $"Replay check: playing {replay}" : $"Replay check: cannot play '{replay}'");
+        }
+
         string[] skirmish = (GetArgument("--skirmish=") ?? string.Empty).Split(',');
         SkirmishMapType skirmishType = SkirmishMapType.Plains;
         bool skirmishRequested = skirmish.Length is 3 or 4
@@ -1092,6 +1196,17 @@ public partial class AssetBrowser : Control
             GD.PrintErr($"Player {focusIndex} has no units on this map");
         }
 
+        // --arrows=column,row,share: the move marker at a tile, held at a share of its play time.
+        string[] arrows = (GetArgument("--arrows=") ?? string.Empty).Split(',');
+        if (arrows.Length == 3
+            && float.TryParse(arrows[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float arrowColumn)
+            && float.TryParse(arrows[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float arrowRow)
+            && double.TryParse(arrows[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double arrowShare))
+        {
+            _terrainView.HeldArrowShare = arrowShare;
+            _terrainView.ShowMoveArrowsForCheck(arrowColumn, arrowRow);
+        }
+
         string[] playTest = (GetArgument("--play-test=") ?? string.Empty).Split(',');
         if (playTest.Length == 3
             && int.TryParse(playTest[0], out int playPlayer)
@@ -1107,19 +1222,70 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunTrainTest(1, trainCount));
         }
 
+        string[] fight = (GetArgument("--play-fight=") ?? string.Empty).Split(',');
+        if (fight.Length >= 3 && int.TryParse(fight[0], out int fightFirst) && int.TryParse(fight[1], out int fightSecond) && int.TryParse(fight[2], out int fightCount))
+        {
+            GD.Print(_terrainView.RunFightTest(fightFirst, fightSecond, fightCount, fight.Length > 3 ? fight[3] : string.Empty));
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--game-menu"))
         {
             OpenGameMenu();
         }
 
-        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build"))
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--diplomacy"))
         {
-            GD.Print(_terrainView.RunBuildTest(1));
+            OpenDiplomacy();
+        }
+
+        if (double.TryParse(GetArgument("--play-rate="), System.Globalization.CultureInfo.InvariantCulture, out double rate) && rate > 0)
+        {
+            _terrainView.CheckRate = rate;
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--nation-choice"))
+        {
+            GD.Print(_terrainView.RunNationChoiceTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--no-fog"))
+        {
+            _terrainView.ShowFog = false;
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--fog-test"))
+        {
+            GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunFogTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--plot-preview"))
+        {
+            // The camera needs a moment before the ground can be picked under the view.
+            GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunPlotPreviewTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build") || GetArgument("--play-build=") is not null)
+        {
+            GD.Print(_terrainView.RunBuildTest(1, GetArgument("--play-build=")));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-research"))
         {
-            GD.Print(_terrainView.RunResearchTest(1));
+            string[] start = (GetArgument("--play-epoch=") ?? string.Empty).Split(',');
+            GD.Print(_terrainView.RunResearchTest(1, int.TryParse(start[0], out int epoch) ? epoch : 0, start.Length > 1 ? start[1] : null));
+        }
+
+        string[] moveBuilding = (GetArgument("--play-move-building=") ?? string.Empty).Split(',');
+        if (moveBuilding.Length is 2 or 3
+            && float.TryParse(moveBuilding[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveX)
+            && float.TryParse(moveBuilding[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveY))
+        {
+            GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY, moveBuilding.Length == 3 ? moveBuilding[2] : null));
+        }
+
+        if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)
+        {
+            GD.Print(_terrainView.RunTechTest(techBuilding, int.TryParse(GetArgument("--play-epoch="), out int techEpoch) ? techEpoch : 0));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-rally"))

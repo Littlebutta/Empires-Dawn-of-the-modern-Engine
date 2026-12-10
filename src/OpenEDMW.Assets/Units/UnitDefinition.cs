@@ -36,6 +36,24 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
     /// </summary>
     public IReadOnlyList<AnimationRange> Animations { get; init; } = Array.Empty<AnimationRange>();
 
+    /// <summary>
+    /// The unit's sounds: a counted list of entries (u32 length, name ending in two zero bytes,
+    /// u32 kind, u32 animation event, u32 1). Kind 0 sounds go with an animation (weapon blows,
+    /// work tools), 1 firing; 2 order voices, 7 death, 16 selection, 122 being made, 14 moving.
+    /// Empty when the list is not found.
+    /// </summary>
+    public IReadOnlyList<UnitSound> Sounds { get; init; } = Array.Empty<UnitSound>();
+
+    /// <summary>The sounds of the unit's weapon: kind 1 (firing) and kind 0 sounds that are not a citizen's work tools.</summary>
+    public IEnumerable<string> AttackSounds => Sounds
+        .Where(sound => sound.Kind == 1 || (sound.Kind == 0 && !sound.Name.StartsWith("cit-", StringComparison.OrdinalIgnoreCase)))
+        .Select(sound => sound.Name);
+
+    /// <summary>The sounds of the unit on the move (kind 14: a tank's engine, a horse's trot); those for water are left out.</summary>
+    public IEnumerable<string> MoveSounds => Sounds
+        .Where(sound => sound.Kind == 14 && !sound.Name.EndsWith("-Water", StringComparison.OrdinalIgnoreCase))
+        .Select(sound => sound.Name);
+
     /// <summary>Frames of the attack.</summary>
     public AnimationRange Attack => Slot(AttackSlot);
 
@@ -96,13 +114,84 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
         return new UnitDefinition(name, values[0], values[1], values[2])
         {
             Animations = ReadAnimations(data, position),
+            Sounds = ReadSounds(data, position),
         };
+    }
+
+    /// <summary>Finds the sound list: the first place after the header where a count is followed by that many well-formed entries.</summary>
+    private static IReadOnlyList<UnitSound> ReadSounds(ReadOnlySpan<byte> data, int headerEnd)
+    {
+        for (int start = headerEnd; start + 8 < data.Length; start++)
+        {
+            int count = BinaryPrimitives.ReadInt32LittleEndian(data[start..]);
+            if (count < 1 || count > 200)
+            {
+                continue;
+            }
+
+            var sounds = new List<UnitSound>(count);
+            int position = start + 4;
+            for (int i = 0; i < count; i++)
+            {
+                if (position + 4 > data.Length)
+                {
+                    break;
+                }
+
+                int length = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
+                if (length < 3 || length > 100 || position + 4 + length + 12 > data.Length)
+                {
+                    break;
+                }
+
+                ReadOnlySpan<byte> text = data.Slice(position + 4, length);
+                if (text[^1] != 0 || text[^2] != 0 || !IsPrintable(text[..^2]))
+                {
+                    break;
+                }
+
+                int kind = BinaryPrimitives.ReadInt32LittleEndian(data[(position + 4 + length)..]);
+                if (i < count - 1 && BinaryPrimitives.ReadInt32LittleEndian(data[(position + 12 + length)..]) != 1)
+                {
+                    break;
+                }
+
+                int animation = BinaryPrimitives.ReadInt32LittleEndian(data[(position + 8 + length)..]);
+                sounds.Add(new UnitSound(Encoding.Latin1.GetString(text[..^2]), kind, animation));
+                position += 4 + length + 12;
+            }
+
+            if (sounds.Count == count)
+            {
+                return sounds;
+            }
+        }
+
+        return Array.Empty<UnitSound>();
+    }
+
+    private static bool IsPrintable(ReadOnlySpan<byte> text)
+    {
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (byte c in text)
+        {
+            if (c < 32 || c > 126)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static IReadOnlyList<AnimationRange> ReadAnimations(ReadOnlySpan<byte> data, int headerEnd)
     {
-        int start = data.Length - TrailerSize - (AnimationSlotCount * AnimationRecordSize);
-        if (start < headerEnd)
+        int start = FindAnimationTable(data, headerEnd);
+        if (start < 0)
         {
             return Array.Empty<AnimationRange>();
         }
@@ -120,6 +209,40 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
         }
 
         return animations;
+    }
+
+    /// <summary>
+    /// Finds where the 35 animation records begin. Every record but the first (the attack) carries the
+    /// blend time 300 at +4, so the table is the last place where 34 such values follow each other 24 bytes
+    /// apart. What follows the table is not always the same length (one 36 byte block per attached part, and
+    /// more), so it cannot be counted from the end. Returns -1 when there is no table.
+    /// </summary>
+    private static int FindAnimationTable(ReadOnlySpan<byte> data, int headerEnd)
+    {
+        const int BlendMilliseconds = 300;
+        int chain = (AnimationSlotCount - 2) * AnimationRecordSize;
+        for (int last = data.Length - 4; last - chain >= headerEnd; last--)
+        {
+            bool all = true;
+            for (int at = last; at >= last - chain; at -= AnimationRecordSize)
+            {
+                if (BinaryPrimitives.ReadInt32LittleEndian(data[at..]) != BlendMilliseconds)
+                {
+                    all = false;
+                    break;
+                }
+            }
+
+            if (all)
+            {
+                int start = last - chain - 4 - AnimationRecordSize;
+                return start >= headerEnd ? start : -1;
+            }
+        }
+
+        // Older files: the fixed trailer of 39 bytes.
+        int fixedStart = data.Length - TrailerSize - (AnimationSlotCount * AnimationRecordSize);
+        return fixedStart >= headerEnd ? fixedStart : -1;
     }
 
     private static string ReadString(ReadOnlySpan<byte> data, ref int position)
@@ -142,3 +265,9 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
         return Encoding.Latin1.GetString(end >= 0 ? text[..end] : text);
     }
 }
+
+/// <summary>A sound named in a unit definition.</summary>
+/// <param name="Name">The sound's name in <c>sounds/</c> (an .sdf), any case.</param>
+/// <param name="Kind">When it plays: 0 with an animation, 1 when firing, 2 order voice, 7 death, 16 selection, 122 when made, 14 while moving.</param>
+/// <param name="Animation">For kind 0, the animation event it goes with (not mapped to slots yet).</param>
+public readonly record struct UnitSound(string Name, int Kind, int Animation);

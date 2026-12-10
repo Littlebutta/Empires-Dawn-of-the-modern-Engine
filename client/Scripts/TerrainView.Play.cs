@@ -64,6 +64,12 @@ public partial class TerrainView
 
         /// <summary>Ground covered by one loop of the walk cycle, in tiles; below 0 until measured.</summary>
         public float WalkStride { get; set; } = -1f;
+
+        /// <summary>What each drawn part of the model does on its own (a tank's turret turns, its wheels roll); null until the first frame is built.</summary>
+        public MovingPart[]? PartKinds { get; set; }
+
+        /// <summary>True when the model has a turret that aims on its own.</summary>
+        public bool HasTurret { get; set; }
     }
 
     private sealed class PlayUnit
@@ -77,6 +83,24 @@ public partial class TerrainView
         public Vector2 Current { get; set; }
 
         public float Yaw { get; set; }
+
+        /// <summary>Turn of the turret from straight ahead, in radians (tanks and other turreted models).</summary>
+        public float TurretYaw { get; set; }
+
+        /// <summary>Where the turret is turning to, from straight ahead.</summary>
+        public float TurretWanted { get; set; }
+
+        /// <summary>Roll of the wheels, in radians.</summary>
+        public float WheelSpin { get; set; }
+
+        /// <summary>The swing whose muzzle flash was last shown (its start tick); -1 before any.</summary>
+        public int FlashTick { get; set; } = -1;
+
+        /// <summary>Height the unit was last drawn at.</summary>
+        public float ShownHeight { get; set; }
+
+        /// <summary>When the unit's moving sound ends (seconds of the engine clock); a new one starts after it while it moves.</summary>
+        public double MoveSoundEnds { get; set; }
 
         public bool WasMoving { get; set; }
 
@@ -104,6 +128,12 @@ public partial class TerrainView
 
         public bool Gone { get; set; }
 
+        /// <summary>The attack whose weapon sound was played last (its starting tick).</summary>
+        public int AttackSoundTick { get; set; } = -1;
+
+        /// <summary>True while the fog of war hides the unit from the human player.</summary>
+        public bool FogHidden { get; set; }
+
         /// <summary>True for a building that the simulation knows as a unit that never moves.</summary>
         public bool Building { get; init; }
 
@@ -112,6 +142,15 @@ public partial class TerrainView
 
         /// <summary>How far a building under construction was when it was last drawn, 0 to 1000; -1 before the first time.</summary>
         public int BuildShown { get; set; } = -1;
+
+        /// <summary>The object type the unit is drawn as; -1 until the first look at the simulation.</summary>
+        public int TypeId { get; set; } = -1;
+
+        /// <summary>A mobile building drawn on its own while it rolls (see DrawMobileBuilding).</summary>
+        public bool Rolling { get; set; }
+
+        /// <summary>The player the simulation last said owned it; -1 until first looked at.</summary>
+        public int Owner { get; set; } = -1;
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -159,6 +198,9 @@ public partial class TerrainView
     private const int NormalSpeed = 2;
     private int _gameSpeed = NormalSpeed;
 
+    /// <summary>Extra speed for automated checks only (<c>--play-rate=</c>); 1 in play.</summary>
+    public double CheckRate { get; set; } = 1.0;
+
     /// <summary>Place of the current speed in <see cref="GameSpeeds"/>.</summary>
     public int GameSpeed
     {
@@ -177,11 +219,23 @@ public partial class TerrainView
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
-        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * GameSpeeds[_gameSpeed].Rate;
+        // In a network match the clock waits whenever this computer lacks the orders of the next turn.
+        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+        bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
+            if (!StepWorld())
+            {
+                _tickAccumulator = Math.Min(_tickAccumulator, TickSeconds);
+                stalled = true;
+                break;
+            }
+
             _tickAccumulator -= TickSeconds;
-            _world.Step();
+            NetworkTickDone();
+            RunComputerPlayers();
+            StepTechTest();
+            StepMoveTest();
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
@@ -189,12 +243,18 @@ public partial class TerrainView
             }
 
             AddTrainedUnits();
+            ShowConvertedUnits();
             LeaveTracks();
             UpdateConstruction();
             WatchEpoch();
         }
 
+        UpdateNetworkLabel(delta, stalled);
+        UpdateMatchEnd();
+        UpdateFogView();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        DrawShots((float)(_tickAccumulator / TickSeconds));
+        StepFlashes((float)delta);
         UpdateAmbience(delta);
         UpdateRallyFlag(delta);
         UpdateMoveArrows(delta);
@@ -210,6 +270,7 @@ public partial class TerrainView
 
         DrawSelection();
         DrawHealthBars();
+        ShowFarmPlots();
         HideEmptyNodes();
         UpdateTrainPanel();
         if (_labelTick != _world.Tick)
@@ -305,13 +366,20 @@ public partial class TerrainView
             _world.AddToStockpile(player, ResourceKind.Food, StartingFood);
             _world.AddToStockpile(player, ResourceKind.Stone, StartingStone);
             _world.AddToStockpile(player, ResourceKind.Gold, StartingGold);
+            if (PlayerPowers is not null && PlayerPowers.TryGetValue(player, out CivPowers powers))
+            {
+                _world.SetCivPowers(player, powers);
+            }
         }
 
-        // The computer's opening move for now: every citizen works the nearest resource.
+        ApplyMatchRules(players);
+
+        // The computers' opening move: every citizen works the nearest resource; after that they
+        // look after themselves (see RunComputerPlayers).
         int sent = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_world.IsGatherer(id) && _world.GetOwner(id) != humanPlayer)
+            if (RunsComputers && _world.IsGatherer(id) && _world.GetOwner(id) != humanPlayer && !RemotePlayers.Contains(_world.GetOwner(id)))
             {
                 sent += SendToNearestNode(id) ? 1 : 0;
             }
@@ -345,7 +413,7 @@ public partial class TerrainView
             return false;
         }
 
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(unitId), CommandType.Gather, new[] { unitId }, FixVector2.Zero, nearest));
+        Issue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(unitId), CommandType.Gather, new[] { unitId }, FixVector2.Zero, nearest));
         return true;
     }
 
@@ -382,8 +450,9 @@ public partial class TerrainView
         // Buildings, walls, trees and rocks block the cells they stand on.
         foreach (PlacedGroup group in _placedGroups)
         {
-            if (IsMobile(group))
+            if (IsMobile(group) || (IsMobileBuildingModel(group.Model) && group.Items.Count > 0 && group.Items[0].IsUnit))
             {
+                // Moving buildings close their ground in the simulation, which opens it again when they move.
                 continue;
             }
 
@@ -396,6 +465,11 @@ public partial class TerrainView
         _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
         _nodeObjects.Clear();
         _nodeShown.Clear();
+        _farmPlotsShown = 0;
+        _nodeFullAmount.Clear();
+        _selectedNode = -1;
+        _prospectsShown = 0;
+        _prospectGroup = null;
         foreach (PlacedGroup group in _placedGroups)
         {
             if (!IsMobile(group))
@@ -424,12 +498,7 @@ public partial class TerrainView
 
                 var position = new FixVector2(Fix64.FromFloatData(item.X), Fix64.FromFloatData(item.Y));
                 SceneryModel model = group.Model;
-                var stats = new UnitStats(
-                    model.HitPoints,
-                    model.Attack,
-                    Fix64.FromFloatData(model.AttackRange),
-                    Fix64.FromFloatData(model.LineOfSight),
-                    AttackCooldownTicks);
+                UnitStats stats = StatsFor(model);
                 int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
                 if (model.FamilyId == CitizenFamily)
                 {
@@ -495,6 +564,11 @@ public partial class TerrainView
 
         _nodeObjects.Clear();
         _nodeShown.Clear();
+        _farmPlotsShown = 0;
+        _nodeFullAmount.Clear();
+        _selectedNode = -1;
+        _prospectsShown = 0;
+        _prospectGroup = null;
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
@@ -585,6 +659,13 @@ public partial class TerrainView
                 _nodeObjects.Add((group, i));
                 _nodeShown.Add(true);
             }
+        }
+
+        if (kind == ResourceKind.Gold && !dropSite && group.Items.Count > 0 && _prospectGroup is null)
+        {
+            // New mines from Prospecting look like the map's own gold mines.
+            _prospectGroup = group;
+            world.DefineProspecting(MineAmount, Fix64.FromFloatData(reach));
         }
     }
 
@@ -708,7 +789,7 @@ public partial class TerrainView
             }
         }
 
-        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units and buildings alive, {moving} moving, {carrying} carried");
+        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units and buildings alive, {moving} moving, {carrying} carried; {_trackCount} tracks, track kinds {string.Join("", _trackState.ConvertAll(state => state.Item3 < 0 ? "-" : state.Item3.ToString()))}");
         foreach (int player in players)
         {
             int wood = _world.GetStockpile(player, ResourceKind.Wood);
@@ -717,7 +798,32 @@ public partial class TerrainView
             int gold = _world.GetStockpile(player, ResourceKind.Gold);
             if (wood + stone + food + gold > 0)
             {
-                text.Append($"; player {player} wood {wood} stone {stone} food {food} gold {gold}");
+                int citizens = 0;
+                int soldiers = 0;
+                int buildings = 0;
+                for (int id = 0; id < _playUnits.Count; id++)
+                {
+                    if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+                    {
+                        continue;
+                    }
+
+                    if (_playUnits[id].Building)
+                    {
+                        buildings++;
+                    }
+                    else if (_world.IsGatherer(id))
+                    {
+                        citizens++;
+                    }
+                    else
+                    {
+                        soldiers++;
+                    }
+                }
+
+                string style = player == _humanPlayer ? "human" : StyleOf(player).ToString();
+                text.Append($"; player {player} ({style}, epoch {_world.GetEpoch(player)}, {citizens} citizens, {soldiers} soldiers, {buildings} buildings) wood {wood} stone {stone} food {food} gold {gold}");
             }
         }
 
@@ -726,11 +832,41 @@ public partial class TerrainView
             text.Append($"; {Sounds.Played} sounds played, ambience '{Sounds.Ambient}'");
         }
 
+        foreach (int id in _fighters)
+        {
+            text.Append($"; fighter {id} hp {_world.GetHitPoints(id)} target {_world.GetTarget(id)} swinging {_world.IsSwinging(id)} last {_world.GetLastAttackTick(id)}");
+        }
+
+        text.Append($"; {_world.Projectiles.Count} shots in flight");
+        int farmed = 0;
+        foreach (FarmPlot plot in _world.FarmPlots)
+        {
+            farmed += _world.IsNodeFull(plot.Node) ? 1 : 0;
+        }
+
+        text.Append($"; {_world.FarmPlots.Count} farm plots, {farmed} with a farmer");
+        foreach (int id in _selected)
+        {
+            if (_world.IsAlive(id) && _world.IsMobileBuilding(id))
+            {
+                text.Append($"; mobile building {id} at {ToVector(_world.GetPosition(id))}{(_world.IsPacked(id) ? " packed" : " settled")}{(_playUnits[id].Rolling ? $", rolling on wheels, frame {_playUnits[id].ShownFrame}, time {_playUnits[id].AnimationTime:0.00}, {_playUnits[id].Nodes.Count} parts" : string.Empty)}");
+            }
+        }
+
+        if (TechTestText() is { Length: > 0 } techText)
+        {
+            text.Append($"\n{techText}");
+        }
         return text.ToString();
     }
 
+    /// <summary>
+    /// Whether the things of a group walk. Buildings never do here, also the Chinese town
+    /// centre, which the game lets pack up and move: that is not done yet.
+    /// </summary>
     private static bool IsMobile(PlacedGroup group) =>
-        group.Items.Count > 0 && group.Items[0].IsUnit && group.Model.Speed > 0.01f && float.IsFinite(group.Model.Speed);
+        group.Items.Count > 0 && group.Items[0].IsUnit && group.Model.Speed > 0.01f && float.IsFinite(group.Model.Speed)
+        && group.Model.FamilyId != BuildingFamily;
 
     /// <summary>
     /// Whether land units may stand on a cell. As in the original game this depends on the kind of
@@ -837,11 +973,19 @@ public partial class TerrainView
         _viewport.AddChild(_selectionNode);
 
         // A selected building gets a thin square outline: four bars per building.
+        // Drawn in the owner's team colour.
         var edge = new BoxMesh { Size = new Vector3(1f, 0.02f, 1f) };
-        edge.SurfaceSetMaterial(0, ringMaterial);
+        edge.SurfaceSetMaterial(0, new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = Colors.White,
+            VertexColorUseAsAlbedo = true,
+            NoDepthTest = true,
+        });
         _selectionEdges = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseColors = true,
             Mesh = edge,
             InstanceCount = 4 * MaxOutlinedBuildings,
             VisibleInstanceCount = 0,
@@ -940,7 +1084,13 @@ public partial class TerrainView
             parts = new List<(ArrayMesh, Transform3D)>();
             if (_textureLoader is not null)
             {
-                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts, next);
+                var names = new List<string>();
+                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts, next, names);
+                if (group.PartKinds is null)
+                {
+                    group.PartKinds = names.ConvertAll(PartKindOf).ToArray();
+                    group.HasTurret = Array.IndexOf(group.PartKinds, MovingPart.Turret) >= 0;
+                }
             }
 
             group.FrameMeshes[key] = parts;
@@ -1058,6 +1208,10 @@ public partial class TerrainView
                 {
                     RemoveBuilding(unit, id);
                 }
+                else if (!HideInFog(unit, id))
+                {
+                    DrawMobileBuilding(unit, id, blend, (float)delta);
+                }
 
                 continue;
             }
@@ -1068,10 +1222,16 @@ public partial class TerrainView
                 continue;
             }
 
+            if (HideInFog(unit, id))
+            {
+                continue;
+            }
+
             bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
             bool hammering = !moving && _world.IsConstructing(id);
             bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.IsHarvesting(id) || hammering);
-            if (!moving && !fighting && !unit.WasMoving)
+            bool aircraft = _world.IsAircraft(id);
+            if (!moving && !fighting && !unit.WasMoving && !aircraft)
             {
                 continue;
             }
@@ -1090,7 +1250,23 @@ public partial class TerrainView
                 // Unit models face along their own +Y axis (measured from the walk cycles: feet on
                 // the ground slide toward -Y in every walking model).
                 float wanted = MathF.Atan2(-step.X, step.Y);
-                unit.Yaw = Mathf.LerpAngle(unit.Yaw, wanted, 0.25f);
+                if (unit.Group.HasTurret && fighting)
+                {
+                    // A tank keeps its hull still and swings its turret onto the target.
+                    unit.TurretWanted = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                }
+                else
+                {
+                    unit.Yaw = Mathf.LerpAngle(unit.Yaw, wanted, 0.25f);
+                }
+            }
+
+            TurnTurret(unit, id, moving, (float)delta);
+            if (moving)
+            {
+                PlayMoveSound(unit);
+                // Wheels roll with the ground covered (their radius in the models is about 0.11).
+                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (step.Length() / Math.Max(0.01f, unit.Group.Scale) / 0.11f * (float)(delta / TickSeconds)), -Mathf.Pi, Mathf.Pi);
             }
 
             SceneryModel model = unit.Group.Model;
@@ -1108,9 +1284,15 @@ public partial class TerrainView
             {
                 action = WorkAnimation(model, _world.GetGatherNode(id));
             }
-            else if (fighting)
+            else if (fighting && _world.GetTarget(id) >= 0)
             {
-                action = model.AttackAnimation;
+                PlayAttackSound(unit, id);
+                if (ShowSwing(unit, id, blend))
+                {
+                    PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
+                    ShowGunfire(unit, id, position, unit.ShownHeight);
+                    continue;
+                }
             }
 
             if (moving)
@@ -1134,8 +1316,33 @@ public partial class TerrainView
                 ShowFrame(unit, IdleFrame(unit));
             }
 
-            PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
+            PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
+            if ((fighting || aircraft) && _world.GetTarget(id) >= 0)
+            {
+                ShowGunfire(unit, id, position, unit.ShownHeight);
+            }
         }
+    }
+
+    /// <summary>How high aircraft fly above the ground, in tiles (my choice; the tables' +724 is 2.6 for planes).</summary>
+    private const float FlightHeightTiles = 2.6f;
+
+    private readonly Dictionary<int, float> _altitude = new();
+
+    /// <summary>The height a unit is drawn at: on the ground, or for an aircraft up in the air, climbing and sinking smoothly.</summary>
+    private float UnitHeight(int id, Vector2 position, float delta)
+    {
+        float ground = GroundHeight(position.X, position.Y);
+        if (_world is null || !_world.IsAircraft(id))
+        {
+            return ground;
+        }
+
+        float wanted = _world.IsFlying(id) ? FlightHeightTiles * GridSpacing : 0.05f * GridSpacing;
+        float now = _altitude.TryGetValue(id, out float known) ? known : wanted;
+        now = Mathf.MoveToward(now, wanted, GridSpacing * 1.5f * delta);
+        _altitude[id] = now;
+        return ground + now;
     }
 
     /// <summary>The citizen animation that fits the resource being worked: axe, pickaxe or picking by hand.</summary>
@@ -1144,6 +1351,11 @@ public partial class TerrainView
         if (_world is null || node < 0)
         {
             return default;
+        }
+
+        if (_world.IsFarmPlot(node) && IsUsable(model.Farm, model))
+        {
+            return model.Farm;
         }
 
         return _world.GetNodeKind(node) switch
@@ -1196,11 +1408,21 @@ public partial class TerrainView
 
     private void PlaceUnit(PlayUnit unit, float column, float row, float height, float yaw)
     {
+        unit.ShownHeight = height;
         Transform3D placement = Placement(unit.Group.Scale, column, row, height, yaw);
         List<(ArrayMesh Mesh, Transform3D Local)> parts = unit.ShownParts;
+        MovingPart[]? kinds = unit.Group.PartKinds;
         for (int i = 0; i < unit.Nodes.Count && i < parts.Count; i++)
         {
-            unit.Nodes[i].Transform = placement * parts[i].Local;
+            MovingPart kind = kinds is not null && i < kinds.Length ? kinds[i] : MovingPart.Fixed;
+            Transform3D local = kind switch
+            {
+                // Turrets turn about their own base; wheels roll about their axle (the model's X).
+                MovingPart.Turret => parts[i].Local * new Transform3D(new Basis(Vector3.Up, unit.TurretYaw), Vector3.Zero),
+                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, unit.WheelSpin), Vector3.Zero),
+                _ => parts[i].Local,
+            };
+            unit.Nodes[i].Transform = placement * local;
         }
     }
 
@@ -1223,6 +1445,12 @@ public partial class TerrainView
     }
 
     private const int MaxOutlinedBuildings = 64;
+
+    /// <summary>A player's colour from the lobby; the world's grey for player 0 or unknown players.</summary>
+    private Color TeamColor(int owner) =>
+        _objects is not null && owner > 0 && owner < _objects.Players.Count
+            ? new Color(_objects.Players[owner].Red, _objects.Players[owner].Green, _objects.Players[owner].Blue)
+            : new Color(0.75f, 0.75f, 0.75f);
     private const float OutlineThickness = 0.035f;
 
     private void DrawSelection()
@@ -1255,6 +1483,11 @@ public partial class TerrainView
                 _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, high.Z))));
                 _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(low.X, 0f, midZ))));
                 _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(high.X, 0f, midZ))));
+                Color team = TeamColor(_world?.GetOwner(id) ?? 0);
+                for (int bar = edges - 4; bar < edges; bar++)
+                {
+                    _selectionEdges.SetInstanceColor(bar, team);
+                }
             }
             else if (rings < _selectionRings.InstanceCount)
             {
@@ -1262,6 +1495,14 @@ public partial class TerrainView
                 float size = RingRadius(unit) / RingMeshRadius;
                 _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), world));
             }
+        }
+
+        if (_selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
+            && _world.GetNodeAmount(_selectedNode) > 0 && rings < _selectionRings.InstanceCount)
+        {
+            Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
+            float size = Math.Clamp(_world.GetNodeReach(_selectedNode).ToFloat() * 0.6f, 0.3f, 3f) / RingMeshRadius;
+            _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.06f)));
         }
 
         _selectionRings.VisibleInstanceCount = rings;
@@ -1337,7 +1578,7 @@ void fragment() {
             int hitPoints = _world.GetHitPoints(id);
             int full = _world.GetMaxHitPoints(id);
             PlayUnit unit = _playUnits[id];
-            if (!_world.IsAlive(id) || unit.Gone || shown >= _healthBars.InstanceCount
+            if (!_world.IsAlive(id) || unit.Gone || unit.FogHidden || shown >= _healthBars.InstanceCount
                 || (hitPoints >= full && !_selected.Contains(id))
                 || (unit.Building && _world.IsUnderConstruction(id)))
             {
@@ -1417,6 +1658,23 @@ void fragment() {
             direction.X -= 1f;
         }
 
+        // Arrow keys at the chosen speed (5 is the old speed).
+        float speed = GameSettings.KeyScrollSpeed / 5f;
+
+        // The mouse at an edge of the window scrolls that way, as in the game.
+        if (direction == Vector2.Zero && GameSettings.EdgeScrollSpeed > 0 && !Paused && DisplayServer.WindowIsFocused())
+        {
+            const float Margin = 4f;
+            Vector2 mouse = GetViewport().GetMousePosition();
+            Vector2 size = GetViewport().GetVisibleRect().Size;
+            if (mouse.X >= 0f && mouse.Y >= 0f && mouse.X <= size.X && mouse.Y <= size.Y)
+            {
+                direction.X = mouse.X <= Margin ? -1f : mouse.X >= size.X - Margin ? 1f : 0f;
+                direction.Y = mouse.Y <= Margin ? 1f : mouse.Y >= size.Y - Margin ? -1f : 0f;
+                speed = GameSettings.EdgeScrollSpeed / 5f;
+            }
+        }
+
         if (direction == Vector2.Zero)
         {
             return;
@@ -1425,7 +1683,7 @@ void fragment() {
         Basis basis = _camera.GlobalTransform.Basis;
         Vector3 right = new Vector3(basis.X.X, 0f, basis.X.Z).Normalized();
         Vector3 forward = new Vector3(-basis.Z.X, 0f, -basis.Z.Z).Normalized();
-        _target += ((right * direction.X) + (forward * direction.Y)) * _distance * 0.6f * delta;
+        _target += ((right * direction.X) + (forward * direction.Y)) * _distance * 0.6f * speed * delta;
         UpdateCamera();
     }
 
@@ -1469,6 +1727,20 @@ void fragment() {
         {
             _distance *= 1.14f;
             UpdateCamera();
+        }
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && _flareMode && TryPickGround(button.Position, out Vector2 flareTile))
+        {
+            HudFlareAt(flareTile);
+        }
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || GiveOrderAt(button.Position)))
+        {
+            return;
+        }
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null))
+        {
+            _givingInnovation = -1;
+            _movingBuilding = -1;
+            _orderMode = null;
         }
         else if (button.ButtonIndex == MouseButton.Left && button.Pressed)
         {
@@ -1518,6 +1790,12 @@ void fragment() {
                 return;
             }
 
+            if (site >= 0 && _playUnits[site].Building && OrderDropOff(site))
+            {
+                PlayOrderSound();
+                return;
+            }
+
             int enemy = PickUnit(button.Position, ownOnly: false, othersOnly: true);
             if (enemy >= 0 && OrderAttack(enemy))
             {
@@ -1542,6 +1820,7 @@ void fragment() {
 
     private void SelectUnits(Rect2 box, bool addToSelection)
     {
+        _selectedNode = -1;
         if (!addToSelection)
         {
             _selected.Clear();
@@ -1554,6 +1833,11 @@ void fragment() {
             if (picked >= 0 && !_selected.Contains(picked))
             {
                 _selected.Add(picked);
+            }
+            else if (picked < 0 && _selected.Count == 0)
+            {
+                // A click on a tree, mine or bush shows what is left in it.
+                _selectedNode = PickNode(box.GetCenter());
             }
 
             return;
@@ -1622,7 +1906,7 @@ void fragment() {
         {
             PlayUnit unit = _playUnits[id];
             bool own = _humanPlayer < 0 || _world is null || _world.GetOwner(id) == _humanPlayer;
-            if (unit.Dead || unit.Building != buildings || (ownOnly && !own) || (othersOnly && own && _humanPlayer >= 0))
+            if (unit.Dead || unit.FogHidden || unit.Building != buildings || (ownOnly && !own) || (othersOnly && own && _humanPlayer >= 0))
             {
                 continue;
             }
@@ -1711,7 +1995,7 @@ void fragment() {
 
         foreach ((int owner, List<int> units) in byOwner)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Gather, units, FixVector2.Zero, node));
+            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Gather, units, FixVector2.Zero, node));
         }
 
         Vector2 tile = ToVector(_world.GetNodePosition(node));
@@ -1742,7 +2026,7 @@ void fragment() {
         foreach (int id in _selected)
         {
             int owner = _world.GetOwner(id);
-            if (owner == targetOwner || id == targetId || _playUnits[id].Building)
+            if (_world.AreAllies(owner, targetOwner) || id == targetId || _playUnits[id].Building)
             {
                 continue;
             }
@@ -1763,7 +2047,7 @@ void fragment() {
 
         foreach ((int owner, List<int> units) in byOwner)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Attack, units, FixVector2.Zero, targetId));
+            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Attack, units, FixVector2.Zero, targetId));
         }
 
         Vector2 tile = _playUnits[targetId].Current;
@@ -1775,6 +2059,36 @@ void fragment() {
             _orderMarkerTime = 0.8;
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// Sends the selected citizens that carry something to one of their own drop-off buildings to
+    /// leave it there; the others walk over. False when none of them carries anything it takes.
+    /// </summary>
+    private bool OrderDropOff(int building)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        var carriers = new List<int>();
+        foreach (int id in _selected)
+        {
+            if (_world.GetOwner(id) == _humanPlayer && _world.CanDropOffAt(id, building))
+            {
+                carriers.Add(id);
+            }
+        }
+
+        if (carriers.Count == 0)
+        {
+            return false;
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.DropOff, carriers.ToArray(), FixVector2.Zero, building));
+        ShowMoveArrows(_playUnits[building].Current);
         return true;
     }
 
@@ -1807,7 +2121,7 @@ void fragment() {
         var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
         foreach ((int owner, List<int> units) in byOwner)
         {
-            _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target));
+            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target));
         }
 
         if (byOwner.Count > 0 && ShowMoveArrows(tile))

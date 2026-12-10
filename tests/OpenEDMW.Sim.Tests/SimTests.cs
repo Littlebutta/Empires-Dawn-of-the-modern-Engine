@@ -270,7 +270,10 @@ public class SimTests
         Assert.Equal(100, world.GetNodeAmount(mine));
         Assert.False(world.IsGathering(worker));
         Assert.False(world.IsGathering(soldier));
-        Assert.Equal(NavGrid.CellCenter(5, 3), world.GetPosition(soldier));
+
+        // The soldier never went anywhere; the worker walking past may have nudged it aside.
+        FixVector2 stood = world.GetPosition(soldier) - NavGrid.CellCenter(5, 3);
+        Assert.True(stood.Length < Fix64.FromRatio(1, 2));
     }
 
     [Fact]
@@ -386,6 +389,52 @@ public class SimTests
 
         Assert.Equal(4, map.Objects.Count(o => o.Kind == MapObjectKind.TownCenter));
         Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.Tree) > 150);
+    }
+
+    [Fact]
+    public void True_random_maps_mix_features_and_keep_starts_dry_and_level()
+    {
+        int withWater = 0;
+        int withCliffs = 0;
+        var looks = new HashSet<(bool Water, bool Cliffs, int Trees)>();
+        for (int seed = 1; seed <= 16; seed++)
+        {
+            SkirmishMap map = SkirmishMap.Generate(seed, 128, 4, SkirmishMapType.TrueRandom);
+            SkirmishMap again = SkirmishMap.Generate(seed, 128, 4, SkirmishMapType.TrueRandom);
+            Assert.Equal(map.Objects, again.Objects);
+            int water = 0;
+            int cliffs = 0;
+            for (int row = 0; row < map.PointsPerSide; row++)
+            {
+                for (int column = 0; column < map.PointsPerSide; column++)
+                {
+                    Assert.Equal(map.GetHeight(column, row), again.GetHeight(column, row));
+                    water += map.IsUnderWater(column, row) ? 1 : 0;
+                    cliffs += map.IsCliff(column, row) ? 1 : 0;
+                }
+            }
+
+            int points = map.PointsPerSide * map.PointsPerSide;
+            withWater += water > points / 50 ? 1 : 0;
+            withCliffs += cliffs > points / 200 ? 1 : 0;
+            looks.Add((water > points / 50, cliffs > points / 200, map.Objects.Count(o => o.Kind == MapObjectKind.Tree) / 200));
+            foreach ((int x, int y) in map.Starts)
+            {
+                Assert.True(map.GetHeight(x, y) > 100);
+                Assert.Equal(map.GetHeight(x, y), map.GetHeight(x + 5, y - 5));
+                Assert.False(map.IsCliff(x, y));
+            }
+
+            foreach (MapObject item in map.Objects)
+            {
+                Assert.True(map.GetHeight(item.X.FloorToInt(), item.Y.FloorToInt()) > 0, $"seed {seed}: {item.Kind} under water");
+            }
+
+            Assert.Equal(4, map.Objects.Count(o => o.Kind == MapObjectKind.TownCenter));
+        }
+
+        Assert.True(withWater >= 4 && withCliffs is >= 4 and <= 15, $"water {withWater}, cliffs {withCliffs}, looks {looks.Count}");
+        Assert.True(looks.Count >= 4);
     }
 
     [Fact]

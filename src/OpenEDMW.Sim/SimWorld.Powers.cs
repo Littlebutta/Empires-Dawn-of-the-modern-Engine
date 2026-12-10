@@ -1,0 +1,386 @@
+namespace OpenEDMW.Sim;
+
+/// <summary>
+/// The nations' own powers, as the game's manual describes them. The numbers (how much faster,
+/// how long, how often) are not in the manual and are guesses.
+/// </summary>
+public sealed partial class SimWorld
+{
+    /// <summary>Ticks an ability rests after use before it can be used again.</summary>
+    public const int PowerRestTicks = 90 * TicksPerSecond;
+
+    private const int MasonsGuildEvery = 3;
+    private const int PlannedCitiesEvery = 4;
+    private const int MedicalHealEvery = 2 * TicksPerSecond;
+    private const int MiningCampEvery = 5 * TicksPerSecond;
+    private const int MiningCampAmount = 3;
+    private const int DrillTicks = 15 * TicksPerSecond;
+    private const int TiredTicks = 10 * TicksPerSecond;
+    private const int ZenTicks = 20 * TicksPerSecond;
+    private const int MonsoonTicks = 30 * TicksPerSecond;
+    private const int ButtressPercent = 25;
+    private static readonly Fix64 ZenRadius = Fix64.FromInt(6);
+    private static readonly Fix64 MiningCampReach = Fix64.FromInt(3);
+
+    private readonly SortedDictionary<int, CivPowers> _civPowers = new();
+    private readonly SortedDictionary<(int Player, int Power), int> _powerReadyAt = new();
+    private readonly SortedDictionary<int, int> _drillUntil = new();
+    private readonly SortedDictionary<int, int> _tiredUntil = new();
+    private readonly SortedDictionary<int, int> _slowUntil = new();
+    private readonly SortedSet<int> _defensiveTypes = new();
+    private readonly SortedSet<int> _miningCampTypes = new();
+    private int _hitter = -1;
+
+    /// <summary>Gives a player its nation's powers; call before the player's starting units are placed.</summary>
+    public void SetCivPowers(int player, CivPowers powers)
+    {
+        _civPowers[player] = powers;
+        void Bonus(GatherGroup group, int percent)
+        {
+            if (!_gatherBonus.TryGetValue(player, out int[]? bonus))
+            {
+                bonus = new int[GatherGroupCount];
+                _gatherBonus[player] = bonus;
+            }
+
+            bonus[(int)group] += percent;
+        }
+
+        if ((powers & CivPowers.AncientDynasties) != 0)
+        {
+            Bonus(GatherGroup.Farm, 10);
+            Bonus(GatherGroup.Forage, 10);
+            Bonus(GatherGroup.Fish, 10);
+        }
+
+        if ((powers & CivPowers.ProvincialMarkets) != 0)
+        {
+            Bonus(GatherGroup.Forage, 20);
+            Bonus(GatherGroup.Fish, 20);
+            Bonus(GatherGroup.Gold, 20);
+        }
+
+        if ((powers & CivPowers.MiningGuild) != 0)
+        {
+            Bonus(GatherGroup.Stone, 20);
+        }
+    }
+
+    /// <summary>The powers a player's nation has.</summary>
+    public CivPowers GetCivPowers(int player) => _civPowers.TryGetValue(player, out CivPowers powers) ? powers : CivPowers.None;
+
+    /// <summary>Whether a player's nation has a power.</summary>
+    public bool HasPower(int player, CivPowers power) => (GetCivPowers(player) & power) != 0;
+
+    /// <summary>Marks a building type as a wall or tower, for Buttressed Defenses.</summary>
+    public void DefineDefensiveType(int typeId) => _defensiveTypes.Add(typeId);
+
+    /// <summary>Marks a building type as a mining camp, for Welsh Mining Camps.</summary>
+    public void DefineMiningCampType(int typeId) => _miningCampTypes.Add(typeId);
+
+    /// <summary>Ticks until an ability can be used again; 0 when ready.</summary>
+    public int GetPowerRest(int player, PowerKind power) =>
+        Math.Max(0, (_powerReadyAt.TryGetValue((player, (int)power), out int ready) ? ready : 0) - Tick);
+
+    /// <summary>Whether a unit is under Martial Arts (faster) or tired after it.</summary>
+    public bool IsDrilled(int unitId) => Until(_drillUntil, unitId) > Tick;
+
+    /// <summary>Whether a unit is tired after Martial Arts.</summary>
+    public bool IsTired(int unitId) => Until(_tiredUntil, unitId) > Tick;
+
+    /// <summary>Whether a player's units are slowed by a Monsoon.</summary>
+    public bool IsSlowed(int player) => Until(_slowUntil, player) > Tick;
+
+    /// <summary>The ability's own power flag.</summary>
+    private static CivPowers PowerFlag(PowerKind power) => power switch
+    {
+        PowerKind.MartialArts => CivPowers.MartialArts,
+        PowerKind.ZenMaster => CivPowers.ZenMaster,
+        _ => CivPowers.Monsoon,
+    };
+
+    private void UsePower(PlayerCommand command)
+    {
+        int player = command.PlayerId;
+        var power = (PowerKind)command.TargetUnitId;
+        if (!Enum.IsDefined(power) || !HasPower(player, PowerFlag(power)) || GetPowerRest(player, power) > 0)
+        {
+            return;
+        }
+
+        bool used = false;
+        switch (power)
+        {
+            case PowerKind.MartialArts:
+                foreach (int unit in command.UnitIds)
+                {
+                    if (IsAlive(unit) && _owner[unit] == player && _attackDamage[unit] > 0 && _carryCapacity[unit] == 0 && !_buildingTypes.ContainsKey(_typeId[unit]))
+                    {
+                        _drillUntil[unit] = Tick + DrillTicks;
+                        _tiredUntil[unit] = Tick + DrillTicks + TiredTicks;
+                        used = true;
+                    }
+                }
+
+                break;
+            case PowerKind.ZenMaster:
+                foreach (int temple in command.UnitIds)
+                {
+                    if (IsAlive(temple) && _owner[temple] == player && _buildLeft[temple] == 0)
+                    {
+                        foreach (int other in UnitsNear(new FixVector2(_x[temple], _y[temple]), ZenRadius))
+                        {
+                            if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
+                            {
+                                _toughUntil[other] = Tick + ZenTicks;
+                                used = true;
+                            }
+                        }
+
+                        break;
+                    }
+                }
+
+                break;
+            case PowerKind.Monsoon:
+                foreach (int enemy in Enemies(player))
+                {
+                    _slowUntil[enemy] = Tick + MonsoonTicks;
+                }
+
+                used = true;
+                break;
+        }
+
+        if (used)
+        {
+            _powerReadyAt[(player, (int)power)] = Tick + PowerRestTicks;
+        }
+    }
+
+    /// <summary>A unit's step this tick: slowed by rages, tiredness and monsoons, quickened by Martial Arts.</summary>
+    private Fix64 PowerStep(int unit, Fix64 step)
+    {
+        if (IsDrilled(unit))
+        {
+            step = step * Fix64.FromRatio(13, 10);
+        }
+        else if (IsTired(unit))
+        {
+            step = step * Fix64.FromRatio(8, 10);
+        }
+
+        if (_owner[unit] != NeutralPlayer && IsSlowed(_owner[unit]))
+        {
+            step = step * Fix64.FromRatio(6, 10);
+        }
+
+        return step;
+    }
+
+    /// <summary>How many ticks of rest after a blow pass this tick: two under Martial Arts, now and then none when tired.</summary>
+    private int CooldownStep(int unit)
+    {
+        if (IsDrilled(unit))
+        {
+            return 2;
+        }
+
+        return IsTired(unit) && Tick % 4 == 0 ? 0 : 1;
+    }
+
+    /// <summary>How far a unit sees: Watchmen let Frankish citizens see half as far again.</summary>
+    private Fix64 SightOf(int unit)
+    {
+        Fix64 sight = _sightRange[unit];
+        if (_carryCapacity[unit] > 0 && HasPower(_owner[unit], CivPowers.Watchmen))
+        {
+            sight = sight * Fix64.FromRatio(3, 2);
+        }
+
+        return IsInDarkness(_owner[unit]) ? sight / Fix64.FromInt(2) : sight;
+    }
+
+    /// <summary>Extra hit points a new building of a type gets from its player's powers and technologies, in percent.</summary>
+    private int BuildingPercent(int player, int typeId) =>
+        GetBuildingBonus(player) + (_defensiveTypes.Contains(typeId) && HasPower(player, CivPowers.ButtressedDefenses) ? ButtressPercent : 0);
+
+    /// <summary>The once-a-tick work of the powers that act on their own.</summary>
+    private void StepPowers()
+    {
+        if (_civPowers.Count == 0)
+        {
+            return;
+        }
+
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (!_alive[unit])
+            {
+                continue;
+            }
+
+            int owner = _owner[unit];
+            CivPowers powers = GetCivPowers(owner);
+            if (powers == CivPowers.None)
+            {
+                continue;
+            }
+
+            bool building = _buildingTypes.ContainsKey(_typeId[unit]);
+            if (building && _buildLeft[unit] > 0)
+            {
+                // Masons finish what was started; planners speed up the work in hand.
+                bool started = _buildLeft[unit] < _buildTotal[unit];
+                if ((powers & CivPowers.MasonsGuild) != 0 && started && (Tick + unit) % MasonsGuildEvery == 0)
+                {
+                    AdvanceBuild(unit);
+                }
+
+                if ((powers & CivPowers.PlannedCities) != 0 && started && HasBuilderAt(unit) && (Tick + unit) % PlannedCitiesEvery == 0 && _buildLeft[unit] > 0)
+                {
+                    AdvanceBuild(unit);
+                }
+
+                continue;
+            }
+
+            if (building && (powers & CivPowers.WelshMiningCamps) != 0 && _miningCampTypes.Contains(_typeId[unit]) && (Tick + 1) % MiningCampEvery == 0)
+            {
+                MineBeneath(unit);
+                continue;
+            }
+
+            if (!building && (powers & CivPowers.MedicalSchool) != 0 && (Tick + unit) % MedicalHealEvery == 0
+                && _hitPoints[unit] < _maxHitPoints[unit] && !IsMoving(unit) && _target[unit] < 0 && _gatherPhase[unit] == GatherIdle && _buildJob[unit] < 0)
+            {
+                _hitPoints[unit]++;
+            }
+        }
+    }
+
+    /// <summary>Whether anyone is working on a building at the moment.</summary>
+    private bool HasBuilderAt(int building)
+    {
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _buildJob[unit] == building && !IsMoving(unit))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>A Welsh mining camp takes gold or stone from the mine under or beside it.</summary>
+    private void MineBeneath(int camp)
+    {
+        int found = -1;
+        Fix64 best = (MiningCampReach + _radius[camp]) * (MiningCampReach + _radius[camp]);
+        for (int node = 0; node < _nodeKind.Count; node++)
+        {
+            var kind = (ResourceKind)_nodeKind[node];
+            if (_nodeAmount[node] <= 0 || kind is not (ResourceKind.Gold or ResourceKind.Stone) || IsNodeBlocked(node))
+            {
+                continue;
+            }
+
+            Fix64 dx = _nodeX[node] - _x[camp];
+            Fix64 dy = _nodeY[node] - _y[camp];
+            Fix64 squared = (dx * dx) + (dy * dy);
+            if (squared <= best)
+            {
+                best = squared;
+                found = node;
+            }
+        }
+
+        if (found < 0)
+        {
+            return;
+        }
+
+        int amount = Math.Min(_nodeAmount[found], MiningCampAmount);
+        _nodeAmount[found] -= amount;
+        AddToStockpile(_owner[camp], (ResourceKind)_nodeKind[found], amount);
+    }
+
+    /// <summary>What follows a death: Bondservants and the Garde Nationale.</summary>
+    private void OnKilled(int unit)
+    {
+        int killer = _hitter;
+        int victimOwner = _owner[unit];
+        if (killer >= 0 && killer < _owner.Count && _carryCapacity[unit] > 0 && HasPower(_owner[killer], CivPowers.Bondservants))
+        {
+            int centre = TownCentreOf(_owner[killer]);
+            if (centre >= 0 && CitizenTypeFor(centre) is { } citizen)
+            {
+                int spawned = SpawnBeside(centre, citizen);
+                ApplyInnovation(spawned);
+            }
+        }
+
+        if (_buildingTypes.ContainsKey(_typeId[unit]) && _buildLeft[unit] == 0 && HasPower(victimOwner, CivPowers.GardeNationale) && (unit + Tick) % 2 == 0)
+        {
+            UnitType? cheapest = null;
+            int cheapestPrice = int.MaxValue;
+            foreach (UnitType type in _unitTypes.Values)
+            {
+                int price = type.Wood + type.Stone + type.Food + type.Gold;
+                if (type.CarryCapacity == 0 && type.Stats.AttackDamage > 0 && type.SpeedPerSecond > Fix64.Zero
+                    && IsTypeAvailable(victimOwner, type.TypeId) && price < cheapestPrice)
+                {
+                    cheapest = type;
+                    cheapestPrice = price;
+                }
+            }
+
+            if (cheapest is { } guard)
+            {
+                int spawned = SpawnBeside(unit, guard);
+                ApplyInnovation(spawned);
+            }
+        }
+    }
+
+    /// <summary>The citizen type a town centre trains, if any.</summary>
+    private UnitType? CitizenTypeFor(int centre)
+    {
+        foreach (UnitType type in _unitTypes.Values)
+        {
+            if (type.CarryCapacity > 0 && type.TrainedAtTypeId == _typeId[centre])
+            {
+                return type;
+            }
+        }
+
+        return null;
+    }
+
+    private void MixPowerState(Action<long> mix)
+    {
+        foreach ((int player, CivPowers powers) in _civPowers)
+        {
+            mix(player);
+            mix((long)powers);
+        }
+
+        foreach (((int player, int power), int ready) in _powerReadyAt)
+        {
+            mix(player);
+            mix(power);
+            mix(ready);
+        }
+
+        foreach (SortedDictionary<int, int> table in new[] { _drillUntil, _tiredUntil, _slowUntil })
+        {
+            mix(table.Count);
+            foreach ((int key, int until) in table)
+            {
+                mix(key);
+                mix(until);
+            }
+        }
+    }
+}

@@ -36,6 +36,13 @@ public enum SkirmishMapType
 
     /// <summary>An island for every player and smaller ones between them.</summary>
     Islands = 3,
+
+    /// <summary>
+    /// Anything goes: each map rolls its own mix of the other types' features (mountain ranges,
+    /// a coast, lakes and inland seas, winding rivers with fords, islands), and how much sand and
+    /// forest it has.
+    /// </summary>
+    TrueRandom = 4,
 }
 
 /// <summary>One thing placed on a generated map.</summary>
@@ -172,7 +179,12 @@ public sealed class SkirmishMap
         }
 
         map.ShapeGround(hillSeed, sandSeed);
-        if (type != SkirmishMapType.Plains)
+        int forestShare = 100;
+        if (type == SkirmishMapType.TrueRandom)
+        {
+            forestShare = map.ShapeTrueRandom(new SimRandom(seed ^ 0x2545F491));
+        }
+        else if (type != SkirmishMapType.Plains)
         {
             // Drawn after the plain ground so that plains maps stay exactly as they were.
             var shapeRandom = new SimRandom(seed ^ 0x5F3759DF);
@@ -198,7 +210,7 @@ public sealed class SkirmishMap
             map.PlaceStart(player + 1, map._starts[player], random);
         }
 
-        map.ScatterResources(random);
+        map.ScatterResources(random, forestShare);
         return map;
     }
 
@@ -350,6 +362,89 @@ public sealed class SkirmishMap
         }
     }
 
+    /// <summary>
+    /// Shapes a true random map: every feature of the other map types is rolled on its own, so one
+    /// map may be a mountainous continent cut by a river and the next a lake country of islands.
+    /// Returns how much forest to scatter, in percent of the usual amount.
+    /// </summary>
+    private int ShapeTrueRandom(SimRandom random)
+    {
+        int ridgeSeed = random.Next(1 << 20);
+        int rangeSeed = random.Next(1 << 20);
+        int coastSeed = random.Next(1 << 20);
+        int lakeSeed = random.Next(1 << 20);
+        int riverSeed = random.Next(1 << 20);
+        int fordSeed = random.Next(1 << 20);
+        int sandSeed = random.Next(1 << 20);
+
+        // At least one feature, so it never comes out as plain grassland.
+        bool mountains, coast, lakes, rivers, islands;
+        do
+        {
+            mountains = random.Next(100) < 60;
+            islands = random.Next(100) < 20;
+            coast = !islands && random.Next(100) < 45;
+            lakes = random.Next(100) < 55;
+            rivers = random.Next(100) < 45;
+        }
+        while (!(mountains || coast || lakes || rivers || islands));
+
+        int lakeLevel = 560 + random.Next(220);
+        int riverWidth = 22 + random.Next(26);
+        int riverSpacing = 26 + random.Next(30);
+        int sandLevel = 640 + random.Next(300);
+        int forestShare = 50 + random.Next(110);
+
+        if (mountains)
+        {
+            RaiseMountains(ridgeSeed, rangeSeed);
+        }
+
+        if (islands)
+        {
+            SinkBetweenIslands(random);
+        }
+
+        for (int row = 0; row < PointsPerSide; row++)
+        {
+            for (int column = 0; column < PointsPerSide; column++)
+            {
+                _sand[(row * PointsPerSide) + column] = DistanceToStart(column, row) > StartClearRadius
+                    && Noise(sandSeed, column, row, 14) > sandLevel;
+                int landness = int.MaxValue;
+                if (coast)
+                {
+                    int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
+                    landness = Math.Min(landness, (edge * 1024) - 1024 - (Noise(coastSeed, column, row, 18) * Math.Max(3, Tiles / 9)));
+                }
+
+                if (lakes)
+                {
+                    // Low ground of broad noise fills with water: ponds, lakes or inland seas.
+                    landness = Math.Min(landness, (lakeLevel - Noise(lakeSeed, column, row, 30)) * 12);
+                }
+
+                if (rivers && Noise(fordSeed, column, row, 16) < 800)
+                {
+                    // A river winds along the middle value of a noise field; fords break it where a
+                    // second noise runs high, so no river shuts a player in.
+                    int fromMiddle = Math.Abs(Noise(riverSeed, column, row, riverSpacing) - 512);
+                    landness = Math.Min(landness, (fromMiddle - riverWidth) * 20);
+                }
+
+                if (landness != int.MaxValue)
+                {
+                    // Land rises gently toward every start, so a town never stands on a cliff above the water.
+                    landness = Math.Max(landness, (StartClearRadius + 3 - DistanceToStart(column, row)) * 1024);
+                    Sink(column, row, landness);
+                }
+            }
+        }
+
+        MarkCliffs();
+        return forestShare;
+    }
+
     /// <summary>Marks the points where the ground is too steep to walk on.</summary>
     private void MarkCliffs()
     {
@@ -439,9 +534,9 @@ public sealed class SkirmishMap
         PlaceForest(start.X - (towardX * 9), start.Y - (towardY * 5), 18, 3, random);
     }
 
-    private void ScatterResources(SimRandom random)
+    private void ScatterResources(SimRandom random, int forestShare)
     {
-        int forests = Tiles * Tiles / 260;
+        int forests = Tiles * Tiles * forestShare / 26000;
         for (int i = 0; i < forests; i++)
         {
             int x = random.Next(Tiles);

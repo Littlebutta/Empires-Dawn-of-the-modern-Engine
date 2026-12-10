@@ -3,6 +3,28 @@
 A clean-room C# (.NET 8) and Godot 4 reimplementation of the engine behind
 *Empires: Dawn of the Modern World* (2003), focused on multiplayer skirmish.
 
+<p align="center">
+  <a href="https://github.com/Littlebutta/Empires-Dawn-of-the-modern-Engine/releases/latest/download/OpenEDMW.Launcher.exe">
+    <img alt="Download OpenEDMW for Windows" src="https://img.shields.io/badge/Download-OpenEDMW%20for%20Windows-1f4fa8?style=for-the-badge&logo=windows&logoColor=white&labelColor=0b2a66">
+  </a>
+  <br>
+  <a href="https://github.com/Littlebutta/Empires-Dawn-of-the-modern-Engine/releases/latest">
+    <img alt="Latest release" src="https://img.shields.io/github/v/release/Littlebutta/Empires-Dawn-of-the-modern-Engine?label=latest&color=d4a017">
+  </a>
+</p>
+
+## Play
+
+1. Click **Download** above to get `OpenEDMW.Launcher.exe`.
+2. Put it in a folder of its own, for example `Desktop\OpenEDMW`, and run it. The game is installed
+   next to it, in a `game` folder.
+3. The launcher updates itself and the game every time it starts, then **Install and play** or
+   **Play** starts the game. Everyone in a multiplayer match needs the same version.
+
+You need your own installed copy of *Empires: Dawn of the Modern World* (GOG or the original disc).
+The game finds it by itself, or asks you for the folder the first time. Windows may warn about an
+unrecognised app because the launcher is not signed: choose **More info**, then **Run anyway**.
+
 **No game assets are included or may be committed.** Everything is loaded at runtime
 from your own installed copy of the game (GOG or original disc).
 
@@ -47,6 +69,23 @@ Maps live in the campaign archives, so keep "Include campaign archives" ticked.
 
 The viewer also shows `db/dbtechtree.dat` as a typed table (epoch, kind, costs, build time and which objects build each entry), and `tools/OpenEDMW.Tools.ScnInfo` lists the object types placed in a scenario.
 
+## Multiplayer (Milestone 3, in progress)
+
+Matches over the network use deterministic lockstep (`src/OpenEDMW.Net`): orders are sealed by
+the host into 100 ms turns a few turns ahead, every computer runs the same orders on the same
+tick, and checksums are compared every half second. Computer players run on the host only.
+
+- **Steam:** press Multiplayer on the main menu. OpenEDMW makes a friends-only Steam lobby and
+  shows the game's lobby screen with an Invite Friends button (Steam's invite window). Friends
+  join by accepting the invite or with "Join Game" in the friends list. Until OpenEDMW has its own
+  Steam app id it uses Valve's test app 480 ("Spacewar"); put another id in
+  `client/steam_appid.txt` to change it. The Steam overlay (Shift+Tab) only appears when Steam
+  starts the program: add Godot as a non-Steam game with the launch options
+  `--path "<this folder>\client"` and start it from the Steam library.
+- **Direct:** `run-multiplayer-test.bat` opens two windows on one computer, a host and a joiner
+  (`--host-direct[=port]` and `--join=address[:port]`, port 27615 by default; `--no-steam`
+  skips Steam).
+
 ## Skirmish (Milestone 2, in progress)
 
 The program opens on a main menu. **Skirmish** asks for a map size, the number of opponents and a map number,
@@ -72,3 +111,11 @@ shown under the map (amounts and rates are guesses). Ships are not in yet.
 Automated model checks: `--select=models/<name>.cem --model-frame=<n> --screenshot=<png>` shows one animation frame of a model.
 
 `tools/OpenEDMW.Tools.Extract` (`edmwextract --out=<dir> [--game=<dir>] [--list] <text>...`) copies files out of the game's archives for study; never commit what it writes.
+
+## Releasing
+
+Push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The Release workflow tests the code,
+exports the game with Godot, builds the launcher and publishes `OpenEDMW.Launcher.exe`,
+`OpenEDMW-Launcher-win-x64.zip` and `OpenEDMW-Game-win-x64.zip` as a GitHub Release. Running
+launchers pick the new version up on their next start. Pull requests run the same build and keep
+the files as workflow artifacts without publishing them.

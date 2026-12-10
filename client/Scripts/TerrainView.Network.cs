@@ -1,0 +1,253 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Net;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// A match played over the network. Every order goes through the <see cref="LockstepSession"/>,
+/// which hands it to the simulation on the same tick on every computer; ticks only run when the
+/// session holds their orders. Computer players are run by the host alone, and their orders
+/// travel like a person's.
+/// </summary>
+public partial class TerrainView
+{
+    private Label? _netLabel;
+    private double _waitingSeconds;
+    private string? _netNote;
+    private double _netNoteSeconds;
+
+    /// <summary>The network match this view plays; null for a match on this computer only.</summary>
+    public LockstepSession? Lockstep { get; private set; }
+
+    /// <summary>Players run by people on other computers: the computer players leave them alone.</summary>
+    public IReadOnlySet<int> RemotePlayers { get; private set; } = new HashSet<int>();
+
+    /// <summary>
+    /// True where computer players think: on the host of a network match, or always on one
+    /// computer. Joiners only carry out the orders the host sends.
+    /// </summary>
+    private bool RunsComputers => !Replaying && (Lockstep is null || Lockstep.IsHost);
+
+    /// <summary>Makes the next match a network match; null makes it a match on this computer.</summary>
+    public void UseNetwork(LockstepSession? lockstep, IReadOnlySet<int>? remotePlayers)
+    {
+        if (Lockstep is not null)
+        {
+            Lockstep.DesyncDetected -= OnDesync;
+            Lockstep.PlayerLeft -= OnPlayerLeft;
+            Lockstep.HostLost -= OnHostLost;
+        }
+
+        Lockstep = lockstep;
+        RemotePlayers = remotePlayers ?? new HashSet<int>();
+        _netNote = null;
+        _waitingSeconds = 0;
+        if (lockstep is not null)
+        {
+            lockstep.DesyncDetected += OnDesync;
+            lockstep.PlayerLeft += OnPlayerLeft;
+            lockstep.HostLost += OnHostLost;
+        }
+    }
+
+    /// <summary>
+    /// Gives an order: straight to the simulation in a match on this computer, through the
+    /// network session in a network match (it then runs a few ticks later everywhere).
+    /// </summary>
+    private void Issue(PlayerCommand command)
+    {
+        if (Replaying)
+        {
+            // A recorded game plays its own orders only.
+            return;
+        }
+
+        RecordOrder(command);
+        if (Lockstep is not null)
+        {
+            Lockstep.Submit(command);
+        }
+        else
+        {
+            _world?.Enqueue(command);
+        }
+    }
+
+    /// <summary>Switches a cheat on or off for this computer's player, on the next tick.</summary>
+    public void UseCheat(CheatCode code)
+    {
+        if (_world is not null && _humanPlayer > 0)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)code));
+        }
+    }
+
+    /// <summary>The tick of the running match; 0 without one.</summary>
+    public int MatchTick => _world?.Tick ?? 0;
+
+    /// <summary>One line on this player's cheats and stockpiles, for automated checks.</summary>
+    public string CheatSummary()
+    {
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return "no match";
+        }
+
+        return $"player {_humanPlayer} gooch {(_world.HasCheat(_humanPlayer, CheatCode.Gooch) ? "on" : "off")}, wood {_world.GetStockpile(_humanPlayer, ResourceKind.Wood)}, food {_world.GetStockpile(_humanPlayer, ResourceKind.Food)}, gold {_world.GetStockpile(_humanPlayer, ResourceKind.Gold)}, stone {_world.GetStockpile(_humanPlayer, ResourceKind.Stone)}.";
+    }
+
+    /// <summary>Runs one tick when the network allows it; false while waiting for another computer.</summary>
+    private bool StepWorld()
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        if (Lockstep is null)
+        {
+            FeedRecordedOrders();
+            _world.Step();
+            if (PrintChecksums && _world.Tick % 500 == 0)
+            {
+                GD.Print($"Checksum at tick {_world.Tick}: {_world.ComputeChecksum():X16}");
+            }
+
+            return true;
+        }
+
+        return Lockstep.TryStep(_world);
+    }
+
+    /// <summary>
+    /// How fast this computer's clock runs: a joiner that has fallen behind the host's sealed
+    /// turns runs a little faster until it has caught up.
+    /// </summary>
+    private double NetworkRate()
+    {
+        if (Lockstep is null || _world is null)
+        {
+            return GameSpeeds[_gameSpeed].Rate;
+        }
+
+        if (Lockstep.IsHost)
+        {
+            return GameSpeeds[_gameSpeed].Rate;
+        }
+
+        // The host's speed, plus a little more while this computer has fallen behind.
+        int behind = Lockstep.TurnsBuffered(_world) - Lockstep.InputDelay;
+        double rate = GameSpeeds[_gameSpeed].Rate;
+        return behind > 2 ? rate * (1.0 + Math.Min(3.0, behind * 0.25)) : rate;
+    }
+
+    /// <summary>Shows who the match waits for, and what went wrong on the network.</summary>
+    private void UpdateNetworkLabel(double delta, bool stalled)
+    {
+        if (Lockstep is null)
+        {
+            if (_netLabel is not null)
+            {
+                _netLabel.Visible = false;
+            }
+
+            return;
+        }
+
+        _waitingSeconds = stalled ? _waitingSeconds + delta : 0;
+        _netNoteSeconds = Math.Max(0, _netNoteSeconds - delta);
+        string? text = null;
+        if (Lockstep.HostGone)
+        {
+            text = "The host left the game. The match cannot go on.";
+        }
+        else if (_waitingSeconds > 0.75 && Lockstep.WaitingFor is not null)
+        {
+            text = $"Waiting for {Lockstep.WaitingFor}...";
+        }
+        else if (_netNote is not null && (_netNoteSeconds > 0 || Lockstep.Desynced))
+        {
+            text = _netNote;
+        }
+
+        if (_netLabel is null)
+        {
+            _netLabel = new Label
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            _netLabel.SetAnchorsPreset(Control.LayoutPreset.TopWide);
+            _netLabel.OffsetTop = 48;
+            _netLabel.AddThemeColorOverride("font_color", new Color(1f, 0.85f, 0.35f));
+            _netLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
+            _netLabel.AddThemeConstantOverride("outline_size", 6);
+            _netLabel.AddThemeFontSizeOverride("font_size", 22);
+            AddChild(_netLabel);
+        }
+
+        _netLabel.Visible = text is not null;
+        _netLabel.Text = text ?? string.Empty;
+    }
+
+    /// <summary>For automated checks (<c>--checksums</c>): prints the game state's checksum every 500 ticks, to compare a recording with its replay.</summary>
+    public bool PrintChecksums { get; set; }
+
+    /// <summary>For automated checks: the tick on which this computer's person orders all their units to the middle of the map; 0 for never.</summary>
+    public int CheckOrderTick { get; set; }
+
+    /// <summary>
+    /// After each tick of a network match: prints the checksum every 200 ticks so the logs of
+    /// two computers can be compared, and gives the automated check's order.
+    /// </summary>
+    private void NetworkTickDone()
+    {
+        if (Lockstep is null || _world is null)
+        {
+            return;
+        }
+
+        if (_world.Tick % 200 == 0)
+        {
+            GD.Print($"Net check: tick {_world.Tick} checksum {_world.ComputeChecksum():X16}");
+        }
+
+        if (CheckOrderTick > 0 && _world.Tick == CheckOrderTick && _humanPlayer > 0)
+        {
+            var units = new List<int>();
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (_world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer && !_playUnits[id].Building)
+                {
+                    units.Add(id);
+                }
+            }
+
+            int middle = _world.Grid.Width / 2;
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, units.ToArray(), FixVector2.FromInts(middle, middle)));
+            GD.Print($"Net check: player {_humanPlayer} sends {units.Count} units to the middle.");
+        }
+    }
+
+    private void OnDesync(int turn, int player)
+    {
+        _netNote = $"The games drifted apart at {turn * LockstepSession.TicksPerTurn * TickSeconds:0.0} s (player {player}). Please report this.";
+        _netNoteSeconds = 30;
+        GD.PushWarning($"Network match: desync at turn {turn}, player {player}.");
+    }
+
+    private void OnPlayerLeft(int player)
+    {
+        _netNote = $"Player {player} left the game.";
+        _netNoteSeconds = 8;
+        GD.Print($"Network match: player {player} left.");
+    }
+
+    private void OnHostLost()
+    {
+        GD.Print("Network match: the host left.");
+    }
+}

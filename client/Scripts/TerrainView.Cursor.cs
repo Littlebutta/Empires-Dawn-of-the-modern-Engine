@@ -118,7 +118,7 @@ public partial class TerrainView
 
         Vector2 mouse = GetLocalMousePosition();
         int own = PickUnit(mouse, ownOnly: true);
-        if (own >= 0 && _playUnits[own].Building && gatherer && _world.IsUnderConstruction(own))
+        if (own >= 0 && _playUnits[own].Building && gatherer && (_world.IsUnderConstruction(own) || _world.NeedsRepair(own)))
         {
             return "cur_xpointerbuild";
         }

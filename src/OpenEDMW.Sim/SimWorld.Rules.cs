@@ -1,0 +1,336 @@
+namespace OpenEDMW.Sim;
+
+/// <summary>The two ways the game can be played, as the lobby's "Game Variant" picture chooses.</summary>
+public enum GameVariant
+{
+    /// <summary>
+    /// Empire Builder: in the game's words, more resources per site but at most 6 citizens on
+    /// one, technologies two for the price of one, dearer age advances, stronger walls and towers.
+    /// </summary>
+    EmpireBuilder = 0,
+
+    /// <summary>Action: up to 16 citizens on a site, faster gathering, cheaper age advances.</summary>
+    Action = 1,
+}
+
+/// <summary>The lobby's settings for a match; every computer of a network match gets the same.</summary>
+/// <param name="StartEpoch">The epoch everyone starts in; 0 keeps the nations' own first epoch.</param>
+/// <param name="EndEpoch">The last epoch anyone may advance to; 0 for no limit.</param>
+/// <param name="PopulationLimit">The population of the whole world, shared evenly by the players; 0 for no limit.</param>
+/// <param name="Variant">Empire Builder or Action.</param>
+/// <param name="Deathmatch">Everyone starts with plenty of everything.</param>
+/// <param name="RevealMap">Everyone starts with the whole map explored.</param>
+/// <param name="LockTeams">Nobody may change sides during the match.</param>
+/// <param name="WondersForVictory">A player wins by building a wonder and keeping it standing.</param>
+/// <param name="Teams">Team of each player, player 1 first; 0 for none.</param>
+public sealed record MatchRules(
+    int StartEpoch = 0,
+    int EndEpoch = 0,
+    int PopulationLimit = 0,
+    GameVariant Variant = GameVariant.EmpireBuilder,
+    bool Deathmatch = false,
+    bool RevealMap = false,
+    bool LockTeams = false,
+    bool WondersForVictory = false,
+    IReadOnlyList<int>? Teams = null);
+
+/// <summary>Match settings, population and the game variants.</summary>
+public sealed partial class SimWorld
+{
+    /// <summary>What everyone's stockpiles start at in a deathmatch, of each resource.</summary>
+    public const int DeathmatchStockpile = 20000;
+
+    /// <summary>People every player has room for before building houses (my guess; the tables give town centres none).</summary>
+    public const int BasePopulationCapacity = 20;
+
+    private readonly SortedDictionary<int, int> _housing = new();
+    private readonly SortedSet<int> _noHousesNeeded = new();
+
+    /// <summary>The settings the match was started with.</summary>
+    public MatchRules Rules { get; private set; } = new();
+
+    /// <summary>Most people one player may have: the world's limit shared evenly; 0 for no limit.</summary>
+    public int PopulationLimitPerPlayer { get; private set; }
+
+    /// <summary>
+    /// Puts the lobby's settings in place: teams, the shared population limit, the variant, the
+    /// last epoch, a deathmatch's stockpiles and a revealed map. Call once, after the players'
+    /// first units exist and before the first tick.
+    /// </summary>
+    /// <param name="rules">The settings.</param>
+    /// <param name="players">Players in the match, numbered from 1.</param>
+    public void ApplyRules(MatchRules rules, int players)
+    {
+        Rules = rules;
+        _playerCount = players;
+        TeamsLocked = rules.LockTeams;
+        PopulationLimitPerPlayer = rules.PopulationLimit > 0 ? Math.Max(1, rules.PopulationLimit / Math.Max(1, players)) : 0;
+        for (int player = 1; player <= players; player++)
+        {
+            if (rules.Teams is not null && player <= rules.Teams.Count)
+            {
+                SetTeam(player, rules.Teams[player - 1]);
+            }
+
+            if (rules.StartEpoch > 0 && GetEpoch(player) < rules.StartEpoch)
+            {
+                SetEpoch(player, rules.StartEpoch);
+            }
+
+            if (rules.RevealMap)
+            {
+                ExploreMap(player);
+            }
+
+            if (rules.Deathmatch)
+            {
+                for (int kind = 0; kind < ResourceKindCount; kind++)
+                {
+                    int missing = DeathmatchStockpile - GetStockpile(player, (ResourceKind)kind);
+                    AddToStockpile(player, (ResourceKind)kind, missing);
+                }
+            }
+        }
+    }
+
+    /// <summary>How long a finished wonder must stand for a wonder victory: 10 minutes (my guess; the game's tables do not say).</summary>
+    public const int WonderVictoryTicks = 10 * 60 * TicksPerSecond;
+
+    private readonly SortedSet<int> _wonderTypes = new();
+    private readonly SortedDictionary<int, int> _wonderSince = new();
+    private readonly SortedSet<int> _defeated = new();
+    private readonly SortedSet<int> _victors = new();
+    private int _playerCount;
+
+    /// <summary>Players who lost everything, in the order nobody cares about.</summary>
+    public IReadOnlyCollection<int> DefeatedPlayers => _defeated;
+
+    /// <summary>Players who won; empty while the match goes on.</summary>
+    public IReadOnlyCollection<int> Victors => _victors;
+
+    /// <summary>True once the match has a winner.</summary>
+    public bool IsOver => _victors.Count > 0;
+
+    /// <summary>True once a player has no units and no buildings left.</summary>
+    public bool IsDefeated(int player) => _defeated.Contains(player);
+
+    /// <summary>A building type is a wonder: with Wonders For Victory on, holding one finished long enough wins.</summary>
+    public void DefineWonder(int typeId) => _wonderTypes.Add(typeId);
+
+    /// <summary>
+    /// Ticks left until a player wins by their wonder; -1 when they hold no finished wonder or
+    /// the match has no wonder victory.
+    /// </summary>
+    public int WonderTicksLeft(int player) =>
+        Rules.WondersForVictory && _wonderSince.TryGetValue(player, out int since) ? Math.Max(0, since + WonderVictoryTicks - Tick) : -1;
+
+    /// <summary>
+    /// Finishes an age advance at once, as if researched: the player moves on to its epoch and,
+    /// for the advance to the World Wars, becomes the new nation. Used for a later starting age.
+    /// </summary>
+    public void GrantAdvance(int player, int researchId)
+    {
+        if (!_researches.TryGetValue(researchId, out ResearchType? research) || research.Effect is not null)
+        {
+            return;
+        }
+
+        SetEpoch(player, Math.Max(GetEpoch(player), research.ToEpoch));
+        if (research.Conversions is { Count: > 0 })
+        {
+            Convert(player, research.Conversions);
+        }
+    }
+
+    /// <summary>
+    /// Once a second: players with nothing left are defeated; the last side standing, or the
+    /// holder of a wonder that stood long enough, wins with its allies.
+    /// </summary>
+    private void JudgeMatch()
+    {
+        if (_playerCount < 2 || IsOver || Tick % TicksPerSecond != 0)
+        {
+            return;
+        }
+
+        var holding = new SortedSet<int>();
+        var standing = new SortedSet<int>();
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (!_alive[unit] || _owner[unit] < 1 || _owner[unit] > _playerCount)
+            {
+                continue;
+            }
+
+            standing.Add(_owner[unit]);
+            if (_buildLeft[unit] == 0 && _wonderTypes.Contains(_typeId[unit]))
+            {
+                holding.Add(_owner[unit]);
+            }
+        }
+
+        for (int player = 1; player <= _playerCount; player++)
+        {
+            if (!standing.Contains(player))
+            {
+                _defeated.Add(player);
+            }
+
+            if (!holding.Contains(player))
+            {
+                _wonderSince.Remove(player);
+            }
+            else if (Rules.WondersForVictory && !_wonderSince.ContainsKey(player))
+            {
+                _wonderSince[player] = Tick;
+            }
+        }
+
+        int winner = -1;
+        foreach ((int player, int since) in _wonderSince)
+        {
+            if (Tick - since >= WonderVictoryTicks)
+            {
+                winner = player;
+                break;
+            }
+        }
+
+        if (winner < 0)
+        {
+            // The last side standing: everyone left is allied with the first of them.
+            int first = -1;
+            foreach (int player in standing)
+            {
+                if (first < 0)
+                {
+                    first = player;
+                }
+                else if (!AreAllies(first, player))
+                {
+                    return;
+                }
+            }
+
+            winner = first;
+        }
+
+        if (winner < 0)
+        {
+            return;
+        }
+
+        for (int player = 1; player <= _playerCount; player++)
+        {
+            if (player == winner || (AreAllies(winner, player) && !_defeated.Contains(player)))
+            {
+                _victors.Add(player);
+            }
+            else
+            {
+                _defeated.Add(player);
+            }
+        }
+    }
+
+    /// <summary>True when the match's last epoch keeps a player from advancing to an epoch.</summary>
+    public bool IsBeyondLastEpoch(int epoch) => Rules.EndEpoch > 0 && epoch > Rules.EndEpoch;
+
+    /// <summary>A building type gives room for people once finished (a house gives 10).</summary>
+    public void DefineHousing(int typeId, int people)
+    {
+        if (people > 0)
+        {
+            _housing[typeId] = people;
+        }
+    }
+
+    /// <summary>A player whose nation needs no houses (the French and the Germans): it has room up to the limit.</summary>
+    public void SetNoHousesNeeded(int player, bool none)
+    {
+        if (none)
+        {
+            _noHousesNeeded.Add(player);
+        }
+        else
+        {
+            _noHousesNeeded.Remove(player);
+        }
+    }
+
+    /// <summary>People a player has: every living unit that is not a building.</summary>
+    public int GetPopulation(int player)
+    {
+        int people = 0;
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _owner[unit] == player && !_buildingTypes.ContainsKey(_typeId[unit]))
+            {
+                people++;
+            }
+        }
+
+        return people;
+    }
+
+    /// <summary>
+    /// How many people a player has room for: houses and the starting room, or the limit itself
+    /// for nations that need no houses; never more than the player's share of the world limit.
+    /// int.MaxValue when there is neither a limit nor any housing in the game.
+    /// </summary>
+    public int GetPopulationCapacity(int player)
+    {
+        int limit = PopulationLimitPerPlayer > 0 ? PopulationLimitPerPlayer : int.MaxValue;
+        if (_housing.Count == 0 || _noHousesNeeded.Contains(player))
+        {
+            return limit;
+        }
+
+        int room = BasePopulationCapacity;
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _owner[unit] == player && _buildLeft[unit] == 0 && _housing.TryGetValue(_typeId[unit], out int people))
+            {
+                room += people;
+            }
+        }
+
+        return Math.Min(room, limit);
+    }
+
+    /// <summary>True when a player has room for one more person.</summary>
+    public bool HasRoomForOneMore(int player) => GetPopulation(player) < GetPopulationCapacity(player);
+
+    /// <summary>Gathering speed of the variant, in percent: Action gathers faster (by a quarter, my guess).</summary>
+    private int VariantGatherPercent => Rules.Variant == GameVariant.Action ? 125 : 100;
+
+    /// <summary>Price of an age advance in the variant, in percent: dearer in Empire Builder, cheaper in Action (by a quarter, my guess).</summary>
+    private int VariantAdvancePercent => Rules.Variant == GameVariant.Action ? 75 : 100;
+
+    private void MixRuleState(Action<long> mix)
+    {
+        mix(PopulationLimitPerPlayer);
+        mix((long)Rules.Variant);
+        mix(Rules.EndEpoch);
+        mix(_noHousesNeeded.Count);
+        foreach (int player in _noHousesNeeded)
+        {
+            mix(player);
+        }
+
+        mix(_defeated.Count);
+        mix(_victors.Count);
+        foreach ((int player, int since) in _wonderSince)
+        {
+            mix(player);
+            mix(since);
+        }
+
+        mix(_housing.Count);
+        foreach ((int type, int people) in _housing)
+        {
+            mix(type);
+            mix(people);
+        }
+    }
+}

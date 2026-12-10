@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using Godot;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// The action buttons of selected soldiers, with the game's own pictures and places: Stop,
+/// Attack-Move, Patrol, Explore, the four behaviour buttons (aggressive, stand ground, guard,
+/// scout) and Change Mode for units that have a second form (a machine gun team digging in,
+/// a gun changing its kind of fire). Attack-Move and Patrol wait for a left click on the ground;
+/// a right click gives up.
+/// </summary>
+public partial class TerrainView
+{
+    private const string StopActionName = "ACTION - Stop";
+    private const string AttackMoveActionName = "ACTION - Attack Move";
+    private const string PatrolActionName = "ACTION - Patrol";
+    private const string ExploreActionName = "ACTION - Explore";
+    private const string BehaviourActionName = "ACTION - Set Unit Behavior";
+
+    /// <summary>True while the behaviour buttons are open (after Set Unit Behavior was pressed).</summary>
+    private bool _behaviourOpen;
+
+    /// <summary>The order that waits for a click on the ground (Attack-Move or Patrol); null when none.</summary>
+    private CommandType? _orderMode;
+
+    /// <summary>The behaviour buttons of the bar (form 11), with their up and down pictures and help strings.</summary>
+    private static readonly (UnitStance Stance, string Control, string Up, string Down, int Tip, int Help)[] StanceButtons =
+    {
+        (UnitStance.Scout, "SRM Behavior Scout", "UB_xflee_up", "UB_xflee_Down", 19001, 19009),
+        (UnitStance.StandGround, "SRM Behavior Stand Ground", "UB_xstand ground_up", "UB_xstand ground_Down", 19002, 19008),
+        (UnitStance.Guard, "SRM Behavior Guard", "UB_xGuard_Up", "UB_xGuard_Down", 19003, 19010),
+        (UnitStance.Aggressive, "SRM Behavior Aggressive", "UB_xaggressive_up", "UB_xaggressive_down", 19006, 19007),
+    };
+
+    /// <summary>The selected units of the human player that fight: neither buildings nor citizens.</summary>
+    private int[] SelectedFighters()
+    {
+        var fighters = new List<int>();
+        if (_world is not null)
+        {
+            foreach (int id in _selected)
+            {
+                if (_world.IsAlive(id) && !_playUnits[id].Building && _world.GetOwner(id) == _humanPlayer && !_world.IsGatherer(id))
+                {
+                    fighters.Add(id);
+                }
+            }
+        }
+
+        return fighters.ToArray();
+    }
+
+    /// <summary>Adds the action buttons (the game's 3 by 3 action grid) when soldiers are selected.</summary>
+    private void AddUnitActionButtons()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        int[] fighters = SelectedFighters();
+        if (fighters.Length == 0)
+        {
+            _orderMode = null;
+            _behaviourOpen = false;
+            return;
+        }
+
+        AddActionButton(1, 'x', (int)CommandType.Stop, StopActionName, GameText(6004, "Stop"), 24079, -1f);
+        AddActionButton(2, 'o', (int)CommandType.AttackMove, AttackMoveActionName, GameText(7494, "Attack-Move"), 24081, _orderMode == CommandType.AttackMove ? 1f : -1f);
+        AddActionButton(3, 'o', (int)CommandType.Patrol, PatrolActionName, GameText(6019, "Patrol"), 24077, _orderMode == CommandType.Patrol ? 1f : -1f);
+        AddActionButton(4, 'e', (int)CommandType.Explore, ExploreActionName, GameText(6024, "Explore"), 24076, -1f);
+
+        // Change Mode, named and pictured after what the unit becomes.
+        int changer = Array.FindIndex(fighters, id => _world.GetOtherMode(_world.GetTypeId(id)) >= 0);
+        if (changer >= 0)
+        {
+            int to = _world.GetOtherMode(_world.GetTypeId(fighters[changer]));
+            string action = ModeActionName(_resolveScenery?.Invoke(to)?.Name ?? string.Empty);
+            AddActionButton(5, 'c', (int)CommandType.ChangeMode, action, GameText(6037, "Change Mode"), 0, -1f);
+        }
+
+        UnitStance current = _world.GetStance(fighters[0]);
+        if (!_behaviourOpen)
+        {
+            // Closed, the button shows the behaviour in force.
+            AddActionButton(7, 'h', 0, BehaviourActionName, GameText(6030, "Set Unit Behavior"), 24089, -1f);
+            int shown = Array.FindIndex(StanceButtons, entry => entry.Stance == current);
+            _hudButtons[^1] = _hudButtons[^1] with { Icon = StanceButtons[shown].Up };
+            return;
+        }
+
+        // Set Unit Behavior opens the four behaviour buttons over the top row.
+        foreach ((UnitStance stance, string control, string up, string down, int tip, int help) in StanceButtons)
+        {
+            // The behaviour in force shows its pressed picture.
+            _hudButtons.Add(new HudButton(0, stance == current ? down : up, stance.ToString(), PlainGameText(tip, stance.ToString()), true, 0)
+            {
+                Control = control,
+                Help = ExpandStrings(GameText(help, string.Empty)),
+            });
+            _hudActions.Add(('s', (int)stance));
+        }
+    }
+
+    private void AddActionButton(int place, char kind, int value, string actionName, string label, int helpId, float progress)
+    {
+        (string? icon, _) = ActionButtonLookup?.Invoke(actionName) ?? (null, 0);
+        _hudButtons.Add(new HudButton(0, icon, label, label, true, 0, progress)
+        {
+            Control = $"SRMAction Button {place}",
+            Help = helpId > 0 ? ExpandStrings(GameText(helpId, string.Empty)) : string.Empty,
+        });
+        _hudActions.Add((kind, value));
+    }
+
+    /// <summary>
+    /// The game's action entry for changing into a type, found from the type's name in the
+    /// object table ("Inf09 - Machine Gun Team (Entrenched)" digs in).
+    /// </summary>
+    private static string ModeActionName(string becomes)
+    {
+        if (becomes.Contains("Cannonade", StringComparison.OrdinalIgnoreCase))
+        {
+            return "ACTION - Cannonade ON";
+        }
+
+        if (becomes.Contains("Siege", StringComparison.OrdinalIgnoreCase))
+        {
+            return "ACTION - Cannonade OFF";
+        }
+
+        if (becomes.Contains("Pavice", StringComparison.OrdinalIgnoreCase))
+        {
+            return becomes.Contains("no move", StringComparison.OrdinalIgnoreCase) ? "ACTION - Pavice (Raised) - unpack" : "ACTION - Pavice (Lowered) - pack";
+        }
+
+        if (Regex.IsMatch(becomes, @"\bAA\d*\b"))
+        {
+            return "ACTION - Change to AA (unpack)";
+        }
+
+        if (Regex.IsMatch(becomes, @"\bAT\d*\b"))
+        {
+            return "ACTION - Change to AT (pack)";
+        }
+
+        if (becomes.Contains("INDIRECT", StringComparison.Ordinal))
+        {
+            return "ACTION - Indirect fire (unpack)";
+        }
+
+        if (becomes.Contains("Cannon", StringComparison.OrdinalIgnoreCase))
+        {
+            return "ACTION - Direct fire (pack)";
+        }
+
+        bool digsIn = becomes.Contains("Entrenched", StringComparison.OrdinalIgnoreCase) || becomes.Contains("slow move", StringComparison.OrdinalIgnoreCase);
+        return digsIn ? "ACTION - Entrench (unpack)" : "ACTION - UnEntrench (pack)";
+    }
+
+    /// <summary>A game string without its colour and hot-key codes, for a one-line tip.</summary>
+    private string PlainGameText(int id, string fallback)
+    {
+        string text = Regex.Replace(GameText(id, fallback), @"/(r|g|b)\d+|/hk\d+|/fd|/hotkey", string.Empty);
+        return text.Replace("[", "(").Replace("]", ")").Trim();
+    }
+
+    /// <summary>Puts the text of other game strings in place of their "/string123" codes.</summary>
+    private string ExpandStrings(string text) =>
+        Regex.Replace(text, @"/string(\d+)", match => GameText(int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), string.Empty));
+
+    /// <summary>Runs an action button: true when the kind was one of these.</summary>
+    private bool PressActionButton(char kind, int value)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        int[] fighters = SelectedFighters();
+        switch (kind)
+        {
+            case 'x':
+                _orderMode = null;
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Stop, fighters, FixVector2.Zero));
+                PlayOrderSound();
+                return true;
+            case 'o':
+                _orderMode = _orderMode == (CommandType)value ? null : (CommandType)value;
+                Sounds?.Play("game-select building");
+                return true;
+            case 'e':
+                _orderMode = null;
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Explore, fighters, FixVector2.Zero));
+                PlayOrderSound();
+                return true;
+            case 'c':
+                _orderMode = null;
+                var changing = Array.FindAll(fighters, id => _world.GetOtherMode(_world.GetTypeId(id)) >= 0);
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.ChangeMode, changing, FixVector2.Zero));
+                PlayOrderSound();
+                return true;
+            case 'h':
+                _behaviourOpen = true;
+                Sounds?.Play("game-select building");
+                return true;
+            case 's':
+                _behaviourOpen = false;
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.SetStance, fighters, FixVector2.Zero, value));
+                PlayOrderSound();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>A left click while Attack-Move or Patrol waits for its spot: sends the soldiers. True when the click was used.</summary>
+    private bool GiveOrderAt(Vector2 screenPoint)
+    {
+        if (_orderMode is not { } order || _world is null)
+        {
+            return false;
+        }
+
+        int[] fighters = SelectedFighters();
+        if (fighters.Length > 0 && TryPickGround(screenPoint, out Vector2 tile))
+        {
+            var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, order, fighters, target));
+            ShowMoveArrows(tile);
+            PlayOrderSound();
+        }
+
+        _orderMode = null;
+        return true;
+    }
+}

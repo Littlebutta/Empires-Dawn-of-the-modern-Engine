@@ -38,7 +38,323 @@ public enum CommandType
     /// researches are the advances to the next epoch.
     /// </summary>
     Research = 9,
+
+    /// <summary>
+    /// Plant again the farm plots of a granary that were used up or never planted:
+    /// <c>TargetUnitId</c> is the granary. Each plot costs its wood again.
+    /// </summary>
+    Replant = 10,
+
+    /// <summary>
+    /// Give a stored innovation to a type of unit: <c>TargetUnitId</c> is the innovation's
+    /// research number and the first of <c>UnitIds</c> is a unit of the type that gets it. All
+    /// the player's units of that type have it from then on; a type takes one innovation only.
+    /// </summary>
+    GiveInnovation = 11,
+
+    /// <summary>
+    /// Use a stored classified project: <c>TargetUnitId</c> is its research number, <c>Target</c>
+    /// the place it is aimed at and the first of <c>UnitIds</c>, if any, the unit or building it is
+    /// used on. Projects aimed at a resource use the resource nearest to <c>Target</c>.
+    /// </summary>
+    UseProject = 12,
+
+    /// <summary>
+    /// Use a nation's own ability: <c>TargetUnitId</c> is the <see cref="PowerKind"/>, <c>UnitIds</c>
+    /// the units (or the temple) it is used with. Each ability rests for a while after use.
+    /// </summary>
+    UsePower = 13,
+
+    /// <summary>
+    /// Take an item out of a building's queue and get its price back: the first of <c>UnitIds</c>
+    /// is the building, <c>TargetUnitId</c> the item's place in the queue (0 is the one being made).
+    /// </summary>
+    CancelQueued = 14,
+
+    /// <summary>
+    /// The units take what they carry to the drop-off building in <see cref="PlayerCommand.TargetUnitId"/>,
+    /// leave it there and wait.
+    /// </summary>
+    DropOff = 15,
+
+    /// <summary>
+    /// Declares the player in <see cref="PlayerCommand.TargetUnitId"/> an ally (Target.X 1) or an
+    /// enemy (Target.X 0). Two players are allies once both have declared it. Refused while teams are locked.
+    /// </summary>
+    SetDiplomacy = 16,
+
+    /// <summary>
+    /// Sends the player in <see cref="PlayerCommand.TargetUnitId"/> resources: Target.X is the
+    /// <see cref="ResourceKind"/>, Target.Y the amount paid. The receiver gets 60% of it (the
+    /// game's 40% tribute tax).
+    /// </summary>
+    Tribute = 17,
+
+    /// <summary>Fires a flare at Target for the player and its allies to see; it changes nothing else.</summary>
+    Flare = 18,
+
+    /// <summary>Walk to Target, fighting every enemy met on the way, then go on.</summary>
+    AttackMove = 19,
+
+    /// <summary>Walk back and forth between where the units stand and Target, fighting what comes.</summary>
+    Patrol = 20,
+
+    /// <summary>Sets how the units behave: <c>TargetUnitId</c> is the <see cref="UnitStance"/>.</summary>
+    SetStance = 21,
+
+    /// <summary>Changes the units to their other mode (a machine gun team digs in or gets up, a gun switches fire).</summary>
+    ChangeMode = 22,
+
+    /// <summary>The units walk off to the nearest ground their player has not seen, again and again.</summary>
+    Explore = 23,
+
+    /// <summary>
+    /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
+    /// is switched on or off for the player who typed it.
+    /// </summary>
+    Cheat = 100,
 }
+
+/// <summary>The cheats a player can switch on from the chat.</summary>
+public enum CheatCode
+{
+    /// <summary>"/gooch": stockpiles never run out, and building, training and research take one tick.</summary>
+    Gooch = 1,
+}
+
+/// <summary>
+/// A nation's powers, from the game's manual. Most work on their own; Martial Arts, Zen Master
+/// and Monsoon are used from a button.
+/// </summary>
+[Flags]
+public enum CivPowers
+{
+    /// <summary>No powers.</summary>
+    None = 0,
+
+    /// <summary>England, Masons Guild: buildings that have been started finish themselves, slowly.</summary>
+    MasonsGuild = 1 << 0,
+
+    /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own.</summary>
+    WelshMiningCamps = 1 << 1,
+
+    /// <summary>China, Ancient Dynasties: more food from farms, foraging and fishing.</summary>
+    AncientDynasties = 1 << 2,
+
+    /// <summary>China, Monsoon: citizens can call rains that slow enemy units.</summary>
+    Monsoon = 1 << 3,
+
+    /// <summary>Korea, Bondservants: each enemy citizen killed brings a new citizen to the town centre.</summary>
+    Bondservants = 1 << 4,
+
+    /// <summary>Korea, Martial Arts: soldiers can fight and move faster for a while, then tire.</summary>
+    MartialArts = 1 << 5,
+
+    /// <summary>Korea, Zen Master: a temple makes units near it take less damage for a while.</summary>
+    ZenMaster = 1 << 6,
+
+    /// <summary>Korea, Planned Cities: buildings go up faster.</summary>
+    PlannedCities = 1 << 7,
+
+    /// <summary>Korea, Provincial Markets: hunting, fishing and gold mining are more productive.</summary>
+    ProvincialMarkets = 1 << 8,
+
+    /// <summary>Franks, Mining Guild: stone miners are more productive.</summary>
+    MiningGuild = 1 << 9,
+
+    /// <summary>Franks, Watchmen: citizens see farther.</summary>
+    Watchmen = 1 << 10,
+
+    /// <summary>Franks, University of Paris Medical School: idle units slowly heal themselves.</summary>
+    MedicalSchool = 1 << 11,
+
+    /// <summary>Franks, Buttressed Defenses: walls and towers withstand more damage.</summary>
+    ButtressedDefenses = 1 << 12,
+
+    /// <summary>Franks, Garde Nationale: a guard may escape a destroyed building to fight on.</summary>
+    GardeNationale = 1 << 13,
+}
+
+/// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>
+public enum PowerKind
+{
+    /// <summary>Korea: the chosen soldiers fight and move faster for a while, then tire.</summary>
+    MartialArts = 0,
+
+    /// <summary>Korea: the chosen temple makes the player's units around it take half damage for a while.</summary>
+    ZenMaster = 1,
+
+    /// <summary>China: rains slow every enemy unit for a while.</summary>
+    Monsoon = 2,
+}
+
+/// <summary>What a classified project does when it is used.</summary>
+public enum ProjectKind
+{
+    /// <summary>All the player's units are healed fully (Royal Proclamation and the other "Pay Raise" projects).</summary>
+    HealAll = 0,
+
+    /// <summary>Free soldiers appear at the town centre (Mercenaries).</summary>
+    Mercenaries = 1,
+
+    /// <summary>Every unit waiting in the player's production queues is finished at once (Feudal Bonds).</summary>
+    FinishQueues = 2,
+
+    /// <summary>Enemies train nothing for a while (Embargo).</summary>
+    Embargo = 3,
+
+    /// <summary>Enemies see half as far for a while (Night Operations).</summary>
+    NightOperations = 4,
+
+    /// <summary>The player's four stocks are evened out to their average (Black Market).</summary>
+    BlackMarket = 5,
+
+    /// <summary>A mine cannot be worked for a while (Collapse Mine).</summary>
+    CollapseMine = 6,
+
+    /// <summary>A share of an enemy's units of the chosen type join the player (Rebellion).</summary>
+    Rebellion = 7,
+
+    /// <summary>The trees around the chosen place burn away (Slash and Burn).</summary>
+    SlashAndBurn = 8,
+
+    /// <summary>Enemy units and buildings at the chosen place are destroyed (Mother of Lightning).</summary>
+    Lightning = 9,
+
+    /// <summary>Enemies around the chosen place take more damage for a while (Ki Hap).</summary>
+    KiHap = 10,
+
+    /// <summary>A new gold mine appears at the chosen place (Prospecting).</summary>
+    Prospecting = 11,
+
+    /// <summary>The chosen enemy building burns, and so do its neighbours a little (Arson).</summary>
+    Arson = 12,
+
+    /// <summary>Takes the innovation of the chosen enemy unit's type for the player to give out (Battlefield Plunder).</summary>
+    Plunder = 13,
+
+    /// <summary>The chosen resource holds more (Specialized Tools).</summary>
+    SpecializedTools = 14,
+
+    /// <summary>The player's units around the chosen place hit twice as hard and walk a little slower for a while (Death before Dishonour).</summary>
+    Rage = 15,
+
+    /// <summary>A storm at the chosen place hurts enemy land units for a while (Typhoon).</summary>
+    Typhoon = 16,
+
+    /// <summary>A storm at the chosen place hurts enemy ships for a while (Channel Storm).</summary>
+    ChannelStorm = 17,
+
+    /// <summary>Enemies around the chosen place attack whatever is nearest, friend or foe, for a while (Fireworks).</summary>
+    Fireworks = 18,
+
+    /// <summary>Enemies around the chosen place panic and stop fighting for a moment (War Drums).</summary>
+    WarDrums = 19,
+}
+
+/// <summary>What a finished research does besides moving the player to another epoch.</summary>
+public enum ResearchEffectKind
+{
+    /// <summary>Gatherers of one group work faster by a percentage.</summary>
+    GatherRate = 1,
+
+    /// <summary>Buildings that make resources by themselves make more by a percentage.</summary>
+    IncomeRate = 2,
+
+    /// <summary>The player stores an innovation to give to one type of unit later.</summary>
+    Innovation = 3,
+
+    /// <summary>The player stores a classified project to use later; <see cref="ResearchEffect.Group"/> is its <see cref="ProjectKind"/> and <see cref="ResearchEffect.Percent"/> the uses one purchase gives (below 1 counts as 1). Each is bought once.</summary>
+    Project = 5,
+
+    /// <summary>The player's shots hit moving targets.</summary>
+    Ballistics = 6,
+
+    /// <summary>The player's buildings get more hit points by a percentage, those standing and those to come.</summary>
+    BuildingStrength = 7,
+
+    /// <summary>Researches cost the player half until the next epoch.</summary>
+    HalfPriceResearch = 8,
+
+    /// <summary>
+    /// A unit line moves up: the research's conversions turn the player's units of the old types
+    /// into the new ones, the old types can no longer be made and the unlocked ones can.
+    /// </summary>
+    Upgrade = 4,
+}
+
+/// <summary>Which gatherers a gather-rate technology speeds up.</summary>
+public enum GatherGroup
+{
+    /// <summary>Woodcutters.</summary>
+    Wood = 0,
+
+    /// <summary>Gold miners.</summary>
+    Gold = 1,
+
+    /// <summary>Stone miners.</summary>
+    Stone = 2,
+
+    /// <summary>Iron miners.</summary>
+    Iron = 3,
+
+    /// <summary>Farmers on farm plots.</summary>
+    Farm = 4,
+
+    /// <summary>Food from bushes and animals.</summary>
+    Forage = 5,
+
+    /// <summary>Fishing boats.</summary>
+    Fish = 6,
+}
+
+/// <summary>What an innovation improves in the type of unit it is given to.</summary>
+public enum InnovationKind
+{
+    /// <summary>Half as much attack again.</summary>
+    Attack = 0,
+
+    /// <summary>Half as many hit points again.</summary>
+    HitPoints = 1,
+
+    /// <summary>Half as much range again.</summary>
+    Range = 2,
+
+    /// <summary>Half as fast again.</summary>
+    Speed = 3,
+
+    /// <summary>Costs half as much to train.</summary>
+    CostReduction = 4,
+}
+
+/// <summary>The effect of a technology or innovation.</summary>
+/// <param name="Kind">What sort of effect.</param>
+/// <param name="Group">For gather rates the <see cref="GatherGroup"/>; for innovations the <see cref="InnovationKind"/>.</param>
+/// <param name="Percent">The size of a rate increase in percent.</param>
+public sealed record ResearchEffect(ResearchEffectKind Kind, int Group, int Percent);
+
+/// <summary>
+/// The farm plots that a granary plants around itself once it is finished. Plots are resource
+/// nodes of food that only their owner's citizens may work, one farmer each.
+/// </summary>
+/// <param name="GranaryTypeId">The granary type.</param>
+/// <param name="PlotTypeIds">The object type of each plot, for drawing; one per side.</param>
+/// <param name="Offsets">Where each plot lies from the granary's centre, in tiles.</param>
+/// <param name="Reach">Half the size of a plot: how close a farmer has to stand.</param>
+/// <param name="Food">Food in a freshly planted plot.</param>
+/// <param name="Wood">Wood each plot costs to plant; 0 for nations whose farms are free.</param>
+/// <param name="PlotHalf">
+/// Half the width of a plot's square, in tiles. A plot is planted only where its whole square is
+/// open ground and clear of other plots; 0 checks only the plot's centre.
+/// </param>
+public sealed record FarmLayout(int GranaryTypeId, IReadOnlyList<int> PlotTypeIds, IReadOnlyList<FixVector2> Offsets, Fix64 Reach, int Food, int Wood, Fix64 PlotHalf = default);
+
+/// <summary>A farm plot planted by a granary.</summary>
+/// <param name="Node">The resource node farmers work.</param>
+/// <param name="Granary">The granary it belongs to.</param>
+/// <param name="Slot">Which side of the granary, an index into the layout's plots.</param>
+/// <param name="TypeId">The plot's object type, for drawing.</param>
+public readonly record struct FarmPlot(int Node, int Granary, int Slot, int TypeId);
 
 /// <summary>Everything the simulation needs to know to train a kind of unit.</summary>
 /// <param name="TypeId">Object type from the game's object table.</param>
@@ -75,7 +391,31 @@ public readonly record struct UnitType(
 /// <param name="Food">Food cost.</param>
 /// <param name="Gold">Gold cost.</param>
 /// <param name="Ticks">How long it takes.</param>
-public sealed record ResearchType(int Id, IReadOnlyList<int> AtTypeIds, int FromEpoch, int ToEpoch, int Wood, int Stone, int Food, int Gold, int Ticks);
+/// <param name="Conversions">
+/// For an advance that makes the player another nation: object types of the old nation and the
+/// types of the new nation that the player's units and buildings of those types become.
+/// </param>
+public sealed record ResearchType(
+    int Id,
+    IReadOnlyList<int> AtTypeIds,
+    int FromEpoch,
+    int ToEpoch,
+    int Wood,
+    int Stone,
+    int Food,
+    int Gold,
+    int Ticks,
+    IReadOnlyDictionary<int, int>? Conversions = null)
+{
+    /// <summary>
+    /// For a technology or innovation, what it does. Such researches leave the epoch alone, may
+    /// run beside an advance, and a player researches each technology once.
+    /// </summary>
+    public ResearchEffect? Effect { get; init; }
+
+    /// <summary>For an upgrade, the types that cannot be made until a player has researched it.</summary>
+    public IReadOnlyList<int>? Unlocks { get; init; }
+}
 
 /// <summary>A kind of building that units can put up.</summary>
 /// <param name="TypeId">Object type from the game's object table.</param>
@@ -104,7 +444,27 @@ public readonly record struct BuildingType(
     int BuildTicks,
     int HalfWidth,
     int HalfDepth,
-    bool DropSite);
+    bool DropSite)
+{
+    /// <summary>Footprint width in cells; 0 means <c>2 * HalfWidth + 1</c>. An even width centres the building on a cell corner.</summary>
+    public int Width { get; init; }
+
+    /// <summary>Footprint depth in cells; 0 means <c>2 * HalfDepth + 1</c>.</summary>
+    public int Depth { get; init; }
+
+    /// <summary>Cells across, along X.</summary>
+    public int CellsWide => Width > 0 ? Width : (2 * HalfWidth) + 1;
+
+    /// <summary>Cells across, along Y.</summary>
+    public int CellsDeep => Depth > 0 ? Depth : (2 * HalfDepth) + 1;
+}
+
+/// <summary>Resources a finished building hands its owner on its own, every so often.</summary>
+/// <param name="TypeId">The building type.</param>
+/// <param name="Kind">What it makes.</param>
+/// <param name="Amount">How much each time.</param>
+/// <param name="IntervalTicks">Ticks between payments.</param>
+public readonly record struct BuildingIncome(int TypeId, ResourceKind Kind, int Amount, int IntervalTicks);
 
 /// <summary>The things players stockpile.</summary>
 public enum ResourceKind
@@ -125,18 +485,54 @@ public enum ResourceKind
     Iron = 4,
 }
 
+/// <summary>How a unit behaves on its own, as the game's behaviour buttons set it.</summary>
+public enum UnitStance
+{
+    /// <summary>Attacks and chases any enemy that comes into sight.</summary>
+    Aggressive = 0,
+
+    /// <summary>Attacks enemies in range but never moves on its own.</summary>
+    StandGround = 1,
+
+    /// <summary>Stays near the spot it was told to guard; chases enemies a little way and comes back.</summary>
+    Guard = 2,
+
+    /// <summary>Attacks nothing unless ordered; runs from those who hit it.</summary>
+    Scout = 3,
+}
+
 /// <summary>What a unit can take and deal in a fight.</summary>
 /// <param name="HitPoints">Hit points when unharmed; values below 1 count as 1.</param>
 /// <param name="AttackDamage">Hit points taken off per attack; 0 for units that cannot fight.</param>
 /// <param name="AttackRange">How far the unit can hit, in tiles; anything shorter than melee reach counts as melee.</param>
 /// <param name="SightRange">How far the unit notices enemies on its own, in tiles.</param>
-/// <param name="AttackCooldownTicks">Ticks between two attacks; values below 1 count as 1.</param>
+/// <param name="AttackCooldownTicks">Ticks from one blow (or shot) to the start of the next swing; values below 1 count as 1.</param>
+/// <param name="AttackWindupTicks">Ticks from the start of a swing to the blow or the release of the shot; 0 strikes at once.</param>
+/// <param name="ProjectileSpeedPerTick">How far a shot flies per tick, in tiles; zero for melee blows that land at once.</param>
+/// <param name="ProjectileType">Object type of the shot, for drawing; 0 for none.</param>
 public readonly record struct UnitStats(
     int HitPoints,
     int AttackDamage,
     Fix64 AttackRange,
     Fix64 SightRange,
-    int AttackCooldownTicks);
+    int AttackCooldownTicks,
+    int AttackWindupTicks = 0,
+    Fix64 ProjectileSpeedPerTick = default,
+    int ProjectileType = 0);
+
+/// <summary>A shot on its way, as the simulation keeps it.</summary>
+/// <param name="Shooter">Unit that fired it.</param>
+/// <param name="Target">Unit it will hit.</param>
+/// <param name="Type">Object type of the shot, for drawing.</param>
+/// <param name="From">Where it left, in tiles.</param>
+/// <param name="LaunchTick">Tick it was fired.</param>
+/// <param name="ArriveTick">Tick it lands.</param>
+/// <param name="Damage">Hit points it takes off.</param>
+public readonly record struct Projectile(int Shooter, int Target, int Type, FixVector2 From, int LaunchTick, int ArriveTick, int Damage)
+{
+    /// <summary>Where the target stood when the shot left; a target that has walked well away by the time it lands is missed, unless the shooter's player has Ballistics.</summary>
+    public FixVector2 TargetAt { get; init; }
+}
 
 /// <summary>
 /// One order from a player. Human players, AI players and the network all hand the simulation

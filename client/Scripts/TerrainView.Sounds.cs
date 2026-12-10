@@ -147,6 +147,66 @@ public partial class TerrainView
         Sounds.PlayAny(sounds, loudness);
     }
 
+    /// <summary>At most this many units are heard moving at once, so a column of tanks is not a roar.</summary>
+    private const int MaxMoveVoices = 3;
+
+    private readonly double[] _moveVoiceEnds = new double[MaxMoveVoices];
+
+    /// <summary>
+    /// The sound of a unit on the move from its unit file (a tank's engine, a horse's trot),
+    /// played again each time it ends while the unit keeps moving; only near units are heard.
+    /// </summary>
+    private void PlayMoveSound(PlayUnit unit)
+    {
+        IReadOnlyList<string> sounds = unit.Group.Model.MoveSounds;
+        if (Sounds is null || sounds.Count == 0)
+        {
+            return;
+        }
+
+        double now = Time.GetTicksMsec() / 1000.0;
+        if (now < unit.MoveSoundEnds)
+        {
+            return;
+        }
+
+        float loudness = Loudness(unit.Current) * 0.6f;
+        int voice = Array.FindIndex(_moveVoiceEnds, end => end <= now);
+        if (loudness < 0.05f || voice < 0)
+        {
+            // Out of earshot or all voices busy: try again in a moment.
+            unit.MoveSoundEnds = now + 0.5;
+            return;
+        }
+
+        double length = Sounds.PlayAnyTimed(sounds, loudness);
+        unit.MoveSoundEnds = now + (length > 0 ? length : 5.0);
+        _moveVoiceEnds[voice] = length > 0 ? unit.MoveSoundEnds : now;
+    }
+
+    /// <summary>The weapon sound of a unit's unit file (sword, bow, gun), once per attack.</summary>
+    private void PlayAttackSound(PlayUnit unit, int id)
+    {
+        if (Sounds is null || _world is null)
+        {
+            return;
+        }
+
+        int started = _world.GetLastAttackTick(id);
+        if (started < 0 || started == unit.AttackSoundTick)
+        {
+            return;
+        }
+
+        unit.AttackSoundTick = started;
+        IReadOnlyList<string> sounds = unit.Group.Model.AttackSounds;
+        float loudness = Loudness(unit.Current);
+        if (sounds.Count > 0 && loudness > 0.01f)
+        {
+            Sounds.PlayAny(sounds, loudness);
+        }
+    }
+
     private void PlayTrainedSound(int owner, SceneryModel model)
     {
         if (Sounds is null || (_humanPlayer >= 0 && owner != _humanPlayer))

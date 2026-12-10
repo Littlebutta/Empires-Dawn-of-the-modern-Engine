@@ -1,0 +1,170 @@
+# Builds the launcher and the game for Windows.
+#
+# On a version tag (v1.2.3) it publishes a GitHub Release with three assets. The launcher updates
+# itself and the game from these releases, so the names must match LauncherConfig:
+#   OpenEDMW.Launcher.exe           the launcher on its own: the README's download button points here
+#   OpenEDMW-Launcher-win-x64.zip   the same launcher, which running launchers download to update themselves
+#   OpenEDMW-Game-win-x64.zip       the Godot export, with OpenEDMW.exe at the zip root
+#
+# Pull requests and manual runs build and test the same files and keep them as workflow artifacts,
+# without publishing anything. No game data is ever packaged: the game reads the player's own install.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: 4.7.2
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Godot's C# build would otherwise leave MSBuild and compiler servers running, which hold the
+  # console open and keep the export step waiting for their 15 minute idle timeout.
+  MSBUILDDISABLENODEREUSE: 1
+  DOTNET_CLI_USE_MSBUILD_SERVER: 0
+  UseSharedCompilation: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test OpenEDMW.sln -c Release
+
+  launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish launcher
+        shell: pwsh
+        run: |
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0" }
+          dotnet publish src/OpenEDMW.Launcher/OpenEDMW.Launcher.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:Version=$version -o publish/launcher
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Library documentation files are not needed at run time.
+          Remove-Item publish/launcher/*.xml
+          $files = Get-ChildItem publish/launcher
+          if ($files.Count -ne 1 -or $files[0].Name -ne "OpenEDMW.Launcher.exe") {
+            throw "Expected a single OpenEDMW.Launcher.exe, got: $($files.Name -join ', ')"
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item publish/launcher/OpenEDMW.Launcher.exe dist/
+          Compress-Archive -Path publish/launcher/* -DestinationPath dist/OpenEDMW-Launcher-win-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher
+          path: dist/*
+          if-no-files-found: error
+
+  game:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/godot
+            ${{ runner.temp }}/godot-templates
+          key: godot-${{ env.GODOT_VERSION }}-mono-win64-templates
+
+      - name: Download Godot and its Windows export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION-stable"
+          $tmp = "${{ runner.temp }}"
+          Invoke-WebRequest "$base/Godot_v$env:GODOT_VERSION-stable_mono_win64.zip" -OutFile "$tmp/godot.zip"
+          Expand-Archive "$tmp/godot.zip" -DestinationPath "$tmp/godot"
+          Invoke-WebRequest "$base/Godot_v$env:GODOT_VERSION-stable_mono_export_templates.tpz" -OutFile "$tmp/templates.tpz"
+          # Only the Windows x86_64 templates are needed; the full set is over a gigabyte unpacked.
+          7z e "$tmp/templates.tpz" "-o$tmp/godot-templates" "templates/version.txt" "templates/windows_*_x86_64*" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item "$tmp/godot.zip", "$tmp/templates.tpz"
+
+      - name: Export the game
+        shell: pwsh
+        run: |
+          $tmp = "${{ runner.temp }}"
+          $templates = Join-Path $env:APPDATA "Godot/export_templates/$env:GODOT_VERSION.stable.mono"
+          New-Item -ItemType Directory -Force $templates | Out-Null
+          Copy-Item "$tmp/godot-templates/*" $templates
+          $godot = Get-ChildItem "$tmp/godot" -Recurse -Filter "Godot_v*_mono_win64_console.exe" | Select-Object -First 1
+          if (-not $godot) { throw "Godot was not found." }
+
+          New-Item -ItemType Directory -Force build/game | Out-Null
+          & $godot.FullName --headless --path client --import
+          & $godot.FullName --headless --path client --export-release "Windows Desktop" ../build/game/OpenEDMW.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path build/game/OpenEDMW.exe) -or -not (Test-Path build/game/data_*/OpenEDMW.Client.dll)) {
+            throw "The Godot export did not produce OpenEDMW.exe with its C# assemblies."
+          }
+
+          # Steam's library is looked for beside the program.
+          Copy-Item build/game/data_*/steam_api64.dll build/game/
+
+          # The 32-bit DirectMusic host for the original music, built by the compiler that ships with Windows.
+          $csc = Join-Path $env:WINDIR "Microsoft.NET/Framework/v4.0.30319/csc.exe"
+          & $csc /nologo /platform:x86 /target:exe /optimize+ /out:build\game\OpenEDMW.MusicHost.exe tools\OpenEDMW.MusicHost\MusicHost.cs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path build/game/* -DestinationPath dist/OpenEDMW-Game-win-x64.zip
+          Get-ChildItem build/game | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test, launcher, game]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'EOF'
+          **Download `OpenEDMW.Launcher.exe` below**, put it in a folder of its own and run it. It keeps itself and the game up to date and starts the game.
+          You need your own installed copy of *Empires: Dawn of the Modern World*; the game reads everything from it.
+          EOF
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --title "OpenEDMW $TAG" --notes-file notes.md --generate-notes
+          fi
+          gh release upload "$TAG" dist/OpenEDMW.Launcher.exe dist/OpenEDMW-Launcher-win-x64.zip dist/OpenEDMW-Game-win-x64.zip --clobber

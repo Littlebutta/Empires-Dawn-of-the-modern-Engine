@@ -52,6 +52,30 @@ public interface IMenuFormHost
     /// <summary>The mouse wheel turned over the form, by a number of steps (down is positive). True when the form changed.</summary>
     bool Scrolled(int steps);
 
+    /// <summary>Where a slider stands and how many steps it has (0 to steps); null leaves it out.</summary>
+    int? SliderOf(UiControl control, out int steps)
+    {
+        steps = 0;
+        return null;
+    }
+
+    /// <summary>The user moved a slider to a step.</summary>
+    void Slid(UiControl control, int value)
+    {
+    }
+
+    /// <summary>The lines of a list box and which one is chosen (-1 for none); null leaves it out.</summary>
+    IReadOnlyList<string>? ItemsOf(UiControl control, out int selected)
+    {
+        selected = -1;
+        return null;
+    }
+
+    /// <summary>The user chose a line of a list box; <paramref name="twice"/> for a double click.</summary>
+    void Picked(UiControl control, int index, bool twice)
+    {
+    }
+
     /// <summary>
     /// Where the form shows a scroll bar for rows that do not all fit, and how far it is
     /// scrolled: the first row on show, the rows on show and the rows there are. False for none.
@@ -68,6 +92,8 @@ public partial class OriginalMenu
     private const int ComboKind = 36;
     private const int BitmapKind = 0;
     private const int PictureButtonKind = 1025;
+    private const int ListBoxKind = 22;
+    private const int OldListBoxKind = 9;
 
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
@@ -129,7 +155,14 @@ public partial class OriginalMenu
     private bool AddHostedControl(UiControl control, UiFont? font, string text)
     {
         IMenuFormHost host = _host!;
-        switch ((int)control.Kind)
+        int kind = (int)control.Kind;
+        if (control.Kind == UiControlKind.Label && host.OptionsOf(control, out _) is { Count: > 0 })
+        {
+            // The host turned a caption into a drop-down list (the lobby's difficulty).
+            kind = ComboKind;
+        }
+
+        switch (kind)
         {
             case ComboKind:
             {
@@ -166,8 +199,9 @@ public partial class OriginalMenu
                     return true;
                 }
 
-                var box = new CheckBox { Text = text, ButtonPressed = ticked.Value, ClipText = true };
+                var box = new CheckBox { Text = text, ButtonPressed = ticked.Value, ClipText = true, MouseDefaultCursorShape = CursorShape.PointingHand };
                 box.AddThemeFontOverride("font", FontFor(font));
+                StyleCheckBox(box);
                 box.Toggled += on =>
                 {
                     host.Toggled(control, on);
@@ -181,7 +215,7 @@ public partial class OriginalMenu
             case PictureButtonKind:
             {
                 string? name = host.PictureOf(control, out bool dimmed);
-                Texture2D? texture = name is null ? null : CropToContent(_loadTexture(name));
+                Texture2D? texture = name is null ? null : PictureTexture(name);
                 if (name is null)
                 {
                     return true;
@@ -229,7 +263,85 @@ public partial class OriginalMenu
             }
 
             case SliderKind:
+            {
+                int? value = host.SliderOf(control, out int steps);
+                if (value is null || steps < 1)
+                {
+                    return true;
+                }
+
+                var slider = new HSlider
+                {
+                    MinValue = 0,
+                    MaxValue = steps,
+                    Step = 1,
+                    Value = value.Value,
+                    TickCount = steps + 1,
+                    TicksOnBorders = true,
+                    MouseDefaultCursorShape = CursorShape.PointingHand,
+                };
+                // Gold like the game's frames, on a dark groove.
+                slider.AddThemeStyleboxOverride("slider", new StyleBoxFlat
+                {
+                    BgColor = new Color(0.08f, 0.07f, 0.05f, 0.9f),
+                    BorderColor = new Color(0.82f, 0.68f, 0.2f),
+                    BorderWidthLeft = 1, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1,
+                    ContentMarginTop = 3, ContentMarginBottom = 3,
+                });
+                slider.AddThemeStyleboxOverride("grabber_area", new StyleBoxFlat { BgColor = new Color(0.82f, 0.68f, 0.2f, 0.85f), ContentMarginTop = 3, ContentMarginBottom = 3 });
+                slider.AddThemeStyleboxOverride("grabber_area_highlight", new StyleBoxFlat { BgColor = new Color(0.93f, 0.79f, 0.03f), ContentMarginTop = 3, ContentMarginBottom = 3 });
+                slider.ValueChanged += changed =>
+                {
+                    host.Slid(control, (int)Math.Round(changed));
+                    HostedChange?.Invoke();
+                };
+                string tip = control.TooltipId > 0 ? _strings.Text(control.TooltipId) : string.Empty;
+                slider.MouseEntered += () => SetNote(tip);
+                slider.MouseExited += () => SetNote(string.Empty);
+                Place(slider, control.Rect, font);
                 return true;
+            }
+
+            case ListBoxKind:
+            case OldListBoxKind:
+            {
+                IReadOnlyList<string>? items = host.ItemsOf(control, out int chosen);
+                if (items is null)
+                {
+                    return true;
+                }
+
+                // Gold-rimmed dark list like the game's frames, in the game's font.
+                var list = new ItemList { SelectMode = ItemList.SelectModeEnum.Single, AllowReselect = true };
+                list.AddThemeFontOverride("font", FontFor(font));
+                list.AddThemeColorOverride("font_color", Colors.White);
+                list.AddThemeColorOverride("font_selected_color", new Color(0.93f, 0.79f, 0.03f));
+                list.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+                {
+                    BgColor = new Color(0.05f, 0.045f, 0.035f, 0.88f),
+                    BorderColor = new Color(0.82f, 0.68f, 0.2f),
+                    BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+                    ContentMarginLeft = 6, ContentMarginTop = 4, ContentMarginRight = 6, ContentMarginBottom = 4,
+                });
+                foreach (string item in items)
+                {
+                    list.AddItem(item);
+                }
+
+                if (chosen >= 0 && chosen < items.Count)
+                {
+                    list.Select(chosen);
+                }
+
+                list.ItemSelected += index =>
+                {
+                    host.Picked(control, (int)index, false);
+                    HostedChange?.Invoke();
+                };
+                list.ItemActivated += index => host.Picked(control, (int)index, true);
+                Place(list, control.Rect, font);
+                return true;
+            }
 
             case (int)UiControlKind.Button when text.Length == 0:
                 return true;
@@ -240,6 +352,86 @@ public partial class OriginalMenu
     }
 
     private readonly Dictionary<Texture2D, Texture2D> _cropped = new();
+    private static Texture2D? _tickOff;
+    private static Texture2D? _tickOn;
+
+    /// <summary>
+    /// A check box in the menus' look: a dark panel with a gold rim like the other captions,
+    /// white text that turns gold under the pointer, and a gold box that a gold mark fills.
+    /// </summary>
+    private static void StyleCheckBox(CheckBox box)
+    {
+        var gold = new Color(0.82f, 0.68f, 0.2f);
+        StyleBoxFlat Panel(float light) => new()
+        {
+            BgColor = new Color(0.06f * light, 0.05f * light, 0.035f * light, 0.85f),
+            BorderColor = gold,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+            ContentMarginLeft = 8, ContentMarginRight = 6,
+        };
+        box.AddThemeStyleboxOverride("normal", Panel(1f));
+        box.AddThemeStyleboxOverride("pressed", Panel(1f));
+        box.AddThemeStyleboxOverride("hover", Panel(1.8f));
+        box.AddThemeStyleboxOverride("hover_pressed", Panel(1.8f));
+        box.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        foreach (string name in new[] { "font_color", "font_pressed_color", "font_focus_color" })
+        {
+            box.AddThemeColorOverride(name, Colors.White);
+        }
+
+        box.AddThemeColorOverride("font_hover_color", new Color(0.93f, 0.79f, 0.03f));
+        box.AddThemeColorOverride("font_hover_pressed_color", new Color(0.93f, 0.79f, 0.03f));
+        box.AddThemeColorOverride("font_shadow_color", Colors.Black);
+        box.AddThemeConstantOverride("shadow_offset_x", 1);
+        box.AddThemeConstantOverride("shadow_offset_y", 1);
+        _tickOff ??= TickTexture(false);
+        _tickOn ??= TickTexture(true);
+        box.AddThemeIconOverride("unchecked", _tickOff);
+        box.AddThemeIconOverride("checked", _tickOn);
+    }
+
+    /// <summary>A 16-pixel gold box, empty or with a gold cross-hatched mark.</summary>
+    private static Texture2D TickTexture(bool on)
+    {
+        const int Size = 16;
+        var image = Image.CreateEmpty(Size, Size, false, Image.Format.Rgba8);
+        var gold = new Color(0.86f, 0.71f, 0.22f);
+        var dark = new Color(0.03f, 0.03f, 0.02f, 0.95f);
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                bool rim = x < 2 || y < 2 || x >= Size - 2 || y >= Size - 2;
+                bool mark = on && x >= 4 && y >= 4 && x < Size - 4 && y < Size - 4;
+                image.SetPixel(x, y, rim || mark ? gold : dark);
+            }
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    /// <summary>
+    /// A host's picture: a texture name, cropped to what is not see-through, or a name with a
+    /// part of it after '#' ("name#x,y,width,height" in pixels) for textures that hold several.
+    /// </summary>
+    private Texture2D? PictureTexture(string name)
+    {
+        int hash = name.IndexOf('#', StringComparison.Ordinal);
+        if (hash < 0)
+        {
+            return CropToContent(_loadTexture(name));
+        }
+
+        Texture2D? whole = _loadTexture(name[..hash]);
+        string[] parts = name[(hash + 1)..].Split(',');
+        if (whole is null || parts.Length != 4)
+        {
+            return whole;
+        }
+
+        float[] numbers = Array.ConvertAll(parts, part => float.Parse(part, System.Globalization.CultureInfo.InvariantCulture));
+        return new AtlasTexture { Atlas = whole, Region = new Rect2(numbers[0], numbers[1], numbers[2], numbers[3]) };
+    }
 
     /// <summary>
     /// The part of a picture that is not see-through. The game's map pictures sit in a corner of
@@ -370,15 +562,14 @@ public partial class OriginalMenu
     /// <summary>The game's own window frame ("EEGenericBack") as a box for pop-ups.</summary>
     private StyleBox GameFrame()
     {
-        Texture2D? art = _loadTexture("eegenericback");
-        if (art is null)
+        // Dark with a gold rim like the game's buttons: the parchment frame made white words hard to read.
+        var box = new StyleBoxFlat
         {
-            return new StyleBoxFlat { BgColor = new Color(0.1f, 0.09f, 0.07f, 0.95f), BorderColor = new Color(0.82f, 0.68f, 0.2f) };
-        }
-
-        float rim = art.GetWidth() / 8f;
-        var box = new StyleBoxTexture { Texture = art };
-        box.SetTextureMarginAll(rim);
+            BgColor = new Color(0.09f, 0.08f, 0.06f, 0.96f),
+            BorderColor = new Color(0.82f, 0.68f, 0.2f),
+        };
+        box.SetBorderWidthAll(2);
+        box.SetCornerRadiusAll(3);
         box.SetContentMarginAll(10f);
         return box;
     }
@@ -393,7 +584,7 @@ public partial class OriginalMenu
             return;
         }
 
-        var strip = new ScrollStrip(position, visible, total, _loadTexture("eegenericback"), _loadTexture("eegenericbutton_gold") ?? _loadTexture("eegenericbutton"));
+        var strip = new ScrollStrip(position, visible, total, _loadTexture("eegenericback"), _loadTexture("eegenericbutton_gold") ?? _loadTexture("eegenericbutton"), _loadTexture("uicontrols"));
         strip.Paged += steps =>
         {
             if (_host is not null && _host.Scrolled(steps))
@@ -418,9 +609,11 @@ public partial class OriginalMenu
         private readonly int _total;
         private readonly Texture2D? _trackArt;
         private readonly Texture2D? _thumbArt;
+        private readonly Texture2D? _arrowArt;
 
-        public ScrollStrip(int position, int visible, int total, Texture2D? trackArt, Texture2D? thumbArt)
+        public ScrollStrip(int position, int visible, int total, Texture2D? trackArt, Texture2D? thumbArt, Texture2D? arrowArt)
         {
+            _arrowArt = arrowArt;
             _position = position;
             _visible = visible;
             _total = Math.Max(1, total);
@@ -435,13 +628,20 @@ public partial class OriginalMenu
         /// <summary>The thumb was grabbed; the value is how far below the thumb's top the pointer is, in pixels.</summary>
         public event Action<float>? Grabbed;
 
-        private Rect2 Thumb => new(0f, Size.Y * _position / _total, Size.X, Mathf.Max(12f, Size.Y * _visible / _total));
+        /// <summary>Height of the arrow button at each end; none when the game's control art is missing.</summary>
+        private float Arrow => _arrowArt is null ? 0f : Size.X;
+
+        private float TrackTop => Arrow;
+
+        private float TrackHeight => Mathf.Max(1f, Size.Y - (2f * Arrow));
+
+        private Rect2 Thumb => new(0f, TrackTop + (TrackHeight * _position / _total), Size.X, Mathf.Max(12f, TrackHeight * _visible / _total));
 
         /// <summary>How many rows to scroll so that the thumb's top comes to a height on screen.</summary>
         public int StepsTo(float globalTop)
         {
-            float local = globalTop - GlobalPosition.Y;
-            int wanted = Mathf.RoundToInt(local / Mathf.Max(1f, Size.Y) * _total);
+            float local = globalTop - GlobalPosition.Y - TrackTop;
+            int wanted = Mathf.RoundToInt(local / TrackHeight * _total);
             return Math.Clamp(wanted, 0, _total - _visible) - _position;
         }
 
@@ -454,7 +654,15 @@ public partial class OriginalMenu
 
             AcceptEvent();
             Rect2 thumb = Thumb;
-            if (thumb.HasPoint(button.Position))
+            if (button.Position.Y < Arrow)
+            {
+                Paged?.Invoke(-1);
+            }
+            else if (button.Position.Y > Size.Y - Arrow)
+            {
+                Paged?.Invoke(1);
+            }
+            else if (thumb.HasPoint(button.Position))
             {
                 Grabbed?.Invoke(button.Position.Y - thumb.Position.Y);
             }
@@ -466,9 +674,18 @@ public partial class OriginalMenu
 
         public override void _Draw()
         {
-            var whole = new Rect2(Vector2.Zero, Size);
+            var whole = new Rect2(0f, TrackTop, Size.X, TrackHeight);
             DrawRect(whole, new Color(0.05f, 0.04f, 0.03f, 0.75f));
             Slice(_trackArt, whole, 3f);
+            if (_arrowArt is not null)
+            {
+                // The game's control sheet is a grid of six by six buttons; the up arrow is the third of
+                // the second row and the down arrow the fifth.
+                float cell = _arrowArt.GetWidth() / 6f;
+                DrawTextureRectRegion(_arrowArt, new Rect2(0f, 0f, Size.X, Arrow), new Rect2(2f * cell, cell, cell, cell));
+                DrawTextureRectRegion(_arrowArt, new Rect2(0f, Size.Y - Arrow, Size.X, Arrow), new Rect2(4f * cell, cell, cell, cell));
+            }
+
             DrawRect(Thumb.Grow(-2f), new Color(0.45f, 0.33f, 0.1f));
             Slice(_thumbArt, Thumb.Grow(-1f), 4f);
         }

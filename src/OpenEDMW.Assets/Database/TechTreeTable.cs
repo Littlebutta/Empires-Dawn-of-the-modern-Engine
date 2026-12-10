@@ -27,6 +27,9 @@ public enum TechKind
     /// <summary>An upgrade of a unit line.</summary>
     Upgrade = 7,
 
+    /// <summary>An innovation ("IMP-", researched at the armoury) or a classified project ("1Shot-", at the university).</summary>
+    Project = 8,
+
     /// <summary>A civilization power.</summary>
     CivilizationPower = 11,
 
@@ -71,6 +74,32 @@ public sealed record TechEntry(
 {
     /// <summary>True when the entry is the epoch advance itself.</summary>
     public bool IsEpoch => Kind == TechKind.Epoch;
+
+    /// <summary>
+    /// The entry's number in the table's own cross references (+104): the second list of other
+    /// entries (<see cref="ExtraValues"/>) names the entries it unlocks by this number.
+    /// </summary>
+    public int Key { get; init; }
+
+    /// <summary>For an upgrade, the object type that is upgraded (+284); 0 for none.</summary>
+    public int UpgradeFrom { get; init; }
+
+    /// <summary>For an upgrade, the object type it becomes (+308); 0 for none.</summary>
+    public int UpgradeTo { get; init; }
+
+    /// <summary>
+    /// String number of the entry's help text (+240), shown when the pointer rests on its button:
+    /// what it does, what it is good against. It uses the game's text codes (<c>/t[texture]</c>,
+    /// <c>/fb</c>, <c>/co6</c>). 0 for none.
+    /// </summary>
+    public int HelpStringId { get; init; }
+
+    /// <summary>
+    /// +212: for a Classified Project, how many uses one purchase gives when more than one
+    /// (Panic 3 in later epochs); 0 or 1 for one. My reading of the field: it is 0, 1 or 3 and
+    /// only set on projects.
+    /// </summary>
+    public int UsesPerPurchase { get; init; }
 }
 
 /// <summary>
@@ -97,6 +126,11 @@ public static class TechTreeTable
     private const int NameStringOffset = 176;
     private const int EpochOffset = 108;
     private const int LastEpochOffset = 112;
+    private const int KeyOffset = 104;
+    private const int UpgradeFromOffset = 284;
+    private const int UpgradeToOffset = 308;
+    private const int HelpStringOffset = 240;
+    private const int UsesOffset = 212;
     private const int MaxListLength = 4096;
 
     /// <summary>Reads every entry in file order.</summary>
@@ -141,7 +175,14 @@ public static class TechTreeTable
                     BinaryPrimitives.ReadInt32LittleEndian(record[ButtonOffset..]),
                     BinaryPrimitives.ReadInt32LittleEndian(record[NameStringOffset..]),
                     BinaryPrimitives.ReadInt32LittleEndian(record[EpochOffset..]),
-                    BinaryPrimitives.ReadInt32LittleEndian(record[LastEpochOffset..])));
+                    BinaryPrimitives.ReadInt32LittleEndian(record[LastEpochOffset..]))
+                {
+                    Key = BinaryPrimitives.ReadInt32LittleEndian(record[KeyOffset..]),
+                    UpgradeFrom = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeFromOffset..]),
+                    UpgradeTo = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeToOffset..]),
+                    UsesPerPurchase = BinaryPrimitives.ReadInt32LittleEndian(record[UsesOffset..]),
+                    HelpStringId = BinaryPrimitives.ReadInt32LittleEndian(record[HelpStringOffset..]),
+                });
             }
 
             epochIndex++;

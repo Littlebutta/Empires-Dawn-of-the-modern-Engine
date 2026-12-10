@@ -5,6 +5,7 @@ using Godot;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Assets.Vfs;
+using OpenEDMW.Net;
 using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
@@ -27,6 +28,7 @@ public partial class AssetBrowser
     };
 
     private SkirmishLobby? _lobby;
+    private SettingsMenu? _menuSettings;
     private MapTypePicker? _mapPicker;
     private Control _leftPanel = null!;
     private Control _menu = null!;
@@ -73,7 +75,21 @@ public partial class AssetBrowser
         _originalMenu = menu;
         _menu.AddChild(menu);
         menu.ControlPressed += OnOriginalMenuPressed;
-        menu.HostedChange += ShowLobby;
+        menu.HostedChange += () =>
+        {
+            if (_replays is not null)
+            {
+                ShowReplays();
+            }
+            else if (_menuSettings is not null)
+            {
+                // Sliders and boxes keep their own state; nothing to show again.
+            }
+            else
+            {
+                ShowLobby();
+            }
+        };
         BuildGameMenu(install, fileSystem);
         GD.Print($"Original menu: {menu.StringCount} strings, form '{menu.Form?.Name}'.");
     }
@@ -99,7 +115,7 @@ public partial class AssetBrowser
 
         if (_themePlayer is null)
         {
-            _themePlayer = new AudioStreamPlayer();
+            _themePlayer = new AudioStreamPlayer { Bus = GameSettings.MusicBus };
             AddChild(_themePlayer);
         }
 
@@ -166,8 +182,9 @@ public partial class AssetBrowser
             return;
         }
 
-        _lobby ??= new SkirmishLobby();
-        if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _lobby))
+        _lobby ??= new SkirmishLobby { Strings = id => _originalMenu?.TextOfString(id) };
+        _originalMenu.RestingNote = _netLobby?.HelpText ?? string.Empty;
+        if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _netLobby is not null ? _netLobby : _lobby))
         {
             ShowSetup(true);
             return;
@@ -195,8 +212,47 @@ public partial class AssetBrowser
             return;
         }
 
+        if (OnReplayScreenPressed(control))
+        {
+            return;
+        }
+
+        if (_menuSettings is { } settings)
+        {
+            switch (control.Name)
+            {
+                case SettingsMenu.OkButton:
+                    settings.Accept();
+                    _menuSettings = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    return;
+                case SettingsMenu.CancelButton:
+                    _menuSettings = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    return;
+                default:
+                    if (settings.Pressed(control))
+                    {
+                        _originalMenu.ShowForm(SettingsMenu.FormName, settings);
+                    }
+
+                    return;
+            }
+        }
+
         switch (control.Name)
         {
+            case "Game Settings Button":
+                _menuSettings = new SettingsMenu();
+                if (!_originalMenu.ShowForm(SettingsMenu.FormName, _menuSettings))
+                {
+                    _menuSettings = null;
+                }
+
+                break;
+            case "SP Load Recorded Game Button":
+                ShowReplays();
+                break;
             case "Single Player Button":
                 _originalMenu.ShowForm("Single Player Menu");
                 break;
@@ -204,19 +260,57 @@ public partial class AssetBrowser
                 _originalMenu.ShowForm("Main Menu Screen");
                 break;
             case "SP Play Random Map Button":
+                LeaveMultiplayer();
                 ShowLobby();
+                break;
+            case var multi when _netLobby is null && _originalMenu.Form?.Name == "Main Menu Screen" && multi.Contains("Multi", StringComparison.OrdinalIgnoreCase):
+                HostMultiplayer();
+                break;
+            case NetworkLobby.InviteButton:
+                if (_net?.Transport is SteamTransport steamTransport)
+                {
+                    SteamService.OpenInviteOverlay(steamTransport.Lobby);
+                }
+
+                break;
+            case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is not null:
+                if (_netLobby.Pressed(control))
+                {
+                    ShowLobby();
+                }
+
+                break;
+            case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is null && _lobby is not null:
+                if (_lobby.Pressed(control))
+                {
+                    ShowLobby();
+                }
+
                 break;
             case SkirmishLobby.MapTypeButton:
             case SkirmishLobby.MapTypePicture:
-                if (_lobby is not null)
+                if (_netLobby is not null)
                 {
-                    _mapPicker = new MapTypePicker(_lobby.MapType);
+                    // Only the host picks the map.
+                    if (_net?.IsHost == true)
+                    {
+                        _mapPicker = new MapTypePicker(_netLobby.MapType, id => _originalMenu?.TextOfString(id));
+                        ShowLobby();
+                    }
+                }
+                else if (_lobby is not null)
+                {
+                    _mapPicker = new MapTypePicker(_lobby.MapType, id => _originalMenu?.TextOfString(id));
                     ShowLobby();
                 }
 
                 break;
             case MapTypePicker.AcceptButton:
-                if (_lobby is not null && _mapPicker is not null)
+                if (_netLobby is not null && _mapPicker is not null)
+                {
+                    _net?.SetMap((int)_mapPicker.Selected, _net.Setup.SizeIndex);
+                }
+                else if (_lobby is not null && _mapPicker is not null)
                 {
                     _lobby.MapType = _mapPicker.Selected;
                 }
@@ -236,11 +330,28 @@ public partial class AssetBrowser
 
                 break;
             case "M-SS Cancel Button":
-                _originalMenu.ShowForm("Single Player Menu");
+                if (_netLobby is not null)
+                {
+                    LeaveMultiplayer();
+                    _originalMenu.ShowForm("Main Menu Screen");
+                }
+                else
+                {
+                    _originalMenu.ShowForm("Single Player Menu");
+                }
+
+                break;
+            case "M-SS Start Game Button" when _netLobby is not null:
+                StartNetworkGame();
                 break;
             case "M-SS Start Game Button":
                 if (_lobby is not null)
                 {
+                    _terrainView.ComputerDifficulty = _lobby.Difficulty;
+                    _terrainView.Rules = _lobby.BuildRules(limit => (int)(GD.Randi() % (uint)limit));
+                    _terrainView.StartSpeed = _lobby.StartSpeed;
+                    _terrainView.RecordTo = _lobby.RecordGame ? TerrainView.NewRecordingPath() : null;
+                    _replayOrders = null;
                     StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors, _lobby.PlayerNations);
                 }
 
@@ -383,11 +494,28 @@ public partial class AssetBrowser
     /// run by the computer. Returns false, with a note on the menu, when the game files are missing.
     /// </summary>
     private bool StartSkirmish(
-        int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<Color>? colors = null, IReadOnlyList<int>? nations = null)
+        int tiles,
+        int players,
+        int seed,
+        SkirmishMapType type = SkirmishMapType.Plains,
+        IReadOnlyList<Color>? colors = null,
+        IReadOnlyList<int>? nations = null,
+        int localPlayer = 1,
+        OpenEDMW.Net.LockstepSession? lockstep = null,
+        IReadOnlySet<int>? remotePlayers = null,
+        IReadOnlyList<string>? names = null)
     {
         _lastSkirmish = (tiles, players, seed, type, colors, nations);
-        // Every skirmish player is English in the Middle Ages for now; the music follows that.
-        Nation human = Nation.Medieval[nations is { Count: > 0 } ? Math.Clamp(nations[0], 0, Nation.Medieval.Count - 1) : 0];
+        localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
+        _chat?.Clear();
+        _terrainView.UseNetwork(lockstep, remotePlayers);
+        if (_fileSystem is not null)
+        {
+            // The nations are found through the object tables, so those come first.
+            LoadSceneryTables();
+        }
+
+        Nation human = Nation.Medieval[nations is not null && nations.Count >= localPlayer ? Math.Clamp(nations[localPlayer - 1], 0, Nation.Medieval.Count - 1) : 0];
         if (NationTypes(human).Citizen < 0)
         {
             // The install lacks this nation's models: the player starts as the first nation instead.
@@ -491,11 +619,64 @@ public partial class AssetBrowser
             placed.Add(new ScenarioObject(typeId, i + 1, x, y, GroundHeight(heights, side, x, y), angle, isUnit, item.Player));
         }
 
+        // England starts with a food warehouse ("Imported Foodstuffs" in the game's manual).
+        int warehouse = FindObject("Food Mining Camp (ENG)");
+        int englandTownCenter = nationTypes.TryGetValue(0, out (int Citizen, int TownCenter) english) ? english.TownCenter : typeFor[MapObjectKind.TownCenter];
+        if (warehouse >= 0)
+        {
+            int nextId = map.Objects.Count + 1;
+            foreach (ScenarioObject townCenter in placed.ToArray())
+            {
+                if (townCenter.TypeId != englandTownCenter || townCenter.PlayerIndex < 1)
+                {
+                    continue;
+                }
+
+                // Behind the town centre, on the side away from the middle where the citizens stand.
+                float towardX = townCenter.X < map.Tiles / 2f ? 1f : -1f;
+                float towardY = townCenter.Y < map.Tiles / 2f ? 1f : -1f;
+                float x = townCenter.X + towardX;
+                float y = townCenter.Y - (towardY * 4f);
+                if (x < 2f || y < 2f || x > map.Tiles - 2f || y > map.Tiles - 2f)
+                {
+                    continue;
+                }
+
+                placed.RemoveAll(other => !other.IsUnit && MathF.Abs(other.X - x) < 3f && MathF.Abs(other.Y - y) < 3f);
+                placed.Add(new ScenarioObject(warehouse, nextId++, x, y, GroundHeight(heights, side, x, y), 0f, true, townCenter.PlayerIndex));
+            }
+        }
+
+        // Each player's nation powers; Korea's Kinship adds citizens beside the town centre.
+        var powers = new Dictionary<int, CivPowers>();
+        var starting = new Dictionary<int, Nation>();
+        int kinId = map.Objects.Count + 1000;
+        for (int player = 1; player <= players; player++)
+        {
+            int pick = nations is not null && player <= nations.Count ? Math.Clamp(nations[player - 1], 0, Nation.Medieval.Count - 1) : 0;
+            Nation nation = Nation.Medieval[pick];
+            powers[player] = nation.Powers;
+            starting[player] = nation;
+            int citizen = nationTypes.TryGetValue(pick, out (int Citizen, int TownCenter) own) ? own.Citizen : -1;
+            int firstCitizen = placed.FindIndex(item => item.PlayerIndex == player && item.TypeId == citizen);
+            for (int extra = 0; extra < nation.ExtraCitizens && citizen >= 0 && firstCitizen >= 0; extra++)
+            {
+                ScenarioObject beside = placed[firstCitizen];
+                float x = beside.X + 0.8f + (extra * 0.8f);
+                float y = beside.Y + 0.6f;
+                placed.Add(new ScenarioObject(citizen, kinId++, x, y, GroundHeight(heights, side, x, y), 0f, true, player));
+            }
+        }
+
+        _terrainView.PlayerPowers = powers;
+        _terrainView.PlayerNations = starting;
         var playerList = new List<ScenarioPlayer>();
         for (int player = 0; player <= players; player++)
         {
             // Player 0 is the world; the human is player 1 and the rest are computers.
-            string name = player == 0 ? "World" : player == 1 ? "You" : $"Computer {player}";
+            string name = player == 0 ? "World"
+                : names is not null && player <= names.Count ? (player == localPlayer ? $"{names[player - 1]} (you)" : names[player - 1])
+                : player == localPlayer ? "You" : $"Computer {player}";
             Color color = player == 0
                 ? new Color(0.75f, 0.75f, 0.75f)
                 : colors is not null && player <= colors.Count
@@ -511,11 +692,23 @@ public partial class AssetBrowser
         ShowOnly(_terrainView);
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
         _terrainView.TrainCostLookup = FindTrainCost;
+        _terrainView.ObjectIdLookup = name => FindObject(name);
         _terrainView.PropLookup = ResolveProp;
         _terrainView.EffectLookup = ResolveEffect;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
-        (int startX, int startY) = map.Starts[0];
-        string summary = _terrainView.StartSkirmish(1, new Vector2(startX, startY));
+        (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
+        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null);
+        if (_terrainView.RecordTo is not null && lockstep is null && _replayOrders is null)
+        {
+            _terrainView.RecordTo = TerrainView.NewRecordingPath();
+            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations));
+        }
+        else
+        {
+            _terrainView.EndRecording();
+        }
+
+        string summary = _terrainView.StartSkirmish(localPlayer, new Vector2(startX, startY));
         if (missing.Count > 0)
         {
             summary += $" Not found in the game files: {string.Join(", ", missing)}.";

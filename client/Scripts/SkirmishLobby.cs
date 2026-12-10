@@ -8,10 +8,10 @@ namespace OpenEDMW.Client;
 
 /// <summary>
 /// The choices of the game's own random map screen ("Multi/Single Setup Screen(Lobby)") for a
-/// single player match. Only what OpenEDMW can act on is shown: who plays, their colours, the
-/// map type and the map size. The rest of the form (ages, population limit, chat, ping) is left
-/// out until it means something. The form was drawn for 8 seats; here it holds up to 20, in
-/// slimmer rows that run on into the space the chat used.
+/// single player match: who plays, their nations, colours and teams, the map type and size,
+/// the starting and ending ages, the population limit, the game speed and variant, the
+/// difficulty and the game options (Lock Teams, Wonders For Victory, Deathmatch, Reveal Map,
+/// Record Game). The form was drawn for 8 seats; here it holds up to 20, scrolled with the wheel.
 /// </summary>
 public sealed class SkirmishLobby : IMenuFormHost
 {
@@ -43,6 +43,12 @@ public sealed class SkirmishLobby : IMenuFormHost
         ("Huge (240 x 240)", 240),
     };
 
+    /// <summary>The size choices as the size drop-down shows them.</summary>
+    public static IReadOnlyList<string> SizeLabels { get; } = Array.ConvertAll(Sizes, size => size.Label);
+
+    /// <summary>Side in tiles of a size choice.</summary>
+    public static int SizeTiles(int index) => Sizes[Math.Clamp(index, 0, Sizes.Length - 1)].Tiles;
+
     private static readonly string[] ComputerChoices = { "Computer", "Closed" };
 
     private static readonly HashSet<string> Fixed = new(StringComparer.OrdinalIgnoreCase)
@@ -50,7 +56,183 @@ public sealed class SkirmishLobby : IMenuFormHost
         "M-SS Player Label", "M-SS Civilization Label", "M-SS Colors Label", "M-SS Map Type Title",
         "M-SS Map Size Title", "M-SS Map Size Combo", MapTypeButton, MapTypePicture, "M-SS Help Text Box",
         "M-SS Start Game Button", "M-SS Cancel Button",
+        "M-SS Difficulty Title", DifficultyLabel,
+        "M-SS Team Label", "M-SS Game Type Title", GameTypeCombo, "M-SS Epoch Start Title", StartAgeCombo,
+        "M-SS Epoch End Title", EndAgeCombo, "M-SS World Pop Limit Title", PopulationCombo, "M-SS Game Speed Title", SpeedCombo,
+        "M-SS Game Variant Title", VariantButton, VariantPicture,
+        LockTeamsBox, WondersBox, DeathmatchBox, RevealMapBox, RecordGameBox,
     };
+
+    /// <summary>The game type drop-down; a single player match is always a random map.</summary>
+    public const string GameTypeCombo = "M-SS Game Type Combo";
+
+    /// <summary>The starting age drop-down.</summary>
+    public const string StartAgeCombo = "M-SS Epoch Start Combo";
+
+    /// <summary>The ending age drop-down.</summary>
+    public const string EndAgeCombo = "M-SS Epoch End Combo";
+
+    /// <summary>The world population limit drop-down.</summary>
+    public const string PopulationCombo = "M-SS World Pop Limit Combo";
+
+    /// <summary>The game speed drop-down.</summary>
+    public const string SpeedCombo = "M-SS Game Speed Combo";
+
+    /// <summary>The button under the variant picture that names the variant; a click changes it.</summary>
+    public const string VariantButton = "M-SS Game Variant Button";
+
+    /// <summary>The crown or sword picture of the variant; a click changes it.</summary>
+    public const string VariantPicture = "M-SS Game Varient Bitmap";
+
+    /// <summary>The game option check boxes.</summary>
+    public const string LockTeamsBox = "M-SS Game Op Lock Teams Check Box";
+
+    /// <inheritdoc cref="LockTeamsBox"/>
+    public const string WondersBox = "M-SS Wonders Victory CheckBox";
+
+    /// <inheritdoc cref="LockTeamsBox"/>
+    public const string DeathmatchBox = "M-SS Game Op Death Match";
+
+    /// <inheritdoc cref="LockTeamsBox"/>
+    public const string RevealMapBox = "M-SS Game Op Reveal Map Check Box";
+
+    /// <inheritdoc cref="LockTeamsBox"/>
+    public const string RecordGameBox = "M-SS Game Op Rec Game Check Box";
+
+    /// <summary>The game's age names (strings 30150 to 30154), first epoch first.</summary>
+    private static readonly (int StringId, string Fallback)[] AgeNames =
+    {
+        (30150, "Medieval Age"), (30151, "Gunpowder Age"), (30152, "Imperial Age"), (30153, "World War I"), (30154, "World War II"),
+    };
+
+    /// <summary>The world population limits on offer; the game's lobby shows 500 to start with.</summary>
+    private static readonly int[] PopulationLimits = { 100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 3000, 4000 };
+
+    /// <summary>The game's speed names and the place of each in <see cref="TerrainView.GameSpeeds"/>.</summary>
+    private static readonly (int StringId, string Fallback, int Speed)[] SpeedNames =
+    {
+        (30656, "Slow", 1), (31254, "Standard", 2), (30657, "Fast", 3), (31713, "Very Fast", 4),
+    };
+
+    /// <summary>Most teams; the last choice ("?") puts the seat on a team at random.</summary>
+    private const int TeamCount = 10;
+
+    private readonly int[] _team = new int[Seats + 1];
+    private int _startAge;
+    private int _endAge = 4;
+    private int _population = 4;
+    private int _speed = 1;
+
+    /// <summary>Empire Builder or Action.</summary>
+    public GameVariant Variant { get; private set; } = GameVariant.EmpireBuilder;
+
+    /// <summary>The game options as ticked.</summary>
+    public bool LockTeams { get; private set; }
+
+    /// <inheritdoc cref="LockTeams"/>
+    public bool WondersForVictory { get; private set; }
+
+    /// <inheritdoc cref="LockTeams"/>
+    public bool Deathmatch { get; private set; }
+
+    /// <inheritdoc cref="LockTeams"/>
+    public bool RevealMap { get; private set; }
+
+    /// <summary>True when the match's orders are written to a file to watch again later.</summary>
+    public bool RecordGame { get; private set; }
+
+    /// <summary>The speed to start at, as a place in <see cref="TerrainView.GameSpeeds"/>.</summary>
+    public int StartSpeed => SpeedNames[_speed].Speed;
+
+    /// <summary>
+    /// The settings for the match. Seats on the random team ("?") are given one of the teams
+    /// with a number; <paramref name="random"/> gives a number from 0 below its argument.
+    /// </summary>
+    public MatchRules BuildRules(Func<int, int> random)
+    {
+        var teams = new List<int>();
+        for (int seat = 1; seat <= Seats; seat++)
+        {
+            if (!_closed[seat])
+            {
+                teams.Add(_team[seat] > TeamCount ? 1 + random(Math.Max(2, Math.Min(TeamCount, Players))) : _team[seat]);
+            }
+        }
+
+        return new MatchRules(
+            StartEpoch: TerrainView.FirstEpoch + _startAge,
+            EndEpoch: TerrainView.FirstEpoch + Math.Max(_startAge, _endAge),
+            PopulationLimit: PopulationLimits[_population],
+            Variant: Variant,
+            Deathmatch: Deathmatch,
+            RevealMap: RevealMap,
+            LockTeams: LockTeams,
+            WondersForVictory: WondersForVictory,
+            Teams: teams);
+    }
+
+    /// <summary>
+    /// The game options (ages, population, speed, variant, check boxes, difficulty) as bytes, so
+    /// a network host can show joiners the same lobby.
+    /// </summary>
+    public byte[] SaveOptions()
+    {
+        int flags = (LockTeams ? 1 : 0) | (WondersForVictory ? 2 : 0) | (Deathmatch ? 4 : 0) | (RevealMap ? 8 : 0) | (RecordGame ? 16 : 0);
+        return new[] { (byte)_startAge, (byte)_endAge, (byte)_population, (byte)_speed, (byte)Variant, (byte)flags, (byte)Difficulty };
+    }
+
+    /// <summary>Takes the game options written by <see cref="SaveOptions"/>; anything short or out of range is left alone.</summary>
+    public void LoadOptions(IReadOnlyList<byte> options)
+    {
+        if (options.Count < 7)
+        {
+            return;
+        }
+
+        _startAge = Math.Clamp((int)options[0], 0, AgeNames.Length - 1);
+        _endAge = Math.Clamp((int)options[1], _startAge, AgeNames.Length - 1);
+        _population = Math.Clamp((int)options[2], 0, PopulationLimits.Length - 1);
+        _speed = Math.Clamp((int)options[3], 0, SpeedNames.Length - 1);
+        Variant = options[4] == (byte)GameVariant.Action ? GameVariant.Action : GameVariant.EmpireBuilder;
+        LockTeams = (options[5] & 1) != 0;
+        WondersForVictory = (options[5] & 2) != 0;
+        Deathmatch = (options[5] & 4) != 0;
+        RevealMap = (options[5] & 8) != 0;
+        RecordGame = (options[5] & 16) != 0;
+        Difficulty = Math.Clamp((int)options[6], 0, DifficultyNames.Length - 1);
+    }
+
+    /// <summary>A click on a plain button of the form; true when the form should be shown again.</summary>
+    public bool Pressed(UiControl control)
+    {
+        if (control.Name is VariantButton or VariantPicture)
+        {
+            Variant = Variant == GameVariant.EmpireBuilder ? GameVariant.Action : GameVariant.EmpireBuilder;
+            return true;
+        }
+
+        return false;
+    }
+
+    private string Text(int id, string fallback) => Strings?.Invoke(id) is { Length: > 0 } text ? text : fallback;
+
+    /// <summary>The slider of the computer players' difficulty, in the form where the original has it.</summary>
+    public const string DifficultySlider = "M-SS Difficulty Slider";
+
+    /// <summary>The caption under the difficulty title; shown as a drop-down list of the levels.</summary>
+    public const string DifficultyLabel = "M-SS Difficulty Label";
+
+    /// <summary>The game's names of the difficulty levels (strings 32900 to 32904), easiest first.</summary>
+    private static readonly (int StringId, string Fallback)[] DifficultyNames =
+    {
+        (32900, "Easiest"), (32901, "Easy"), (32902, "Medium"), (32903, "Hard"), (32904, "Hardest"),
+    };
+
+    /// <summary>The computer players' difficulty, 0 (easiest) to 4 (hardest); medium to start with.</summary>
+    public int Difficulty { get; private set; } = 2;
+
+    /// <summary>Looks up a text of the game by its number, for the difficulty names.</summary>
+    public Func<int, string?>? Strings { get; set; }
 
     private readonly bool[] _closed = new bool[Seats + 1];
     private readonly int[] _color = new int[Seats + 1];
@@ -164,7 +346,8 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
         }
 
-        area = new UiRect(right + 0.004f, top, right + 0.018f, bottom);
+        // Kept left of the map options, which begin where the rows' last column ends.
+        area = new UiRect(right - 0.018f, top, right - 0.002f, bottom);
         position = _scroll;
         visible = VisibleRows;
         total = Seats;
@@ -238,15 +421,23 @@ public sealed class SkirmishLobby : IMenuFormHost
 
         return !_closed[seat]
             && (control.Name.Contains("Civilization Combo Player", StringComparison.Ordinal)
-                || control.Name.Contains("Color Button Player", StringComparison.Ordinal));
+                || control.Name.Contains("Color Button Player", StringComparison.Ordinal)
+                || control.Name.Contains("Team Button Player", StringComparison.Ordinal));
     }
 
     /// <inheritdoc/>
     public string? TextOf(UiControl control)
     {
+
         if (control.Name == MapTypeButton)
         {
             return MapTypePicker.TitleOf(MapType);
+        }
+
+        if (control.Name == VariantButton)
+        {
+            // The game's names: string 34751 Empire Builder, 34750 Action.
+            return Variant == GameVariant.Action ? Text(34750, "Action") : Text(34751, "Empire Builder");
         }
 
         if (control.Name.Contains("Name Label Player", StringComparison.Ordinal))
@@ -280,7 +471,55 @@ public sealed class SkirmishLobby : IMenuFormHost
             return labels;
         }
 
+        if (control.Name == DifficultyLabel)
+        {
+            // A drop-down list of the game's own level names (Devin found the slider hard to use).
+            selected = Difficulty;
+            var levels = new string[DifficultyNames.Length];
+            for (int i = 0; i < levels.Length; i++)
+            {
+                (int id, string fallback) = DifficultyNames[i];
+                levels[i] = Strings?.Invoke(id) is { Length: > 0 } name ? name : fallback;
+            }
+
+            return levels;
+        }
+
+        switch (control.Name)
+        {
+            case GameTypeCombo:
+                return new[] { Text(30245, "Random Map") };
+            case StartAgeCombo:
+                selected = _startAge;
+                return AgeList(0);
+            case EndAgeCombo:
+                // No earlier than the starting age.
+                selected = Math.Max(0, _endAge - _startAge);
+                return AgeList(_startAge);
+            case PopulationCombo:
+                selected = _population;
+                return Array.ConvertAll(PopulationLimits, limit => limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            case SpeedCombo:
+                selected = _speed;
+                return Array.ConvertAll(SpeedNames, speed => Text(speed.StringId, speed.Fallback));
+        }
+
         int seat = SeatOf(control.Name);
+        if (control.Name.Contains("Team Button Player", StringComparison.Ordinal) && seat >= 1 && seat <= Seats)
+        {
+            // "-" for none, the team numbers, and "?" for a team at random, as the game's tip says.
+            selected = _team[seat];
+            var teams = new string[TeamCount + 2];
+            teams[0] = "-";
+            for (int team = 1; team <= TeamCount; team++)
+            {
+                teams[team] = team.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            teams[TeamCount + 1] = "?";
+            return teams;
+        }
+
         if (control.Name.Contains("Civilization Combo Player", StringComparison.Ordinal))
         {
             if (seat < 1 || seat > Seats)
@@ -314,6 +553,22 @@ public sealed class SkirmishLobby : IMenuFormHost
     }
 
     /// <inheritdoc/>
+    public int? SliderOf(UiControl control, out int steps)
+    {
+        steps = DifficultyNames.Length - 1;
+        return control.Name == DifficultySlider ? Difficulty : null;
+    }
+
+    /// <inheritdoc/>
+    public void Slid(UiControl control, int value)
+    {
+        if (control.Name == DifficultySlider)
+        {
+            Difficulty = Math.Clamp(value, 0, DifficultyNames.Length - 1);
+        }
+    }
+
+    /// <inheritdoc/>
     public void Chosen(UiControl control, int index)
     {
         if (control.Name == "M-SS Map Size Combo")
@@ -322,13 +577,40 @@ public sealed class SkirmishLobby : IMenuFormHost
             return;
         }
 
+        if (control.Name == DifficultyLabel)
+        {
+            Difficulty = Math.Clamp(index, 0, DifficultyNames.Length - 1);
+            return;
+        }
+
+        switch (control.Name)
+        {
+            case StartAgeCombo:
+                _startAge = Math.Clamp(index, 0, AgeNames.Length - 1);
+                _endAge = Math.Max(_endAge, _startAge);
+                return;
+            case EndAgeCombo:
+                _endAge = Math.Clamp(_startAge + index, 0, AgeNames.Length - 1);
+                return;
+            case PopulationCombo:
+                _population = Math.Clamp(index, 0, PopulationLimits.Length - 1);
+                return;
+            case SpeedCombo:
+                _speed = Math.Clamp(index, 0, SpeedNames.Length - 1);
+                return;
+        }
+
         int seat = SeatOf(control.Name);
         if (index < 0 || seat < 1 || seat > Seats)
         {
             return;
         }
 
-        if (control.Name.Contains("Civilization Combo", StringComparison.Ordinal))
+        if (control.Name.Contains("Team Button", StringComparison.Ordinal))
+        {
+            _team[seat] = Math.Clamp(index, 0, TeamCount + 1);
+        }
+        else if (control.Name.Contains("Civilization Combo", StringComparison.Ordinal))
         {
             _nation[seat] = Math.Clamp(index, 0, Nation.Medieval.Count - 1);
         }
@@ -356,11 +638,50 @@ public sealed class SkirmishLobby : IMenuFormHost
     }
 
     /// <inheritdoc/>
-    public bool? CheckedOf(UiControl control) => null;
+    public bool? CheckedOf(UiControl control) => control.Name switch
+    {
+        LockTeamsBox => LockTeams,
+        WondersBox => WondersForVictory,
+        DeathmatchBox => Deathmatch,
+        RevealMapBox => RevealMap,
+        RecordGameBox => RecordGame,
+        _ => null,
+    };
 
     /// <inheritdoc/>
     public void Toggled(UiControl control, bool ticked)
     {
+        switch (control.Name)
+        {
+            case LockTeamsBox:
+                LockTeams = ticked;
+                break;
+            case WondersBox:
+                WondersForVictory = ticked;
+                break;
+            case DeathmatchBox:
+                Deathmatch = ticked;
+                break;
+            case RevealMapBox:
+                RevealMap = ticked;
+                break;
+            case RecordGameBox:
+                RecordGame = ticked;
+                break;
+        }
+    }
+
+    /// <summary>The age names from one age on.</summary>
+    private string[] AgeList(int from)
+    {
+        var names = new string[AgeNames.Length - from];
+        for (int i = 0; i < names.Length; i++)
+        {
+            (int id, string fallback) = AgeNames[from + i];
+            names[i] = Text(id, fallback);
+        }
+
+        return names;
     }
 
     /// <inheritdoc/>
@@ -377,6 +698,13 @@ public sealed class SkirmishLobby : IMenuFormHost
     public string? PictureOf(UiControl control, out bool dimmed)
     {
         dimmed = false;
+        if (control.Name == VariantPicture)
+        {
+            // One texture holds both pictures, as the variant buttons of the form cut it:
+            // Empire Builder ("Standard") from x 263, Action ("Tournament") from x 12.
+            return Variant == GameVariant.Action ? "UI_xLobbyCrownSword_00T#12,12,238,188" : "UI_xLobbyCrownSword_00T#263,12,232,188";
+        }
+
         return control.Name == MapTypePicture ? MapTypePicker.TextureOf(MapType) : null;
     }
 
@@ -399,10 +727,10 @@ public sealed class SkirmishLobby : IMenuFormHost
     }
 
     /// <summary>A seat control's name without its seat number, such as "M-SS Name Combo Player ".</summary>
-    private static string KindOf(string name) => name[..(name.LastIndexOf("Player ", StringComparison.Ordinal) + 7)];
+    internal static string KindOf(string name) => name[..(name.LastIndexOf("Player ", StringComparison.Ordinal) + 7)];
 
     /// <summary>The seat number at the end of a name such as "M-SS Name Combo Player 03"; 0 when there is none.</summary>
-    private static int SeatOf(string name)
+    internal static int SeatOf(string name)
     {
         int at = name.LastIndexOf("Player ", StringComparison.Ordinal);
         return at >= 0 && int.TryParse(name.AsSpan(at + 7), out int seat) ? seat : 0;

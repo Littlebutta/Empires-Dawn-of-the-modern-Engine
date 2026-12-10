@@ -87,7 +87,27 @@ public sealed record UiControl(
     UiColor HighlightColor,
     int TooltipId,
     int SoundId,
-    int StyleId);
+    int StyleId)
+{
+    /// <summary>Texture path of the control's picture ("textures\MiscIcons"), or empty.</summary>
+    public string Texture { get; init; } = string.Empty;
+
+    /// <summary>Texture path of the picture shown while the control is pressed, or empty.</summary>
+    public string PressedTexture { get; init; } = string.Empty;
+
+    /// <summary>The part of <see cref="Texture"/> to draw, in pixels: left, right, top, bottom; all 0 for the whole picture.</summary>
+    public (int Left, int Right, int Top, int Bottom) Source { get; init; }
+
+    /// <summary>The part of <see cref="PressedTexture"/> to draw while pressed.</summary>
+    public (int Left, int Right, int Top, int Bottom) PressedSource { get; init; }
+
+    /// <summary>The name of a texture path without folder, lower case.</summary>
+    public static string TextureName(string path)
+    {
+        int slash = path.LastIndexOfAny(['\\', '/']);
+        return (slash >= 0 ? path[(slash + 1)..] : path).ToLowerInvariant();
+    }
+}
 
 /// <summary>How a background from <c>db/dbuiback.dat</c> is drawn.</summary>
 public static class UiBackgroundKind
@@ -328,7 +348,13 @@ public sealed class UiTables
                 ReadColor(record, 848),
                 record.GetInt32(876),
                 record.GetInt32(916),
-                record.GetInt32(924)));
+                record.GetInt32(924))
+            {
+                Texture = record.GetString(100, 100),
+                PressedTexture = record.GetString(200, 100),
+                Source = (record.GetInt32(748), record.GetInt32(752), record.GetInt32(756), record.GetInt32(760)),
+                PressedSource = (record.GetInt32(764), record.GetInt32(768), record.GetInt32(772), record.GetInt32(776)),
+            });
         }
 
         return controls;

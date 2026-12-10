@@ -84,11 +84,39 @@ public partial class AssetBrowser
         }
 
         _gameMenu.Visible = true;
-        _terrainView.Paused = true;
+
+        // A network match goes on behind the menu; only the host's pause stops everyone.
+        _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
     }
+
+    private DiplomacyMenu? _diplomacy;
+
+    /// <summary>Opens the game's "Alliance and Tribute" window over the match.</summary>
+    private void OpenDiplomacy()
+    {
+        if (_gameMenu is null || _gameMenu.Visible || !_terrainView.MatchRunning || _terrainView.DiplomacyHost() is not { } host)
+        {
+            return;
+        }
+
+        _diplomacy = host;
+        if (_gameMenu.ShowFormOverGame(DiplomacyMenu.FormName, host))
+        {
+            _gameMenu.Visible = true;
+            _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
+        }
+        else
+        {
+            _diplomacy = null;
+        }
+    }
+
+    private SettingsMenu? _settings;
 
     private void CloseGameMenu()
     {
+        _diplomacy = null;
+        _settings = null;
         if (_gameMenu is not null)
         {
             _gameMenu.Visible = false;
@@ -100,10 +128,72 @@ public partial class AssetBrowser
     private void OnGameMenuPressed(UiControl control)
     {
         _sounds.PlayTableSound(control.SoundId);
+        if (_settings is { } settings && _gameMenu is not null)
+        {
+            switch (control.Name)
+            {
+                case SettingsMenu.OkButton:
+                    settings.Accept();
+                    _settings = null;
+                    OpenGameMenu();
+                    break;
+                case SettingsMenu.CancelButton:
+                    _settings = null;
+                    OpenGameMenu();
+                    break;
+                default:
+                    if (settings.Pressed(control))
+                    {
+                        _gameMenu.ShowFormOverGame(SettingsMenu.FormName, settings);
+                    }
+
+                    break;
+            }
+
+            return;
+        }
+
+        if (_diplomacy is { } diplomacy)
+        {
+            switch (control.Name)
+            {
+                case DiplomacyMenu.OkButton:
+                    _terrainView.IssueAll(diplomacy.Orders(_terrainView.NextTick));
+                    CloseGameMenu();
+                    break;
+                case DiplomacyMenu.CancelButton:
+                    CloseGameMenu();
+                    break;
+                default:
+                    if (diplomacy.Pressed(control))
+                    {
+                        _gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy);
+                    }
+
+                    break;
+            }
+
+            return;
+        }
+
         switch (control.Name)
         {
+            case "IGO Game Settings Button" when _gameMenu is not null:
+                _settings = new SettingsMenu();
+                if (!_gameMenu.ShowFormOverGame(SettingsMenu.FormName, _settings))
+                {
+                    _settings = null;
+                }
+
+                break;
             case "IGO Return to Game Button":
                 CloseGameMenu();
+                break;
+            case "IGO Pause-unpause Button" when _net?.Match is not null && !_net.IsHost:
+                _gameMenu?.SetNote("Only the host can pause a network game.");
+                break;
+            case "IGO Restart Game Button" when _net?.Match is not null:
+                _gameMenu?.SetNote("A network game cannot be restarted; leave it and host a new one.");
                 break;
             case "IGO Pause-unpause Button":
                 _pausedByPlayer = !_pausedByPlayer;
@@ -123,6 +213,7 @@ public partial class AssetBrowser
                 // Resigning ends the match as a loss; until there is a score screen both lead to the main menu.
                 _pausedByPlayer = false;
                 CloseGameMenu();
+                LeaveMultiplayer();
                 ShowMenu();
                 _originalMenu?.ShowForm("Main Menu Screen");
                 break;
@@ -142,6 +233,7 @@ public partial class AssetBrowser
     private void BuildHud(OriginalMenu menu)
     {
         _techEntries = null;
+        _techByKey = null;
         _gameButtons = null;
         if (_hud is not null)
         {
@@ -165,12 +257,16 @@ public partial class AssetBrowser
                 OpenGameMenu();
             }
         };
+        hud.DiplomacyPressed += OpenDiplomacy;
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
+        _terrainView.ActionButtonLookup = FindActionButton;
         _terrainView.ProductionLookup = FindProductions;
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.EpochChanged -= OnEpochChanged;
         _terrainView.EpochChanged += OnEpochChanged;
+        _terrainView.NationChanged -= OnNationChanged;
+        _terrainView.NationChanged += OnNationChanged;
         hud.EpochName = EpochName;
         _hud = hud;
     }
@@ -271,10 +367,18 @@ public partial class AssetBrowser
         GD.Print($"Epoch: the human player is now in epoch {epoch} ({EpochName(epoch)}).");
     }
 
+    /// <summary>The human player has become another nation: its bar art and music take over.</summary>
+    private void OnNationChanged(Nation nation)
+    {
+        ShowNation(nation);
+        GD.Print($"Nation: the human player is now {nation.Name}.");
+    }
+
     /// <summary>The human player's nation decides the art of the in-game bar and the music.</summary>
     private void ShowNation(Nation nation)
     {
         _humanNation = nation;
+        _terrainView.HumanNation = nation;
         if (_hud is not null)
         {
             _hud.NationCode = nation.HudCode;
@@ -292,7 +396,10 @@ public partial class AssetBrowser
         var shown = new HashSet<(int Button, int Epoch)>();
         foreach (TechEntry entry in TechEntries())
         {
-            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || entry.Epoch < TerrainView.FirstEpoch || !seen.Add(entry.ObjectId)
+            // Epoch 0 marks units a building makes in every epoch, such as the Korean town
+            // centre's Falcon; buildings filed that way are editor or scenario pieces.
+            bool everyEpoch = entry.Epoch == 0 && entry.LastEpoch >= TerrainView.FirstEpoch && !entry.Name.StartsWith("b ", StringComparison.Ordinal);
+            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || (entry.Epoch < TerrainView.FirstEpoch && !everyEpoch) || !seen.Add(entry.ObjectId)
                 || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal))
             {
                 continue;
@@ -327,13 +434,19 @@ public partial class AssetBrowser
                 button?.Slot ?? 0,
                 new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
                 entry.Epoch,
-                entry.LastEpoch >= entry.Epoch ? entry.LastEpoch : int.MaxValue));
+                entry.LastEpoch >= entry.Epoch ? entry.LastEpoch : int.MaxValue)
+            {
+                Help = HelpOf(entry),
+            });
         }
 
         return found;
     }
 
-    /// <summary>The advances to the next epoch that a building type can research, one per epoch.</summary>
+    /// <summary>
+    /// The advances to the next epoch that a building type can research. Out of the last
+    /// medieval epoch there is one per modern nation: the player picks who they become.
+    /// </summary>
     private IReadOnlyList<Research> FindResearches(int makerTypeId)
     {
         var found = new List<Research>();
@@ -344,19 +457,393 @@ public partial class AssetBrowser
                 continue;
             }
 
+            var makers = new List<int>(entry.BuiltByObjectIds);
+            var choices = new List<Research>();
+            GameButton? shared = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? sharedRow) ? sharedRow : null;
+            string sharedName = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } sharedText ? sharedText : $"Advance to {EpochName(entry.Epoch + 1)}";
+            foreach (Nation nation in Nation.Modern)
+            {
+                foreach (TechEntry choice in TechEntries())
+                {
+                    if (choice.Kind != TechKind.Epoch || choice.Epoch != entry.Epoch || !choice.Name.EndsWith($"Up - {nation.AdvanceName}", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    (int citizen, int townCenter) = NationTypes(nation);
+                    if (citizen < 0)
+                    {
+                        break;
+                    }
+
+                    GameButton? picture = choice.ButtonIndex > 0 && GameButtons().TryGetValue(choice.ButtonIndex, out GameButton? found1) ? found1 : null;
+                    choices.Add(new Research(
+                        choice.Id,
+                        _gameMenu?.TextOfString(choice.NameStringId) is { Length: > 0 } title ? title : $"Advance to {EpochName(entry.Epoch + 1)} as {nation.Name}",
+                        picture is null || picture.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : picture.TextureName,
+                        picture?.Slot ?? 0,
+                        new TrainCost(choice.Wood, choice.Stone, choice.Food, choice.Gold, choice.BuildTimeMilliseconds),
+                        entry.Epoch,
+                        makers)
+                    {
+                        Becomes = nation,
+                        Help = HelpOf(choice),
+                        ChoiceIcon = shared is null || shared.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : shared.TextureName,
+                        ChoiceName = sharedName,
+                        Conversions = FindConversions(nation),
+                        NewTownCenter = townCenter,
+                    });
+                    break;
+                }
+            }
+
+            if (choices.Count > 0)
+            {
+                found.AddRange(choices);
+                continue;
+            }
+
             GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
+            button = WorldWarTwoButton(entry, makerTypeId) ?? button;
             string next = EpochName(entry.Epoch + 1);
             found.Add(new Research(
                 entry.Id,
-                next.Length > 0 ? $"Advance to {next}" : "Advance to the next epoch",
+                _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : next.Length > 0 ? $"Advance to {next}" : "Advance to the next epoch",
                 button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : button.TextureName,
                 button?.Slot ?? 0,
                 new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
                 entry.Epoch,
-                new List<int>(entry.BuiltByObjectIds)));
+                makers)
+            {
+                Help = HelpOf(entry),
+            });
+        }
+
+        found.AddRange(FindTechnologies(makerTypeId));
+        return found;
+    }
+
+    /// <summary>
+    /// The picture of the advance from World War I to World War II. The tech entry names the
+    /// plain "X" epoch picture, but the game also has a "WW II" picture in the style of the
+    /// "WW I" one for each modern nation ("Q Civ UK Up - WW2" and so on); Devin remembers that
+    /// one on the button. Null for other advances.
+    /// </summary>
+    private GameButton? WorldWarTwoButton(TechEntry entry, int makerTypeId)
+    {
+        // The tech table files the advance under the epoch it is bought in: 8 is World War I.
+        const int WorldWarOneEpoch = 8;
+        if (entry.Epoch != WorldWarOneEpoch)
+        {
+            return null;
+        }
+
+        string? civ = null;
+        foreach (Nation nation in Nation.Modern)
+        {
+            if (NationTypes(nation).TownCenter == makerTypeId)
+            {
+                civ = nation.AdvanceName switch
+                {
+                    "France" => "French",
+                    "Germany" => "German",
+                    "Russia" => "Russian",
+                    _ => nation.AdvanceName,
+                };
+                break;
+            }
+        }
+
+        GameButton? any = null;
+        foreach (GameButton candidate in GameButtons().Values)
+        {
+            if (!candidate.Name.StartsWith("Q Civ ", StringComparison.Ordinal) || !candidate.Name.EndsWith(" Up - WW2", StringComparison.Ordinal)
+                || candidate.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (civ is not null && candidate.Name == $"Q Civ {civ} Up - WW2")
+            {
+                return candidate;
+            }
+
+            any ??= candidate;
+        }
+
+        return any;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex GatherTechName = new(
+        @"^Tech-(?<what>Wood|Gold|Stone|Iron|Farm|Fishing|Food Camp|Hunting&Forage)( Gather Rate)? \+(?<percent>\d+)%",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex InnovationName = new(
+        @"^IMP-(\+50% (?<what>Attack|Hit Points|Range|Speed)|50% (?<what>Cost Reduction))",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex ProjectName = new(
+        @"^1Shot-(?<what>[A-Za-z ]+?)\s*(-|$)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>How much stronger Architecture (Guild Craftsmen) makes buildings, in percent. My guess; the manual gives no number.</summary>
+    private const int ArchitecturePercent = 25;
+
+    /// <summary>
+    /// The game's internal names of the University's classified projects (the shown names, such
+    /// as "Mother of Lightning", come from the language file) and what each does. "The Force" and
+    /// "Infiltration" are left out: there is no conversion or fog of war to work on yet.
+    /// </summary>
+    private static readonly Dictionary<string, ProjectKind> ProjectKinds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Pay Raise"] = ProjectKind.HealAll,
+        ["Diplomatic Ties"] = ProjectKind.Mercenaries,
+        ["Draft"] = ProjectKind.FinishQueues,
+        ["Inflation"] = ProjectKind.Embargo,
+        ["Nightfall"] = ProjectKind.NightOperations,
+        ["Mercantilism"] = ProjectKind.BlackMarket,
+        ["Mine Collapse"] = ProjectKind.CollapseMine,
+        ["Propaganda"] = ProjectKind.Rebellion,
+        ["Blight"] = ProjectKind.SlashAndBurn,
+        ["Lightning Bolt"] = ProjectKind.Lightning,
+        ["Battle Cry"] = ProjectKind.KiHap,
+        ["Battlecry"] = ProjectKind.KiHap,
+        ["Free Mine"] = ProjectKind.Prospecting,
+        ["Arson"] = ProjectKind.Arson,
+        ["Steal Technology"] = ProjectKind.Plunder,
+        ["Deep Mining"] = ProjectKind.SpecializedTools,
+        ["Rage of Fury"] = ProjectKind.Rage,
+        ["Thunderstorm"] = ProjectKind.Typhoon,
+        ["Hurricane"] = ProjectKind.ChannelStorm,
+        ["Battlefield Confusion"] = ProjectKind.Fireworks,
+        ["Panic"] = ProjectKind.WarDrums,
+    };
+
+    /// <summary>
+    /// The economy technologies ("Tech-Gold Gather Rate +20% - Mid - ENG") and armoury
+    /// innovations ("IMP-+50% Attack - Mid - CHI") a building type offers. Their effect is read
+    /// from the entry's name; entries whose effect is not modelled yet are left out.
+    /// </summary>
+    private List<Research> FindTechnologies(int makerTypeId)
+    {
+        var found = new List<Research>();
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Epoch < TerrainView.FirstEpoch || !entry.BuiltByObjectIds.Contains(makerTypeId)
+                || entry.Name.Contains("Disabled", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            ResearchEffect? effect = null;
+            System.Text.RegularExpressions.Match gather = GatherTechName.Match(entry.Name);
+            System.Text.RegularExpressions.Match innovation = InnovationName.Match(entry.Name);
+            if (entry.Kind == TechKind.Other && gather.Success)
+            {
+                int percent = int.Parse(gather.Groups["percent"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                effect = gather.Groups["what"].Value switch
+                {
+                    "Food Camp" => new ResearchEffect(ResearchEffectKind.IncomeRate, 0, percent),
+                    "Wood" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Wood, percent),
+                    "Gold" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Gold, percent),
+                    "Stone" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Stone, percent),
+                    "Iron" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Iron, percent),
+                    "Farm" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Farm, percent),
+                    "Fishing" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Fish, percent),
+                    _ => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Forage, percent),
+                };
+            }
+            else if (entry.Kind == TechKind.Project && innovation.Success)
+            {
+                InnovationKind kind = innovation.Groups["what"].Value switch
+                {
+                    "Attack" => InnovationKind.Attack,
+                    "Hit Points" => InnovationKind.HitPoints,
+                    "Range" => InnovationKind.Range,
+                    "Speed" => InnovationKind.Speed,
+                    _ => InnovationKind.CostReduction,
+                };
+                effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)kind, 50);
+            }
+
+            else if (entry.Kind == TechKind.Project && ProjectName.Match(entry.Name) is { Success: true } project
+                && ProjectKinds.TryGetValue(project.Groups["what"].Value.Trim(), out ProjectKind projectKind))
+            {
+                // The third value is the uses one purchase gives.
+                effect = new ResearchEffect(ResearchEffectKind.Project, (int)projectKind, Math.Clamp(entry.UsesPerPurchase, 1, 9));
+            }
+            else if (entry.Name.StartsWith("IMP-Ballistics", StringComparison.Ordinal))
+            {
+                effect = new ResearchEffect(ResearchEffectKind.Ballistics, 0, 0);
+            }
+            else if (entry.Name.StartsWith("Tech-Architecture", StringComparison.Ordinal))
+            {
+                effect = new ResearchEffect(ResearchEffectKind.BuildingStrength, 0, ArchitecturePercent);
+            }
+            else if (entry.Name.StartsWith("Tech-Free Enterprise", StringComparison.Ordinal))
+            {
+                effect = new ResearchEffect(ResearchEffectKind.HalfPriceResearch, 0, 0);
+            }
+
+            Dictionary<int, int>? conversions = null;
+            List<int>? unlocks = null;
+            if (effect is null && entry.Kind == TechKind.Upgrade && entry.Name.StartsWith("UP-", StringComparison.Ordinal))
+            {
+                (conversions, unlocks) = UpgradeParts(entry);
+                if (conversions.Count > 0)
+                {
+                    effect = new ResearchEffect(ResearchEffectKind.Upgrade, 0, 0);
+                }
+            }
+
+            if (effect is null)
+            {
+                continue;
+            }
+
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
+            string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : TechDisplayName(entry.Name);
+            found.Add(new Research(
+                entry.Id,
+                name,
+                button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : button.TextureName,
+                button?.Slot ?? 0,
+                new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
+                entry.Epoch,
+                new List<int>(entry.BuiltByObjectIds))
+            {
+                Effect = effect,
+                Help = HelpOf(entry),
+                Conversions = conversions,
+                Unlocks = unlocks,
+            });
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// What an upgrade entry does: its own old and new object types (+284, +308), those of the
+    /// upgrades it sets off (towers and gates with a wall upgrade, found in its list of keys), and
+    /// the object entries in that list, which can be made only once the upgrade is done.
+    /// </summary>
+    private (Dictionary<int, int> Conversions, List<int> Unlocks) UpgradeParts(TechEntry entry)
+    {
+        _techByKey ??= TechEntries().GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.ToList());
+        var conversions = new Dictionary<int, int>();
+        var unlocks = new List<int>();
+        if (entry.UpgradeFrom > 0 && entry.UpgradeTo > 0)
+        {
+            conversions[entry.UpgradeFrom] = entry.UpgradeTo;
+        }
+
+        foreach (int key in entry.ExtraValues)
+        {
+            if (!_techByKey.TryGetValue(key, out List<TechEntry>? linked))
+            {
+                continue;
+            }
+
+            foreach (TechEntry part in linked)
+            {
+                if (part.Kind == TechKind.Upgrade && part.UpgradeFrom > 0 && part.UpgradeTo > 0)
+                {
+                    conversions[part.UpgradeFrom] = part.UpgradeTo;
+                }
+                else if (part.Kind is TechKind.Object or TechKind.Wall && part.ObjectId > 0)
+                {
+                    unlocks.Add(part.ObjectId);
+                }
+            }
+        }
+
+        return (conversions, unlocks);
+    }
+
+    private Dictionary<int, List<TechEntry>>? _techByKey;
+
+    /// <summary>"Tech-Gold Gather Rate +20% - Mid - ENG" becomes "Gold Gather Rate +20%".</summary>
+    private static string TechDisplayName(string name)
+    {
+        int dash = name.IndexOf('-', StringComparison.Ordinal);
+        string rest = dash >= 0 ? name[(dash + 1)..] : name;
+        int tail = rest.IndexOf(" - ", StringComparison.Ordinal);
+        return (tail > 0 ? rest[..tail] : rest).Trim();
+    }
+
+    /// <summary>
+    /// What a nation's citizen and the things it builds are for: "citizen", "town center",
+    /// "barracks", "tower" and so on, taken from the names in the technology table without
+    /// the nation and the epoch.
+    /// </summary>
+    private List<(string Role, int TypeId)> NationRoles(Nation nation)
+    {
+        var roles = new List<(string Role, int TypeId)>();
+        int citizen = -1;
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind == TechKind.Object && entry.Name == nation.CitizenEntry && entry.ObjectId > 0)
+            {
+                citizen = entry.ObjectId;
+                break;
+            }
+        }
+
+        if (citizen < 0)
+        {
+            return roles;
+        }
+
+        roles.Add(("citizen", citizen));
+        foreach (TechEntry entry in TechEntries())
+        {
+            if ((entry.Kind != TechKind.Object && entry.Kind != TechKind.Wall) || entry.ObjectId <= 0 || entry.Epoch < TerrainView.FirstEpoch
+                || !entry.Name.Contains('(') || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal)
+                || !entry.BuiltByObjectIds.Contains(citizen))
+            {
+                continue;
+            }
+
+            string role = entry.Name[..entry.Name.IndexOf('(')];
+            int dash = role.IndexOf(" - ", StringComparison.Ordinal);
+            role = (dash >= 0 ? role[..dash] : role).Trim();
+            while (role.StartsWith("Q ", StringComparison.Ordinal) || role.StartsWith("b ", StringComparison.Ordinal))
+            {
+                role = role[2..].TrimStart();
+            }
+
+            roles.Add((role.ToLowerInvariant(), entry.ObjectId));
+        }
+
+        return roles;
+    }
+
+    /// <summary>
+    /// What the citizens and buildings of the medieval nations become when their player turns
+    /// into a modern nation: the new nation's thing of the same purpose. That buildings change
+    /// with the nation is how I remember the original; units other than citizens stay.
+    /// </summary>
+    private IReadOnlyDictionary<int, int> FindConversions(Nation to)
+    {
+        var target = new Dictionary<string, int>();
+        foreach ((string role, int typeId) in NationRoles(to))
+        {
+            target.TryAdd(role, typeId);
+        }
+
+        var conversions = new Dictionary<int, int>();
+        foreach (Nation from in Nation.Medieval)
+        {
+            foreach ((string role, int typeId) in NationRoles(from))
+            {
+                if (target.TryGetValue(role, out int becomes) && becomes != typeId && ResolveScenery(becomes) is not null)
+                {
+                    conversions.TryAdd(typeId, becomes);
+                }
+            }
+        }
+
+        return conversions;
     }
 
     /// <summary>
@@ -365,6 +852,13 @@ public partial class AssetBrowser
     /// </summary>
     private string EpochName(int epoch)
     {
+        // The five ages of the game have their names in a row in the language files.
+        if (epoch >= TerrainView.FirstEpoch && epoch < TerrainView.FirstEpoch + 5
+            && _gameMenu?.TextOfString(30150 + epoch - TerrainView.FirstEpoch) is { Length: > 0 } age)
+        {
+            return age;
+        }
+
         foreach (TechEntry entry in TechEntries())
         {
             if (entry.Kind == TechKind.Epoch && entry.Epoch == epoch && entry.BuiltByObjectIds.Count == 2
@@ -392,6 +886,24 @@ public partial class AssetBrowser
     }
 
     /// <summary>The picture and the place on the bar of the button that makes an object type.</summary>
+    /// <summary>The button of a technology entry found by its name, such as "ACTION - Replant Farms".</summary>
+    /// <summary>The help text of a technology entry's button, from the language file; empty when none.</summary>
+    private string HelpOf(TechEntry entry) =>
+        entry.HelpStringId > 0 && _gameMenu?.TextOfString(entry.HelpStringId) is { Length: > 0 } text ? text : string.Empty;
+
+    private (string? Icon, int Slot) FindActionButton(string name)
+    {
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Name == name && entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? button))
+            {
+                return (button.TextureName, button.Slot);
+            }
+        }
+
+        return (null, 0);
+    }
+
     private (string? Icon, int Slot) FindButton(int typeId)
     {
         foreach (TechEntry entry in TechEntries())
