@@ -470,6 +470,8 @@ public partial class TerrainView
         _selectedNode = -1;
         _prospectsShown = 0;
         _prospectGroup = null;
+        _treesShown = 0;
+        _forestGroup = null;
         foreach (PlacedGroup group in _placedGroups)
         {
             if (!IsMobile(group))
@@ -569,6 +571,8 @@ public partial class TerrainView
         _selectedNode = -1;
         _prospectsShown = 0;
         _prospectGroup = null;
+        _treesShown = 0;
+        _forestGroup = null;
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
@@ -659,6 +663,13 @@ public partial class TerrainView
                 _nodeObjects.Add((group, i));
                 _nodeShown.Add(true);
             }
+        }
+
+        if (kind == ResourceKind.Wood && !dropSite && group.Items.Count > 0 && _forestGroup is null)
+        {
+            // Trees from New Forest look like the map's own first kind of tree.
+            _forestGroup = group;
+            world.DefineForest(amount, Fix64.FromFloatData(reach));
         }
 
         if (kind == ResourceKind.Gold && !dropSite && group.Items.Count > 0 && _prospectGroup is null)

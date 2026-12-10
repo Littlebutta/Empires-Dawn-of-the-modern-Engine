@@ -30,6 +30,22 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, int> _halfPriceEpoch = new();
     private readonly List<Storm> _storms = new();
     private readonly List<int> _prospected = new();
+    private readonly List<int> _planted = new();
+    private readonly List<FogLight> _fogLights = new();
+    private readonly SortedDictionary<int, int> _unitSpyUntil = new();
+    private readonly SortedDictionary<int, int> _buildingSpyUntil = new();
+    private readonly SortedDictionary<int, int> _heroUntil = new();
+    private int _treeAmount = 200;
+    private Fix64 _treeReach = Fix64.FromRatio(8, 5);
+
+    /// <summary>How far a Minister's Report lifts the fog, in tiles. My guess; the game gives no number.</summary>
+    private static readonly Fix64 InfiltrationRadius = Fix64.FromInt(8);
+
+    /// <summary>How far a New Forest spreads, in tiles. My guess.</summary>
+    private const int ForestRadius = 3;
+
+    /// <summary>A place where the fog stays lifted for a player for good.</summary>
+    private readonly record struct FogLight(int Player, FixVector2 Centre, Fix64 Radius);
     private int _prospectAmount = 1500;
     private Fix64 _prospectReach = Fix64.FromInt(2);
 
@@ -45,6 +61,25 @@ public sealed partial class SimWorld
 
     /// <summary>Gold mines that projects have made, by node, in the order they appeared.</summary>
     public IReadOnlyList<int> ProspectedMines => _prospected;
+
+    /// <summary>Trees that projects have planted, by node, in the order they grew.</summary>
+    public IReadOnlyList<int> PlantedTrees => _planted;
+
+    /// <summary>How much wood a tree planted by a project holds, and how close its woodcutters stand.</summary>
+    public void DefineForest(int amount, Fix64 reach)
+    {
+        _treeAmount = Math.Max(1, amount);
+        _treeReach = Fix64.Max(MeleeReach, reach);
+    }
+
+    /// <summary>True while a unit takes almost no damage (Heroism).</summary>
+    public bool IsHeroic(int unitId) => Until(_heroUntil, unitId) > Tick;
+
+    /// <summary>True while a player sees every enemy unit through the fog.</summary>
+    public bool IsSpyingOnUnits(int player) => Until(_unitSpyUntil, player) > Tick;
+
+    /// <summary>True while a player sees every enemy building through the fog.</summary>
+    public bool IsSpyingOnBuildings(int player) => Until(_buildingSpyUntil, player) > Tick;
 
     /// <summary>How much a gold mine found by a project holds, and how close its miners stand.</summary>
     public void DefineProspecting(int amount, Fix64 reach)
@@ -99,6 +134,11 @@ public sealed partial class SimWorld
         if (IsTough(unit))
         {
             amount /= 2;
+        }
+
+        if (IsHeroic(unit))
+        {
+            amount /= 10;
         }
 
         return amount;
@@ -295,8 +335,127 @@ public sealed partial class SimWorld
                 return true;
             }
 
+            case ProjectKind.Infiltration:
+                _fogLights.Add(new FogLight(player, at, InfiltrationRadius));
+                _fogTick = -1;
+                return true;
+            case ProjectKind.UnitEspionage:
+                _unitSpyUntil[player] = Tick + EffectTicks;
+                return true;
+            case ProjectKind.BuildingEspionage:
+                _buildingSpyUntil[player] = Tick + EffectTicks;
+                return true;
+            case ProjectKind.Resupply:
+                for (int unit = 0; unit < _alive.Count; unit++)
+                {
+                    if (_alive[unit] && _owner[unit] == player)
+                    {
+                        _cooldownLeft[unit] = 0;
+                        if (IsAircraft(unit))
+                        {
+                            _fuelLeft[unit] = FullTank(unit);
+                        }
+                    }
+                }
+
+                return true;
+            case ProjectKind.Heroism:
+            {
+                bool any = false;
+                foreach (int other in UnitsNear(at, AreaRadius))
+                {
+                    if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
+                    {
+                        _heroUntil[other] = Tick + EffectTicks;
+                        any = true;
+                    }
+                }
+
+                return any;
+            }
+
+            case ProjectKind.NewForest:
+                return PlantForest(at);
             default:
                 return false;
+        }
+    }
+
+    /// <summary>
+    /// Grows trees on the open ground around a place, on every other tile like a chequer board so
+    /// that woodcutters can still reach them all.
+    /// </summary>
+    private bool PlantForest(FixVector2 at)
+    {
+        int centreX = at.X.FloorToInt();
+        int centreY = at.Y.FloorToInt();
+        var cells = new List<(int X, int Y)>();
+        for (int y = centreY - ForestRadius; y <= centreY + ForestRadius; y++)
+        {
+            for (int x = centreX - ForestRadius; x <= centreX + ForestRadius; x++)
+            {
+                int dx = x - centreX;
+                int dy = y - centreY;
+                if (((x + y) & 1) != 0 || (dx * dx) + (dy * dy) > ForestRadius * ForestRadius || !Grid.IsWalkable(x, y) || IsCellTaken(x, y))
+                {
+                    continue;
+                }
+
+                cells.Add((x, y));
+            }
+        }
+
+        foreach ((int x, int y) in cells)
+        {
+            _planted.Add(AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(x, y), _treeReach, _treeAmount));
+        }
+
+        Grid.BlockCells(cells);
+        return cells.Count > 0;
+    }
+
+    /// <summary>True when a unit or building stands on a cell, so nothing may grow there.</summary>
+    private bool IsCellTaken(int x, int y)
+    {
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _x[unit].FloorToInt() == x && _y[unit].FloorToInt() == y)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Marks what a player's Minister's Reports lift, after the units have marked what they see.</summary>
+    private void ShineFogLights()
+    {
+        Fix64 half = Fix64.FromRatio(1, 2);
+        foreach (FogLight light in _fogLights)
+        {
+            if (!_fog.TryGetValue(light.Player, out byte[]? map))
+            {
+                map = new byte[Grid.Width * Grid.Height];
+                _fog[light.Player] = map;
+            }
+
+            int reach = light.Radius.FloorToInt() + 1;
+            int centreX = light.Centre.X.FloorToInt();
+            int centreY = light.Centre.Y.FloorToInt();
+            Fix64 squared = light.Radius * light.Radius;
+            for (int y = Math.Max(0, centreY - reach); y <= Math.Min(Grid.Height - 1, centreY + reach); y++)
+            {
+                for (int x = Math.Max(0, centreX - reach); x <= Math.Min(Grid.Width - 1, centreX + reach); x++)
+                {
+                    Fix64 offsetX = Fix64.FromInt(x) + half - light.Centre.X;
+                    Fix64 offsetY = Fix64.FromInt(y) + half - light.Centre.Y;
+                    if ((offsetX * offsetX) + (offsetY * offsetY) <= squared)
+                    {
+                        map[(y * Grid.Width) + x] = FogVisible;
+                    }
+                }
+            }
         }
     }
 
@@ -543,7 +702,7 @@ public sealed partial class SimWorld
 
     private void MixProjectState(Action<long> mix)
     {
-        foreach (SortedDictionary<int, int> table in new[] { _vulnerableUntil, _rageUntil, _panicUntil, _confusedUntil, _toughUntil, _embargoUntil, _nightUntil, _nodeBlockedUntil, _buildingBonus, _halfPriceEpoch })
+        foreach (SortedDictionary<int, int> table in new[] { _vulnerableUntil, _rageUntil, _panicUntil, _confusedUntil, _toughUntil, _embargoUntil, _nightUntil, _nodeBlockedUntil, _buildingBonus, _halfPriceEpoch, _unitSpyUntil, _buildingSpyUntil, _heroUntil })
         {
             mix(table.Count);
             foreach ((int key, int value) in table)
@@ -556,6 +715,8 @@ public sealed partial class SimWorld
         mix(_ballistics.Count);
         mix(_storms.Count);
         mix(_prospected.Count);
+        mix(_planted.Count);
+        mix(_fogLights.Count);
     }
 
     /// <summary>A shot misses a target that has walked more than a tile from where it stood, unless the shooter's player has Ballistics.</summary>

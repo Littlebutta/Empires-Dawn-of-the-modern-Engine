@@ -14,6 +14,10 @@ public class ProjectTests
     private const int Ballistics = 4004;
     private const int HalfPrice = 4005;
     private const int Strength = 4006;
+    private const int Infiltration = 4007;
+    private const int Spying = 4008;
+    private const int Heroism = 4009;
+    private const int Forest = 4010;
     private static readonly UnitStats SoldierStats = new(100, 10, Fix64.One, Fix64.FromInt(5), 20);
 
     private static SimWorld World(out int university)
@@ -32,6 +36,10 @@ public class ProjectTests
         Project(Lightning, ProjectKind.Lightning);
         Project(Embargo, ProjectKind.Embargo);
         Project(KiHap, ProjectKind.KiHap);
+        Project(Infiltration, ProjectKind.Infiltration);
+        Project(Spying, ProjectKind.UnitEspionage);
+        Project(Heroism, ProjectKind.Heroism);
+        Project(Forest, ProjectKind.NewForest);
         world.DefineResearch(new ResearchType(Ballistics, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Ballistics, 0, 0) });
         world.DefineResearch(new ResearchType(HalfPrice, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.HalfPriceResearch, 0, 0) });
         world.DefineResearch(new ResearchType(Strength, new[] { University }, 5, 5, 0, 0, 0, 400, 10) { Effect = new ResearchEffect(ResearchEffectKind.BuildingStrength, 0, 50) });
@@ -145,5 +153,59 @@ public class ProjectTests
         world.Step();
         Assert.Equal(1, world.GetTrainQueueLength(centre));
         Assert.Equal(food - 40, world.GetStockpile(1, ResourceKind.Food));
+    }
+
+    [Fact]
+    public void A_ministers_report_lifts_the_fog_for_good_and_army_recon_shows_every_enemy_unit()
+    {
+        SimWorld world = World(out int university);
+        int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(30, 30), Fix64.FromInt(2), SoldierStats);
+        world.Step();
+        Assert.False(world.IsTileVisible(1, 30, 30));
+        Assert.False(world.IsUnitVisibleTo(1, enemy));
+
+        Research(world, university, Spying);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), default, Spying));
+        world.Step();
+        Assert.True(world.IsUnitVisibleTo(1, enemy));
+        Assert.False(world.IsTileVisible(1, 30, 30));
+        Run(world, SimWorld.EffectTicks + 1);
+        Assert.False(world.IsUnitVisibleTo(1, enemy));
+
+        Research(world, university, Infiltration);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(30, 30), Infiltration));
+        Run(world, 5);
+        Assert.True(world.IsTileVisible(1, 30, 30));
+        Assert.True(world.IsUnitVisibleTo(1, enemy));
+        Run(world, SimWorld.EffectTicks * 3);
+        Assert.True(world.IsTileVisible(1, 30, 30));
+        Assert.False(world.IsTileVisible(1, 20, 20));
+    }
+
+    [Fact]
+    public void Heroes_take_a_tenth_of_the_damage_and_a_new_forest_grows_trees()
+    {
+        SimWorld world = World(out int university);
+        int hero = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), SoldierStats);
+        int plain = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(30, 10), Fix64.FromInt(2), SoldierStats);
+        Research(world, university, Heroism);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(10, 10), Heroism));
+        world.Step();
+        Assert.True(world.IsHeroic(hero));
+        Assert.False(world.IsHeroic(plain));
+
+        int nodes = world.ResourceNodeCount;
+        Research(world, university, Forest);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 25), Forest));
+        world.Step();
+        Assert.True(world.PlantedTrees.Count > 8);
+        Assert.Equal(nodes + world.PlantedTrees.Count, world.ResourceNodeCount);
+        foreach (int tree in world.PlantedTrees)
+        {
+            Assert.Equal(ResourceKind.Wood, world.GetNodeKind(tree));
+            Assert.True(world.GetNodeAmount(tree) > 0);
+            FixVector2 at = world.GetNodePosition(tree);
+            Assert.False(world.Grid.IsWalkable(at.X.FloorToInt(), at.Y.FloorToInt()));
+        }
     }
 }

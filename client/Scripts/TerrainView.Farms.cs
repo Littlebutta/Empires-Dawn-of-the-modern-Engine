@@ -32,6 +32,8 @@ public partial class TerrainView
     private int _farmPlotsShown;
     private int _prospectsShown;
     private PlacedGroup? _prospectGroup;
+    private int _treesShown;
+    private PlacedGroup? _forestGroup;
 
     /// <summary>
     /// Tells the simulation which plots a granary type plants. Chinese and Korean granaries
@@ -113,17 +115,22 @@ public partial class TerrainView
             return;
         }
 
-        // Farm plots and prospected mines are nodes made during play; they are drawn in the order the
+        // Farm plots, prospected mines and planted trees are nodes made during play; they are drawn in the order the
         // simulation made them, so that node numbers and drawn objects stay in step.
         IReadOnlyList<FarmPlot> plots = _world.FarmPlots;
         IReadOnlyList<int> mines = _world.ProspectedMines;
+        IReadOnlyList<int> trees = _world.PlantedTrees;
         int nextPlot = _farmPlotsShown;
         int nextMine = _prospectsShown;
-        while (nextPlot < plots.Count || nextMine < mines.Count)
+        int nextTree = _treesShown;
+        while (true)
         {
-            bool plotFirst = nextMine >= mines.Count || (nextPlot < plots.Count && plots[nextPlot].Node < mines[nextMine]);
-            int node = plotFirst ? plots[nextPlot].Node : mines[nextMine];
-            if (node != _nodeObjects.Count)
+            // The kind of the lowest node not drawn yet: 0 plot, 1 mine, 2 tree.
+            int plotNode = nextPlot < plots.Count ? plots[nextPlot].Node : int.MaxValue;
+            int mineNode = nextMine < mines.Count ? mines[nextMine] : int.MaxValue;
+            int treeNode = nextTree < trees.Count ? trees[nextTree] : int.MaxValue;
+            int node = Math.Min(plotNode, Math.Min(mineNode, treeNode));
+            if (node == int.MaxValue || node != _nodeObjects.Count)
             {
                 // Nodes made some other way would break the order; stop drawing new ones.
                 break;
@@ -132,7 +139,7 @@ public partial class TerrainView
             PlacedGroup? group;
             ScenarioObject item;
             Vector2 at = ToVector(_world.GetNodePosition(node));
-            if (plotFirst)
+            if (node == plotNode)
             {
                 FarmPlot plot = plots[nextPlot++];
                 group = GroupFor(plot.TypeId, _world.GetOwner(plot.Granary));
@@ -140,10 +147,21 @@ public partial class TerrainView
             }
             else
             {
-                nextMine++;
-                group = _prospectGroup;
+                bool tree = node == treeNode;
+                if (tree)
+                {
+                    nextTree++;
+                }
+                else
+                {
+                    nextMine++;
+                }
+
+                group = tree ? _forestGroup : _prospectGroup;
                 ScenarioObject sample = group?.Items[0] ?? default;
-                item = sample with { InstanceId = 2_000_000 + node, X = at.X, Y = at.Y, Z = GroundHeight(at.X, at.Y) };
+                // Each new tree gets its own turn so that a wood does not look combed.
+                float angle = tree ? (node * 2.39996f) % MathF.Tau : sample.Angle;
+                item = sample with { InstanceId = 2_000_000 + node, X = at.X, Y = at.Y, Z = GroundHeight(at.X, at.Y), Angle = angle };
             }
 
             if (group is null)
@@ -162,6 +180,7 @@ public partial class TerrainView
             _nodeShown.Add(true);
         }
 
+        _treesShown = nextTree;
         _prospectsShown = nextMine;
         _farmPlotsShown = nextPlot;
         foreach (FarmPlot plot in plots)
