@@ -182,6 +182,11 @@ void fragment() {
         Vector3 center = bounds.GetCenter();
         float span = Math.Max(bounds.Size.X, bounds.Size.Z);
         _water.Mesh = hasWater ? BuildWaterMesh(terrain) : null;
+        if (hasWater)
+        {
+            ShowGameWater(imageLoader);
+        }
+
         _waterBox.Disabled = !hasWater;
         _water.Visible = hasWater && _waterBox.ButtonPressed;
 
@@ -540,6 +545,70 @@ void fragment() {
         arrays[(int)Mesh.ArrayType.Color] = weights.ToArray();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
+    }
+
+    private const string WaterShader = @"
+shader_type spatial;
+render_mode blend_mix, cull_back;
+uniform sampler2D waves : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D ripples : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform bool has_ripples = false;
+varying vec3 place;
+void vertex() {
+    place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+    vec2 uv = place.xz / 10.0;
+    vec3 colour = texture(waves, uv + vec2(TIME * 0.011, TIME * 0.006)).rgb;
+    if (has_ripples) {
+        vec4 top = texture(ripples, (uv * 1.6) + vec2(-TIME * 0.017, TIME * 0.012));
+        colour = mix(colour, top.rgb, top.a * 0.45);
+    }
+    ALBEDO = colour;
+    ALPHA = 0.84;
+    ROUGHNESS = 0.12;
+    METALLIC = 0.15;
+}
+";
+
+    private Material? _plainWater;
+
+    /// <summary>
+    /// Gives the water the game's own surface: its wave picture ("water2") drifting one way and
+    /// its see-through ripple picture ("water1") another. How fast and how large is by eye. An
+    /// install without the pictures keeps the plain blue sheet.
+    /// </summary>
+    private void ShowGameWater(Func<string, Image?> imageLoader)
+    {
+        _plainWater ??= _water.MaterialOverride;
+        Image? waves = imageLoader("water2");
+        if (waves is null)
+        {
+            _water.MaterialOverride = _plainWater;
+            return;
+        }
+
+        static ImageTexture Prepared(Image image)
+        {
+            if (image.IsCompressed())
+            {
+                image.Decompress();
+            }
+
+            image.GenerateMipmaps();
+            return ImageTexture.CreateFromImage(image);
+        }
+
+        var material = new ShaderMaterial { Shader = new Shader { Code = WaterShader } };
+        material.SetShaderParameter("waves", Prepared(waves));
+        Image? ripples = imageLoader("water1");
+        if (ripples is not null)
+        {
+            material.SetShaderParameter("ripples", Prepared(ripples));
+            material.SetShaderParameter("has_ripples", true);
+        }
+
+        _water.MaterialOverride = material;
     }
 
     /// <summary>A flat sheet at sea level that covers only the map cells that dip below it.</summary>

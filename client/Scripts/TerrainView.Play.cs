@@ -189,6 +189,7 @@ public partial class TerrainView
             }
 
             AddTrainedUnits();
+            LeaveTracks();
             UpdateConstruction();
             WatchEpoch();
         }
@@ -198,6 +199,7 @@ public partial class TerrainView
         UpdateRallyFlag(delta);
         UpdateMoveArrows(delta);
         UpdatePointer(delta);
+        FadeTracks(delta);
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
             PlayUnit followed = _playUnits[_followUnit];
@@ -507,6 +509,7 @@ public partial class TerrainView
         _selectionEdgeNode?.QueueFree();
         _selectionEdgeNode = null;
         _selectionEdges = null;
+        StopTracks();
         _healthNode?.QueueFree();
         _healthNode = null;
         _healthBars = null;
@@ -867,6 +870,7 @@ public partial class TerrainView
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         _viewport.AddChild(_healthNode);
+        StartTracks();
 
         var marker = new TorusMesh { InnerRadius = 0.2f, OuterRadius = 0.32f, Rings = 20, RingSegments = 6 };
         var markerMaterial = new StandardMaterial3D
