@@ -386,7 +386,12 @@ public partial class AssetBrowser
         int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<Color>? colors = null, IReadOnlyList<int>? nations = null)
     {
         _lastSkirmish = (tiles, players, seed, type, colors, nations);
-        // Every skirmish player is English in the Middle Ages for now; the music follows that.
+        if (_fileSystem is not null)
+        {
+            // The nations are found through the object tables, so those come first.
+            LoadSceneryTables();
+        }
+
         Nation human = Nation.Medieval[nations is { Count: > 0 } ? Math.Clamp(nations[0], 0, Nation.Medieval.Count - 1) : 0];
         if (NationTypes(human).Citizen < 0)
         {

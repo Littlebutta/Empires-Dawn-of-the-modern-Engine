@@ -736,8 +736,13 @@ public partial class TerrainView
         return text.ToString();
     }
 
+    /// <summary>
+    /// Whether the things of a group walk. Buildings never do here, also the Chinese town
+    /// centre, which the game lets pack up and move: that is not done yet.
+    /// </summary>
     private static bool IsMobile(PlacedGroup group) =>
-        group.Items.Count > 0 && group.Items[0].IsUnit && group.Model.Speed > 0.01f && float.IsFinite(group.Model.Speed);
+        group.Items.Count > 0 && group.Items[0].IsUnit && group.Model.Speed > 0.01f && float.IsFinite(group.Model.Speed)
+        && group.Model.FamilyId != BuildingFamily;
 
     /// <summary>
     /// Whether land units may stand on a cell. As in the original game this depends on the kind of

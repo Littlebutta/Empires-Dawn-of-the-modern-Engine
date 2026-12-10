@@ -349,7 +349,7 @@ public partial class TerrainView
                     continue;
                 }
 
-                bool moves = model.Speed > 0.01f && float.IsFinite(model.Speed);
+                bool moves = model.Speed > 0.01f && float.IsFinite(model.Speed) && model.FamilyId != BuildingFamily;
                 if (moves == makerMoves)
                 {
                     // Buildings train units and citizens put up buildings, never the other way round.
@@ -453,7 +453,7 @@ public partial class TerrainView
             : new Color(0.75f, 0.75f, 0.75f);
         float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
         var groupParts = new List<(MultiMesh Instances, Transform3D Local)>();
-        bool mobile = model.Speed > 0.01f && float.IsFinite(model.Speed);
+        bool mobile = model.Speed > 0.01f && float.IsFinite(model.Speed) && model.FamilyId != BuildingFamily;
         if (!mobile)
         {
             // Buildings are drawn by shared instanced meshes, like the ones the map began with.

@@ -535,6 +535,12 @@ public partial class AssetBrowser : Control
             return cached;
         }
 
+        if (_objectsById is null || _graphics is null)
+        {
+            // The tables are not read yet; an answer now must not be remembered as "missing".
+            return null;
+        }
+
         SceneryModel? result = null;
         try
         {
