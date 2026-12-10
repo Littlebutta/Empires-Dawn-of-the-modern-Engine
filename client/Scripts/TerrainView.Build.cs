@@ -429,6 +429,18 @@ public partial class TerrainView
                         item.Cost.Gold,
                         Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
                     world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
+
+                    // Room on the ground from the object table (a citizen 0.3 tiles, a tank 1.75 by 1).
+                    if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)
+                    {
+                        world.DefineUnitRadius(item.TypeId, Fix64.FromFloatData((model.FootprintX + model.FootprintY) / 4f));
+                    }
+
+                    if (model.Flies)
+                    {
+                        world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
+                    }
+
                     items.Add(item);
                     _typeNames.TryAdd(item.TypeId, item.Name);
                     if (gathers)
@@ -479,6 +491,11 @@ public partial class TerrainView
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineMiningCampType(item.TypeId);
+                }
+
+                if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Carrier", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineAirbase(item.TypeId);
                 }
 
                 // Room for people from the game's table (houses 10); a wonder can win the match.

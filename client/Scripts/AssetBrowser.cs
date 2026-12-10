@@ -627,6 +627,8 @@ public partial class AssetBrowser : Control
                         FootprintX = item.FootprintX,
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
+                        Flies = item.Flies,
+                        FuelSeconds = item.FuelSeconds,
                     };
                 }
             }

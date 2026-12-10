@@ -58,6 +58,12 @@ public sealed record GameObject(
     /// <summary>+712: people a building houses (10 for every nation's house).</summary>
     public int Housing { get; init; }
 
+    /// <summary>1 for objects that fly (aircraft, kites, balloons), at +172.</summary>
+    public bool Flies { get; init; }
+
+    /// <summary>Seconds an aircraft can stay up, at +176; 0 for those that need no fuel.</summary>
+    public int FuelSeconds { get; init; }
+
     /// <summary>The amount that goes with <see cref="YieldKind"/> (+416): 10 food per payment for the warehouse, 90000 food in a farm plot.</summary>
     public float YieldAmount { get; init; }
 
@@ -85,6 +91,8 @@ public static class GameObjectTable
     private const int FootprintXOffset = 520;
     private const int FootprintYOffset = 524;
     private const int HousingOffset = 712;
+    private const int FliesOffset = 172;
+    private const int FuelOffset = 176;
     private const int ModelScaleOffset = 236;
     private const int NameTextIdOffset = 296;
     private const int GraphicIdOffset = 304;
@@ -131,6 +139,8 @@ public static class GameObjectTable
                 FootprintX = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintXOffset..]),
                 FootprintY = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintYOffset..]),
                 Housing = BinaryPrimitives.ReadInt32LittleEndian(bytes[HousingOffset..]),
+                Flies = BinaryPrimitives.ReadInt32LittleEndian(bytes[FliesOffset..]) == 1,
+                FuelSeconds = BinaryPrimitives.ReadInt32LittleEndian(bytes[FuelOffset..]),
             });
         }
 

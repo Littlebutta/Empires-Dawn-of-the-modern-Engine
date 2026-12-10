@@ -270,7 +270,10 @@ public class SimTests
         Assert.Equal(100, world.GetNodeAmount(mine));
         Assert.False(world.IsGathering(worker));
         Assert.False(world.IsGathering(soldier));
-        Assert.Equal(NavGrid.CellCenter(5, 3), world.GetPosition(soldier));
+
+        // The soldier never went anywhere; the worker walking past may have nudged it aside.
+        FixVector2 stood = world.GetPosition(soldier) - NavGrid.CellCenter(5, 3);
+        Assert.True(stood.Length < Fix64.FromRatio(1, 2));
     }
 
     [Fact]

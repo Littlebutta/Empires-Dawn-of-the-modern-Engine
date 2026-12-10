@@ -62,6 +62,12 @@ public sealed record SceneryModel(
 
     /// <summary>dbobjects +712: people the building houses.</summary>
     public int Housing { get; init; }
+
+    /// <summary>True for aircraft, kites and balloons.</summary>
+    public bool Flies { get; init; }
+
+    /// <summary>Seconds an aircraft stays up; 0 when it needs no fuel.</summary>
+    public int FuelSeconds { get; init; }
 }
 
 /// <summary>

@@ -751,6 +751,7 @@ public sealed partial class SimWorld
     {
         TopUpCheaters();
         RunCommands();
+        StepAircraft();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (_alive[unit])
@@ -762,6 +763,8 @@ public sealed partial class SimWorld
                 MoveUnit(unit);
             }
         }
+
+        SeparateUnits();
 
         LandProjectiles();
         StepStorms();
@@ -808,6 +811,7 @@ public sealed partial class SimWorld
         MixCheatState(Mix);
         MixTeamState(Mix);
         MixRuleState(Mix);
+        MixAirState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1106,11 +1110,25 @@ public sealed partial class SimWorld
         int targetY = command.Target.Y.FloorToInt();
         var taken = new HashSet<(int, int)>();
         var anchors = new Dictionary<int, (int X, int Y)>();
+        int flown = 0;
         bool first = true;
         foreach (int unit in command.UnitIds)
         {
             if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _speedPerTick[unit] <= Fix64.Zero)
             {
+                continue;
+            }
+
+            if (IsAircraft(unit))
+            {
+                // Aircraft fly straight to the spot, a little apart from each other.
+                int order = flown++;
+                Fix64 spread = Fix64.FromRatio(3, 4);
+                int[] side = { 0, 1, -1 };
+                FlyStraightTo(unit, command.Target.X + (spread * Fix64.FromInt(side[order % 3])), command.Target.Y + (spread * Fix64.FromInt(side[(order / 3) % 3])));
+                _target[unit] = -1;
+                _circling.Remove(unit);
+                _flyingHome.Remove(unit);
                 continue;
             }
 
@@ -1213,8 +1231,9 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
-        if (_attackDamage[unit] <= 0)
+        if (_attackDamage[unit] <= 0 || (_landedAt.ContainsKey(unit) && _target[unit] < 0) || _flyingHome.Contains(unit))
         {
+            // Aircraft on the ground look for nothing; those going home for fuel fight no more.
             return;
         }
 
@@ -1880,6 +1899,7 @@ public sealed partial class SimWorld
 
         FixVector2 position = found ? NavGrid.CellCenter(spotX, spotY) : new FixVector2(_x[unit], _y[unit]);
         int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
+        OnAircraftMade(spawned, unit);
         ApplyInnovation(spawned);
         if (type.CarryCapacity > 0)
         {
@@ -2224,6 +2244,12 @@ public sealed partial class SimWorld
     /// <summary>Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.</summary>
     private bool TryPathTo(int unit, int cellX, int cellY)
     {
+        if (IsFlying(unit))
+        {
+            FlyStraightTo(unit, NavGrid.CellCenter(cellX, cellY).X, NavGrid.CellCenter(cellX, cellY).Y);
+            return true;
+        }
+
         int startX = _x[unit].FloorToInt();
         int startY = _y[unit].FloorToInt();
         var waypoints = new List<FixVector2>();
@@ -2267,7 +2293,7 @@ public sealed partial class SimWorld
         }
 
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
-        int groundSpeed = Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        int groundSpeed = IsFlying(unit) ? NavGrid.FullSpeed : Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {

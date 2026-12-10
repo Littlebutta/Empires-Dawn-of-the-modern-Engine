@@ -1199,7 +1199,8 @@ public partial class TerrainView
             bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
             bool hammering = !moving && _world.IsConstructing(id);
             bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.IsHarvesting(id) || hammering);
-            if (!moving && !fighting && !unit.WasMoving)
+            bool aircraft = _world.IsAircraft(id);
+            if (!moving && !fighting && !unit.WasMoving && !aircraft)
             {
                 continue;
             }
@@ -1241,7 +1242,7 @@ public partial class TerrainView
                 PlayAttackSound(unit, id);
                 if (ShowSwing(unit, id, blend))
                 {
-                    PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
+                    PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
                     continue;
                 }
             }
@@ -1267,8 +1268,29 @@ public partial class TerrainView
                 ShowFrame(unit, IdleFrame(unit));
             }
 
-            PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
+            PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
         }
+    }
+
+    /// <summary>How high aircraft fly above the ground, in tiles (my choice; the tables' +724 is 2.6 for planes).</summary>
+    private const float FlightHeightTiles = 2.6f;
+
+    private readonly Dictionary<int, float> _altitude = new();
+
+    /// <summary>The height a unit is drawn at: on the ground, or for an aircraft up in the air, climbing and sinking smoothly.</summary>
+    private float UnitHeight(int id, Vector2 position, float delta)
+    {
+        float ground = GroundHeight(position.X, position.Y);
+        if (_world is null || !_world.IsAircraft(id))
+        {
+            return ground;
+        }
+
+        float wanted = _world.IsFlying(id) ? FlightHeightTiles * GridSpacing : 0.05f * GridSpacing;
+        float now = _altitude.TryGetValue(id, out float known) ? known : wanted;
+        now = Mathf.MoveToward(now, wanted, GridSpacing * 1.5f * delta);
+        _altitude[id] = now;
+        return ground + now;
     }
 
     /// <summary>The citizen animation that fits the resource being worked: axe, pickaxe or picking by hand.</summary>
