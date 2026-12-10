@@ -188,6 +188,7 @@ public partial class TerrainView
         {
             _tickAccumulator -= TickSeconds;
             _world.Step();
+            RunComputerPlayers();
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
@@ -314,7 +315,8 @@ public partial class TerrainView
             _world.AddToStockpile(player, ResourceKind.Gold, StartingGold);
         }
 
-        // The computer's opening move for now: every citizen works the nearest resource.
+        // The computers' opening move: every citizen works the nearest resource; after that they
+        // look after themselves (see RunComputerPlayers).
         int sent = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
