@@ -85,6 +85,8 @@ void fragment() {
     private Camera3D _camera = null!;
     private DirectionalLight3D _sun = null!;
     private MeshInstance3D _ground = null!;
+    /// <summary>Dark ground beyond the map's edge, as in the original, fading into the haze far away.</summary>
+    private MeshInstance3D? _beyond;
     private MeshInstance3D _water = null!;
     private Node3D _scenery = null!;
     private CheckBox _sceneryBox = null!;
@@ -181,6 +183,24 @@ void fragment() {
 
         Vector3 center = bounds.GetCenter();
         float span = Math.Max(bounds.Size.X, bounds.Size.Z);
+        if (_beyond is null)
+        {
+            _beyond = new MeshInstance3D
+            {
+                Mesh = new PlaneMesh { Size = new Vector2(1f, 1f) },
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                MaterialOverride = new StandardMaterial3D
+                {
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                    AlbedoColor = Colors.Black,
+                },
+            };
+            _viewport.AddChild(_beyond);
+        }
+
+        // Just under the lowest ground, so the map's own edge stands on it.
+        _beyond.Position = new Vector3(center.X, bounds.Position.Y - 0.05f, center.Z);
+        _beyond.Scale = new Vector3(Math.Max(4000f, span * 40f), 1f, Math.Max(4000f, span * 40f));
         _water.Mesh = hasWater ? BuildWaterMesh(terrain) : null;
         if (hasWater)
         {
