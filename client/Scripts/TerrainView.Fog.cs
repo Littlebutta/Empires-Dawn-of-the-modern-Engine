@@ -15,32 +15,46 @@ public partial class TerrainView
     /// <summary>Shader code shared by every shader that is fogged: <c>fog_state(world)</c> gives explored (x) and seen now (y), 0 to 1.</summary>
     internal const string FogShaderCode = @"
 global uniform sampler2D fog_map;
+global uniform sampler2D fog_swirl;
 global uniform vec4 fog_area;
 const vec3 FOG_HAZE = vec3(0.70, 0.77, 0.80);
 const float FOG_DIM = 0.62;
+// The game's own swirling fog picture (advancedfogofwar), two layers drifting across each other.
+float fog_swirls(vec3 world) {
+    vec2 p = vec2(world.x, -world.z);
+    float a = textureLod(fog_swirl, fract((p / 15.0) + (TIME * vec2(0.012, 0.005))), 0.0).r;
+    float b = textureLod(fog_swirl, fract((p / 9.0) + vec2(0.37, 0.11) - (TIME * vec2(0.007, 0.011))), 0.0).r;
+    return (a * 0.55) + (b * 0.45);
+}
 vec2 fog_state(vec3 world) {
     if (fog_area.x < 0.5) {
         return vec2(1.0);
     }
     vec2 uv = vec2(world.x, -world.z) / fog_area.yz;
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
-        return vec2(0.0);
-    }
-    // A few nearby samples soften the edge of sight into a round, misty border.
+    float swirl = fog_swirls(world);
+    // A few nearby samples soften the edge of sight; the drifting swirls make it wisp in and out.
     vec2 cell = 1.0 / fog_area.yz;
     float f = texture(fog_map, uv).r * 0.4
         + texture(fog_map, uv + (cell * vec2(0.9, 0.4))).r * 0.15
         + texture(fog_map, uv + (cell * vec2(-0.4, 0.9))).r * 0.15
         + texture(fog_map, uv + (cell * vec2(-0.9, -0.4))).r * 0.15
         + texture(fog_map, uv + (cell * vec2(0.4, -0.9))).r * 0.15;
-    return vec2(smoothstep(0.1, 0.45, f), smoothstep(0.55, 0.9, f));
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+        f = 0.0;
+    }
+    float wisp = (smoothstep(0.72, 1.0, swirl) - 0.5) * 0.3;
+    return vec2(smoothstep(0.1, 0.5, f - wisp), smoothstep(0.55, 0.9, f));
 }
 // Colour of a fogged surface: the haze over ground nobody has explored lets a trace of it show.
 vec3 fog_albedo(vec3 colour, vec2 fog) {
-    return colour * mix(FOG_DIM, 1.0, fog.y) * mix(0.12, 1.0, fog.x);
+    return colour * mix(FOG_DIM, 1.0, fog.y) * mix(0.1, 1.0, fog.x);
 }
-vec3 fog_haze(vec2 fog) {
-    return FOG_HAZE * (1.0 - fog.x) * 0.82;
+vec3 fog_haze(vec2 fog, vec3 world) {
+    if (fog.x >= 0.999) {
+        return vec3(0.0);
+    }
+    float swirl = fog_swirls(world);
+    return FOG_HAZE * mix(0.35, 1.1, smoothstep(0.72, 1.0, swirl)) * (1.0 - fog.x) * 0.88;
 }
 ";
 
@@ -76,24 +90,40 @@ vec3 fog_haze(vec2 fog) {
         blank.Fill(Colors.White);
         _fogTexture = ImageTexture.CreateFromImage(blank);
         RenderingServer.GlobalShaderParameterSet("fog_map", _fogTexture);
+        RenderingServer.GlobalShaderParameterSet("fog_swirl", _fogTexture);
     }
 
     /// <summary>The object shader with the fog worked in.</summary>
     private static string FoggedModelShader()
     {
         string code = ModelView.ModelShaderCode;
-        code = code.Replace("instance uniform float frame_blend = 0.0;", "instance uniform float frame_blend = 0.0;\nvarying vec3 fog_world;\n" + FogShaderCode);
-        code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n}");
+        code = code.Replace("instance uniform float frame_blend = 0.0;", "instance uniform float frame_blend = 0.0;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode);
+        code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
         code = code.Replace(
             "    ALBEDO = colour;\n    ROUGHNESS = 0.85;",
-            "    vec2 fog = fog_state(fog_world);\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog);\n    ROUGHNESS = 0.85;");
+            "    vec2 fog = fog_state(fog_world);\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n    ROUGHNESS = 0.85;");
         return code.Replace("\r\n", "\n");
     }
+
+    private bool _fogSwirlSet;
 
     /// <summary>Sends the human player's fog to the shaders when it has changed.</summary>
     private void UpdateFogView()
     {
         EnsureFogGlobals();
+        if (!_fogSwirlSet && _textureLoader is not null)
+        {
+            _fogSwirlSet = true;
+            if (_textureLoader("advancedfogofwar") is { } swirl)
+            {
+                RenderingServer.GlobalShaderParameterSet("fog_swirl", swirl);
+            }
+            else
+            {
+                GD.Print("Fog: the game's advancedfogofwar texture was not found; the haze is plain");
+            }
+        }
+
         ReadOnlySpan<byte> map = _world is not null && _humanPlayer > 0 && ShowFog ? _world.GetFogMap(_humanPlayer) : ReadOnlySpan<byte>.Empty;
         if (map.IsEmpty || _world is null)
         {

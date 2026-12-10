@@ -91,7 +91,7 @@ void fragment() {
                + texture(ground_textures, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
     vec2 fog = fog_state(fog_world);
     ALBEDO = fog_albedo(color, fog);
-    EMISSION = fog_haze(fog);
+    EMISSION = fog_haze(fog, fog_world);
     ROUGHNESS = 1.0;
     SPECULAR = 0.1;
 }
