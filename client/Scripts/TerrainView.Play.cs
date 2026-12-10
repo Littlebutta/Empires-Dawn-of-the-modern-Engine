@@ -141,6 +141,12 @@ public partial class TerrainView
     private Vector2 _dragStart;
     private bool _dragging;
 
+    /// <summary>True while a match or play test is running.</summary>
+    public bool MatchRunning => _world is not null;
+
+    /// <summary>Stops the match's clock while true; the view still draws and the camera still moves.</summary>
+    public bool Paused { get; set; }
+
     public override void _Process(double delta)
     {
         if (_world is null || !IsVisibleInTree())
@@ -151,7 +157,8 @@ public partial class TerrainView
         PanWithKeys((float)delta);
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
-        _tickAccumulator += Math.Min(delta, 0.25);
+        // A paused match keeps drawing but takes no ticks.
+        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25);
         while (_tickAccumulator >= TickSeconds)
         {
             _tickAccumulator -= TickSeconds;

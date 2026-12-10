@@ -29,6 +29,7 @@ public partial class OriginalMenu : Control
     private UiTables _tables = null!;
     private LanguageStrings _strings = LanguageStrings.Empty;
     private Func<string, Texture2D?> _loadTexture = _ => null;
+    private ColorRect? _backdrop;
     private Control _sceneLayer = null!;
     private Control _area = null!;
     private Label? _help;
@@ -107,7 +108,13 @@ public partial class OriginalMenu : Control
     /// </summary>
     public bool ShowFormOver(string name, IMenuFormHost? host) => ShowForm(name, host, overlay: true);
 
-    private bool ShowForm(string name, IMenuFormHost? host, bool overlay)
+    /// <summary>
+    /// Shows a form as a window over the match, which stays visible, dimmed, behind it. The
+    /// game's own in-game menu is such a window.
+    /// </summary>
+    public bool ShowFormOverGame(string name, IMenuFormHost? host) => ShowForm(name, host, overlay: false, overGame: true);
+
+    private bool ShowForm(string name, IMenuFormHost? host, bool overlay, bool overGame = false)
     {
         _host = host;
         _popup?.Hide();
@@ -129,6 +136,14 @@ public partial class OriginalMenu : Control
         }
         else
         {
+            // The backdrop of the form shown before goes with it.
+            if (_backdrop is not null)
+            {
+                RemoveChild(_backdrop);
+                _backdrop.QueueFree();
+                _backdrop = null;
+            }
+
             foreach (Node child in _area.GetChildren())
             {
                 _area.RemoveChild(child);
@@ -155,8 +170,9 @@ public partial class OriginalMenu : Control
         if (!hasScene)
         {
             // Without a 3D scene the bars beside the 4:3 area are plain black.
-            var black = new ColorRect { Color = Colors.Black, MouseFilter = MouseFilterEnum.Stop };
+            var black = new ColorRect { Color = overGame ? new Color(0f, 0f, 0f, 0.4f) : Colors.Black, MouseFilter = MouseFilterEnum.Stop };
             Place(black, UiRect.Full, null, wholeWindow: true);
+            _backdrop = black;
         }
 
         IReadOnlyList<UiControl> controls = _tables.ControlsOf(form.Id);

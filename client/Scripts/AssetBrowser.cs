@@ -1085,6 +1085,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunTrainTest(1, trainCount));
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--game-menu"))
+        {
+            OpenGameMenu();
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-rally"))
         {
             GD.Print(_terrainView.RunRallyTest(1));

@@ -74,6 +74,7 @@ public partial class AssetBrowser
         _menu.AddChild(menu);
         menu.ControlPressed += OnOriginalMenuPressed;
         menu.HostedChange += ShowLobby;
+        BuildGameMenu(install, fileSystem);
         GD.Print($"Original menu: {menu.StringCount} strings, form '{menu.Form?.Name}'.");
     }
 
@@ -381,6 +382,7 @@ public partial class AssetBrowser
     /// </summary>
     private bool StartSkirmish(int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<Color>? colors = null)
     {
+        _lastSkirmish = (tiles, players, seed, type, colors);
         // Every skirmish player is English in the Middle Ages for now; the music follows that.
         _music.SetNation(MusicPlayer.EnglandIndex, OpenEDMW.Assets.Sounds.MusicTable.FirstEpoch);
         if (_fileSystem is null || !_fileSystem.TryGetFile("db/dbterrain.dat", out GameFile? terrainTable))
