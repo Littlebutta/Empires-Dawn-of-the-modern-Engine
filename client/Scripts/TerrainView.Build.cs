@@ -415,6 +415,12 @@ public partial class TerrainView
                     halfDepth,
                     dropSite));
                 _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
+                if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
+                {
+                    // England's food warehouse: the game gives the amount, not how often; every 10 s is my guess.
+                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, IncomeIntervalSeconds * SimWorld.TicksPerSecond));
+                }
+
                 world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
                 items.Add(item);
                 waiting.Enqueue((item.TypeId, false));

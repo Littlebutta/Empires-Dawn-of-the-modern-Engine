@@ -138,4 +138,32 @@ public class BuildTests
         world.Step();
         Assert.Equal(-1, world.GetBuildJob(builder));
     }
+
+    [Fact]
+    public void AFinishedIncomeBuildingPaysItsOwnerButAFoundationDoesNot()
+    {
+        SimWorld world = World(out int builder);
+        world.DefineIncome(new BuildingIncome(House, ResourceKind.Food, 10, 20));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Step();
+        world.Enqueue(new PlayerCommand(1, 1, CommandType.Stop, new[] { builder }, default));
+        for (int i = 0; i < 60; i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsUnderConstruction(1));
+        Assert.Equal(0, world.GetStockpile(1, ResourceKind.Food));
+
+        int warehouse = world.SpawnUnit(1, House, NavGrid.CellCenter(24, 24), Fix64.FromInt(1));
+        Assert.False(world.IsUnderConstruction(warehouse));
+        int before = world.Tick;
+        for (int i = 0; i < 100; i++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(50, world.GetStockpile(1, ResourceKind.Food));
+        Assert.Equal(before + 100, world.Tick);
+    }
 }

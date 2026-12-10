@@ -89,6 +89,7 @@ public sealed class SimWorld
     private readonly List<int> _buildJob = new();
     private readonly SortedDictionary<int, UnitType> _unitTypes = new();
     private readonly SortedDictionary<int, BuildingType> _buildingTypes = new();
+    private readonly SortedDictionary<int, BuildingIncome> _incomes = new();
     private readonly SortedDictionary<int, ResearchType> _researches = new();
     private readonly SortedDictionary<int, (int First, int Last)> _typeEpochs = new();
     private readonly List<int> _epochs = new();
@@ -175,6 +176,22 @@ public sealed class SimWorld
 
     /// <summary>Tells the world about a kind of building that units can put up.</summary>
     public void DefineBuildingType(BuildingType type) => _buildingTypes[type.TypeId] = type;
+
+    /// <summary>
+    /// Makes every finished building of a type add to its owner's stockpile on its own, for example
+    /// England's food warehouse. A later definition for the same type replaces the earlier one.
+    /// </summary>
+    public void DefineIncome(BuildingIncome income)
+    {
+        if (income.IntervalTicks > 0 && income.Amount > 0)
+        {
+            _incomes[income.TypeId] = income;
+        }
+        else
+        {
+            _incomes.Remove(income.TypeId);
+        }
+    }
 
     /// <summary>Tells the world about an advance to a later epoch.</summary>
     public void DefineResearch(ResearchType research)
@@ -532,6 +549,7 @@ public sealed class SimWorld
         }
 
         LandProjectiles();
+        PayIncomes();
         Tick++;
     }
 
@@ -1248,6 +1266,24 @@ public sealed class SimWorld
     }
 
     /// <summary>One tick of a builder: walk to the site, then add a tick of work to the building.</summary>
+    private void PayIncomes()
+    {
+        if (_incomes.Count == 0)
+        {
+            return;
+        }
+
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _buildLeft[unit] == 0 && _owner[unit] >= 0
+                && _incomes.TryGetValue(_typeId[unit], out BuildingIncome income)
+                && (Tick + 1) % income.IntervalTicks == 0)
+            {
+                AddToStockpile(_owner[unit], income.Kind, income.Amount);
+            }
+        }
+    }
+
     private void Construct(int unit)
     {
         int job = _buildJob[unit];

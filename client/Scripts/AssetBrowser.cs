@@ -597,6 +597,8 @@ public partial class AssetBrowser : Control
                     {
                         ReloadSeconds = item.ReloadSeconds,
                         ProjectileId = item.ProjectileId,
+                        YieldKind = item.YieldKind,
+                        YieldAmount = item.YieldAmount,
                     };
                 }
             }

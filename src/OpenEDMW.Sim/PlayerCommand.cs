@@ -120,6 +120,13 @@ public readonly record struct BuildingType(
     int HalfDepth,
     bool DropSite);
 
+/// <summary>Resources a finished building hands its owner on its own, every so often.</summary>
+/// <param name="TypeId">The building type.</param>
+/// <param name="Kind">What it makes.</param>
+/// <param name="Amount">How much each time.</param>
+/// <param name="IntervalTicks">Ticks between payments.</param>
+public readonly record struct BuildingIncome(int TypeId, ResourceKind Kind, int Amount, int IntervalTicks);
+
 /// <summary>The things players stockpile.</summary>
 public enum ResourceKind
 {

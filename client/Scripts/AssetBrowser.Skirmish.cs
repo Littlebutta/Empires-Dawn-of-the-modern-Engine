@@ -496,6 +496,34 @@ public partial class AssetBrowser
             placed.Add(new ScenarioObject(typeId, i + 1, x, y, GroundHeight(heights, side, x, y), angle, isUnit, item.Player));
         }
 
+        // England starts with a food warehouse ("Imported Foodstuffs" in the game's manual).
+        int warehouse = FindObject("Food Mining Camp (ENG)");
+        int englandTownCenter = nationTypes.TryGetValue(0, out (int Citizen, int TownCenter) english) ? english.TownCenter : typeFor[MapObjectKind.TownCenter];
+        if (warehouse >= 0)
+        {
+            int nextId = map.Objects.Count + 1;
+            foreach (ScenarioObject townCenter in placed.ToArray())
+            {
+                if (townCenter.TypeId != englandTownCenter || townCenter.PlayerIndex < 1)
+                {
+                    continue;
+                }
+
+                // Behind the town centre, on the side away from the middle where the citizens stand.
+                float towardX = townCenter.X < map.Tiles / 2f ? 1f : -1f;
+                float towardY = townCenter.Y < map.Tiles / 2f ? 1f : -1f;
+                float x = townCenter.X + towardX;
+                float y = townCenter.Y - (towardY * 7f);
+                if (x < 2f || y < 2f || x > map.Tiles - 2f || y > map.Tiles - 2f)
+                {
+                    continue;
+                }
+
+                placed.RemoveAll(other => !other.IsUnit && MathF.Abs(other.X - x) < 3f && MathF.Abs(other.Y - y) < 3f);
+                placed.Add(new ScenarioObject(warehouse, nextId++, x, y, GroundHeight(heights, side, x, y), 0f, true, townCenter.PlayerIndex));
+            }
+        }
+
         var playerList = new List<ScenarioPlayer>();
         for (int player = 0; player <= players; player++)
         {

@@ -17,6 +17,9 @@ public partial class TerrainView
 {
     private const string TrainerName = "Town Center";
     private const int BuildingHitPoints = 1500;
+
+    /// <summary>Seconds between payments from a building that makes resources by itself (a guess; the game data gives only the amount).</summary>
+    private const int IncomeIntervalSeconds = 10;
     private const float BuildingRadius = 2f;
     private const int MaxTrainedUnits = 1000;
 
@@ -72,8 +75,10 @@ public partial class TerrainView
         _trainableTypeId = -1;
         foreach (PlacedGroup group in _placedGroups)
         {
-            if (IsMobile(group) || group.Model.FamilyId != BuildingFamily
-                || !group.Model.Name.Contains(TrainerName, StringComparison.OrdinalIgnoreCase))
+            // Town centres, and the other buildings players start with (England's food warehouse).
+            bool trainer = group.Model.Name.Contains(TrainerName, StringComparison.OrdinalIgnoreCase);
+            if (IsMobile(group) || group.Model.FamilyId != BuildingFamily || group.Items.Count == 0
+                || (!trainer && (!group.Items[0].IsUnit || group.Items[0].PlayerIndex < 1)))
             {
                 continue;
             }
@@ -92,7 +97,7 @@ public partial class TerrainView
                 world.SetRadius(id, Fix64.FromFloatData(BuildingRadius));
                 Vector2 at = ToVector(position);
                 _playUnits.Add(new PlayUnit { Group = group, Index = i, Previous = at, Current = at, Yaw = item.Angle, Building = true });
-                if (_trainerTypeId < 0)
+                if (_trainerTypeId < 0 && trainer)
                 {
                     _trainerTypeId = item.TypeId;
                 }

@@ -41,6 +41,12 @@ public sealed record SceneryModel(
 
     /// <summary>Object type of the shot it fires; 0 for none.</summary>
     public int ProjectileId { get; init; }
+
+    /// <summary>dbobjects +412: 1 makes food by itself, 2 is a farm plot.</summary>
+    public int YieldKind { get; init; }
+
+    /// <summary>dbobjects +416: food per payment, or food in a farm plot.</summary>
+    public float YieldAmount { get; init; }
 }
 
 /// <summary>

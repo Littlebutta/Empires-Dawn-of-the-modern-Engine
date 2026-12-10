@@ -40,6 +40,15 @@ public sealed record GameObject(
     /// <summary>Object id of the shot the unit fires (+224; 98 is "PROJ - Arrow"); only used when it fights at range.</summary>
     public int ProjectileId { get; init; }
 
+    /// <summary>
+    /// What the object holds or makes on its own (+412): 1 for England's food warehouse, which
+    /// makes food by itself, 2 for farm plots, which hold food to gather; 0 for most objects.
+    /// </summary>
+    public int YieldKind { get; init; }
+
+    /// <summary>The amount that goes with <see cref="YieldKind"/> (+416): 10 food per payment for the warehouse, 90000 food in a farm plot.</summary>
+    public float YieldAmount { get; init; }
+
     /// <summary>True when the object cannot move.</summary>
     public bool IsStationary => Speed <= 0f;
 }
@@ -59,6 +68,8 @@ public static class GameObjectTable
     private const int ReloadOffset = 140;
     private const int AttackOffset = 196;
     private const int ProjectileOffset = 224;
+    private const int YieldKindOffset = 412;
+    private const int YieldAmountOffset = 416;
     private const int ModelScaleOffset = 236;
     private const int NameTextIdOffset = 296;
     private const int GraphicIdOffset = 304;
@@ -100,6 +111,8 @@ public static class GameObjectTable
             {
                 ReloadSeconds = BinaryPrimitives.ReadSingleLittleEndian(bytes[ReloadOffset..]),
                 ProjectileId = BinaryPrimitives.ReadInt32LittleEndian(bytes[ProjectileOffset..]),
+                YieldKind = BinaryPrimitives.ReadInt32LittleEndian(bytes[YieldKindOffset..]),
+                YieldAmount = BinaryPrimitives.ReadSingleLittleEndian(bytes[YieldAmountOffset..]),
             });
         }
 
