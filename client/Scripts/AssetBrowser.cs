@@ -7,6 +7,7 @@ using System.Text;
 using Godot;
 using OpenEDMW.Sim;
 using OpenEDMW.Assets.Database;
+using OpenEDMW.Assets.Effects;
 using OpenEDMW.Assets.Install;
 using OpenEDMW.Assets.Models;
 using OpenEDMW.Assets.Scenarios;
@@ -603,6 +604,49 @@ public partial class AssetBrowser : Control
             GD.PushWarning($"Unit file {unitFileName} could not be loaded: {ex.Message}");
             return null;
         }
+    }
+
+    /// <summary>The model parts of one of the game's effects, each with its turn; null when the install has no such effect.</summary>
+    private IReadOnlyList<(SceneryModel Model, float Turn)>? ResolveEffect(string effectName)
+    {
+        if (_fileSystem is null || !_fileSystem.TryGetFile($"effects/{effectName}.edf", out GameFile? effectFile))
+        {
+            return null;
+        }
+
+        var parts = new List<(SceneryModel Model, float Turn)>();
+        try
+        {
+            EffectDefinition effect = EffectDefinition.Read(_fileSystem.ReadAllBytes(effectFile));
+            var models = new Dictionary<string, CemModel>(StringComparer.OrdinalIgnoreCase);
+            foreach (EffectPart part in effect.Parts)
+            {
+                if (part.ModelName.Length == 0)
+                {
+                    continue;
+                }
+
+                if (!models.TryGetValue(part.ModelName, out CemModel? model))
+                {
+                    if (!_fileSystem.TryGetFile($"models/{part.ModelName}.cem", out GameFile? modelFile))
+                    {
+                        continue;
+                    }
+
+                    model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
+                    models[part.ModelName] = model;
+                }
+
+                parts.Add((new SceneryModel(model, 1f, part.TextureName, part.ModelName, 0f, default), part.Turn));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Effect {effectName} could not be loaded: {ex.Message}");
+            return null;
+        }
+
+        return parts;
     }
 
     private Image? LoadImageByName(string name)

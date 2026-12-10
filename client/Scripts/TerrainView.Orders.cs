@@ -24,6 +24,25 @@ public partial class TerrainView
     private bool _flagLooked;
     private double _flagTime;
 
+    /// <summary>The game's effect for an order to go somewhere: four red arrows that dive at the spot.</summary>
+    private const string MoveEffect = "sfx_xcommandlocation";
+
+    /// <summary>Size of the arrows on the ground; the effect's own size numbers are not decoded, so this is by eye.</summary>
+    private const float MoveArrowScale = 0.35f;
+
+    /// <summary>Length of the effect in seconds, as in the effect file (1000 ms).</summary>
+    private const double MoveArrowSeconds = 1.0;
+
+    private readonly List<(Node3D Root, List<MeshInstance3D> Nodes, List<List<(ArrayMesh Mesh, Transform3D Local)>> Frames)> _moveArrows = new();
+    private bool _moveArrowsLooked;
+    private double _moveArrowTime = -1.0;
+
+    /// <summary>
+    /// Finds the model parts of one of the game's effects by its name, each with its turn about
+    /// the upright axis; set by the owner of the view.
+    /// </summary>
+    public Func<string, IReadOnlyList<(SceneryModel Model, float Turn)>?>? EffectLookup { get; set; }
+
     /// <summary>Finds a model by the name of its unit file and a scale; set by the owner of the view.</summary>
     public Func<string, float, SceneryModel?>? PropLookup { get; set; }
 
@@ -247,10 +266,156 @@ public partial class TerrainView
         return most > 0;
     }
 
+    /// <summary>
+    /// Plays the game's move marker at a tile: its arrows, each turned as the effect file says,
+    /// run through their frames once. False when the install has no such effect.
+    /// </summary>
+    private bool ShowMoveArrows(Vector2 tile)
+    {
+        if (!_moveArrowsLooked)
+        {
+            _moveArrowsLooked = true;
+            IReadOnlyList<(SceneryModel Model, float Turn)>? parts = _textureLoader is null ? null : EffectLookup?.Invoke(MoveEffect);
+            foreach ((SceneryModel model, float turn) in parts ?? Array.Empty<(SceneryModel, float)>())
+            {
+                var frames = new List<List<(ArrayMesh Mesh, Transform3D Local)>>();
+                int most = 0;
+                for (int frame = 0; frame < model.Model.Frames.Count; frame++)
+                {
+                    var meshes = new List<(ArrayMesh Mesh, Transform3D Local)>();
+                    CollectParts(model.Model, frame, model.TextureName, _textureLoader!, null, new Color(0.9f, 0.1f, 0.1f), meshes);
+                    frames.Add(meshes);
+                    most = Math.Max(most, meshes.Count);
+                }
+
+                if (most == 0)
+                {
+                    continue;
+                }
+
+                var root = new Node3D { Visible = false, Basis = new Basis(Vector3.Up, turn).Scaled(Vector3.One * MoveArrowScale) };
+                _viewport.AddChild(root);
+                var nodes = new List<MeshInstance3D>();
+                // Each arrow is set back by its own length so that the four heads meet on the
+                // spot; the effect's own offsets are not decoded.
+                var holder = new Node3D { Position = -ArrowTip(frames) };
+                root.AddChild(holder);
+                for (int i = 0; i < most; i++)
+                {
+                    var node = new MeshInstance3D { CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+                    holder.AddChild(node);
+                    nodes.Add(node);
+                }
+
+                _moveArrows.Add((root, nodes, frames));
+            }
+        }
+
+        if (_moveArrows.Count == 0)
+        {
+            return false;
+        }
+
+        Vector3 spot = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.05f);
+        foreach ((Node3D root, _, _) in _moveArrows)
+        {
+            root.Position = spot;
+        }
+
+        _moveArrowTime = 0.0;
+        UpdateMoveArrows(0.0);
+        return true;
+    }
+
+    /// <summary>
+    /// Where the head of an arrow model is in its first frame, on the ground plane. The frames
+    /// curl the head down into the ground and then draw the arrow backwards under it, so the
+    /// head is the end away from where the model finishes.
+    /// </summary>
+    private static Vector3 ArrowTip(List<List<(ArrayMesh Mesh, Transform3D Local)>> frames)
+    {
+        static Aabb Box(List<(ArrayMesh Mesh, Transform3D Local)> parts)
+        {
+            if (parts.Count == 0)
+            {
+                return default;
+            }
+
+            Aabb box = parts[0].Local * parts[0].Mesh.GetAabb();
+            for (int i = 1; i < parts.Count; i++)
+            {
+                box = box.Merge(parts[i].Local * parts[i].Mesh.GetAabb());
+            }
+
+            return box;
+        }
+
+        if (frames.Count < 2)
+        {
+            return Vector3.Zero;
+        }
+
+        Aabb first = Box(frames[0]);
+        Vector3 back = Box(frames[^1]).GetCenter() - first.GetCenter();
+        back.Y = 0f;
+        if (back.LengthSquared() < 1e-6f)
+        {
+            return Vector3.Zero;
+        }
+
+        Vector3 ahead = -back.Normalized();
+        float half = 0.5f * (MathF.Abs(ahead.X) * first.Size.X + MathF.Abs(ahead.Z) * first.Size.Z);
+        Vector3 middle = first.GetCenter();
+        return new Vector3(middle.X, 0f, middle.Z) + ahead * half;
+    }
+
+    /// <summary>Steps the move marker through its frames and hides it when it has played.</summary>
+    private void UpdateMoveArrows(double delta)
+    {
+        if (_moveArrowTime < 0.0)
+        {
+            return;
+        }
+
+        _moveArrowTime += delta;
+        bool done = _moveArrowTime >= MoveArrowSeconds;
+        foreach ((Node3D root, List<MeshInstance3D> nodes, List<List<(ArrayMesh Mesh, Transform3D Local)>> frames) in _moveArrows)
+        {
+            root.Visible = !done;
+            if (done)
+            {
+                continue;
+            }
+
+            int frame = Math.Min(frames.Count - 1, (int)(_moveArrowTime / MoveArrowSeconds * frames.Count));
+            List<(ArrayMesh Mesh, Transform3D Local)> parts = frames[frame];
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                nodes[i].Visible = i < parts.Count;
+                if (i < parts.Count)
+                {
+                    nodes[i].Mesh = parts[i].Mesh;
+                    nodes[i].Transform = parts[i].Local;
+                }
+            }
+        }
+
+        if (done)
+        {
+            _moveArrowTime = -1.0;
+        }
+    }
+
     /// <summary>Forgets groups and the flag when a match ends.</summary>
     private void ResetOrders()
     {
         _groups.Clear();
+        _moveArrowTime = -1.0;
+        foreach ((Node3D root, _, _) in _moveArrows)
+        {
+            root.Visible = false;
+        }
+
         if (_flag is not null)
         {
             _flag.Visible = false;

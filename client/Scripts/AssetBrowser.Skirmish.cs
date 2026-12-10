@@ -442,6 +442,7 @@ public partial class AssetBrowser
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
         _terrainView.TrainCostLookup = FindTrainCost;
         _terrainView.PropLookup = ResolveProp;
+        _terrainView.EffectLookup = ResolveEffect;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[0];
         string summary = _terrainView.StartSkirmish(1, new Vector2(startX, startY));

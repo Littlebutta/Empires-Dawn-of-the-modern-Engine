@@ -166,6 +166,7 @@ public partial class TerrainView
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         UpdateAmbience(delta);
         UpdateRallyFlag(delta);
+        UpdateMoveArrows(delta);
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
             PlayUnit followed = _playUnits[_followUnit];
@@ -1636,7 +1637,14 @@ public partial class TerrainView
             _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target));
         }
 
-        if (_orderMarker is not null)
+        if (byOwner.Count > 0 && ShowMoveArrows(tile))
+        {
+            if (_orderMarker is not null)
+            {
+                _orderMarker.Visible = false;
+            }
+        }
+        else if (_orderMarker is not null)
         {
             _orderMarker.Position = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.08f);
             _orderMarker.Scale = new Vector3(1f, 0.2f, 1f);

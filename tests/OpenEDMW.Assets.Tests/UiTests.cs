@@ -330,3 +330,43 @@ public class MusicTableTests
         }
     }
 }
+
+public class EffectDefinitionTests
+{
+    [Fact]
+    public void PartsAreFoundWithModelTextureAndTurn()
+    {
+        var bytes = new List<byte>();
+        bytes.AddRange("ESTR"u8.ToArray());
+        bytes.AddRange(BitConverter.GetBytes(26));
+        AddPart(bytes, "Arrows", string.Empty, string.Empty, 0f);
+        bytes.AddRange(new byte[40]);
+        bytes.AddRange(BitConverter.GetBytes(2));
+        bytes.AddRange(new byte[30]);
+        AddPart(bytes, "New", "sfx_xconfirmarrow", "red", 1.5f);
+        bytes.AddRange(new byte[25]);
+
+        var effect = OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray());
+
+        Assert.Equal(2, effect.Parts.Count);
+        Assert.Equal("Arrows", effect.Parts[0].Name);
+        Assert.Equal(string.Empty, effect.Parts[0].ModelName);
+        Assert.Equal("sfx_xconfirmarrow", effect.Parts[1].ModelName);
+        Assert.Equal("red", effect.Parts[1].TextureName);
+        Assert.Equal(1.5f, effect.Parts[1].Turn);
+        Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Effects.EffectDefinition.Read(new byte[16]));
+    }
+
+    private static void AddPart(List<byte> bytes, string name, string model, string texture, float turn)
+    {
+        foreach (string text in new[] { name, model, string.Empty, texture })
+        {
+            bytes.AddRange(BitConverter.GetBytes(text.Length + 2));
+            bytes.AddRange(System.Text.Encoding.ASCII.GetBytes(text));
+            bytes.Add(0);
+            bytes.Add(0);
+        }
+
+        bytes.AddRange(BitConverter.GetBytes(turn));
+    }
+}
