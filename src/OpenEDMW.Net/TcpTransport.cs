@@ -167,9 +167,7 @@ public sealed class TcpTransport : INetTransport
             await stream.WriteAsync(id, _stop.Token).ConfigureAwait(false);
             var answer = new byte[8];
             await stream.ReadExactlyAsync(answer, _stop.Token).ConfigureAwait(false);
-            ulong host = BinaryPrimitives.ReadUInt64LittleEndian(answer);
-            Interlocked.Exchange(ref _hostId, host);
-            Start(host, client);
+            Start(BinaryPrimitives.ReadUInt64LittleEndian(answer), client, isHost: true);
         }
         catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or EndOfStreamException)
         {
@@ -178,10 +176,16 @@ public sealed class TcpTransport : INetTransport
         }
     }
 
-    private void Start(ulong id, TcpClient client)
+    private void Start(ulong id, TcpClient client, bool isHost = false)
     {
         var peer = new Peer(client);
         _peers[id] = peer;
+        if (isHost)
+        {
+            // Known as the host only once messages to it can be sent.
+            Interlocked.Exchange(ref _hostId, id);
+        }
+
         _events.Enqueue(new NetEvent(NetEventKind.Connected, id, Array.Empty<byte>()));
         _ = Task.Run(() => ReadLoop(id, peer));
         _ = Task.Run(() => WriteLoop(id, peer));

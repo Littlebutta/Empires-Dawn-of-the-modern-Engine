@@ -30,6 +30,7 @@ uniform bool has_foam = false;
 uniform bool has_shore = false;
 uniform bool has_caustics = false;
 uniform float shore_depth = 0.4;
+" + FogShaderCode + @"
 varying vec3 place;
 varying float depth;
 void vertex() {
@@ -100,8 +101,10 @@ void fragment() {
         }
     }
 
-    ALBEDO = colour;
-    ALPHA = alpha;
+    vec2 fog = fog_state(place);
+    ALBEDO = fog_albedo(colour, fog);
+    EMISSION = fog_haze(fog);
+    ALPHA = mix(1.0, alpha, fog.x);
     ROUGHNESS = 0.25;
     METALLIC = 0.0;
 }
@@ -139,7 +142,7 @@ void fragment() {
             return ImageTexture.CreateFromImage(image);
         }
 
-        var material = new ShaderMaterial { Shader = new Shader { Code = WaterShader } };
+        var material = new ShaderMaterial { Shader = FoggedShader(WaterShader) };
         material.SetShaderParameter("waves", Prepared(waves));
         void Use(string picture, string parameter, string flag)
         {

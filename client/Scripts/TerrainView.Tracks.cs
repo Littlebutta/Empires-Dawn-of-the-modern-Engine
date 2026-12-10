@@ -129,7 +129,7 @@ void fragment() {
         {
             (Vector2 last, bool right, int kind) = _trackState[id];
             PlayUnit unit = _playUnits[id];
-            if (kind < 0 || unit.Dead || unit.Gone)
+            if (kind < 0 || unit.Dead || unit.Gone || unit.FogHidden)
             {
                 continue;
             }

@@ -104,6 +104,9 @@ public partial class TerrainView
 
         public bool Gone { get; set; }
 
+        /// <summary>True while the fog of war hides the unit from the human player.</summary>
+        public bool FogHidden { get; set; }
+
         /// <summary>True for a building that the simulation knows as a unit that never moves.</summary>
         public bool Building { get; init; }
 
@@ -220,6 +223,7 @@ public partial class TerrainView
         }
 
         UpdateNetworkLabel(delta, stalled);
+        UpdateFogView();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         DrawShots((float)(_tickAccumulator / TickSeconds));
         UpdateAmbience(delta);
@@ -1142,7 +1146,7 @@ public partial class TerrainView
                 {
                     RemoveBuilding(unit, id);
                 }
-                else
+                else if (!HideInFog(unit, id))
                 {
                     DrawMobileBuilding(unit, id, blend, (float)delta);
                 }
@@ -1153,6 +1157,11 @@ public partial class TerrainView
             if (!_world.IsAlive(id))
             {
                 DrawDying(unit, id, delta);
+                continue;
+            }
+
+            if (HideInFog(unit, id))
+            {
                 continue;
             }
 
@@ -1453,7 +1462,7 @@ void fragment() {
             int hitPoints = _world.GetHitPoints(id);
             int full = _world.GetMaxHitPoints(id);
             PlayUnit unit = _playUnits[id];
-            if (!_world.IsAlive(id) || unit.Gone || shown >= _healthBars.InstanceCount
+            if (!_world.IsAlive(id) || unit.Gone || unit.FogHidden || shown >= _healthBars.InstanceCount
                 || (hitPoints >= full && !_selected.Contains(id))
                 || (unit.Building && _world.IsUnderConstruction(id)))
             {
@@ -1753,7 +1762,7 @@ void fragment() {
         {
             PlayUnit unit = _playUnits[id];
             bool own = _humanPlayer < 0 || _world is null || _world.GetOwner(id) == _humanPlayer;
-            if (unit.Dead || unit.Building != buildings || (ownOnly && !own) || (othersOnly && own && _humanPlayer >= 0))
+            if (unit.Dead || unit.FogHidden || unit.Building != buildings || (ownOnly && !own) || (othersOnly && own && _humanPlayer >= 0))
             {
                 continue;
             }

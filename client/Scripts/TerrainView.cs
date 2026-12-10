@@ -73,10 +73,12 @@ uniform float blend_sharpness = 2.0;
 
 varying vec3 layers;
 varying vec3 ground_position;
-
+varying vec3 fog_world;
+" + FogShaderCode + @"
 void vertex() {
     layers = vec3(UV.x, UV.y, UV2.x);
     ground_position = VERTEX;
+    fog_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
@@ -87,14 +89,16 @@ void fragment() {
     vec3 color = texture(ground_textures, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
                + texture(ground_textures, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
                + texture(ground_textures, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
-    ALBEDO = color;
+    vec2 fog = fog_state(fog_world);
+    ALBEDO = fog_albedo(color, fog);
+    EMISSION = fog_haze(fog);
     ROUGHNESS = 1.0;
     SPECULAR = 0.1;
 }
 ";
 
-    private readonly Shader _shader = new() { Code = TerrainShaderCode };
-    private readonly Shader _objectShader = new() { Code = ModelView.ModelShaderCode };
+    private readonly Shader _shader = FoggedShader(TerrainShaderCode);
+    private readonly Shader _objectShader = FoggedShader(FoggedModelShader());
 
     private SubViewportContainer _container = null!;
     private SubViewport _viewport = null!;

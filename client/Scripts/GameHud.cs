@@ -1049,6 +1049,11 @@ public sealed partial class GameHud : Control
         {
             DrawSetTransform(_mapArea.GetCenter(), source.HudCameraYaw, new Vector2(scale, scale));
             DrawTextureRect(picture, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+            if (source.HudFogPicture is { } fog)
+            {
+                DrawTextureRect(fog, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+            }
+
             DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
         }
 

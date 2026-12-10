@@ -1,0 +1,224 @@
+using System;
+using Godot;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Fog of war in the view. The simulation keeps what each player has explored and sees; here
+/// that map becomes a small texture that the ground, water and object shaders read. Ground
+/// nobody has explored lies under a pale haze, as in the original; explored ground out of sight
+/// is dimmed; units of other players are hidden where the player does not see.
+/// </summary>
+public partial class TerrainView
+{
+    /// <summary>Shader code shared by every shader that is fogged: <c>fog_state(world)</c> gives explored (x) and seen now (y), 0 to 1.</summary>
+    internal const string FogShaderCode = @"
+global uniform sampler2D fog_map;
+global uniform vec4 fog_area;
+const vec3 FOG_HAZE = vec3(0.70, 0.77, 0.80);
+const float FOG_DIM = 0.62;
+vec2 fog_state(vec3 world) {
+    if (fog_area.x < 0.5) {
+        return vec2(1.0);
+    }
+    vec2 uv = vec2(world.x, -world.z) / fog_area.yz;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+        return vec2(0.0);
+    }
+    // A few nearby samples soften the edge of sight into a round, misty border.
+    vec2 cell = 1.0 / fog_area.yz;
+    float f = texture(fog_map, uv).r * 0.4
+        + texture(fog_map, uv + (cell * vec2(0.9, 0.4))).r * 0.15
+        + texture(fog_map, uv + (cell * vec2(-0.4, 0.9))).r * 0.15
+        + texture(fog_map, uv + (cell * vec2(-0.9, -0.4))).r * 0.15
+        + texture(fog_map, uv + (cell * vec2(0.4, -0.9))).r * 0.15;
+    return vec2(smoothstep(0.1, 0.45, f), smoothstep(0.55, 0.9, f));
+}
+// Colour of a fogged surface: the haze over ground nobody has explored lets a trace of it show.
+vec3 fog_albedo(vec3 colour, vec2 fog) {
+    return colour * mix(FOG_DIM, 1.0, fog.y) * mix(0.12, 1.0, fog.x);
+}
+vec3 fog_haze(vec2 fog) {
+    return FOG_HAZE * (1.0 - fog.x) * 0.82;
+}
+";
+
+    private static bool _fogGlobalsReady;
+    private static ImageTexture? _fogTexture;
+    private Image? _fogImage;
+    private byte[] _fogBytes = Array.Empty<byte>();
+    private int _fogVersionShown = -1;
+
+    /// <summary>Whether the human player's fog is drawn; false shows the whole map (scenario viewing, tests).</summary>
+    public bool ShowFog { get; set; } = true;
+
+    /// <summary>A shader that may use the fog's shared values; makes sure those values exist first.</summary>
+    private static Shader FoggedShader(string code)
+    {
+        EnsureFogGlobals();
+        return new Shader { Code = code };
+    }
+
+    /// <summary>
+    /// The fog's shared shader values are declared in the project settings (<c>[shader_globals]</c>);
+    /// this only makes the texture that is filled in during play.
+    /// </summary>
+    private static void EnsureFogGlobals()
+    {
+        if (_fogGlobalsReady)
+        {
+            return;
+        }
+
+        _fogGlobalsReady = true;
+        Image blank = Image.CreateEmpty(1, 1, false, Image.Format.L8);
+        blank.Fill(Colors.White);
+        _fogTexture = ImageTexture.CreateFromImage(blank);
+        RenderingServer.GlobalShaderParameterSet("fog_map", _fogTexture);
+    }
+
+    /// <summary>The object shader with the fog worked in.</summary>
+    private static string FoggedModelShader()
+    {
+        string code = ModelView.ModelShaderCode;
+        code = code.Replace("instance uniform float frame_blend = 0.0;", "instance uniform float frame_blend = 0.0;\nvarying vec3 fog_world;\n" + FogShaderCode);
+        code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n}");
+        code = code.Replace(
+            "    ALBEDO = colour;\n    ROUGHNESS = 0.85;",
+            "    vec2 fog = fog_state(fog_world);\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog);\n    ROUGHNESS = 0.85;");
+        return code.Replace("\r\n", "\n");
+    }
+
+    /// <summary>Sends the human player's fog to the shaders when it has changed.</summary>
+    private void UpdateFogView()
+    {
+        EnsureFogGlobals();
+        ReadOnlySpan<byte> map = _world is not null && _humanPlayer > 0 && ShowFog ? _world.GetFogMap(_humanPlayer) : ReadOnlySpan<byte>.Empty;
+        if (map.IsEmpty || _world is null)
+        {
+            if (_fogVersionShown != -2)
+            {
+                RenderingServer.GlobalShaderParameterSet("fog_area", new Vector4(0f, 1f, 1f, 0f));
+                _fogVersionShown = -2;
+            }
+
+            return;
+        }
+
+        if (_world.FogVersion == _fogVersionShown)
+        {
+            return;
+        }
+
+        _fogVersionShown = _world.FogVersion;
+        int width = _world.Grid.Width;
+        int height = _world.Grid.Height;
+        if (_fogBytes.Length != map.Length)
+        {
+            _fogBytes = new byte[map.Length];
+            _fogImage = null;
+        }
+
+        for (int i = 0; i < map.Length; i++)
+        {
+            _fogBytes[i] = map[i] switch
+            {
+                SimWorld.FogVisible => 255,
+                SimWorld.FogExplored => 128,
+                _ => 0,
+            };
+        }
+
+        if (_fogImage is null || _fogTexture is null || _fogImage.GetWidth() != width || _fogImage.GetHeight() != height)
+        {
+            _fogImage = Image.CreateFromData(width, height, false, Image.Format.L8, _fogBytes);
+            _fogTexture = ImageTexture.CreateFromImage(_fogImage);
+            RenderingServer.GlobalShaderParameterSet("fog_map", _fogTexture);
+        }
+        else
+        {
+            _fogImage.SetData(width, height, false, Image.Format.L8, _fogBytes);
+            _fogTexture.Update(_fogImage);
+        }
+
+        RenderingServer.GlobalShaderParameterSet("fog_area", new Vector4(1f, width, height, 0f));
+    }
+
+    /// <summary>True when a unit or building is hidden from the human player by the fog.</summary>
+    private bool IsFogged(int id) =>
+        _world is not null && _humanPlayer > 0 && ShowFog && !_world.IsUnitVisibleTo(_humanPlayer, id);
+
+    /// <summary>
+    /// Hides or shows a unit's model as it leaves or comes into the human player's sight.
+    /// Buildings stay where they were once explored; only ones on unexplored ground are hidden.
+    /// True when the unit is hidden.
+    /// </summary>
+    private bool HideInFog(PlayUnit unit, int id)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        bool hidden;
+        if (unit.Building)
+        {
+            Vector2 at = unit.Current;
+            hidden = _humanPlayer > 0 && ShowFog && _world.GetOwner(id) != _humanPlayer
+                && !_world.IsTileExplored(_humanPlayer, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y));
+        }
+        else
+        {
+            hidden = IsFogged(id);
+        }
+
+        if (hidden != unit.FogHidden)
+        {
+            unit.FogHidden = hidden;
+            foreach (MeshInstance3D node in unit.Nodes)
+            {
+                node.Visible = !hidden;
+            }
+
+            // Make sure a unit that comes into sight is put where it stands now.
+            unit.WasMoving = true;
+        }
+
+        return hidden;
+    }
+
+    /// <summary>
+    /// Test of the fog: reports how much of the map the human player has explored and sees,
+    /// and how many units of other players are hidden.
+    /// </summary>
+    public string RunFogTest()
+    {
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return "Fog test: no game";
+        }
+
+        ReadOnlySpan<byte> map = _world.GetFogMap(_humanPlayer);
+        int seen = 0;
+        int explored = 0;
+        foreach (byte tile in map)
+        {
+            seen += tile == SimWorld.FogVisible ? 1 : 0;
+            explored += tile != SimWorld.FogUnexplored ? 1 : 0;
+        }
+
+        int hidden = 0;
+        int others = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) != _humanPlayer && _world.GetOwner(id) > 0 && !_playUnits[id].Building)
+            {
+                others++;
+                hidden += _playUnits[id].FogHidden ? 1 : 0;
+            }
+        }
+
+        return $"Fog test: {map.Length} tiles, {explored} explored, {seen} seen now; {hidden} of {others} other players' units hidden";
+    }
+}

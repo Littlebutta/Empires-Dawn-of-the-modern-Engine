@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+
+namespace OpenEDMW.Sim;
+
+/// <summary>
+/// Fog of war. Each player has a map of the tiles they have explored and the tiles their units
+/// and buildings see now. It is worked out from the game state alone, a few times a second, so
+/// every computer in a game gets the same answer; nothing else in the simulation depends on it.
+/// </summary>
+public sealed partial class SimWorld
+{
+    /// <summary>A tile nobody of the player has been near.</summary>
+    public const byte FogUnexplored = 0;
+
+    /// <summary>A tile the player has seen before but does not see now.</summary>
+    public const byte FogExplored = 1;
+
+    /// <summary>A tile one of the player's units or buildings sees now.</summary>
+    public const byte FogVisible = 2;
+
+    /// <summary>Ticks between two updates of the fog.</summary>
+    private const int FogInterval = 4;
+
+    private readonly SortedDictionary<int, byte[]> _fog = new();
+    private readonly SortedSet<int> _fogRevealed = new();
+    private int _fogTick = -1;
+
+    /// <summary>Whether the fog is used at all; when false every tile counts as seen.</summary>
+    public bool FogEnabled { get; set; } = true;
+
+    /// <summary>Goes up each time the fog is worked out again, so a viewer knows when to redraw it.</summary>
+    public int FogVersion { get; private set; }
+
+    /// <summary>Shows a player the whole map from now on, as an "explored" or "revealed" start does.</summary>
+    public void RevealMap(int player)
+    {
+        _fogRevealed.Add(player);
+        _fogTick = -1;
+    }
+
+    /// <summary>What a player knows of a tile: <see cref="FogUnexplored"/>, <see cref="FogExplored"/> or <see cref="FogVisible"/>.</summary>
+    public byte GetFog(int player, int x, int y)
+    {
+        if (!FogEnabled || _fogRevealed.Contains(player))
+        {
+            return FogVisible;
+        }
+
+        if ((uint)x >= (uint)Grid.Width || (uint)y >= (uint)Grid.Height)
+        {
+            return FogUnexplored;
+        }
+
+        UpdateFogIfDue();
+        return _fog.TryGetValue(player, out byte[]? map) ? map[(y * Grid.Width) + x] : FogUnexplored;
+    }
+
+    /// <summary>
+    /// A player's whole fog map, one byte per tile, row by row (<c>y * width + x</c>); empty when
+    /// the player sees everything.
+    /// </summary>
+    public ReadOnlySpan<byte> GetFogMap(int player)
+    {
+        if (!FogEnabled || _fogRevealed.Contains(player))
+        {
+            return ReadOnlySpan<byte>.Empty;
+        }
+
+        UpdateFogIfDue();
+        return _fog.TryGetValue(player, out byte[]? map) ? map : ReadOnlySpan<byte>.Empty;
+    }
+
+    /// <summary>True when a player sees a tile now.</summary>
+    public bool IsTileVisible(int player, int x, int y) => GetFog(player, x, y) == FogVisible;
+
+    /// <summary>True when a player has seen a tile at some time.</summary>
+    public bool IsTileExplored(int player, int x, int y) => GetFog(player, x, y) != FogUnexplored;
+
+    /// <summary>True when a player may see a unit or building now: their own, or standing where they see.</summary>
+    public bool IsUnitVisibleTo(int player, int unit)
+    {
+        if (_owner[unit] == player)
+        {
+            return true;
+        }
+
+        return IsTileVisible(player, _x[unit].FloorToInt(), _y[unit].FloorToInt());
+    }
+
+    private void UpdateFogIfDue()
+    {
+        int due = Tick - (Tick % FogInterval);
+        if (_fogTick == due)
+        {
+            return;
+        }
+
+        _fogTick = due;
+        UpdateFog();
+    }
+
+    /// <summary>Works the fog out again: what was seen becomes explored, then every unit marks what it sees.</summary>
+    private void UpdateFog()
+    {
+        int width = Grid.Width;
+        int height = Grid.Height;
+        foreach (byte[] map in _fog.Values)
+        {
+            for (int i = 0; i < map.Length; i++)
+            {
+                if (map[i] == FogVisible)
+                {
+                    map[i] = FogExplored;
+                }
+            }
+        }
+
+        Fix64 half = Fix64.FromRatio(1, 2);
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            int owner = _owner[unit];
+            if (!_alive[unit] || owner <= 0)
+            {
+                continue;
+            }
+
+            if (!_fog.TryGetValue(owner, out byte[]? map))
+            {
+                map = new byte[width * height];
+                _fog[owner] = map;
+            }
+
+            // Everything sees at least the ground it stands on and next to it.
+            Fix64 sight = Fix64.Max(SightOf(unit), Fix64.FromRatio(3, 2)) + half;
+            int reach = sight.FloorToInt() + 1;
+            Fix64 sightSquared = sight * sight;
+            int centreX = _x[unit].FloorToInt();
+            int centreY = _y[unit].FloorToInt();
+            for (int dy = -reach; dy <= reach; dy++)
+            {
+                int y = centreY + dy;
+                if ((uint)y >= (uint)height)
+                {
+                    continue;
+                }
+
+                for (int dx = -reach; dx <= reach; dx++)
+                {
+                    int x = centreX + dx;
+                    if ((uint)x >= (uint)width)
+                    {
+                        continue;
+                    }
+
+                    // Distance from the unit to the centre of the tile.
+                    Fix64 offsetX = Fix64.FromInt(x) + half - _x[unit];
+                    Fix64 offsetY = Fix64.FromInt(y) + half - _y[unit];
+                    if ((offsetX * offsetX) + (offsetY * offsetY) <= sightSquared)
+                    {
+                        map[(y * width) + x] = FogVisible;
+                    }
+                }
+            }
+        }
+
+        FogVersion++;
+    }
+}

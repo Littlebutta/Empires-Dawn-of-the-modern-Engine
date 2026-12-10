@@ -1148,6 +1148,16 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunNationChoiceTest());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--no-fog"))
+        {
+            _terrainView.ShowFog = false;
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--fog-test"))
+        {
+            GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunFogTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--plot-preview"))
         {
             // The camera needs a moment before the ground can be picked under the view.
