@@ -74,6 +74,9 @@ public sealed class SimWorld
     private readonly List<int> _buildJob = new();
     private readonly SortedDictionary<int, UnitType> _unitTypes = new();
     private readonly SortedDictionary<int, BuildingType> _buildingTypes = new();
+    private readonly SortedDictionary<int, ResearchType> _researches = new();
+    private readonly SortedDictionary<int, (int First, int Last)> _typeEpochs = new();
+    private readonly List<int> _epochs = new();
     private readonly List<(PlayerCommand Command, long Sequence)> _pending = new();
     private long _nextSequence;
 
@@ -153,6 +156,61 @@ public sealed class SimWorld
     /// <summary>Tells the world about a kind of building that units can put up.</summary>
     public void DefineBuildingType(BuildingType type) => _buildingTypes[type.TypeId] = type;
 
+    /// <summary>Tells the world about an advance to a later epoch.</summary>
+    public void DefineResearch(ResearchType research)
+    {
+        if (research.Id > 0)
+        {
+            _researches[research.Id] = research;
+        }
+    }
+
+    /// <summary>
+    /// Limits a unit or building type to the epochs from <paramref name="first"/> to
+    /// <paramref name="last"/>: players in another epoch cannot train or build it.
+    /// </summary>
+    public void SetTypeEpochs(int typeId, int first, int last) => _typeEpochs[typeId] = (first, last);
+
+    /// <summary>The epoch a player is in; 0 until it is set.</summary>
+    public int GetEpoch(int player) => (uint)player < (uint)_epochs.Count ? _epochs[player] : 0;
+
+    /// <summary>Puts a player in an epoch.</summary>
+    public void SetEpoch(int player, int epoch)
+    {
+        if (player < 0)
+        {
+            return;
+        }
+
+        while (_epochs.Count <= player)
+        {
+            _epochs.Add(0);
+        }
+
+        _epochs[player] = epoch;
+    }
+
+    /// <summary>The research a building is working on (the head of its queue), or 0.</summary>
+    public int GetResearchInProgress(int unitId) => _trainQueue[unitId].Count > 0 && _trainQueue[unitId][0] < 0 ? -_trainQueue[unitId][0] : 0;
+
+    /// <summary>True when a player may train or build a type in their present epoch.</summary>
+    public bool IsTypeAvailable(int player, int typeId) =>
+        !_typeEpochs.TryGetValue(typeId, out (int First, int Last) epochs) || (GetEpoch(player) >= epochs.First && GetEpoch(player) <= epochs.Last);
+
+    /// <summary>True when a research waits or runs in any building of a player.</summary>
+    public bool IsResearching(int player, int researchId)
+    {
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _owner[unit] == player && _trainQueue[unit].Contains(-researchId))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True while a building is not finished yet.</summary>
     public bool IsUnderConstruction(int unitId) => _buildLeft[unitId] > 0;
 
@@ -219,8 +277,8 @@ public sealed class SimWorld
             return 0;
         }
 
-        int total = Math.Max(1, _unitTypes[queue[0]].TrainTicks);
-        return Math.Min(1000, _trainProgress[unitId] * 1000 / total);
+        int total = Math.Max(1, queue[0] < 0 ? _researches[-queue[0]].Ticks : _unitTypes[queue[0]].TrainTicks);
+        return (int)Math.Min(1000L, _trainProgress[unitId] * 1000L / total);
     }
 
     /// <summary>Number of resource nodes ever added. Node ids run from 0 to this minus 1.</summary>
@@ -307,6 +365,9 @@ public sealed class SimWorld
     /// <summary>How much the unit carries right now.</summary>
     public int GetCarriedAmount(int unitId) => _carryAmount[unitId];
 
+    /// <summary>The kind of resource a gatherer is carrying; meaningful while the amount is above zero.</summary>
+    public ResourceKind GetCarriedKind(int unitId) => (ResourceKind)_carryKind[unitId];
+
     /// <summary>True when the unit exists and has not been removed.</summary>
     public bool IsAlive(int unitId) => (uint)unitId < (uint)_alive.Count && _alive[unitId];
 
@@ -390,6 +451,11 @@ public sealed class SimWorld
         }
 
         Mix(Tick);
+        foreach (int epoch in _epochs)
+        {
+            Mix(epoch);
+        }
+
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -558,6 +624,7 @@ public sealed class SimWorld
                             || !_unitTypes.TryGetValue(command.TargetUnitId, out UnitType type)
                             || type.TrainedAtTypeId != _typeId[unit]
                             || _buildLeft[unit] > 0
+                            || !IsTypeAvailable(command.PlayerId, type.TypeId)
                             || !TryPay(command.PlayerId, type))
                         {
                             continue;
@@ -569,6 +636,24 @@ public sealed class SimWorld
                     break;
                 case CommandType.Build:
                     RunBuild(command);
+                    break;
+                case CommandType.Research:
+                    foreach (int unit in command.UnitIds)
+                    {
+                        if (IsAlive(unit)
+                            && _owner[unit] == command.PlayerId
+                            && _buildLeft[unit] == 0
+                            && _researches.TryGetValue(command.TargetUnitId, out ResearchType? research)
+                            && research.FromEpoch == GetEpoch(command.PlayerId)
+                            && research.AtTypeIds.Contains(_typeId[unit])
+                            && !IsResearching(command.PlayerId, research.Id)
+                            && TryPay(command.PlayerId, new UnitType(0, default, Fix64.Zero, 0, 0, 0, research.Wood, research.Stone, research.Food, research.Gold, 0)))
+                        {
+                            _trainQueue[unit].Add(-research.Id);
+                            break;
+                        }
+                    }
+
                     break;
                 case CommandType.Assist:
                     if (IsAlive(command.TargetUnitId) && _buildLeft[command.TargetUnitId] > 0
@@ -884,7 +969,7 @@ public sealed class SimWorld
         int cellY = command.Target.Y.FloorToInt();
         FixVector2 position = NavGrid.CellCenter(cellX, cellY);
         var price = new UnitType(type.TypeId, default, Fix64.Zero, 0, 0, 0, type.Wood, type.Stone, type.Food, type.Gold, 0);
-        if (!hasBuilder || !CanPlaceBuilding(type.TypeId, position) || !TryPay(command.PlayerId, price))
+        if (!hasBuilder || !IsTypeAvailable(command.PlayerId, type.TypeId) || !CanPlaceBuilding(type.TypeId, position) || !TryPay(command.PlayerId, price))
         {
             return;
         }
@@ -1017,6 +1102,21 @@ public sealed class SimWorld
         List<int> queue = _trainQueue[unit];
         if (queue.Count == 0)
         {
+            return;
+        }
+
+        if (queue[0] < 0)
+        {
+            // A research: when its time is up, the owner moves on to the next epoch.
+            ResearchType research = _researches[-queue[0]];
+            _trainProgress[unit]++;
+            if (_trainProgress[unit] >= research.Ticks)
+            {
+                _trainProgress[unit] = 0;
+                queue.RemoveAt(0);
+                SetEpoch(_owner[unit], Math.Max(GetEpoch(_owner[unit]), research.ToEpoch));
+            }
+
             return;
         }
 

@@ -32,10 +32,10 @@ public partial class TerrainView
     private const string MoveEffect = "sfx_xcommandlocation";
 
     /// <summary>Size of the arrows on the ground; the effect's own size numbers are not decoded, so this is by eye.</summary>
-    private const float MoveArrowScale = 0.35f;
+    private const float MoveArrowScale = 0.26f;
 
     /// <summary>Length of the effect in seconds, as in the effect file (1000 ms).</summary>
-    private const double MoveArrowSeconds = 1.0;
+    private const double MoveArrowSeconds = 0.8;
 
     private readonly List<(Node3D Root, List<MeshInstance3D> Nodes, List<List<(ArrayMesh Mesh, Transform3D Local)>> Frames)> _moveArrows = new();
     private bool _moveArrowsLooked;
@@ -67,6 +67,14 @@ public partial class TerrainView
             >= Key.Kp0 and <= Key.Kp9 => (int)(key.Keycode - Key.Kp0),
             _ => -1,
         };
+        if (key.Keycode is Key.Equal or Key.Plus or Key.KpAdd or Key.Minus or Key.KpSubtract)
+        {
+            // Plus and minus make a single-player match run faster or slower.
+            GameSpeed += key.Keycode is Key.Minus or Key.KpSubtract ? -1 : 1;
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (number < 0)
         {
             return;
@@ -400,7 +408,9 @@ public partial class TerrainView
                 continue;
             }
 
-            int frame = Math.Min(frames.Count - 1, (int)(_moveArrowTime / MoveArrowSeconds * frames.Count));
+            // The model's frames are stored end first: played from the last one, the arrows
+            // run in to the spot and their heads dive into the ground.
+            int frame = frames.Count - 1 - Math.Min(frames.Count - 1, (int)(_moveArrowTime / MoveArrowSeconds * frames.Count));
             List<(ArrayMesh Mesh, Transform3D Local)> parts = frames[frame];
             for (int i = 0; i < nodes.Count; i++)
             {

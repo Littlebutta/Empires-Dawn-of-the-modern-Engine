@@ -7,7 +7,10 @@ using OpenEDMW.Sim;
 namespace OpenEDMW.Client;
 
 /// <summary>What is selected, as the in-game bar shows it.</summary>
-public sealed record HudSelection(string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count);
+/// <param name="Details">Short lines beside the picture: what it carries, how hard it hits.</param>
+/// <param name="Progress">How far its building, training or research has come, 0 to 1; below 0 when nothing is under way.</param>
+public sealed record HudSelection(
+    string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count, IReadOnlyList<string> Details, float Progress);
 
 /// <summary>One button of the in-game bar: something the selection can make.</summary>
 /// <param name="Slot">Place on the bar, from 1, as the game's button table gives it.</param>
@@ -16,7 +19,8 @@ public sealed record HudSelection(string Name, int HitPoints, int MaxHitPoints, 
 /// <param name="Tip">Text shown while the pointer rests on the button.</param>
 /// <param name="Enabled">False when it cannot be paid for.</param>
 /// <param name="Queued">How many are waiting; shown as a number on the button.</param>
-public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, bool Enabled, int Queued);
+/// <param name="Progress">How far the one being made has come, 0 to 1; below 0 when none is.</param>
+public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, bool Enabled, int Queued, float Progress = -1f);
 
 /// <summary>What the in-game bar needs to know about the match it is drawn over.</summary>
 public interface IHudSource
@@ -32,6 +36,15 @@ public interface IHudSource
 
     /// <summary>Seconds of game time since the match began.</summary>
     double HudSeconds { get; }
+
+    /// <summary>The epoch the human player is in.</summary>
+    int HudEpoch { get; }
+
+    /// <summary>Name of the speed the match runs at.</summary>
+    string HudSpeed { get; }
+
+    /// <summary>The person asked for the next speed (after the fastest comes the slowest).</summary>
+    void HudNextSpeed();
 
     /// <summary>The first selected unit or building, or null.</summary>
     HudSelection? HudSelection { get; }
@@ -114,6 +127,15 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
+    public int HudEpoch => _world is null || _humanPlayer < 0 ? 0 : _world.GetEpoch(_humanPlayer);
+
+    /// <inheritdoc />
+    public string HudSpeed => GameSpeeds[_gameSpeed].Name;
+
+    /// <inheritdoc />
+    public void HudNextSpeed() => GameSpeed = (_gameSpeed + 1) % GameSpeeds.Count;
+
+    /// <inheritdoc />
     public double HudSeconds => _world is null ? 0.0 : _world.Tick / (double)SimWorld.TicksPerSecond;
 
     /// <inheritdoc />
@@ -130,13 +152,38 @@ public partial class TerrainView : IHudSource
             PlayUnit unit = _playUnits[id];
             string? icon = ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon;
             string name = DisplayName(unit.Group.Model.Name);
+            float progress = -1f;
             if (unit.Building && _world.IsUnderConstruction(id))
             {
-                name += $" ({_world.GetBuildProgressPermille(id) / 10}%)";
+                progress = _world.GetBuildProgressPermille(id) / 1000f;
+            }
+            else if (unit.Building && _world.GetTrainQueueLength(id) > 0)
+            {
+                progress = _world.GetTrainProgressPermille(id) / 1000f;
+            }
+
+            var details = new List<string>();
+            SceneryModel model = unit.Group.Model;
+            if (!unit.Building)
+            {
+                if (model.Attack > 0)
+                {
+                    details.Add($"Attack {model.Attack}");
+                }
+
+                if (model.AttackRange > 2.5f)
+                {
+                    details.Add($"Range {model.AttackRange:0.#}");
+                }
+
+                if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)
+                {
+                    details.Add($"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}");
+                }
             }
 
             return new HudSelection(
-                name, Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count);
+                name, Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count, details, progress);
         }
     }
 
@@ -177,7 +224,7 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
-    public float HudMapTiles => _terrain is null ? 1f : Math.Max(1, _terrain.Width);
+    public float HudMapTiles => _terrain is null ? 1f : Math.Max(1, _terrain.GridSize - 1);
 
     /// <inheritdoc />
     public float HudCameraYaw => _yaw;
@@ -211,8 +258,8 @@ public partial class TerrainView : IHudSource
             return;
         }
 
-        float column = Math.Clamp(tile.X, 0f, _terrain.Width);
-        float row = Math.Clamp(tile.Y, 0f, _terrain.Height);
+        float column = Math.Clamp(tile.X, 0f, _terrain.GridSize - 1);
+        float row = Math.Clamp(tile.Y, 0f, _terrain.GridSize - 1);
         _target = ToWorld(column, row, GroundHeight(column, row));
         UpdateCamera();
     }
@@ -255,8 +302,8 @@ public partial class TerrainView : IHudSource
     /// <summary>The land seen from above, one pixel per tile: water, cliffs and ground shaded by height.</summary>
     private Image DrawMapPicture(ScenarioTerrain terrain)
     {
-        int side = Math.Max(1, terrain.Width);
-        int rows = Math.Max(1, terrain.Height);
+        int side = Math.Max(1, terrain.GridSize - 1);
+        int rows = side;
         float highest = 0.01f;
         for (int row = 0; row < rows; row++)
         {

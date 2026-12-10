@@ -363,10 +363,12 @@ void fragment() {
 
         shared ??= inherited ?? textureLoader(fallbackTextureName);
 
-        bool hasPlayerColor = false;
+        // "player color alpha" surfaces show the player's colour where the texture is see-through;
+        // plain "player color" surfaces are pale cloth and paint that takes the colour as a tint.
+        bool hasColorByAlpha = false;
         foreach (CemMaterial material in model.Materials)
         {
-            hasPlayerColor |= material.IsPlayerColor;
+            hasColorByAlpha |= material.IsPlayerColor && material.Name.Contains("alpha", StringComparison.OrdinalIgnoreCase);
         }
 
         if (model.Frames.Count > 0 && model.LodTriangles.Count > 0)
@@ -383,9 +385,10 @@ void fragment() {
                     ? textureLoader(material.Name) ?? shared
                     : shared;
                 bool textureHasAlpha = texture is not null && texture.HasAlpha();
+                bool byAlpha = material.IsPlayerColor && material.Name.Contains("alpha", StringComparison.OrdinalIgnoreCase);
                 int mode = material.IsPlayerColor
-                    ? (textureHasAlpha ? 1 : 2)
-                    : textureHasAlpha ? (hasPlayerColor ? 1 : 3) : 0;
+                    ? (byAlpha && textureHasAlpha ? 1 : textureHasAlpha ? 4 : 2)
+                    : textureHasAlpha ? (hasColorByAlpha ? 1 : 3) : 0;
 
                 var shaderMaterial = new ShaderMaterial { Shader = _objectShader };
                 shaderMaterial.SetShaderParameter("has_texture", texture is not null);

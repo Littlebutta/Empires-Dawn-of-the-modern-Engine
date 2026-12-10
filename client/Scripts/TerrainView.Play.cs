@@ -150,6 +150,22 @@ public partial class TerrainView
     /// <summary>Stops the match's clock while true; the view still draws and the camera still moves.</summary>
     public bool Paused { get; set; }
 
+    /// <summary>The speeds a single-player match can run at; the simulation takes the same ticks, only sooner or later.</summary>
+    public static readonly IReadOnlyList<(string Name, double Rate)> GameSpeeds = new[]
+    {
+        ("Very Slow", 0.5), ("Slow", 0.75), ("Normal", 1.0), ("Fast", 1.5), ("Very Fast", 2.0), ("Fastest", 4.0),
+    };
+
+    private const int NormalSpeed = 2;
+    private int _gameSpeed = NormalSpeed;
+
+    /// <summary>Place of the current speed in <see cref="GameSpeeds"/>.</summary>
+    public int GameSpeed
+    {
+        get => _gameSpeed;
+        set => _gameSpeed = Math.Clamp(value, 0, GameSpeeds.Count - 1);
+    }
+
     public override void _Process(double delta)
     {
         if (_world is null || !IsVisibleInTree())
@@ -161,7 +177,7 @@ public partial class TerrainView
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
-        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25);
+        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * GameSpeeds[_gameSpeed].Rate;
         while (_tickAccumulator >= TickSeconds)
         {
             _tickAccumulator -= TickSeconds;
@@ -174,6 +190,7 @@ public partial class TerrainView
 
             AddTrainedUnits();
             UpdateConstruction();
+            WatchEpoch();
         }
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
@@ -280,6 +297,7 @@ public partial class TerrainView
                 continue;
             }
 
+            _world.SetEpoch(player, FirstEpoch);
             _world.AddToStockpile(player, ResourceKind.Wood, StartingWood);
             _world.AddToStockpile(player, ResourceKind.Food, StartingFood);
             _world.AddToStockpile(player, ResourceKind.Stone, StartingStone);
@@ -831,20 +849,13 @@ public partial class TerrainView
         };
         _viewport.AddChild(_selectionEdgeNode);
 
-        var bar = new QuadMesh { Size = new Vector2(0.6f, 0.07f) };
-        var barMaterial = new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            VertexColorUseAsAlbedo = true,
-            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-            BillboardKeepScale = true,
-            NoDepthTest = true,
-        };
+        var bar = new QuadMesh { Size = new Vector2(1f, 1f) };
+        var barMaterial = new ShaderMaterial { Shader = new Shader { Code = HealthBarShader } };
         bar.SurfaceSetMaterial(0, barMaterial);
         _healthBars = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-            UseColors = true,
+            UseCustomData = true,
             Mesh = bar,
             InstanceCount = Math.Max(1, _playUnits.Count) + MaxTrainedUnits,
             VisibleInstanceCount = 0,
@@ -1285,7 +1296,28 @@ public partial class TerrainView
         return true;
     }
 
-    /// <summary>Draws a bar over every unit that has been hurt: green when healthy, red when nearly dead.</summary>
+    /// <summary>
+    /// A thin red bar that always faces the camera: red for the health left, dark for what is
+    /// lost. The instance's custom data holds the share left, the width and the height.
+    /// </summary>
+    private const string HealthBarShader = @"
+shader_type spatial;
+render_mode unshaded, depth_test_disabled, cull_disabled, shadows_disabled;
+varying float share;
+void vertex() {
+    share = INSTANCE_CUSTOM.r;
+    vec3 centre = (MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    POSITION = PROJECTION_MATRIX * vec4(centre + vec3(VERTEX.x * INSTANCE_CUSTOM.g, VERTEX.y * INSTANCE_CUSTOM.b, 0.0), 1.0);
+}
+void fragment() {
+    ALBEDO = UV.x <= share ? vec3(0.85, 0.04, 0.04) : vec3(0.1, 0.02, 0.02);
+}
+";
+
+    /// <summary>
+    /// Draws a thin red bar over every unit that is selected or has been hurt. A building that
+    /// is still going up has none: its picture on the bar shows how far it is.
+    /// </summary>
     private void DrawHealthBars()
     {
         if (_healthBars is null || _world is null)
@@ -1299,17 +1331,27 @@ public partial class TerrainView
         {
             int hitPoints = _world.GetHitPoints(id);
             int full = _world.GetMaxHitPoints(id);
-            if (!_world.IsAlive(id) || hitPoints >= full || shown >= _healthBars.InstanceCount)
+            PlayUnit unit = _playUnits[id];
+            if (!_world.IsAlive(id) || unit.Gone || shown >= _healthBars.InstanceCount
+                || (hitPoints >= full && !_selected.Contains(id))
+                || (unit.Building && _world.IsUnderConstruction(id)))
             {
                 continue;
             }
 
-            float share = Mathf.Clamp(hitPoints / (float)full, 0.05f, 1f);
-            PlayUnit unit = _playUnits[id];
+            float share = Mathf.Clamp(hitPoints / (float)Math.Max(1, full), 0f, 1f);
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
-            Vector3 world = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y) + HealthBarHeight);
-            _healthBars.SetInstanceTransform(shown, new Transform3D(Basis.Identity.Scaled(new Vector3(share, 1f, 1f)), world));
-            _healthBars.SetInstanceColor(shown, new Color(1f - share, share, 0.1f).Lerp(Colors.White, 0.15f));
+            float lift = HealthBarHeight;
+            float width = 0.55f;
+            if (unit.Building && TryGroundBox(unit, out Vector3 low, out Vector3 high))
+            {
+                lift = high.Y + 0.3f;
+                width = Mathf.Clamp((high.X - low.X) * 0.6f, 0.8f, 3f);
+            }
+
+            Vector3 world = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y) + lift);
+            _healthBars.SetInstanceTransform(shown, new Transform3D(Basis.Identity, world));
+            _healthBars.SetInstanceCustomData(shown, new Color(share, width, 0.035f, 0f));
             shown++;
         }
 

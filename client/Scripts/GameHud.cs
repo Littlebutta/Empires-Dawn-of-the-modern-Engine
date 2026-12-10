@@ -50,6 +50,7 @@ public sealed partial class GameHud : Control
     private Rect2 _mapArea;
     private Rect2 _menuArea;
     private Rect2 _idleArea;
+    private Rect2 _speedArea;
     private Vector2 _pointer = new(-1f, -1f);
     private bool _draggingMap;
 
@@ -93,6 +94,9 @@ public sealed partial class GameHud : Control
 
     /// <summary>The name of the human player's nation.</summary>
     public string NationName { get; set; } = string.Empty;
+
+    /// <summary>Gives the name of an epoch by its number; set by the owner.</summary>
+    public Func<int, string>? EpochName { get; set; }
 
     /// <summary>Raised when the options button of the bar is clicked.</summary>
     public event Action? MenuPressed;
@@ -146,6 +150,11 @@ public sealed partial class GameHud : Control
         if (_menuArea.HasPoint(atPosition))
         {
             return "Game menu (Escape)";
+        }
+
+        if (_speedArea.HasPoint(atPosition))
+        {
+            return "Game speed: click for the next speed, or press + and -";
         }
 
         return _idleArea.HasPoint(atPosition) ? "Select a citizen with nothing to do" : string.Empty;
@@ -213,6 +222,10 @@ public sealed partial class GameHud : Control
         {
             Source.HudSelectIdleCitizen();
         }
+        else if (_speedArea.HasPoint(button.Position))
+        {
+            Source.HudNextSpeed();
+        }
     }
 
     public override void _Notification(int what)
@@ -252,7 +265,7 @@ public sealed partial class GameHud : Control
             return rect.Left >= 0.75f ? Side.Right : rect.Right <= 0.3f ? Side.Left : Side.Centre;
         }
 
-        return rect.Left >= 0.75f || (rect.Left >= 0.505f && rect.Top >= 0.9f) ? Side.Right : Side.Left;
+        return rect.Left >= 0.75f ? Side.Right : Side.Left;
     }
 
     /// <summary>Where a rectangle of the form is in the window.</summary>
@@ -304,7 +317,8 @@ public sealed partial class GameHud : Control
     private void DrawPanels()
     {
         int drawn = 0;
-        bool filled = false;
+        Texture2D? bar = null;
+        float barScale = 1f;
         foreach (UiBackground background in _backgrounds)
         {
             Texture2D? texture = PanelTextureOf(background, out float designSize);
@@ -314,30 +328,10 @@ public sealed partial class GameHud : Control
             }
 
             float scale = texture.GetWidth() / designSize;
-            if (!filled && background.Rect.Top >= 0.9f)
+            if (bar is null && background.Rect.Top >= 0.9f)
             {
-                // The gap that a wide screen leaves in the bottom bar takes a plain slice of the bar.
-                filled = true;
-                Rect2 leftEnd = Place(new UiRect(0.5f, 0.904f, 0.511f, 1f), Side.Left);
-                Rect2 rightStart = Place(new UiRect(0.511f, 0.904f, 0.52f, 1f), Side.Right);
-                if (rightStart.Position.X > leftEnd.End.X + 0.5f)
-                {
-                    var gap = new Rect2(leftEnd.End.X - 1f, leftEnd.Position.Y, rightStart.Position.X - leftEnd.End.X + 2f, leftEnd.Size.Y);
-                    // A plain stretch of the bottom strip, repeated at its own size.
-                    const float PlainLeft = 160f;
-                    const float PlainWidth = 150f;
-                    float tile = PlainWidth * Unit / DesignHeight;
-                    for (float x = gap.Position.X; x < gap.End.X; x += tile)
-                    {
-                        float part = Mathf.Min(1f, (gap.End.X - x) / tile);
-                        DrawTextureRectRegion(
-                            texture,
-                            new Rect2(x, gap.Position.Y, (tile * part) + 0.5f, gap.Size.Y),
-                            new Rect2(PlainLeft * scale, 397f * scale, PlainWidth * part * scale, 115f * scale));
-                    }
-
-                    _solid.Add(gap);
-                }
+                bar = texture;
+                barScale = scale;
             }
 
             Rect2 target = Place(background.Rect);
@@ -353,6 +347,31 @@ public sealed partial class GameHud : Control
             }
 
             drawn++;
+        }
+
+        if (bar is not null)
+        {
+            // On a wide screen the bottom bar ends short of the small map; a plain slice of the
+            // bar, repeated at its own size, covers the stretch between them.
+            Rect2 leftEnd = Place(new UiRect(0.78f, 0.904f, 0.794f, 1f), Side.Left);
+            Rect2 rightStart = Place(new UiRect(0.794f, 0.904f, 0.8f, 1f), Side.Right);
+            if (rightStart.Position.X > leftEnd.End.X + 0.5f)
+            {
+                var gap = new Rect2(leftEnd.End.X - 1f, leftEnd.Position.Y, rightStart.Position.X - leftEnd.End.X + 2f, leftEnd.Size.Y);
+                const float PlainLeft = 160f;
+                const float PlainWidth = 150f;
+                float tile = PlainWidth * Unit / DesignHeight;
+                for (float x = gap.Position.X; x < gap.End.X; x += tile)
+                {
+                    float part = Mathf.Min(1f, (gap.End.X - x) / tile);
+                    DrawTextureRectRegion(
+                        bar,
+                        new Rect2(x, gap.Position.Y, (tile * part) + 0.5f, gap.Size.Y),
+                        new Rect2(PlainLeft * barScale, 397f * barScale, PlainWidth * part * barScale, 115f * barScale));
+                }
+
+                _solid.Add(gap);
+            }
         }
 
         DrawnPanels = drawn;
@@ -427,7 +446,18 @@ public sealed partial class GameHud : Control
 
         if (Find("SRMSB: Portrait") is { } portrait && selection.Icon is not null && TextureOf(selection.Icon) is { } picture)
         {
-            DrawTextureRect(picture, Fit(Place(portrait.Rect), picture.GetSize()), false);
+            Rect2 shown = Fit(Place(portrait.Rect), picture.GetSize());
+            DrawTextureRect(picture, shown, false);
+            DrawProgress(shown, selection.Progress);
+        }
+
+        for (int line = 0; line < selection.Details.Count && line < 4; line++)
+        {
+            // The game's four stat lines to the left of the picture.
+            if (Find($"SRMUpgrade Button {line + 1}") is { } stat)
+            {
+                DrawText(stat, selection.Details[line], new Color(0.95f, 0.93f, 0.85f), 2);
+            }
         }
 
         if (Find("SRMSB: HitPoints") is { } bar && selection.MaxHitPoints > 0)
@@ -438,6 +468,18 @@ public sealed partial class GameHud : Control
             DrawRect(new Rect2(area.Position, new Vector2(area.Size.X * part, area.Size.Y)), new Color(1f - part, 0.25f + (0.5f * part), 0.1f).Darkened(0.15f));
             DrawText(bar, $"{selection.HitPoints}/{selection.MaxHitPoints}", Colors.White, 2);
         }
+    }
+
+    /// <summary>The green tint that crosses a picture from the left as the work on it goes on.</summary>
+    private void DrawProgress(Rect2 picture, float progress)
+    {
+        if (progress < 0f)
+        {
+            return;
+        }
+
+        float part = Mathf.Clamp(progress, 0f, 1f);
+        DrawRect(new Rect2(picture.Position, new Vector2(picture.Size.X * part, picture.Size.Y)), new Color(0.1f, 0.9f, 0.2f, 0.4f));
     }
 
     /// <summary>The largest rectangle with the picture's shape that fits an area, centred.</summary>
@@ -484,6 +526,7 @@ public sealed partial class GameHud : Control
                     area.Size.X - 4f, size, 3, button.Enabled ? Colors.White : Colors.Gray);
             }
 
+            DrawProgress(area, button.Progress);
             DrawRect(area, hover ? new Color(0.95f, 0.8f, 0.2f) : new Color(0.55f, 0.42f, 0.28f), false, hover ? 2f : 1f);
             if (button.Queued > 0)
             {
@@ -560,6 +603,11 @@ public sealed partial class GameHud : Control
         {
             float size = building ? dot * 1.8f : dot;
             Vector2 at = MapPoint(source, tile);
+            if (!_mapArea.HasPoint(at))
+            {
+                continue;
+            }
+
             DrawRect(new Rect2(at - new Vector2(size / 2f, size / 2f), new Vector2(size, size)), color);
         }
 
@@ -601,7 +649,25 @@ public sealed partial class GameHud : Control
             return;
         }
 
+        if (Find("SRMTitle") is { } title && EpochName?.Invoke(source.HudEpoch) is { Length: > 0 } epoch)
+        {
+            // The bar at the top of the screen names the epoch the player is in.
+            DrawText(title, epoch, Colors.White, 2);
+        }
+
         int seconds = (int)source.HudSeconds;
         DrawText(clock, $"{seconds / 3600:00}:{seconds / 60 % 60:00}:{seconds % 60:00}", Colors.White, 3);
+
+        // Under the clock: the speed of the match. A click moves to the next speed.
+        Rect2 place = Place(clock.Rect);
+        _speedArea = new Rect2(place.Position.X, place.End.Y, place.Size.X, place.Size.Y);
+        Font face = _fontFor(_findFont(clock.FontId));
+        int size = Math.Max(8, Mathf.RoundToInt(place.Size.Y * 0.6f));
+        bool hover = _speedArea.HasPoint(_pointer);
+        float baseline = _speedArea.Position.Y + ((_speedArea.Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f);
+        string speed = $"Speed: {source.HudSpeed}";
+        DrawString(face, new Vector2(_speedArea.Position.X + 1f, baseline + 1f), speed, HorizontalAlignment.Right, _speedArea.Size.X, size, new Color(0f, 0f, 0f, 0.8f));
+        DrawString(face, new Vector2(_speedArea.Position.X, baseline), speed, HorizontalAlignment.Right, _speedArea.Size.X, size, hover ? Colors.Yellow : Colors.White);
+        _solid.Add(_speedArea);
     }
 }

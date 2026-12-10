@@ -12,7 +12,19 @@ namespace OpenEDMW.Client;
 /// <param name="Icon">Texture name of its button picture, or null.</param>
 /// <param name="Slot">Place of its button on the in-game bar, from 1; 0 or less when the table gives none.</param>
 /// <param name="Cost">What it costs and how long it takes.</param>
-public sealed record Production(int TypeId, string Name, string? Icon, int Slot, TrainCost Cost);
+/// <param name="FirstEpoch">First epoch in which it is on offer.</param>
+/// <param name="LastEpoch">Last epoch in which it is on offer.</param>
+public sealed record Production(int TypeId, string Name, string? Icon, int Slot, TrainCost Cost, int FirstEpoch = 0, int LastEpoch = int.MaxValue);
+
+/// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
+/// <param name="Id">Number of the entry in the technology table.</param>
+/// <param name="Name">Name people see.</param>
+/// <param name="Icon">Texture name of its button picture, or null.</param>
+/// <param name="Slot">Place of its button on the in-game bar, from 1; 0 or less when the table gives none.</param>
+/// <param name="Cost">What it costs and how long it takes.</param>
+/// <param name="FromEpoch">The epoch in which it is on offer; it leads to the next one.</param>
+/// <param name="Makers">Types of the buildings that can research it.</param>
+public sealed record Research(int Id, string Name, string? Icon, int Slot, TrainCost Cost, int FromEpoch, IReadOnlyList<int> Makers);
 
 /// <summary>
 /// Citizens put up buildings and buildings train units: what each can make comes from the
@@ -27,7 +39,38 @@ public partial class TerrainView
     private readonly Dictionary<int, (int HalfWidth, int HalfDepth)> _buildingFootprints = new();
     private readonly List<PlacedGroup> _runtimeGroups = new();
     private readonly List<Node> _runtimeNodes = new();
-    private readonly List<(bool Build, int TypeId)> _hudActions = new();
+    private readonly List<(char Kind, int TypeId)> _hudActions = new();
+    private readonly Dictionary<int, List<Research>> _researchAt = new();
+    private int _shownEpoch = -1;
+
+    /// <summary>Lists the epoch advances a building type can research; set by the owner of the view.</summary>
+    public Func<int, IReadOnlyList<Research>>? ResearchLookup { get; set; }
+
+    /// <summary>Raised when the human player reaches another epoch, with its number.</summary>
+    public event Action<int>? EpochChanged;
+
+    /// <summary>The epoch every player starts in: the first medieval one.</summary>
+    public const int FirstEpoch = 5;
+
+    /// <summary>Tells the owner when the human player has moved on to another epoch.</summary>
+    private void WatchEpoch()
+    {
+        if (_world is null || _humanPlayer < 0)
+        {
+            return;
+        }
+
+        int epoch = _world.GetEpoch(_humanPlayer);
+        if (epoch != _shownEpoch)
+        {
+            bool first = _shownEpoch < 0;
+            _shownEpoch = epoch;
+            if (!first)
+            {
+                EpochChanged?.Invoke(epoch);
+            }
+        }
+    }
     private Func<int, SceneryModel?>? _resolveScenery;
     private int _placingType = -1;
     private MeshInstance3D? _ghost;
@@ -102,6 +145,43 @@ public partial class TerrainView
         return $"Build test: no free ground found for '{choice.Name}'";
     }
 
+    /// <summary>
+    /// Automated check: gives a player plenty of food and gold and orders the advance to the next
+    /// epoch at their first building that offers one. Returns a one-line summary.
+    /// </summary>
+    public string RunResearchTest(int player)
+    {
+        if (_world is null)
+        {
+            return "Research test: no match is running";
+        }
+
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != player
+                || !_researchAt.TryGetValue(_world.GetTypeId(id), out List<Research>? researches))
+            {
+                continue;
+            }
+
+            Research? research = researches.Find(item => item.FromEpoch == _world.GetEpoch(player));
+            if (research is null)
+            {
+                continue;
+            }
+
+            _world.AddToStockpile(player, ResourceKind.Food, 5000);
+            _world.AddToStockpile(player, ResourceKind.Gold, 5000);
+            _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, research.Id));
+            _selected.Clear();
+            _selected.Add(id);
+            return $"Research test: player {player} in epoch {_world.GetEpoch(player)} orders '{research.Name}' ({CostText(research.Cost)}, "
+                + $"{research.Cost.Milliseconds / 1000} s) at building {id}; icon {research.Icon ?? "none"}, place {research.Slot}";
+        }
+
+        return $"Research test: no building of player {player} offers an advance";
+    }
+
     /// <summary>One line on the buildings of a player, for automated checks.</summary>
     public string BuildSummary(int player)
     {
@@ -129,7 +209,8 @@ public partial class TerrainView
             }
         }
 
-        return $"Buildings of player {player}: {finished} finished, {unfinished} under construction" + (unfinished > 0 ? $" ({progress}% done)" : string.Empty);
+        return $"Buildings of player {player}: {finished} finished, {unfinished} under construction" + (unfinished > 0 ? $" ({progress}% done)" : string.Empty)
+            + $"; epoch {_world.GetEpoch(player)}";
     }
 
     /// <summary>Stops choosing a place for a building. True when a choice was under way.</summary>
@@ -155,6 +236,8 @@ public partial class TerrainView
     {
         _makes.Clear();
         _buildingFootprints.Clear();
+        _researchAt.Clear();
+        _shownEpoch = -1;
         if (ProductionLookup is null || _resolveScenery is null)
         {
             return;
@@ -171,6 +254,7 @@ public partial class TerrainView
 
         var seen = new HashSet<int>();
         var unitTypes = new HashSet<int>();
+        var standsFor = new Dictionary<int, int>();
         while (waiting.Count > 0)
         {
             (int maker, bool makerMoves) = waiting.Dequeue();
@@ -179,10 +263,36 @@ public partial class TerrainView
                 continue;
             }
 
-            var items = new List<Production>();
-            foreach (Production item in ProductionLookup(maker))
+            if (!makerMoves && ResearchLookup is not null)
             {
+                var researches = new List<Research>(ResearchLookup(maker));
+                foreach (Research research in researches)
+                {
+                    world.DefineResearch(new ResearchType(
+                        research.Id, research.Makers, research.FromEpoch, research.FromEpoch + 1,
+                        research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
+                        Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
+                }
+
+                if (researches.Count > 0)
+                {
+                    _researchAt[maker] = researches;
+                }
+            }
+
+            var items = new List<Production>();
+            foreach (Production listed in ProductionLookup(standsFor.TryGetValue(maker, out int real) ? real : maker))
+            {
+                Production item = listed;
                 SceneryModel? model = _resolveScenery(item.TypeId);
+                if (model is null && !makerMoves && maker == _trainerTypeId && _trainableTypeId >= 0 && !standsFor.ContainsKey(_trainableTypeId))
+                {
+                    // An install without this nation's citizen model: the citizen that is on the
+                    // map takes its place, and puts up the buildings the table gives the real one.
+                    standsFor[_trainableTypeId] = item.TypeId;
+                    item = item with { TypeId = _trainableTypeId };
+                    model = _resolveScenery(item.TypeId);
+                }
                 if (model is null || model.Model.Frames.Count == 0)
                 {
                     continue;
@@ -216,6 +326,7 @@ public partial class TerrainView
                         item.Cost.Food,
                         item.Cost.Gold,
                         Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
+                    world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
                     items.Add(item);
                     if (gathers)
                     {
@@ -253,6 +364,7 @@ public partial class TerrainView
                     halfDepth,
                     dropSite));
                 _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
+                world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
                 items.Add(item);
                 waiting.Enqueue((item.TypeId, false));
             }
@@ -261,6 +373,7 @@ public partial class TerrainView
             {
                 _makes[maker] = items;
             }
+
         }
     }
 
@@ -386,9 +499,10 @@ public partial class TerrainView
             unit.BuildShown = progress;
             ScenarioObject item = unit.Group.Items[unit.Index];
             Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
-            float rise = 0.12f + (0.88f * progress / 1000f);
-            var squash = new Transform3D(Basis.FromScale(new Vector3(1f, rise, 1f)), Vector3.Zero);
-            var shown = new Transform3D(Basis.Identity, placement.Origin) * squash * new Transform3D(placement.Basis, Vector3.Zero);
+            // The building comes up out of the ground at its full size.
+            float height = TryGroundBox(unit, out _, out Vector3 top) ? Math.Max(0.5f, top.Y) : 2f;
+            float sunk = height * 0.95f * (1f - (progress / 1000f));
+            var shown = new Transform3D(placement.Basis, placement.Origin - new Vector3(0f, sunk, 0f));
             foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
             {
                 instances.SetInstanceTransform(unit.Index, shown * local);
@@ -417,6 +531,7 @@ public partial class TerrainView
         _runtimeNodes.Clear();
         _makes.Clear();
         _buildingFootprints.Clear();
+        _researchAt.Clear();
     }
 
     /// <summary>The buttons of the bar for what is selected: a building's units or a citizen's buildings.</summary>
@@ -430,12 +545,13 @@ public partial class TerrainView
         }
 
         int first = _selected[0];
-        if (!_world.IsAlive(first) || _world.GetOwner(first) != _humanPlayer
-            || !_makes.TryGetValue(_world.GetTypeId(first), out List<Production>? items))
+        if (!_world.IsAlive(first) || _world.GetOwner(first) != _humanPlayer)
         {
             return;
         }
 
+        _makes.TryGetValue(_world.GetTypeId(first), out List<Production>? items);
+        items ??= new List<Production>();
         bool building = _playUnits[first].Building;
         if (building && (_selected.Count != 1 || _world.IsUnderConstruction(first)))
         {
@@ -443,8 +559,37 @@ public partial class TerrainView
         }
 
         var used = new HashSet<int>();
+        if (building && _researchAt.TryGetValue(_world.GetTypeId(first), out List<Research>? researches))
+        {
+            foreach (Research research in researches)
+            {
+                if (research.FromEpoch != _world.GetEpoch(_humanPlayer))
+                {
+                    continue;
+                }
+
+                int place = research.Slot > 0 ? research.Slot : 14;
+                while (!used.Add(place))
+                {
+                    place++;
+                }
+
+                bool running = _world.IsResearching(_humanPlayer, research.Id);
+                _hudButtons.Add(new HudButton(
+                    place, research.Icon, research.Name, $"{research.Name} ({CostText(research.Cost)})",
+                    !running && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
+                    _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f));
+                _hudActions.Add(('r', research.Id));
+            }
+        }
+
         foreach (Production item in items)
         {
+            if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
+            {
+                continue;
+            }
+
             int slot = item.Slot > 0 ? item.Slot : 1;
             while (!used.Add(slot))
             {
@@ -461,8 +606,9 @@ public partial class TerrainView
             }
 
             _hudButtons.Add(new HudButton(
-                slot, item.Icon, item.Name, $"{(building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})", CanAfford(_humanPlayer, item.Cost), queued));
-            _hudActions.Add((!building, item.TypeId));
+                slot, item.Icon, item.Name, $"{(building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})", CanAfford(_humanPlayer, item.Cost), queued,
+                building && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f));
+            _hudActions.Add((building ? 't' : 'b', item.TypeId));
         }
     }
 
@@ -473,8 +619,14 @@ public partial class TerrainView
             return;
         }
 
-        (bool build, int typeId) = _hudActions[index];
-        if (build)
+        (char kind, int typeId) = _hudActions[index];
+        if (kind == 'r')
+        {
+            _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _selected[0] }, FixVector2.Zero, typeId));
+            return;
+        }
+
+        if (kind == 'b')
         {
             CancelPlacing();
             _placingType = typeId;

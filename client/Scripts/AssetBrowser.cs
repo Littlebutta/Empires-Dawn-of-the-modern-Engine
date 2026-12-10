@@ -1117,6 +1117,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunBuildTest(1));
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-research"))
+        {
+            GD.Print(_terrainView.RunResearchTest(1));
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-rally"))
         {
             GD.Print(_terrainView.RunRallyTest(1));
@@ -1149,6 +1154,7 @@ public partial class AssetBrowser : Control
         if (gatherTest || playTest.Length == 3 || skirmishRequested)
         {
             GD.Print(_terrainView.PlaySummary());
+            GD.Print(_terrainView.BuildSummary(1));
         }
 
         if (screenshot is not null)

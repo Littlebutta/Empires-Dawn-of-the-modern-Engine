@@ -49,7 +49,8 @@ public enum TechKind
 /// <param name="ExtraValues">A second list of numbers whose meaning is not known yet.</param>
 /// <param name="ButtonIndex">Row of <c>db/dbbuttons.dat</c> with the picture and place of the entry's button; 0 or less for none.</param>
 /// <param name="NameStringId">String number of the name people see; 0 for none.</param>
-/// <param name="Epoch">Number of the epoch the entry belongs to as the table states it (5 to 7 are the medieval ones).</param>
+/// <param name="Epoch">Number of the first epoch in which the entry is on offer (5 to 7 are the medieval ones).</param>
+/// <param name="LastEpoch">Number of the last epoch in which the entry is on offer (14 for entries that never go away).</param>
 public sealed record TechEntry(
     int Id,
     string Name,
@@ -65,7 +66,8 @@ public sealed record TechEntry(
     IReadOnlyList<int> ExtraValues,
     int ButtonIndex = 0,
     int NameStringId = 0,
-    int Epoch = 0)
+    int Epoch = 0,
+    int LastEpoch = 0)
 {
     /// <summary>True when the entry is the epoch advance itself.</summary>
     public bool IsEpoch => Kind == TechKind.Epoch;
@@ -94,6 +96,7 @@ public static class TechTreeTable
     private const int ButtonOffset = 168;
     private const int NameStringOffset = 176;
     private const int EpochOffset = 108;
+    private const int LastEpochOffset = 112;
     private const int MaxListLength = 4096;
 
     /// <summary>Reads every entry in file order.</summary>
@@ -137,7 +140,8 @@ public static class TechTreeTable
                     extra,
                     BinaryPrimitives.ReadInt32LittleEndian(record[ButtonOffset..]),
                     BinaryPrimitives.ReadInt32LittleEndian(record[NameStringOffset..]),
-                    BinaryPrimitives.ReadInt32LittleEndian(record[EpochOffset..])));
+                    BinaryPrimitives.ReadInt32LittleEndian(record[EpochOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(record[LastEpochOffset..])));
             }
 
             epochIndex++;

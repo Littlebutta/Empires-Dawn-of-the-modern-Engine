@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Ui;
@@ -167,6 +168,10 @@ public partial class AssetBrowser
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
         _terrainView.ProductionLookup = FindProductions;
+        _terrainView.ResearchLookup = FindResearches;
+        _terrainView.EpochChanged -= OnEpochChanged;
+        _terrainView.EpochChanged += OnEpochChanged;
+        hud.EpochName = EpochName;
         _hud = hud;
     }
 
@@ -257,9 +262,19 @@ public partial class AssetBrowser
         return (-1, -1);
     }
 
+    private Nation _humanNation = Nation.Medieval[0];
+
+    /// <summary>The music follows the human player into the new epoch.</summary>
+    private void OnEpochChanged(int epoch)
+    {
+        _music.SetNation(_humanNation.MusicIndex, epoch);
+        GD.Print($"Epoch: the human player is now in epoch {epoch} ({EpochName(epoch)}).");
+    }
+
     /// <summary>The human player's nation decides the art of the in-game bar and the music.</summary>
     private void ShowNation(Nation nation)
     {
+        _humanNation = nation;
         if (_hud is not null)
         {
             _hud.NationCode = nation.HudCode;
@@ -272,12 +287,12 @@ public partial class AssetBrowser
 
     private IReadOnlyList<Production> FindProductions(int makerTypeId)
     {
-        const int Epoch = 5;
         var found = new List<Production>();
         var seen = new HashSet<int>();
+        var shown = new HashSet<(int Button, int Epoch)>();
         foreach (TechEntry entry in TechEntries())
         {
-            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || entry.Epoch != Epoch || !seen.Add(entry.ObjectId)
+            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || entry.Epoch < TerrainView.FirstEpoch || !seen.Add(entry.ObjectId)
                 || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal))
             {
                 continue;
@@ -296,9 +311,11 @@ public partial class AssetBrowser
             }
 
             GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
-            if (button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal))
+            if (button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.OrdinalIgnoreCase)
+                || !shown.Add((entry.ButtonIndex, entry.Epoch)))
             {
-                // Entries the game never shows have no button, or the table's stand-in picture.
+                // Entries the game never shows have no button, or the table's stand-in picture
+                // (the four farm plots), or share one button with an entry already listed.
                 continue;
             }
 
@@ -308,10 +325,57 @@ public partial class AssetBrowser
                 name.Length > 0 ? name : PlainName(entry.Name),
                 button?.TextureName,
                 button?.Slot ?? 0,
-                new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds)));
+                new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
+                entry.Epoch,
+                entry.LastEpoch >= entry.Epoch ? entry.LastEpoch : int.MaxValue));
         }
 
         return found;
+    }
+
+    /// <summary>The advances to the next epoch that a building type can research, one per epoch.</summary>
+    private IReadOnlyList<Research> FindResearches(int makerTypeId)
+    {
+        var found = new List<Research>();
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind != TechKind.Epoch || entry.Epoch < TerrainView.FirstEpoch || !entry.BuiltByObjectIds.Contains(makerTypeId))
+            {
+                continue;
+            }
+
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
+            string next = EpochName(entry.Epoch + 1);
+            found.Add(new Research(
+                entry.Id,
+                next.Length > 0 ? $"Advance to {next}" : "Advance to the next epoch",
+                button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : button.TextureName,
+                button?.Slot ?? 0,
+                new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
+                entry.Epoch,
+                new List<int>(entry.BuiltByObjectIds)));
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// The name of an epoch from the game's files: the technology table has one entry per epoch
+    /// ("Epoch Middle") that carries the number of its name in the language files.
+    /// </summary>
+    private string EpochName(int epoch)
+    {
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind == TechKind.Epoch && entry.Epoch == epoch && entry.BuiltByObjectIds.Count == 2
+                && entry.Name.StartsWith("Epoch ", StringComparison.Ordinal))
+            {
+                string name = _gameMenu?.TextOfString(entry.NameStringId) ?? string.Empty;
+                return name.Length > 0 ? name : entry.Name["Epoch ".Length..];
+            }
+        }
+
+        return string.Empty;
     }
 
     /// <summary>A table name without its sorting letters and nation: "Q b  Barracks (English)" becomes "Barracks".</summary>

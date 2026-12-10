@@ -20,7 +20,7 @@ render_mode cull_back;
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 team_color : source_color = vec3(0.1, 0.3, 0.9);
 uniform bool has_texture = false;
-// 0: plain texture, 1: texture alpha marks team-coloured areas, 2: tint the whole surface, 3: alpha cut-out
+// 0: plain texture, 1: texture alpha marks team-coloured areas, 2: tint the whole surface, 3: alpha cut-out, 4: tint and cut-out
 uniform int mode = 0;
 // How far to move from this keyframe toward the next one (stored in CUSTOM0 and CUSTOM1).
 instance uniform float frame_blend = 0.0;
@@ -39,6 +39,10 @@ void fragment() {
         colour = mix(team_color, texel.rgb, texel.a);
     } else if (mode == 2) {
         colour = has_texture ? texel.rgb * mix(vec3(1.0), team_color * 1.8, 0.85) : team_color;
+    } else if (mode == 4) {
+        colour = texel.rgb * mix(vec3(1.0), team_color * 1.8, 0.85);
+        ALPHA = texel.a;
+        ALPHA_SCISSOR_THRESHOLD = 0.5;
     } else if (mode == 3) {
         ALPHA = texel.a;
         ALPHA_SCISSOR_THRESHOLD = 0.5;

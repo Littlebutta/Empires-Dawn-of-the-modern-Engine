@@ -32,6 +32,12 @@ public enum CommandType
 
     /// <summary>Help with an unfinished building: <c>TargetUnitId</c> is the building.</summary>
     Assist = 8,
+
+    /// <summary>
+    /// Start a research at a building: <c>TargetUnitId</c> is the research's number. So far the
+    /// researches are the advances to the next epoch.
+    /// </summary>
+    Research = 9,
 }
 
 /// <summary>Everything the simulation needs to know to train a kind of unit.</summary>
@@ -58,6 +64,18 @@ public readonly record struct UnitType(
     int Food,
     int Gold,
     int TrainTicks);
+
+/// <summary>An advance to a later epoch that a player can research at a building.</summary>
+/// <param name="Id">Number of the research, above zero.</param>
+/// <param name="AtTypeIds">Types of the buildings that can research it.</param>
+/// <param name="FromEpoch">The epoch the player has to be in.</param>
+/// <param name="ToEpoch">The epoch the player is in afterwards.</param>
+/// <param name="Wood">Wood cost.</param>
+/// <param name="Stone">Stone cost.</param>
+/// <param name="Food">Food cost.</param>
+/// <param name="Gold">Gold cost.</param>
+/// <param name="Ticks">How long it takes.</param>
+public sealed record ResearchType(int Id, IReadOnlyList<int> AtTypeIds, int FromEpoch, int ToEpoch, int Wood, int Stone, int Food, int Gold, int Ticks);
 
 /// <summary>A kind of building that units can put up.</summary>
 /// <param name="TypeId">Object type from the game's object table.</param>
