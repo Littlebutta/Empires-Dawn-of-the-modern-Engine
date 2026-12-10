@@ -1,0 +1,65 @@
+using OpenEDMW.Sim;
+using Xunit;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class TeamTests
+{
+    private static SimWorld World(out int first, out int second)
+    {
+        var walkable = new bool[40 * 20];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(40, 20, walkable));
+        var soldier = new UnitStats(100, 10, Fix64.FromInt(1), Fix64.FromInt(6), 10);
+        first = world.SpawnUnit(1, 5, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), soldier);
+        second = world.SpawnUnit(2, 5, NavGrid.CellCenter(12, 10), Fix64.FromInt(2), soldier);
+        return world;
+    }
+
+    [Fact]
+    public void Team_mates_do_not_fight_and_share_what_they_see()
+    {
+        SimWorld world = World(out int first, out int second);
+        world.SpawnUnit(2, 5, NavGrid.CellCenter(35, 10), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(3), 1));
+        world.SetTeam(1, 1);
+        world.SetTeam(2, 1);
+        for (int i = 0; i < 200; i++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(100, world.GetHitPoints(first));
+        Assert.Equal(100, world.GetHitPoints(second));
+        Assert.True(world.AreAllies(1, 2));
+        Assert.True(world.IsTileVisible(1, 35, 10));
+    }
+
+    [Fact]
+    public void Players_become_allies_only_when_both_declare_it_and_not_while_teams_are_locked()
+    {
+        SimWorld world = World(out int first, out int second);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.SetDiplomacy, Array.Empty<int>(), new FixVector2(Fix64.One, Fix64.Zero), 2));
+        world.Step();
+        Assert.True(world.HasDeclaredAlly(1, 2));
+        Assert.False(world.AreAllies(1, 2));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.SetDiplomacy, Array.Empty<int>(), new FixVector2(Fix64.One, Fix64.Zero), 1));
+        world.Step();
+        Assert.True(world.AreAllies(1, 2));
+
+        world.TeamsLocked = true;
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.SetDiplomacy, Array.Empty<int>(), FixVector2.Zero, 1));
+        world.Step();
+        Assert.True(world.AreAllies(1, 2));
+
+        world.TeamsLocked = false;
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.SetDiplomacy, Array.Empty<int>(), FixVector2.Zero, 1));
+        for (int i = 0; i < 200; i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.AreAllies(1, 2));
+        Assert.True(world.GetHitPoints(first) < 100 || world.GetHitPoints(second) < 100 || !world.IsAlive(first) || !world.IsAlive(second));
+    }
+}

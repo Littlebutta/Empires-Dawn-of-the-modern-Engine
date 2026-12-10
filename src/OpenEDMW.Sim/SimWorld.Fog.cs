@@ -83,7 +83,7 @@ public sealed partial class SimWorld
     /// <summary>True when a player may see a unit or building now: their own, or standing where they see.</summary>
     public bool IsUnitVisibleTo(int player, int unit)
     {
-        if (_owner[unit] == player)
+        if (AreAllies(_owner[unit], player))
         {
             return true;
         }
@@ -167,6 +167,7 @@ public sealed partial class SimWorld
             }
         }
 
+        ShareAllyVision();
         FogVersion++;
     }
 }

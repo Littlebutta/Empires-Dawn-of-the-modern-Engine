@@ -72,6 +72,18 @@ public enum CommandType
     CancelQueued = 14,
 
     /// <summary>
+    /// The units take what they carry to the drop-off building in <see cref="PlayerCommand.TargetUnitId"/>,
+    /// leave it there and wait.
+    /// </summary>
+    DropOff = 15,
+
+    /// <summary>
+    /// Declares the player in <see cref="PlayerCommand.TargetUnitId"/> an ally (Target.X 1) or an
+    /// enemy (Target.X 0). Two players are allies once both have declared it. Refused while teams are locked.
+    /// </summary>
+    SetDiplomacy = 16,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

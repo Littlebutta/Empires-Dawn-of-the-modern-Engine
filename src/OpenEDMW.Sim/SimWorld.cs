@@ -86,6 +86,9 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, FarmLayout> _farmLayouts = new();
     private readonly List<FarmPlot> _farmPlots = new();
     private readonly List<int> _siteKind = new();
+
+    /// <summary>Per unit: the drop-off site it was told to take its load to, or -1 for the nearest.</summary>
+    private readonly List<int> _dropAt = new();
     private readonly List<int> _siteBuilding = new();
     private readonly List<int> _siteOwner = new();
     private readonly List<Fix64> _siteX = new();
@@ -152,6 +155,7 @@ public sealed partial class SimWorld
         _carryCapacity.Add(0);
         _ticksPerResource.Add(0);
         _gatherPhase.Add(GatherIdle);
+        _dropAt.Add(-1);
         _gatherNode.Add(-1);
         _gatherProgress.Add(0);
         _carryAmount.Add(0);
@@ -801,6 +805,7 @@ public sealed partial class SimWorld
         MixProjectState(Mix);
         MixPowerState(Mix);
         MixCheatState(Mix);
+        MixTeamState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -842,6 +847,7 @@ public sealed partial class SimWorld
             Mix(_carryCapacity[unit]);
             Mix(_ticksPerResource[unit]);
             Mix(_gatherPhase[unit]);
+            Mix(_dropAt[unit]);
             Mix(_gatherNode[unit]);
             Mix(_gatherProgress[unit]);
             Mix(_carryAmount[unit]);
@@ -918,12 +924,19 @@ public sealed partial class SimWorld
                     if (IsAlive(unit) && _owner[unit] == command.PlayerId)
                     {
                         _buildJob[unit] = -1;
+                        _dropAt[unit] = -1;
                     }
                 }
             }
 
             switch (command.Type)
             {
+                case CommandType.DropOff:
+                    OrderDropOff(command);
+                    break;
+                case CommandType.SetDiplomacy:
+                    SetDiplomacy(command);
+                    break;
                 case CommandType.Move:
                     PackForMove(command);
                     RunMove(command);
@@ -1387,7 +1400,7 @@ public sealed partial class SimWorld
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (_owner[other] == owner && !confused))
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused))
             {
                 continue;
             }
@@ -1962,7 +1975,7 @@ public sealed partial class SimWorld
 
             case GatherWalkToDrop:
             {
-                int site = FindDropSite(unit);
+                int site = _dropAt[unit] >= 0 && IsOpenDropSite(_dropAt[unit], unit) ? _dropAt[unit] : FindDropSite(unit);
                 if (site < 0)
                 {
                     _gatherPhase[unit] = GatherIdle;
@@ -1980,7 +1993,9 @@ public sealed partial class SimWorld
                     _stockpiles[owner][_carryKind[unit]] += _carryAmount[unit];
                     _carryAmount[unit] = 0;
                     _walkTried[unit] = false;
-                    _gatherPhase[unit] = GatherWalkToNode;
+                    // Sent here only to drop off: wait beside the building afterwards.
+                    _gatherPhase[unit] = _dropAt[unit] >= 0 ? GatherIdle : GatherWalkToNode;
+                    _dropAt[unit] = -1;
                 }
 
                 break;
@@ -2112,6 +2127,58 @@ public sealed partial class SimWorld
     }
 
     /// <summary>The nearest drop-off of the unit's owner; -1 when the player has none.</summary>
+    /// <summary>True when a drop-off site belongs to the unit's owner, takes what it carries and still stands.</summary>
+    private bool IsOpenDropSite(int site, int unit) =>
+        _siteOwner[site] == _owner[unit]
+        && (_siteKind[site] < 0 || _siteKind[site] == _carryKind[unit])
+        && (_siteBuilding[site] < 0 || (_alive[_siteBuilding[site]] && _buildLeft[_siteBuilding[site]] == 0));
+
+    /// <summary>Sends units that carry something to a drop-off building of their own to leave it there.</summary>
+    private void OrderDropOff(PlayerCommand command)
+    {
+        foreach (int unit in command.UnitIds)
+        {
+            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _carryAmount[unit] <= 0)
+            {
+                continue;
+            }
+
+            for (int site = 0; site < _siteOwner.Count; site++)
+            {
+                if (_siteBuilding[site] == command.TargetUnitId && IsOpenDropSite(site, unit))
+                {
+                    _buildJob[unit] = -1;
+                    _target[unit] = -1;
+                    _waypoints[unit].Clear();
+                    _waypointIndex[unit] = 0;
+                    _walkTried[unit] = false;
+                    _dropAt[unit] = site;
+                    _gatherPhase[unit] = GatherWalkToDrop;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>True when a unit carries something and the building is one of its owner's drop-off places for it.</summary>
+    public bool CanDropOffAt(int unit, int building)
+    {
+        if (!IsAlive(unit) || _carryAmount[unit] <= 0)
+        {
+            return false;
+        }
+
+        for (int site = 0; site < _siteOwner.Count; site++)
+        {
+            if (_siteBuilding[site] == building && IsOpenDropSite(site, unit))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private int FindDropSite(int unit)
     {
         Fix64 best = Fix64.Zero;

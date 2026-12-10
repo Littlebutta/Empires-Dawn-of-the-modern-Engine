@@ -605,7 +605,7 @@ public partial class TerrainView
         }
 
         int owner = _world.GetOwner(id);
-        if (owner == SimWorld.NeutralPlayer || owner == player)
+        if (owner == SimWorld.NeutralPlayer || _world.AreAllies(owner, player))
         {
             return false;
         }

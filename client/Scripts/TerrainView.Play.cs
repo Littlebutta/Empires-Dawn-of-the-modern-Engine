@@ -1681,6 +1681,12 @@ void fragment() {
                 return;
             }
 
+            if (site >= 0 && _playUnits[site].Building && OrderDropOff(site))
+            {
+                PlayOrderSound();
+                return;
+            }
+
             int enemy = PickUnit(button.Position, ownOnly: false, othersOnly: true);
             if (enemy >= 0 && OrderAttack(enemy))
             {
@@ -1911,7 +1917,7 @@ void fragment() {
         foreach (int id in _selected)
         {
             int owner = _world.GetOwner(id);
-            if (owner == targetOwner || id == targetId || _playUnits[id].Building)
+            if (_world.AreAllies(owner, targetOwner) || id == targetId || _playUnits[id].Building)
             {
                 continue;
             }
@@ -1944,6 +1950,36 @@ void fragment() {
             _orderMarkerTime = 0.8;
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// Sends the selected citizens that carry something to one of their own drop-off buildings to
+    /// leave it there; the others walk over. False when none of them carries anything it takes.
+    /// </summary>
+    private bool OrderDropOff(int building)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        var carriers = new List<int>();
+        foreach (int id in _selected)
+        {
+            if (_world.GetOwner(id) == _humanPlayer && _world.CanDropOffAt(id, building))
+            {
+                carriers.Add(id);
+            }
+        }
+
+        if (carriers.Count == 0)
+        {
+            return false;
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.DropOff, carriers.ToArray(), FixVector2.Zero, building));
+        ShowMoveArrows(_playUnits[building].Current);
         return true;
     }
 

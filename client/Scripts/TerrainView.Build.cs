@@ -934,8 +934,13 @@ public partial class TerrainView
             return;
         }
 
+        // Shift-click queues five at once.
         int producer = _selected[0];
-        Issue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(producer), CommandType.Train, new[] { producer }, FixVector2.Zero, typeId));
+        int count = Input.IsKeyPressed(Key.Shift) ? 5 : 1;
+        for (int i = 0; i < count; i++)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(producer), CommandType.Train, new[] { producer }, FixVector2.Zero, typeId));
+        }
     }
 
     /// <summary>The selected units of the human player that can build the type being placed.</summary>
