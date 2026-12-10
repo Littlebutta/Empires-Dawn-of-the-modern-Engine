@@ -141,7 +141,7 @@ public partial class GameSounds : Node
             AddChild(_ambient);
         }
 
-        _ambientVolume = sound.Value.Definition.Volume * AmbientLevel(tableEntry);
+        _ambientVolume = sound.Value.Definition.Volume * AmbientLevel(tableEntry) * AmbientTrim;
         _ambient.Stream = Looping(sound.Value.Stream!);
         _ambient.VolumeDb = -60f;
         if (Enabled)
@@ -155,6 +155,9 @@ public partial class GameSounds : Node
     /// <c>db/dbambientsounds.dat</c> (0.2 for "Day Town", 0.3 for "Forest"). Ambiences are a
     /// quiet bed under the other sounds; 0.3 when the table has no such entry.
     /// </summary>
+    /// <summary>Extra quietening of ambiences, by ear: Devin asked for them to be much quieter than the table's level alone.</summary>
+    private const float AmbientTrim = 0.3f;
+
     private float AmbientLevel(string tableEntry)
     {
         const int RecordSize = 152;

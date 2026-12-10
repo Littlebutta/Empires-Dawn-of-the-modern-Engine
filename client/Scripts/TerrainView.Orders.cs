@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using OpenEDMW.Assets.Database;
+using OpenEDMW.Assets.Models;
 using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
@@ -17,6 +18,9 @@ public partial class TerrainView
     private const float RallyFlagScale = 0.6f;
 
     private readonly Dictionary<int, List<int>> _groups = new();
+
+    /// <summary>How high above the ground each building's flag stands: the height of the thing it was set on.</summary>
+    private readonly Dictionary<int, float> _rallyLift = new();
     private readonly List<List<(ArrayMesh Mesh, Transform3D Local)>> _flagFrames = new();
     private readonly List<MeshInstance3D> _flagNodes = new();
     private Node3D? _flag;
@@ -145,8 +149,15 @@ public partial class TerrainView
         return $"Rally test: player {player} has no building";
     }
 
+    /// <summary>Height of a placed model in the view's units, from the model's first frame.</summary>
+    private static float TopOf(PlacedGroup group)
+    {
+        CemModel model = group.Model.Model;
+        return model.Frames.Count == 0 ? 0f : Math.Max(0f, model.Frames[0].BoundsMax.Z * group.Scale);
+    }
+
     /// <summary>Gives the selected buildings a rally point: the units they train walk there.</summary>
-    private void OrderRally(Vector2 tile)
+    private void OrderRally(Vector2 tile, float lift = 0f)
     {
         if (_world is null)
         {
@@ -166,6 +177,7 @@ public partial class TerrainView
                 }
 
                 list.Add(id);
+                _rallyLift[id] = lift;
             }
         }
 
@@ -206,7 +218,8 @@ public partial class TerrainView
 
         Vector2 tile = ToVector(_world.GetRallyPoint(building));
         _flag!.Visible = true;
-        _flag.Transform = Placement(RallyFlagScale, tile.X, tile.Y, GroundHeight(tile.X, tile.Y), 0f);
+        float lift = _rallyLift.TryGetValue(building, out float onTop) ? onTop : 0f;
+        _flag.Transform = Placement(RallyFlagScale, tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + lift, 0f);
         _flagTime += delta;
         AnimationRange wave = _flagModel!.Walk;
         int frame = wave.IsValid ? (int)(_flagTime * 1000.0 / wave.MillisecondsPerFrame) % _flagFrames.Count : 0;
@@ -410,6 +423,7 @@ public partial class TerrainView
     private void ResetOrders()
     {
         _groups.Clear();
+        _rallyLift.Clear();
         _moveArrowTime = -1.0;
         foreach ((Node3D root, _, _) in _moveArrows)
         {

@@ -257,11 +257,10 @@ public partial class TerrainView
         _trainPanel.Visible = true;
         int queued = _world!.GetTrainQueueLength(building);
         string progress = queued > 0 ? $", first one {_world.GetTrainProgressPermille(building) / 10}% done" : string.Empty;
-        _trainLabel!.Text = $"{DisplayName(_playUnits[building].Group.Model.Name)}\nIn training: {queued} of {SimWorld.MaxTrainQueue}{progress}";
+        _trainLabel!.Text = $"{DisplayName(_playUnits[building].Group.Model.Name)}\nIn training: {queued}{progress}";
         _trainButton!.Text = $"Train {DisplayName(_trainableName)} ({CostText(_trainableCost)})";
         int owner = _world.GetOwner(building);
-        _trainButton.Disabled = queued >= SimWorld.MaxTrainQueue
-            || _world.GetStockpile(owner, ResourceKind.Wood) < _trainableCost.Wood
+        _trainButton.Disabled = _world.GetStockpile(owner, ResourceKind.Wood) < _trainableCost.Wood
             || _world.GetStockpile(owner, ResourceKind.Stone) < _trainableCost.Stone
             || _world.GetStockpile(owner, ResourceKind.Food) < _trainableCost.Food
             || _world.GetStockpile(owner, ResourceKind.Gold) < _trainableCost.Gold;

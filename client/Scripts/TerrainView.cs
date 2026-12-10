@@ -740,6 +740,15 @@ void fragment() {
         return true;
     }
 
+    /// <summary>Lowest height the camera may have over a spot: a little above the ground or the water there.</summary>
+    private float CameraFloor(Vector3 position)
+    {
+        const float Clearance = 0.6f;
+        float column = position.X / GridSpacing;
+        float row = -position.Z / GridSpacing;
+        return Math.Max(GroundHeight(column, row), 0f) + Clearance;
+    }
+
     private void UpdateCamera()
     {
         _pitch = Math.Clamp(_pitch, 0.08f, 1.5f);
@@ -748,7 +757,15 @@ void fragment() {
             Mathf.Sin(_yaw) * Mathf.Cos(_pitch),
             Mathf.Sin(_pitch),
             Mathf.Cos(_yaw) * Mathf.Cos(_pitch)) * _distance;
-        _camera.Position = _target + offset;
+        Vector3 position = _target + offset;
+        // The camera stays above the ground: where the land rises under it, it is lifted over it.
+        float floor = CameraFloor(position);
+        if (position.Y < floor)
+        {
+            position.Y = floor;
+        }
+
+        _camera.Position = position;
         _camera.LookAt(_target, Vector3.Up);
     }
 

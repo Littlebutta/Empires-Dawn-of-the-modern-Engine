@@ -131,6 +131,8 @@ public partial class TerrainView
     private int _humanPlayer = -1;
     private MultiMesh? _selectionRings;
     private MultiMeshInstance3D? _selectionNode;
+    private MultiMesh? _selectionEdges;
+    private MultiMeshInstance3D? _selectionEdgeNode;
     private MultiMesh? _healthBars;
     private MultiMeshInstance3D? _healthNode;
     private MeshInstance3D? _orderMarker;
@@ -468,6 +470,9 @@ public partial class TerrainView
         _selectionNode?.QueueFree();
         _selectionNode = null;
         _selectionRings = null;
+        _selectionEdgeNode?.QueueFree();
+        _selectionEdgeNode = null;
+        _selectionEdges = null;
         _healthNode?.QueueFree();
         _healthNode = null;
         _healthBars = null;
@@ -793,6 +798,23 @@ public partial class TerrainView
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         _viewport.AddChild(_selectionNode);
+
+        // A selected building gets a thin square outline: four bars per building.
+        var edge = new BoxMesh { Size = new Vector3(1f, 0.02f, 1f) };
+        edge.SurfaceSetMaterial(0, ringMaterial);
+        _selectionEdges = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            Mesh = edge,
+            InstanceCount = 4 * MaxOutlinedBuildings,
+            VisibleInstanceCount = 0,
+        };
+        _selectionEdgeNode = new MultiMeshInstance3D
+        {
+            Multimesh = _selectionEdges,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        _viewport.AddChild(_selectionEdgeNode);
 
         var bar = new QuadMesh { Size = new Vector2(0.6f, 0.07f) };
         var barMaterial = new StandardMaterial3D
@@ -1164,24 +1186,83 @@ public partial class TerrainView
         return unit.Building ? Math.Clamp(radius * 1.05f, 0.5f, 6f) : Math.Clamp(radius * 0.8f, 0.08f, 1.5f);
     }
 
+    private const int MaxOutlinedBuildings = 64;
+    private const float OutlineThickness = 0.035f;
+
     private void DrawSelection()
     {
-        if (_selectionRings is null)
+        if (_selectionRings is null || _selectionEdges is null)
         {
             return;
         }
 
         float blend = (float)(_tickAccumulator / TickSeconds);
-        for (int i = 0; i < _selected.Count && i < _selectionRings.InstanceCount; i++)
+        int rings = 0;
+        int edges = 0;
+        foreach (int id in _selected)
         {
-            PlayUnit unit = _playUnits[_selected[i]];
+            PlayUnit unit = _playUnits[id];
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
-            Vector3 world = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y) + 0.06f);
-            float size = RingRadius(unit) / RingMeshRadius;
-            _selectionRings.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), world));
+            float ground = GroundHeight(position.X, position.Y) + 0.06f;
+            if (unit.Building && edges + 4 <= _selectionEdges.InstanceCount && TryGroundBox(unit, out Vector3 low, out Vector3 high))
+            {
+                // A thin square that hugs the walls and turns with the building: two bars along each direction.
+                var turn = new Basis(Vector3.Up, unit.Yaw);
+                Vector3 origin = ToWorld(position.X, position.Y, ground);
+                float midX = 0.5f * (low.X + high.X);
+                float midZ = 0.5f * (low.Z + high.Z);
+                float lengthX = high.X - low.X + OutlineThickness;
+                float lengthZ = high.Z - low.Z + OutlineThickness;
+                Basis alongX = turn * Basis.Identity.Scaled(new Vector3(lengthX, 1f, OutlineThickness));
+                Basis alongZ = turn * Basis.Identity.Scaled(new Vector3(OutlineThickness, 1f, lengthZ));
+                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, low.Z))));
+                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, high.Z))));
+                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(low.X, 0f, midZ))));
+                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(high.X, 0f, midZ))));
+            }
+            else if (rings < _selectionRings.InstanceCount)
+            {
+                Vector3 world = ToWorld(position.X, position.Y, ground);
+                float size = RingRadius(unit) / RingMeshRadius;
+                _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), world));
+            }
         }
 
-        _selectionRings.VisibleInstanceCount = Math.Min(_selected.Count, _selectionRings.InstanceCount);
+        _selectionRings.VisibleInstanceCount = rings;
+        _selectionEdges.VisibleInstanceCount = edges;
+    }
+
+    /// <summary>
+    /// The box around a building's model at its size but before it is turned, measured from
+    /// its own middle. False when the model has no parts.
+    /// </summary>
+    private static bool TryGroundBox(PlayUnit unit, out Vector3 low, out Vector3 high)
+    {
+        low = default;
+        high = default;
+        bool any = false;
+        Aabb box = default;
+        var size = Basis.Identity.Scaled(Vector3.One * unit.Group.Scale);
+        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        {
+            if (instances.Mesh is null)
+            {
+                continue;
+            }
+
+            Aabb part = new Transform3D(size, Vector3.Zero) * local * instances.Mesh.GetAabb();
+            box = any ? box.Merge(part) : part;
+            any = true;
+        }
+
+        if (!any)
+        {
+            return false;
+        }
+
+        low = box.Position;
+        high = box.End;
+        return true;
     }
 
     /// <summary>Draws a bar over every unit that has been hurt: green when healthy, red when nearly dead.</summary>
@@ -1337,9 +1418,21 @@ public partial class TerrainView
             if (OnlyBuildingsSelected())
             {
                 // A building cannot walk: a right-click sets where its new units gather.
-                if (TryPickGround(button.Position, out Vector2 rally))
+                // On a building, a unit or a resource the flag goes to its middle and stands on
+                // top of it, to show that the point is the thing and not the ground under it.
+                int onUnit = PickUnit(button.Position, ownOnly: false);
+                int onNode = onUnit >= 0 ? -1 : PickNode(button.Position);
+                if (onUnit >= 0)
                 {
-                    OrderRally(rally);
+                    OrderRally(_playUnits[onUnit].Current, TopOf(_playUnits[onUnit].Group));
+                }
+                else if (onNode >= 0 && _world is not null)
+                {
+                    OrderRally(ToVector(_world.GetNodePosition(onNode)), TopOf(_nodeObjects[onNode].Group));
+                }
+                else if (TryPickGround(button.Position, out Vector2 rally))
+                {
+                    OrderRally(rally, 0f);
                 }
 
                 return;

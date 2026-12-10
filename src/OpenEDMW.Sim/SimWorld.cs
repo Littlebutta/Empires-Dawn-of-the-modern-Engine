@@ -16,8 +16,6 @@ public sealed class SimWorld
     private const int TargetSearchRadius = 12;
     private const int ChaseRepathTicks = 10;
     private const int AcquireIntervalTicks = 4;
-    /// <summary>Most units a building can have waiting to be trained.</summary>
-    public const int MaxTrainQueue = 5;
 
     private const int ResourceKindCount = 5;
     private const int GatherIdle = 0;
@@ -486,7 +484,6 @@ public sealed class SimWorld
                     {
                         if (!IsAlive(unit)
                             || _owner[unit] != command.PlayerId
-                            || _trainQueue[unit].Count >= MaxTrainQueue
                             || !_unitTypes.TryGetValue(command.TargetUnitId, out UnitType type)
                             || type.TrainedAtTypeId != _typeId[unit]
                             || !TryPay(command.PlayerId, type))
@@ -867,7 +864,7 @@ public sealed class SimWorld
                     _waypointIndex[unit] = 0;
                 }
 
-                if (WalkWithin(unit, _nodeX[node], _nodeY[node], _nodeReach[node]))
+                if (WalkToWorkSpot(unit, node))
                 {
                     _carryKind[unit] = _nodeKind[node];
                     _gatherProgress[unit] = 0;
@@ -927,6 +924,68 @@ public sealed class SimWorld
                 break;
             }
         }
+    }
+
+    // Eight places around a resource, in thousandths, so that workers stand apart instead of
+    // all stopping at the first spot within reach.
+    private static readonly (int X, int Y)[] WorkSpotDirections =
+    {
+        (1000, 0), (-707, 707), (0, -1000), (707, 707), (-1000, 0), (707, -707), (0, 1000), (-707, -707),
+    };
+
+    /// <summary>
+    /// Brings a gatherer to its own place beside a resource: one of eight spots around it, picked
+    /// by the unit's number, three quarters of the reach out. When that spot cannot be stood on,
+    /// the unit stops as soon as it is within reach instead. Returns true once it is in place.
+    /// </summary>
+    private bool WalkToWorkSpot(int unit, int node)
+    {
+        Fix64 reach = _nodeReach[node];
+        (int dx, int dy) = WorkSpotDirections[unit % WorkSpotDirections.Length];
+        Fix64 out75 = reach * Fix64.FromRatio(3, 4);
+        Fix64 spotX = _nodeX[node] + (out75 * Fix64.FromRatio(dx, 1000));
+        Fix64 spotY = _nodeY[node] + (out75 * Fix64.FromRatio(dy, 1000));
+        int cellX = spotX.FloorToInt();
+        int cellY = spotY.FloorToInt();
+        FixVector2 centre = NavGrid.CellCenter(cellX, cellY);
+        bool spotUsable = Grid.IsWalkable(cellX, cellY)
+            && new FixVector2(centre.X - _nodeX[node], centre.Y - _nodeY[node]).Length <= reach
+            && Grid.GetRegion(cellX, cellY) == Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        if (!spotUsable)
+        {
+            return WalkWithin(unit, _nodeX[node], _nodeY[node], reach);
+        }
+
+        if (_x[unit].FloorToInt() == cellX && _y[unit].FloorToInt() == cellY && !IsMoving(unit))
+        {
+            return true;
+        }
+
+        if (IsMoving(unit))
+        {
+            return false;
+        }
+
+        if (_walkTried[unit])
+        {
+            // The walk ended somewhere else: good enough when the resource is within reach.
+            if (new FixVector2(_nodeX[node] - _x[unit], _nodeY[node] - _y[unit]).Length <= reach)
+            {
+                return true;
+            }
+
+            _gatherPhase[unit] = GatherIdle;
+            return false;
+        }
+
+        if (!TryPathTo(unit, cellX, cellY))
+        {
+            _gatherPhase[unit] = GatherIdle;
+            return false;
+        }
+
+        _walkTried[unit] = true;
+        return false;
     }
 
     /// <summary>
