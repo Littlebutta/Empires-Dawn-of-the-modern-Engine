@@ -409,6 +409,7 @@ public partial class AssetBrowser
             }
 
             GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
+            button = WorldWarTwoButton(entry, makerTypeId) ?? button;
             string next = EpochName(entry.Epoch + 1);
             found.Add(new Research(
                 entry.Id,
@@ -425,6 +426,57 @@ public partial class AssetBrowser
 
         found.AddRange(FindTechnologies(makerTypeId));
         return found;
+    }
+
+    /// <summary>
+    /// The picture of the advance from World War I to World War II. The tech entry names the
+    /// plain "X" epoch picture, but the game also has a "WW II" picture in the style of the
+    /// "WW I" one for each modern nation ("Q Civ UK Up - WW2" and so on); Devin remembers that
+    /// one on the button. Null for other advances.
+    /// </summary>
+    private GameButton? WorldWarTwoButton(TechEntry entry, int makerTypeId)
+    {
+        // The tech table files the advance under the epoch it is bought in: 8 is World War I.
+        const int WorldWarOneEpoch = 8;
+        if (entry.Epoch != WorldWarOneEpoch)
+        {
+            return null;
+        }
+
+        string? civ = null;
+        foreach (Nation nation in Nation.Modern)
+        {
+            if (NationTypes(nation).TownCenter == makerTypeId)
+            {
+                civ = nation.AdvanceName switch
+                {
+                    "France" => "French",
+                    "Germany" => "German",
+                    "Russia" => "Russian",
+                    _ => nation.AdvanceName,
+                };
+                break;
+            }
+        }
+
+        GameButton? any = null;
+        foreach (GameButton candidate in GameButtons().Values)
+        {
+            if (!candidate.Name.StartsWith("Q Civ ", StringComparison.Ordinal) || !candidate.Name.EndsWith(" Up - WW2", StringComparison.Ordinal)
+                || candidate.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (civ is not null && candidate.Name == $"Q Civ {civ} Up - WW2")
+            {
+                return candidate;
+            }
+
+            any ??= candidate;
+        }
+
+        return any;
     }
 
     private static readonly System.Text.RegularExpressions.Regex GatherTechName = new(

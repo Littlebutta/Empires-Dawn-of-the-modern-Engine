@@ -178,7 +178,19 @@ public partial class TerrainView
                 _selected.Add(id);
                 OpenNationChoice(id);
                 var names = choices.ConvertAll(choice => choice.Becomes!.Name);
-                return $"Nation choice test: {HumanNation?.Name ?? "?"} may join {string.Join(", ", names)}";
+                var nextIcons = new SortedSet<string>();
+                foreach (List<Research> offered in _researchAt.Values)
+                {
+                    foreach (Research research in offered)
+                    {
+                        if (research.Becomes is null && research.FromEpoch == 8)
+                        {
+                            nextIcons.Add(research.Icon ?? "none");
+                        }
+                    }
+                }
+
+                return $"Nation choice test: {HumanNation?.Name ?? "?"} may join {string.Join(", ", names)}; World War II advance pictures: {string.Join(", ", nextIcons)}";
             }
         }
 
