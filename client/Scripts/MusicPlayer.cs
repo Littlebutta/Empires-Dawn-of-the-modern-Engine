@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using Godot;
 using OpenEDMW.Assets.Install;
+using OpenEDMW.Assets.Sounds;
 using OpenEDMW.Assets.Vfs;
 
 namespace OpenEDMW.Client;
@@ -27,8 +28,11 @@ public partial class MusicPlayer : Node
     private const double SecondsOfEnding = 18.0;
     private const double SecondsBetweenUpdates = 1.0;
 
-    // Table order: general pieces first, then one per campaign.
-    private static readonly string[] SkirmishPieces = { "Heroic.spt", "Music.spt", "Heroic2.spt", "Piece4.spt", "Piece5.spt", "Piece6.spt" };
+    // Used only when the game's music table cannot be read.
+    private static readonly string[] FallbackPieces = { "Heroic.spt", "Music.spt", "Heroic2.spt", "Piece4.spt", "Piece5.spt", "Piece6.spt" };
+
+    /// <summary>Index of England in the game's nation table, the nation of skirmish players for now.</summary>
+    public const int EnglandIndex = 10;
 
     private readonly ConcurrentQueue<string> _answers = new();
     private readonly List<string> _pieces = new();
@@ -42,6 +46,9 @@ public partial class MusicPlayer : Node
     private double _pieceTime;
     private bool _ending;
     private bool _matchMusic;
+    private MusicTable? _table;
+    private int _nation = EnglandIndex;
+    private int _epoch = MusicTable.FirstEpoch;
 
     /// <summary>What the player is doing, for the status line; empty until something was tried.</summary>
     public string Status { get; private set; } = string.Empty;
@@ -60,10 +67,24 @@ public partial class MusicPlayer : Node
     public void Start(GameInstall install, GameFileSystem files)
     {
         Shutdown();
-        _pieces.Clear();
+        _table = null;
+        if (files.TryGetFile("db/dbmusic.dat", out GameFile? tableFile))
+        {
+            try
+            {
+                _table = MusicTable.Read(files.ReadAllBytes(tableFile));
+            }
+            catch (InvalidDataException)
+            {
+                _table = null;
+            }
+        }
+
+        _musicFolder = Path.Combine(install.DataPath, "Music", "Song1", "High");
+        ChoosePieces();
         if (!OperatingSystem.IsWindows())
         {
-            Status = "Music: needs Windows for now.";
+            Status = $"Music: needs Windows for now. Pieces for this nation and epoch: {string.Join(", ", _pieces)}.";
             return;
         }
 
@@ -73,15 +94,6 @@ public partial class MusicPlayer : Node
         {
             Status = "Music: the music host is not built (run-viewer.bat builds it).";
             return;
-        }
-
-        _musicFolder = Path.Combine(install.DataPath, "Music", "Song1", "High");
-        foreach (string piece in SkirmishPieces)
-        {
-            if (File.Exists(Path.Combine(_musicFolder, piece)))
-            {
-                _pieces.Add(piece);
-            }
         }
 
         if (_pieces.Count == 0)
@@ -255,6 +267,62 @@ public partial class MusicPlayer : Node
     }
 
     public override void _ExitTree() => Shutdown();
+
+    /// <summary>The pieces that may play now, as file names; the game's table decides them.</summary>
+    public IReadOnlyList<string> Pieces => _pieces;
+
+    /// <summary>
+    /// Tells the player whose music to play: the human player's nation (its index in the game's
+    /// nation table) and epoch (5 Middle Ages to 9 World War II). The game's music table marks
+    /// each piece with the nations and epochs it belongs to. A piece that no longer fits is
+    /// replaced at once.
+    /// </summary>
+    public void SetNation(int nationIndex, int epoch)
+    {
+        if (_nation == nationIndex && _epoch == epoch)
+        {
+            return;
+        }
+
+        _nation = nationIndex;
+        _epoch = epoch;
+        ChoosePieces();
+        if (IsRunning && _matchMusic && _pieces.Count > 0 && !_pieces.Contains(_currentPiece))
+        {
+            PlayNextPiece();
+        }
+    }
+
+    private void ChoosePieces()
+    {
+        _pieces.Clear();
+        if (_musicFolder.Length == 0)
+        {
+            return;
+        }
+
+        var names = new List<string>();
+        if (_table is not null)
+        {
+            foreach (MusicPiece piece in _table.PiecesFor(_nation, _epoch))
+            {
+                names.Add(piece.File);
+            }
+        }
+
+        if (names.Count == 0)
+        {
+            names.AddRange(FallbackPieces);
+        }
+
+        foreach (string name in names)
+        {
+            if (File.Exists(Path.Combine(_musicFolder, name)))
+            {
+                _pieces.Add(name);
+            }
+        }
+    }
 
     private void PlayNextPiece()
     {

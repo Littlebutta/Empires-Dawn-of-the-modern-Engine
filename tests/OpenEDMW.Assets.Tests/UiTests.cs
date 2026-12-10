@@ -292,3 +292,41 @@ public class SoundTests
         Assert.False(OpenEDMW.Assets.Sounds.WaveFile.TryRead(Wave(2), out _));
     }
 }
+
+public class MusicTableTests
+{
+    [Fact]
+    public void PiecesAreChosenByNationAndEpochMarks()
+    {
+        byte[] data = new byte[4 + 3 * 208];
+        BitConverter.GetBytes(3).CopyTo(data, 0);
+        Write(data, 1, "Song1", "Heroic.spt", new[] { 5, 6, 7, 8, 9 }, new[] { 4, 10 });
+        Write(data, 2, "Song1", "PattonMusic.spt", new[] { 8, 9 }, new[] { 6, 11 });
+
+        var table = OpenEDMW.Assets.Sounds.MusicTable.Read(data);
+
+        Assert.Equal(2, table.Pieces.Count);
+        Assert.Equal(new[] { "Heroic.spt" }, table.PiecesFor(10, 5).Select(p => p.File));
+        Assert.Equal(new[] { "PattonMusic.spt" }, table.PiecesFor(11, 9).Select(p => p.File));
+        Assert.Empty(table.PiecesFor(6, 5));
+        Assert.Empty(table.PiecesFor(2, 5));
+        Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Sounds.MusicTable.Read(new byte[] { 9, 0, 0, 0, 1 }));
+    }
+
+    private static void Write(byte[] data, int record, string folder, string file, int[] epochs, int[] nations)
+    {
+        int start = 4 + record * 208;
+        BitConverter.GetBytes(record).CopyTo(data, start);
+        System.Text.Encoding.ASCII.GetBytes(folder).CopyTo(data, start + 8);
+        System.Text.Encoding.ASCII.GetBytes(file).CopyTo(data, start + 108);
+        foreach (int epoch in epochs)
+        {
+            data[start + 186 + epoch - 5] = 1;
+        }
+
+        foreach (int nation in nations)
+        {
+            data[start + 198 + nation - 3] = 1;
+        }
+    }
+}
