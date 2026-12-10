@@ -367,7 +367,7 @@ public partial class TerrainView
                     bool gathers = model.FamilyId == CitizenFamily;
                     world.DefineUnitType(new UnitType(
                         item.TypeId,
-                        new UnitStats(model.HitPoints, model.Attack, Fix64.FromFloatData(model.AttackRange), Fix64.FromFloatData(model.LineOfSight), AttackCooldownTicks),
+                        StatsFor(model),
                         Fix64.FromFloatData(model.Speed * SpeedScale),
                         gathers ? CarryCapacity : 0,
                         gathers ? TicksPerResource : 0,

@@ -34,7 +34,14 @@ public sealed record SceneryModel(
     AnimationRange Chop = default,
     AnimationRange Mine = default,
     AnimationRange Forage = default,
-    AnimationRange Hammer = default);
+    AnimationRange Hammer = default)
+{
+    /// <summary>Seconds from one attack to the next, from the object table; 0 when the table gives none.</summary>
+    public float ReloadSeconds { get; init; }
+
+    /// <summary>Object type of the shot it fires; 0 for none.</summary>
+    public int ProjectileId { get; init; }
+}
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.

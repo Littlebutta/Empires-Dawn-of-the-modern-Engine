@@ -144,13 +144,29 @@ public enum ResourceKind
 /// <param name="AttackDamage">Hit points taken off per attack; 0 for units that cannot fight.</param>
 /// <param name="AttackRange">How far the unit can hit, in tiles; anything shorter than melee reach counts as melee.</param>
 /// <param name="SightRange">How far the unit notices enemies on its own, in tiles.</param>
-/// <param name="AttackCooldownTicks">Ticks between two attacks; values below 1 count as 1.</param>
+/// <param name="AttackCooldownTicks">Ticks from one blow (or shot) to the start of the next swing; values below 1 count as 1.</param>
+/// <param name="AttackWindupTicks">Ticks from the start of a swing to the blow or the release of the shot; 0 strikes at once.</param>
+/// <param name="ProjectileSpeedPerTick">How far a shot flies per tick, in tiles; zero for melee blows that land at once.</param>
+/// <param name="ProjectileType">Object type of the shot, for drawing; 0 for none.</param>
 public readonly record struct UnitStats(
     int HitPoints,
     int AttackDamage,
     Fix64 AttackRange,
     Fix64 SightRange,
-    int AttackCooldownTicks);
+    int AttackCooldownTicks,
+    int AttackWindupTicks = 0,
+    Fix64 ProjectileSpeedPerTick = default,
+    int ProjectileType = 0);
+
+/// <summary>A shot on its way, as the simulation keeps it.</summary>
+/// <param name="Shooter">Unit that fired it.</param>
+/// <param name="Target">Unit it will hit.</param>
+/// <param name="Type">Object type of the shot, for drawing.</param>
+/// <param name="From">Where it left, in tiles.</param>
+/// <param name="LaunchTick">Tick it was fired.</param>
+/// <param name="ArriveTick">Tick it lands.</param>
+/// <param name="Damage">Hit points it takes off.</param>
+public readonly record struct Projectile(int Shooter, int Target, int Type, FixVector2 From, int LaunchTick, int ArriveTick, int Damage);
 
 /// <summary>
 /// One order from a player. Human players, AI players and the network all hand the simulation

@@ -101,8 +101,8 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
 
     private static IReadOnlyList<AnimationRange> ReadAnimations(ReadOnlySpan<byte> data, int headerEnd)
     {
-        int start = data.Length - TrailerSize - (AnimationSlotCount * AnimationRecordSize);
-        if (start < headerEnd)
+        int start = FindAnimationTable(data, headerEnd);
+        if (start < 0)
         {
             return Array.Empty<AnimationRange>();
         }
@@ -120,6 +120,40 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
         }
 
         return animations;
+    }
+
+    /// <summary>
+    /// Finds where the 35 animation records begin. Every record but the first (the attack) carries the
+    /// blend time 300 at +4, so the table is the last place where 34 such values follow each other 24 bytes
+    /// apart. What follows the table is not always the same length (one 36 byte block per attached part, and
+    /// more), so it cannot be counted from the end. Returns -1 when there is no table.
+    /// </summary>
+    private static int FindAnimationTable(ReadOnlySpan<byte> data, int headerEnd)
+    {
+        const int BlendMilliseconds = 300;
+        int chain = (AnimationSlotCount - 2) * AnimationRecordSize;
+        for (int last = data.Length - 4; last - chain >= headerEnd; last--)
+        {
+            bool all = true;
+            for (int at = last; at >= last - chain; at -= AnimationRecordSize)
+            {
+                if (BinaryPrimitives.ReadInt32LittleEndian(data[at..]) != BlendMilliseconds)
+                {
+                    all = false;
+                    break;
+                }
+            }
+
+            if (all)
+            {
+                int start = last - chain - 4 - AnimationRecordSize;
+                return start >= headerEnd ? start : -1;
+            }
+        }
+
+        // Older files: the fixed trailer of 39 bytes.
+        int fixedStart = data.Length - TrailerSize - (AnimationSlotCount * AnimationRecordSize);
+        return fixedStart >= headerEnd ? fixedStart : -1;
     }
 
     private static string ReadString(ReadOnlySpan<byte> data, ref int position)

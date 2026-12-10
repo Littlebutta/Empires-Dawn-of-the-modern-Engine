@@ -593,7 +593,11 @@ public partial class AssetBrowser : Control
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
                     result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
-                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer);
+                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
+                    {
+                        ReloadSeconds = item.ReloadSeconds,
+                        ProjectileId = item.ProjectileId,
+                    };
                 }
             }
         }

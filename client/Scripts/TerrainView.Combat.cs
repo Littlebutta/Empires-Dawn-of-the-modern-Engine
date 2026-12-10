@@ -1,0 +1,205 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Assets.Database;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Fighting as the player sees it: the pace of attacks from the game's tables, one swing of the attack
+/// animation per blow, and the shots of ranged units flying to their targets.
+/// </summary>
+public partial class TerrainView
+{
+    /// <summary>
+    /// How fast shots fly: the object table's speed of the shot times this, in tiles per second
+    /// (an arrow, 2.5, flies 12.5 tiles a second). The factor is my guess.
+    /// </summary>
+    private const float ProjectileSpeedScale = 5f;
+
+    /// <summary>Share of the attack animation that passes before the blow lands or the shot leaves (my guess).</summary>
+    private const float WindupShare = 0.6f;
+
+    /// <summary>How high a shot arcs, as a share of the distance it flies.</summary>
+    private const float ShotArc = 0.12f;
+
+    private readonly Dictionary<int, List<(ArrayMesh Mesh, Transform3D Local)>?> _shotMeshes = new();
+    private readonly List<Node3D> _shotNodes = new();
+    private Node3D? _shotRoot;
+
+    /// <summary>
+    /// The fighting values of a unit type for the simulation. One attack takes the table's reload time,
+    /// but never less than the attack animation, so every swing is seen whole.
+    /// </summary>
+    private UnitStats StatsFor(SceneryModel model)
+    {
+        int animationTicks = 0;
+        if (model.AttackAnimation.IsValid)
+        {
+            animationTicks = (int)Math.Ceiling(model.AttackAnimation.FrameCount * model.AttackAnimation.MillisecondsPerFrame * SimWorld.TicksPerSecond / 1000.0);
+        }
+
+        int reloadTicks = model.ReloadSeconds > 0f ? (int)Math.Round(model.ReloadSeconds * SimWorld.TicksPerSecond) : AttackCooldownTicks;
+        int cycle = Math.Max(Math.Max(1, reloadTicks), animationTicks);
+        int windup = animationTicks > 0 ? Math.Max(1, (int)Math.Round(animationTicks * WindupShare)) : 0;
+        int cooldown = Math.Max(1, cycle - windup);
+
+        Fix64 shotSpeed = Fix64.Zero;
+        int shotType = 0;
+        if (model.AttackRange > 2.5f && model.ProjectileId > 0)
+        {
+            float tilesPerSecond = 10f;
+            if (_resolveScenery?.Invoke(model.ProjectileId) is { Speed: > 0.01f } shot && float.IsFinite(shot.Speed))
+            {
+                tilesPerSecond = shot.Speed * ProjectileSpeedScale;
+            }
+
+            shotSpeed = Fix64.FromFloatData(tilesPerSecond / SimWorld.TicksPerSecond);
+            shotType = model.ProjectileId;
+        }
+
+        return new UnitStats(
+            model.HitPoints,
+            model.Attack,
+            Fix64.FromFloatData(model.AttackRange),
+            Fix64.FromFloatData(model.LineOfSight),
+            cooldown,
+            windup,
+            shotSpeed,
+            shotType);
+    }
+
+    /// <summary>
+    /// The attack animation plays once from the start of each swing, then the unit stands until the next one.
+    /// Returns false when the unit is between swings.
+    /// </summary>
+    private bool ShowSwing(PlayUnit unit, int id, float blend)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        AnimationRange attack = unit.Group.Model.AttackAnimation;
+        int started = _world.GetLastAttackTick(id);
+        if (!IsUsable(attack, unit.Group.Model) || started < 0)
+        {
+            return false;
+        }
+
+        double seconds = (_world.Tick - started + blend) * TickSeconds;
+        double length = attack.FrameCount * attack.MillisecondsPerFrame / 1000.0;
+        if (seconds < 0 || seconds >= length)
+        {
+            return false;
+        }
+
+        ShowAnimation(unit, attack, seconds);
+        return true;
+    }
+
+    /// <summary>Draws every shot in flight along a low arc from the shooter to where its target is now.</summary>
+    private void DrawShots(float blend)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        if (_shotRoot is null)
+        {
+            _shotRoot = new Node3D();
+            _scenery.AddChild(_shotRoot);
+        }
+
+        IReadOnlyList<Projectile> shots = _world.Projectiles;
+        int shown = 0;
+        foreach (Projectile shot in shots)
+        {
+            List<(ArrayMesh Mesh, Transform3D Local)>? parts = ShotMeshes(shot.Type);
+            if (parts is null || shot.Target >= _playUnits.Count)
+            {
+                continue;
+            }
+
+            Node3D node;
+            if (shown < _shotNodes.Count)
+            {
+                node = _shotNodes[shown];
+            }
+            else
+            {
+                node = new Node3D();
+                _shotRoot.AddChild(node);
+                _shotNodes.Add(node);
+            }
+
+            if (node.GetChildCount() == 0 || (int)node.GetMeta("type", -1) != shot.Type)
+            {
+                foreach (Node child in node.GetChildren())
+                {
+                    child.QueueFree();
+                }
+
+                foreach ((ArrayMesh mesh, Transform3D local) in parts)
+                {
+                    node.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
+                }
+
+                node.SetMeta("type", shot.Type);
+            }
+
+            shown++;
+            float total = Math.Max(1, shot.ArriveTick - shot.LaunchTick);
+            float part = Mathf.Clamp((_world.Tick - shot.LaunchTick + blend) / total, 0f, 1f);
+            Vector2 from = ToVector(shot.From);
+            PlayUnit target = _playUnits[shot.Target];
+            Vector2 to = target.Previous.Lerp(target.Current, blend);
+            float lift = 0.9f;
+            Vector3 start = ToWorld(from.X, from.Y, GroundHeight(from.X, from.Y) + lift);
+            Vector3 end = ToWorld(to.X, to.Y, GroundHeight(to.X, to.Y) + (lift * 0.7f));
+            float arc = start.DistanceTo(end) * ShotArc;
+            Vector3 Along(float t) => start.Lerp(end, t) + (Vector3.Up * arc * 4f * t * (1f - t));
+            Vector3 here = Along(part);
+            Vector3 ahead = Along(Math.Min(1f, part + 0.02f)) - here;
+            node.Visible = true;
+            node.Position = here;
+            if (ahead.LengthSquared() > 1e-8f)
+            {
+                // Shot models point along their own +Y, which the model conversion turns to world -Z.
+                node.Basis = Basis.LookingAt(ahead.Normalized(), Vector3.Up) * new Basis(Vector3.Up, Mathf.Pi) * Basis.FromScale(Vector3.One * ShotScale(shot.Type));
+            }
+        }
+
+        for (int i = shown; i < _shotNodes.Count; i++)
+        {
+            _shotNodes[i].Visible = false;
+        }
+    }
+
+    private float ShotScale(int type) => _resolveScenery?.Invoke(type) is { Scale: > 0f } model ? model.Scale : 1f;
+
+    /// <summary>The meshes of a shot's model, built once per type; null when the install has no model for it.</summary>
+    private List<(ArrayMesh Mesh, Transform3D Local)>? ShotMeshes(int type)
+    {
+        if (_shotMeshes.TryGetValue(type, out List<(ArrayMesh Mesh, Transform3D Local)>? cached))
+        {
+            return cached;
+        }
+
+        List<(ArrayMesh Mesh, Transform3D Local)>? parts = null;
+        if (_resolveScenery?.Invoke(type) is { } model && model.Model.Frames.Count > 0 && _textureLoader is not null)
+        {
+            parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
+            CollectParts(model.Model, 0, model.TextureName, _textureLoader, _textureLoader(model.TextureName), Colors.White, parts);
+            if (parts.Count == 0)
+            {
+                parts = null;
+            }
+        }
+
+        _shotMeshes[type] = parts;
+        return parts;
+    }
+}

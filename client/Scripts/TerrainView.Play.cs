@@ -203,6 +203,7 @@ public partial class TerrainView
         }
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        DrawShots((float)(_tickAccumulator / TickSeconds));
         UpdateAmbience(delta);
         UpdateRallyFlag(delta);
         UpdateMoveArrows(delta);
@@ -433,12 +434,7 @@ public partial class TerrainView
 
                 var position = new FixVector2(Fix64.FromFloatData(item.X), Fix64.FromFloatData(item.Y));
                 SceneryModel model = group.Model;
-                var stats = new UnitStats(
-                    model.HitPoints,
-                    model.Attack,
-                    Fix64.FromFloatData(model.AttackRange),
-                    Fix64.FromFloatData(model.LineOfSight),
-                    AttackCooldownTicks);
+                UnitStats stats = StatsFor(model);
                 int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
                 if (model.FamilyId == CitizenFamily)
                 {
@@ -1122,9 +1118,13 @@ public partial class TerrainView
             {
                 action = WorkAnimation(model, _world.GetGatherNode(id));
             }
-            else if (fighting)
+            else if (fighting && _world.GetTarget(id) >= 0)
             {
-                action = model.AttackAnimation;
+                if (ShowSwing(unit, id, blend))
+                {
+                    PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
+                    continue;
+                }
             }
 
             if (moving)

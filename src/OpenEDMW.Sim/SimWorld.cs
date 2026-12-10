@@ -15,6 +15,12 @@ public sealed class SimWorld
 
     private const int TargetSearchRadius = 12;
     private const int ChaseRepathTicks = 10;
+
+    /// <summary>Ticks a unit stands before its first swing after closing in (0.2 s).</summary>
+    private const int EngageDelayTicks = 4;
+
+    /// <summary>How far past its reach a target may step while a swing is under way, in tiles.</summary>
+    private static readonly Fix64 SwingSlack = Fix64.FromRatio(1, 2);
     private const int AcquireIntervalTicks = 4;
 
     private const int ResourceKindCount = 5;
@@ -48,6 +54,12 @@ public sealed class SimWorld
     private readonly List<int> _target = new();
     private readonly List<int> _repathLeft = new();
     private readonly List<int> _lastAttackTick = new();
+    private readonly List<int> _windupTicks = new();
+    private readonly List<int> _swingLeft = new();
+    private readonly List<int> _engageWait = new();
+    private readonly List<Fix64> _projectileSpeed = new();
+    private readonly List<int> _projectileType = new();
+    private readonly List<Projectile> _projectiles = new();
     private readonly List<int> _carryCapacity = new();
     private readonly List<int> _ticksPerResource = new();
     private readonly List<int> _gatherPhase = new();
@@ -117,6 +129,11 @@ public sealed class SimWorld
         _target.Add(-1);
         _repathLeft.Add(0);
         _lastAttackTick.Add(-1);
+        _windupTicks.Add(Math.Max(0, stats.AttackWindupTicks));
+        _swingLeft.Add(0);
+        _engageWait.Add(0);
+        _projectileSpeed.Add(Fix64.Max(Fix64.Zero, stats.ProjectileSpeedPerTick));
+        _projectileType.Add(stats.ProjectileType);
         _carryCapacity.Add(0);
         _ticksPerResource.Add(0);
         _gatherPhase.Add(GatherIdle);
@@ -477,6 +494,12 @@ public sealed class SimWorld
     /// <summary>The tick of a unit's latest attack, or -1 when it has never attacked.</summary>
     public int GetLastAttackTick(int unitId) => _lastAttackTick[unitId];
 
+    /// <summary>True while a unit is in the middle of a swing or aiming a shot.</summary>
+    public bool IsSwinging(int unitId) => _swingLeft[unitId] > 0;
+
+    /// <summary>The shots in flight, oldest first.</summary>
+    public IReadOnlyList<Projectile> Projectiles => _projectiles;
+
     /// <summary>
     /// Queues a command. Commands for the same tick run ordered by player, then by the order
     /// they were queued in. A command for a tick that has already passed is rejected.
@@ -508,6 +531,7 @@ public sealed class SimWorld
             }
         }
 
+        LandProjectiles();
         Tick++;
     }
 
@@ -535,6 +559,13 @@ public sealed class SimWorld
             Mix(epoch);
         }
 
+        foreach (Projectile shot in _projectiles)
+        {
+            Mix(shot.Target);
+            Mix(shot.ArriveTick);
+            Mix(shot.Damage);
+        }
+
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -556,6 +587,8 @@ public sealed class SimWorld
             Mix(_target[unit]);
             Mix(_repathLeft[unit]);
             Mix(_lastAttackTick[unit]);
+            Mix(_swingLeft[unit]);
+            Mix(_engageWait[unit]);
             Mix(_radius[unit].Raw);
             Mix(_trainProgress[unit]);
             Mix(_trainedCount[unit]);
@@ -908,30 +941,68 @@ public sealed class SimWorld
 
         if (target < 0)
         {
+            _swingLeft[unit] = 0;
             return;
         }
 
         var delta = new FixVector2(_x[target] - _x[unit], _y[target] - _y[unit]);
-        if (delta.Length - _radius[target] <= _attackRange[unit])
+        Fix64 gap = delta.Length - _radius[target];
+        if (_swingLeft[unit] > 0)
+        {
+            // A swing under way goes on while the target stays roughly within reach; a target that got
+            // clear away is chased again.
+            if (gap <= _attackRange[unit] + SwingSlack)
+            {
+                Face(unit, delta);
+                _swingLeft[unit]--;
+                if (_swingLeft[unit] == 0)
+                {
+                    Strike(unit, target, gap);
+                }
+
+                return;
+            }
+
+            _swingLeft[unit] = 0;
+        }
+
+        // Against a target on the move, close in until it cannot step out of reach before the blow lands.
+        Fix64 engage = _attackRange[unit];
+        if (IsMoving(target))
+        {
+            Fix64 drift = _speedPerTick[target] * Fix64.FromInt(_windupTicks[unit] + EngageDelayTicks);
+            engage = Fix64.Max(engage / Fix64.FromInt(2), engage - drift);
+        }
+
+        if (gap <= engage || (gap <= _attackRange[unit] && !IsMoving(target)))
         {
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
-            if (delta.X != Fix64.Zero || delta.Y != Fix64.Zero)
+            Face(unit, delta);
+            if (_engageWait[unit] > 0)
             {
-                _facingX[unit] = delta.X;
-                _facingY[unit] = delta.Y;
+                // A moment to set the feet after the chase, before the first swing.
+                _engageWait[unit]--;
+                return;
             }
 
             if (_cooldownLeft[unit] == 0)
             {
-                _cooldownLeft[unit] = _cooldownTicks[unit];
                 _lastAttackTick[unit] = Tick;
-                Damage(target, _attackDamage[unit]);
+                if (_windupTicks[unit] == 0)
+                {
+                    Strike(unit, target, gap);
+                }
+                else
+                {
+                    _swingLeft[unit] = _windupTicks[unit];
+                }
             }
 
             return;
         }
 
+        _engageWait[unit] = EngageDelayTicks;
         if (_speedPerTick[unit] <= Fix64.Zero)
         {
             // Things that cannot move give up on targets that are out of reach.
@@ -950,6 +1021,52 @@ public sealed class SimWorld
         {
             _target[unit] = -1;
         }
+    }
+
+    private void Face(int unit, FixVector2 delta)
+    {
+        if (delta.X != Fix64.Zero || delta.Y != Fix64.Zero)
+        {
+            _facingX[unit] = delta.X;
+            _facingY[unit] = delta.Y;
+        }
+    }
+
+    /// <summary>The blow lands, or the shot leaves; either way the unit then rests before its next swing.</summary>
+    private void Strike(int unit, int target, Fix64 gap)
+    {
+        _cooldownLeft[unit] = _cooldownTicks[unit];
+        if (_projectileSpeed[unit] <= Fix64.Zero)
+        {
+            Damage(target, _attackDamage[unit]);
+            return;
+        }
+
+        int flight = Math.Max(1, (Fix64.Max(Fix64.Zero, gap) / _projectileSpeed[unit]).FloorToInt() + 1);
+        _projectiles.Add(new Projectile(unit, target, _projectileType[unit], new FixVector2(_x[unit], _y[unit]), Tick, Tick + flight, _attackDamage[unit]));
+    }
+
+    /// <summary>Shots that reach their target this tick hit it, if it still lives.</summary>
+    private void LandProjectiles()
+    {
+        int kept = 0;
+        for (int i = 0; i < _projectiles.Count; i++)
+        {
+            Projectile shot = _projectiles[i];
+            if (shot.ArriveTick <= Tick)
+            {
+                if (_alive[shot.Target])
+                {
+                    Damage(shot.Target, shot.Damage);
+                }
+
+                continue;
+            }
+
+            _projectiles[kept++] = shot;
+        }
+
+        _projectiles.RemoveRange(kept, _projectiles.Count - kept);
     }
 
     private int FindEnemyInSight(int unit)

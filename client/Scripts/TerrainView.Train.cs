@@ -123,7 +123,7 @@ public partial class TerrainView
 
             world.DefineUnitType(new UnitType(
                 _trainableTypeId,
-                new UnitStats(model.HitPoints, model.Attack, Fix64.FromFloatData(model.AttackRange), Fix64.FromFloatData(model.LineOfSight), AttackCooldownTicks),
+                StatsFor(model),
                 Fix64.FromFloatData(model.Speed * SpeedScale),
                 CarryCapacity,
                 TicksPerResource,

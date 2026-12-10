@@ -34,6 +34,12 @@ public sealed record GameObject(
     int NameTextId,
     int GraphicId)
 {
+    /// <summary>Seconds from one attack to the next (+140; Cho-ku-nu 0.2, crossbow 3, citizen 2, war elephant 4).</summary>
+    public float ReloadSeconds { get; init; }
+
+    /// <summary>Object id of the shot the unit fires (+224; 98 is "PROJ - Arrow"); only used when it fights at range.</summary>
+    public int ProjectileId { get; init; }
+
     /// <summary>True when the object cannot move.</summary>
     public bool IsStationary => Speed <= 0f;
 }
@@ -50,7 +56,9 @@ public static class GameObjectTable
     private const int AttackRangeOffset = 132;
     private const int LineOfSightOffset = 136;
     private const int SpeedOffset = 148;
+    private const int ReloadOffset = 140;
     private const int AttackOffset = 196;
+    private const int ProjectileOffset = 224;
     private const int ModelScaleOffset = 236;
     private const int NameTextIdOffset = 296;
     private const int GraphicIdOffset = 304;
@@ -88,7 +96,11 @@ public static class GameObjectTable
                 BinaryPrimitives.ReadSingleLittleEndian(bytes[SpeedOffset..]),
                 BinaryPrimitives.ReadSingleLittleEndian(bytes[ModelScaleOffset..]),
                 BinaryPrimitives.ReadInt32LittleEndian(bytes[NameTextIdOffset..]),
-                BinaryPrimitives.ReadInt32LittleEndian(bytes[GraphicIdOffset..])));
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[GraphicIdOffset..]))
+            {
+                ReloadSeconds = BinaryPrimitives.ReadSingleLittleEndian(bytes[ReloadOffset..]),
+                ProjectileId = BinaryPrimitives.ReadInt32LittleEndian(bytes[ProjectileOffset..]),
+            });
         }
 
         return objects;
