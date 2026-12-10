@@ -196,6 +196,12 @@ public partial class TerrainView
         long signature = 17;
         foreach ((int x, int y, int _) in _world.BarrenCells())
         {
+            if (_humanPlayer > 0 && !_world.IsTileExplored(_humanPlayer, x, y))
+            {
+                // Bare ground the person has never seen stays hidden, like everything else there.
+                continue;
+            }
+
             cells.Add((x, y));
             signature = (signature * 31) + (y * 4096L) + x;
         }
