@@ -85,6 +85,12 @@ public sealed partial class SimWorld
     private readonly List<int> _nodeHome = new();
     private readonly SortedDictionary<int, FarmLayout> _farmLayouts = new();
     private readonly List<FarmPlot> _farmPlots = new();
+
+    /// <summary>Work a farm plot still needs before it can be harvested, in ticks of one citizen, by node.</summary>
+    private readonly SortedDictionary<int, int> _plotBuildLeft = new();
+
+    /// <summary>How long one citizen takes to lay out a farm plot. My guess; the game's plots have no build time of their own.</summary>
+    public const int PlotBuildTicks = 6 * TicksPerSecond;
     private readonly List<int> _siteKind = new();
 
     /// <summary>Per unit: the drop-off site it was told to take its load to, or -1 for the nearest.</summary>
@@ -503,6 +509,10 @@ public sealed partial class SimWorld
     /// <summary>True when a node is a farm plot planted by a granary.</summary>
     public bool IsFarmPlot(int nodeId) => _nodeHome[nodeId] >= 0;
 
+    /// <summary>How far a farm plot is built, in thousandths; 1000 for a finished plot and for any other node.</summary>
+    public int GetPlotBuildPermille(int nodeId) =>
+        _plotBuildLeft.TryGetValue(nodeId, out int left) ? 1000 - (int)(left * 1000L / PlotBuildTicks) : 1000;
+
     /// <summary>The player whose citizens alone may work a node; -1 when anyone may.</summary>
     public int GetNodeOwner(int nodeId) => _nodeOwner[nodeId];
 
@@ -570,9 +580,11 @@ public sealed partial class SimWorld
                 _stockpiles[owner][(int)ResourceKind.Wood] -= layout.Wood;
             }
 
+            // A new or replanted plot is laid out by the first citizen who comes to work it.
             if (existing >= 0)
             {
                 _nodeAmount[existing] = layout.Food;
+                _plotBuildLeft[existing] = PlotBuildTicks;
                 continue;
             }
 
@@ -580,6 +592,7 @@ public sealed partial class SimWorld
             _nodeOwner[node] = owner;
             _nodeLimit[node] = 1;
             _nodeHome[node] = granary;
+            _plotBuildLeft[node] = PlotBuildTicks;
             _farmPlots.Add(new FarmPlot(node, granary, slot, layout.PlotTypeIds[slot]));
         }
     }
@@ -885,6 +898,12 @@ public sealed partial class SimWorld
         }
 
         Mix(_farmPlots.Count);
+        Mix(_plotBuildLeft.Count);
+        foreach ((int node, int left) in _plotBuildLeft)
+        {
+            Mix(node);
+            Mix(left);
+        }
         MixResearchState(Mix);
         MixMobileState(Mix);
 
@@ -1708,6 +1727,20 @@ public sealed partial class SimWorld
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
             }
+            else if (_alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
+            {
+                // The builders of a granary go on to lay out its plots, and farm them after.
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+                _gatherNode[unit] = plot;
+                _walkTried[unit] = false;
+                if (_carryKind[unit] != _nodeKind[plot])
+                {
+                    _carryAmount[unit] = 0;
+                }
+
+                _gatherPhase[unit] = GatherWalkToNode;
+            }
 
             return;
         }
@@ -1743,6 +1776,35 @@ public sealed partial class SimWorld
         }
 
         AdvanceBuild(job);
+    }
+
+    /// <summary>The nearest plot of a granary that is still to be laid out and that no other citizen has taken up; -1 when none.</summary>
+    private int UnbuiltPlotOf(int granary, int unit)
+    {
+        int found = -1;
+        Fix64 best = Fix64.Zero;
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary != granary || !_plotBuildLeft.ContainsKey(plot.Node) || HasValidClaim(plot.Node, unit))
+            {
+                continue;
+            }
+
+            bool taken = false;
+            for (int other = 0; other < _alive.Count && !taken; other++)
+            {
+                taken = other != unit && _alive[other] && _gatherNode[other] == plot.Node && _gatherPhase[other] != GatherIdle;
+            }
+
+            Fix64 distance = new FixVector2(_nodeX[plot.Node] - _x[unit], _nodeY[plot.Node] - _y[unit]).Length;
+            if (!taken && (found < 0 || distance < best))
+            {
+                found = plot.Node;
+                best = distance;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>One tick of work on a building; it opens for use when the last one is done.</summary>
@@ -2016,7 +2078,21 @@ public sealed partial class SimWorld
             case GatherHarvest:
             {
                 int node = _gatherNode[unit];
-                if (_nodeAmount[node] > 0 && _carryAmount[unit] < _carryCapacity[unit])
+                if (_nodeAmount[node] > 0 && _plotBuildLeft.TryGetValue(node, out int plotLeft))
+                {
+                    // An unbuilt farm plot is laid out first; nothing grows on it until then.
+                    _facingX[unit] = _nodeX[node] - _x[unit];
+                    _facingY[unit] = _nodeY[node] - _y[unit];
+                    if (plotLeft <= 1)
+                    {
+                        _plotBuildLeft.Remove(node);
+                    }
+                    else
+                    {
+                        _plotBuildLeft[node] = plotLeft - 1;
+                    }
+                }
+                else if (_nodeAmount[node] > 0 && _carryAmount[unit] < _carryCapacity[unit])
                 {
                     _facingX[unit] = _nodeX[node] - _x[unit];
                     _facingY[unit] = _nodeY[node] - _y[unit];

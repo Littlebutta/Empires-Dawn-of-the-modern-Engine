@@ -62,6 +62,10 @@ public class FarmTests
             Assert.Equal(30, world.GetNodeAmount(plot.Node));
         }
 
+        // The builder would go on to farm; keep it out of the way here.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { citizens[0] }, default, -1));
+        world.Step();
+
         // Replanting fills used-up plots, as many as the wood pays for.
         int used = world.FarmPlots[0].Node;
         int citizen = citizens[1];
@@ -148,5 +152,48 @@ public class FarmTests
         BuildGranary(world, citizen);
         Assert.Equal(7, world.FarmPlots.Count);
         Assert.DoesNotContain(world.FarmPlots, plot => plot.Slot == 0);
+    }
+
+    [Fact]
+    public void A_new_plot_is_built_by_its_first_farmer_before_anything_is_harvested()
+    {
+        SimWorld world = World(400, out int[] citizens);
+        BuildGranary(world, citizens[0]);
+        int plot = world.FarmPlots[0].Node;
+        Assert.Equal(0, world.GetPlotBuildPermille(plot));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Gather, new[] { citizens[1] }, default, plot));
+        for (int i = 0; i < 400 && world.GetPlotBuildPermille(plot) < 1000; i++)
+        {
+            Assert.Equal(30, world.GetNodeAmount(plot));
+            world.Step();
+        }
+
+        Assert.Equal(1000, world.GetPlotBuildPermille(plot));
+        for (int i = 0; i < 200; i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.GetNodeAmount(plot) < 30);
+    }
+
+    [Fact]
+    public void The_builders_of_a_granary_go_on_to_lay_out_its_plots()
+    {
+        SimWorld world = World(400, out int[] citizens);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Build, new[] { citizens[0], citizens[1] }, NavGrid.CellCenter(20, 20), Granary));
+        world.Step();
+        int granary = world.UnitCount - 1;
+        for (int i = 0; i < 600 && world.IsUnderConstruction(granary); i++)
+        {
+            world.Step();
+        }
+
+        world.Step();
+        int one = world.GetGatherNode(citizens[0]);
+        int two = world.GetGatherNode(citizens[1]);
+        Assert.True(world.IsFarmPlot(one));
+        Assert.True(world.IsFarmPlot(two));
+        Assert.NotEqual(one, two);
     }
 }
