@@ -206,7 +206,7 @@ public partial class AssetBrowser
     {
         _net = session;
         _netOverSteam = steam;
-        _netLobby = new NetworkLobby(session, steam) { Status = status };
+        _netLobby = new NetworkLobby(session, steam, id => _originalMenu?.TextOfString(id)) { Status = status };
         session.SetupChanged += () => _netLobbyDirty = true;
         session.ChatReceived += (_, _) => _netLobbyDirty = true;
         session.ChatReceived += OnNetworkChat;
@@ -244,7 +244,8 @@ public partial class AssetBrowser
             return;
         }
 
-        if (!_net.Start(1 + (int)(GD.Randi() % 999999), _netLobby.Tiles))
+        MatchRules rules = _netLobby.BuildRules(limit => (int)(GD.Randi() % (uint)limit));
+        if (!_net.Start(1 + (int)(GD.Randi() % 999999), _netLobby.Tiles, LockstepSession.DefaultInputDelay, rules))
         {
             _originalMenu?.SetNote("A match needs at least two players: open a seat for a friend or add a computer player.");
         }
@@ -283,9 +284,11 @@ public partial class AssetBrowser
         _mapPicker = null;
         _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int orderTick) ? orderTick : 0;
         GD.Print($"Network match: seed {setup.Seed}, {setup.Tiles} tiles, {players.Count} players, this computer plays {match.LocalPlayer}{(match.IsHost ? " and hosts" : string.Empty)}.");
-        // The lobby's single player settings do not carry over into a network match.
-        _terrainView.Rules = new OpenEDMW.Sim.MatchRules();
-        _terrainView.StartSpeed = 2;
+        // The host's lobby options and teams, the same on every computer; the computers' skill only matters where they think.
+        SkirmishLobby options = _netLobby?.Options ?? new SkirmishLobby();
+        _terrainView.Rules = setup.Rules ?? new MatchRules();
+        _terrainView.StartSpeed = options.StartSpeed;
+        _terrainView.ComputerDifficulty = options.Difficulty;
         _terrainView.RecordTo = null;
         _replayOrders = null;
         StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names);

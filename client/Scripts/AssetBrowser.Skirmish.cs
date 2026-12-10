@@ -237,6 +237,13 @@ public partial class AssetBrowser
                 }
 
                 break;
+            case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is not null:
+                if (_netLobby.Pressed(control))
+                {
+                    ShowLobby();
+                }
+
+                break;
             case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is null && _lobby is not null:
                 if (_lobby.Pressed(control))
                 {

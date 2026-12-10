@@ -146,6 +146,18 @@ public sealed class MultiplayerSession : IDisposable
         Broadcast();
     }
 
+    /// <summary>Host: changes the lobby's game options (stored by the client, passed on as they are).</summary>
+    public void SetOptions(byte[] options)
+    {
+        if (!IsHost || Match is not null)
+        {
+            return;
+        }
+
+        Setup.Options = options;
+        Broadcast();
+    }
+
     /// <summary>Host: sends a person away and opens their seat.</summary>
     public void Kick(int seat)
     {
@@ -188,7 +200,7 @@ public sealed class MultiplayerSession : IDisposable
     /// Host: starts the match on the given map; open seats are closed first. False when fewer
     /// than two players would play.
     /// </summary>
-    public bool Start(int seed, int tiles, int inputDelay = LockstepSession.DefaultInputDelay)
+    public bool Start(int seed, int tiles, int inputDelay = LockstepSession.DefaultInputDelay, OpenEDMW.Sim.MatchRules? rules = null)
     {
         if (!IsHost || Match is not null)
         {
@@ -211,6 +223,7 @@ public sealed class MultiplayerSession : IDisposable
 
         Setup.Seed = seed;
         Setup.Tiles = tiles;
+        Setup.Rules = rules;
         _writer.Clear();
         _writer.WriteByte((byte)MessageType.Start);
         _writer.WriteByte((byte)inputDelay);
@@ -376,7 +389,7 @@ public sealed class MultiplayerSession : IDisposable
         {
             Nation = Math.Max(0, nation),
             Color = color is >= 0 and < 30 ? color : current.Color,
-            Team = Math.Clamp(team, 0, 10),
+            Team = Math.Clamp(team, 0, 11),
         };
         Broadcast();
     }

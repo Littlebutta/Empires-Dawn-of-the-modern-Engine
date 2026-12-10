@@ -171,6 +171,37 @@ public sealed class SkirmishLobby : IMenuFormHost
             Teams: teams);
     }
 
+    /// <summary>
+    /// The game options (ages, population, speed, variant, check boxes, difficulty) as bytes, so
+    /// a network host can show joiners the same lobby.
+    /// </summary>
+    public byte[] SaveOptions()
+    {
+        int flags = (LockTeams ? 1 : 0) | (WondersForVictory ? 2 : 0) | (Deathmatch ? 4 : 0) | (RevealMap ? 8 : 0) | (RecordGame ? 16 : 0);
+        return new[] { (byte)_startAge, (byte)_endAge, (byte)_population, (byte)_speed, (byte)Variant, (byte)flags, (byte)Difficulty };
+    }
+
+    /// <summary>Takes the game options written by <see cref="SaveOptions"/>; anything short or out of range is left alone.</summary>
+    public void LoadOptions(IReadOnlyList<byte> options)
+    {
+        if (options.Count < 7)
+        {
+            return;
+        }
+
+        _startAge = Math.Clamp((int)options[0], 0, AgeNames.Length - 1);
+        _endAge = Math.Clamp((int)options[1], _startAge, AgeNames.Length - 1);
+        _population = Math.Clamp((int)options[2], 0, PopulationLimits.Length - 1);
+        _speed = Math.Clamp((int)options[3], 0, SpeedNames.Length - 1);
+        Variant = options[4] == (byte)GameVariant.Action ? GameVariant.Action : GameVariant.EmpireBuilder;
+        LockTeams = (options[5] & 1) != 0;
+        WondersForVictory = (options[5] & 2) != 0;
+        Deathmatch = (options[5] & 4) != 0;
+        RevealMap = (options[5] & 8) != 0;
+        RecordGame = (options[5] & 16) != 0;
+        Difficulty = Math.Clamp((int)options[6], 0, DifficultyNames.Length - 1);
+    }
+
     /// <summary>A click on a plain button of the form; true when the form should be shown again.</summary>
     public bool Pressed(UiControl control)
     {

@@ -24,6 +24,9 @@ public sealed class NetworkLobby : IMenuFormHost
 
     private const int ChatLines = 4;
 
+    /// <summary>Most teams; one more is the random team ("?"), as in the single player lobby.</summary>
+    private const int TeamCount = 10;
+
     private static readonly string[] SeatChoices = { "Open", "Computer", "Closed" };
 
     private static readonly HashSet<string> Fixed = new(StringComparer.OrdinalIgnoreCase)
@@ -33,16 +36,22 @@ public sealed class NetworkLobby : IMenuFormHost
         HelpBox, "M-SS Cancel Button",
     };
 
-    private readonly SkirmishLobby _layout = new();
+    private readonly SkirmishLobby _layout;
     private readonly MultiplayerSession _session;
     private readonly bool _steam;
     private readonly List<string> _chat = new();
 
     /// <summary>Shows a session's lobby; <paramref name="steam"/> adds the invite button for the host.</summary>
-    public NetworkLobby(MultiplayerSession session, bool steam)
+    public NetworkLobby(MultiplayerSession session, bool steam, Func<int, string?>? strings)
     {
         _session = session;
         _steam = steam;
+        _layout = new SkirmishLobby { Strings = strings };
+        if (session.IsHost)
+        {
+            session.SetOptions(_layout.SaveOptions());
+        }
+
         session.ChatReceived += (speaker, text) =>
         {
             _chat.Add(speaker.Length > 0 ? $"{speaker}: {text}" : text);
@@ -69,6 +78,64 @@ public sealed class NetworkLobby : IMenuFormHost
     public int Tiles => Math.Max(SkirmishLobby.SizeTiles(_session.Setup.SizeIndex), SkirmishMap.SmallestSide(Math.Max(2, PlayingSeats())));
 
     private bool IsHost => _session.IsHost;
+
+    /// <summary>The game options as the host set them: ages, population, speed, variant, check boxes, difficulty.</summary>
+    public SkirmishLobby Options
+    {
+        get
+        {
+            if (!IsHost)
+            {
+                _layout.LoadOptions(_session.Setup.Options);
+            }
+
+            return _layout;
+        }
+    }
+
+    /// <summary>
+    /// The host's rules for the match: the lobby's options, and each playing seat's team, a seat on
+    /// the random team getting a numbered one. <paramref name="random"/> gives a number below its argument.
+    /// </summary>
+    public MatchRules BuildRules(Func<int, int> random)
+    {
+        var teams = new List<int>();
+        int players = PlayingSeats();
+        foreach (SeatInfo seat in _session.Setup.Seats)
+        {
+            if (seat.Plays)
+            {
+                teams.Add(seat.Team > TeamCount ? 1 + random(Math.Max(2, Math.Min(TeamCount, players))) : seat.Team);
+            }
+        }
+
+        return Options.BuildRules(random) with { Teams = teams };
+    }
+
+    /// <summary>A click on the variant button or picture: only the host changes it. True when the form should be shown again.</summary>
+    public bool Pressed(UiControl control)
+    {
+        if (!IsHost || !_layout.Pressed(control))
+        {
+            return false;
+        }
+
+        _session.SetOptions(_layout.SaveOptions());
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public int? SliderOf(UiControl control, out int steps) => Options.SliderOf(control, out steps);
+
+    /// <inheritdoc/>
+    public void Slid(UiControl control, int value)
+    {
+        if (IsHost)
+        {
+            _layout.Slid(control, value);
+            _session.SetOptions(_layout.SaveOptions());
+        }
+    }
 
     /// <inheritdoc/>
     public IReadOnlyList<UiControl> Arrange(IReadOnlyList<UiControl> controls)
@@ -136,12 +203,23 @@ public sealed class NetworkLobby : IMenuFormHost
         }
 
         int seat = SkirmishLobby.SeatOf(control.Name);
-        if (seat < 1 || seat > MatchSetup.SeatCount)
+        if (seat < 1)
+        {
+            // The game options belong to the single player lobby's own code.
+            return Options.Shows(control);
+        }
+
+        if (seat > MatchSetup.SeatCount)
         {
             return false;
         }
 
         SeatInfo info = _session.Setup.Seats[seat - 1];
+        if (control.Name.Contains("Team Button Player", StringComparison.Ordinal))
+        {
+            return info.Plays;
+        }
+
         bool hostSets = IsHost && info.Kind != SeatKind.Human;
         if (control.Name.Contains("Name Label Player", StringComparison.Ordinal))
         {
@@ -180,7 +258,12 @@ public sealed class NetworkLobby : IMenuFormHost
         }
 
         int seat = SkirmishLobby.SeatOf(control.Name);
-        if (seat < 1 || seat > MatchSetup.SeatCount)
+        if (seat < 1)
+        {
+            return Options.TextOf(control);
+        }
+
+        if (seat > MatchSetup.SeatCount)
         {
             return null;
         }
@@ -222,12 +305,47 @@ public sealed class NetworkLobby : IMenuFormHost
         }
 
         int seat = SkirmishLobby.SeatOf(control.Name);
-        if (seat < 1 || seat > MatchSetup.SeatCount)
+        if (seat < 1)
+        {
+            // Joiners see the host's choice only.
+            IReadOnlyList<string>? choices = Options.OptionsOf(control, out selected);
+            if (choices is null || IsHost || selected < 0 || selected >= choices.Count)
+            {
+                return choices;
+            }
+
+            string chosen = choices[selected];
+            selected = 0;
+            return new[] { chosen };
+        }
+
+        if (seat > MatchSetup.SeatCount)
         {
             return null;
         }
 
         SeatInfo info = _session.Setup.Seats[seat - 1];
+        if (control.Name.Contains("Team Button Player", StringComparison.Ordinal))
+        {
+            selected = Math.Clamp(info.Team, 0, TeamCount + 1);
+            var teams = new string[TeamCount + 2];
+            teams[0] = "-";
+            for (int team = 1; team <= TeamCount; team++)
+            {
+                teams[team] = team.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            teams[TeamCount + 1] = "?";
+            if (!MayEdit(seat - 1))
+            {
+                string chosen = teams[selected];
+                selected = 0;
+                return new[] { chosen };
+            }
+
+            return teams;
+        }
+
         if (control.Name.Contains("Civilization Combo Player", StringComparison.Ordinal))
         {
             selected = Math.Clamp(info.Nation, 0, Nation.Medieval.Count - 1);
@@ -264,13 +382,28 @@ public sealed class NetworkLobby : IMenuFormHost
         }
 
         int seat = SkirmishLobby.SeatOf(control.Name);
-        if (seat < 1 || seat > MatchSetup.SeatCount)
+        if (seat < 1)
+        {
+            if (IsHost)
+            {
+                _layout.Chosen(control, index);
+                _session.SetOptions(_layout.SaveOptions());
+            }
+
+            return;
+        }
+
+        if (seat > MatchSetup.SeatCount)
         {
             return;
         }
 
         SeatInfo info = _session.Setup.Seats[seat - 1];
-        if (control.Name.Contains("Name Combo", StringComparison.Ordinal))
+        if (control.Name.Contains("Team Button", StringComparison.Ordinal) && MayEdit(seat - 1))
+        {
+            _session.ChangeSeat(seat - 1, info.Nation, info.Color, Math.Clamp(index, 0, TeamCount + 1));
+        }
+        else if (control.Name.Contains("Name Combo", StringComparison.Ordinal))
         {
             _session.SetSeatKind(seat - 1, index switch { 0 => SeatKind.Open, 1 => SeatKind.Computer, _ => SeatKind.Closed }, "Computer");
         }
@@ -285,11 +418,16 @@ public sealed class NetworkLobby : IMenuFormHost
     }
 
     /// <inheritdoc/>
-    public bool? CheckedOf(UiControl control) => null;
+    public bool? CheckedOf(UiControl control) => Options.CheckedOf(control);
 
     /// <inheritdoc/>
     public void Toggled(UiControl control, bool ticked)
     {
+        if (IsHost)
+        {
+            _layout.Toggled(control, ticked);
+            _session.SetOptions(_layout.SaveOptions());
+        }
     }
 
     /// <inheritdoc/>
@@ -309,7 +447,7 @@ public sealed class NetworkLobby : IMenuFormHost
     public string? PictureOf(UiControl control, out bool dimmed)
     {
         dimmed = false;
-        return control.Name == SkirmishLobby.MapTypePicture ? MapTypePicker.TextureOf(MapType) : null;
+        return control.Name == SkirmishLobby.MapTypePicture ? MapTypePicker.TextureOf(MapType) : Options.PictureOf(control, out dimmed);
     }
 
     /// <inheritdoc/>

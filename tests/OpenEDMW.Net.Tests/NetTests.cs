@@ -23,11 +23,16 @@ public class CodecTests
         var setup = new MatchSetup { HostId = 77, Seed = 1234, MapType = 2, SizeIndex = 3, Tiles = 160 };
         setup.Seats[0] = new SeatInfo(SeatKind.Human, 77, "Hôst", 4, 7, 1);
         setup.Seats[5] = new SeatInfo(SeatKind.Computer, 0, "Computer", 2, 11, 2);
+        setup.Options = new byte[] { 1, 2, 3 };
+        setup.Rules = new MatchRules(6, 9, 500, GameVariant.Action, false, true, true, false, new[] { 1, 2 });
         writer.Clear();
         setup.Write(writer);
         var setupReader = new PacketReader(writer.Written);
         MatchSetup copy = MatchSetup.Read(ref setupReader);
         Assert.Equal(setup.Seats, copy.Seats);
+        Assert.Equal(setup.Options, copy.Options);
+        Assert.Equal(setup.Rules with { Teams = null }, copy.Rules! with { Teams = null });
+        Assert.Equal(new[] { 1, 2 }, copy.Rules!.Teams);
         Assert.Equal((77UL, 1234, 2, 3, 160), (copy.HostId, copy.Seed, copy.MapType, copy.SizeIndex, copy.Tiles));
         Assert.Equal(2, copy.PlayerOf(0) == 0 ? copy.Players.Count : -1);
         Assert.Equal(1, copy.PlayerOf(77));
