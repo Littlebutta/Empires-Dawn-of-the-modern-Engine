@@ -412,7 +412,8 @@ void fragment() {
         Texture2D? inherited,
         Color teamColor,
         List<(ArrayMesh Mesh, Transform3D Local)> parts,
-        int nextFrame = -1)
+        int nextFrame = -1,
+        List<string>? partNames = null)
     {
         Texture2D? shared = null;
         foreach (CemMaterial material in model.Materials)
@@ -471,12 +472,13 @@ void fragment() {
             if (surfaces.Count > 0)
             {
                 parts.Add((mesh, GodotAssetConverter.ToGodot(model.Frames[partFrame].Transform)));
+                partNames?.Add(model.Name);
             }
         }
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame);
+            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames);
         }
     }
 

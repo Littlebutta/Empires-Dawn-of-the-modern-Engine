@@ -64,6 +64,12 @@ public partial class TerrainView
 
         /// <summary>Ground covered by one loop of the walk cycle, in tiles; below 0 until measured.</summary>
         public float WalkStride { get; set; } = -1f;
+
+        /// <summary>What each drawn part of the model does on its own (a tank's turret turns, its wheels roll); null until the first frame is built.</summary>
+        public MovingPart[]? PartKinds { get; set; }
+
+        /// <summary>True when the model has a turret that aims on its own.</summary>
+        public bool HasTurret { get; set; }
     }
 
     private sealed class PlayUnit
@@ -77,6 +83,21 @@ public partial class TerrainView
         public Vector2 Current { get; set; }
 
         public float Yaw { get; set; }
+
+        /// <summary>Turn of the turret from straight ahead, in radians (tanks and other turreted models).</summary>
+        public float TurretYaw { get; set; }
+
+        /// <summary>Where the turret is turning to, from straight ahead.</summary>
+        public float TurretWanted { get; set; }
+
+        /// <summary>Roll of the wheels, in radians.</summary>
+        public float WheelSpin { get; set; }
+
+        /// <summary>The swing whose muzzle flash was last shown (its start tick); -1 before any.</summary>
+        public int FlashTick { get; set; } = -1;
+
+        /// <summary>Height the unit was last drawn at.</summary>
+        public float ShownHeight { get; set; }
 
         public bool WasMoving { get; set; }
 
@@ -230,6 +251,7 @@ public partial class TerrainView
         UpdateFogView();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         DrawShots((float)(_tickAccumulator / TickSeconds));
+        StepFlashes((float)delta);
         UpdateAmbience(delta);
         UpdateRallyFlag(delta);
         UpdateMoveArrows(delta);
@@ -1059,7 +1081,13 @@ public partial class TerrainView
             parts = new List<(ArrayMesh, Transform3D)>();
             if (_textureLoader is not null)
             {
-                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts, next);
+                var names = new List<string>();
+                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts, next, names);
+                if (group.PartKinds is null)
+                {
+                    group.PartKinds = names.ConvertAll(PartKindOf).ToArray();
+                    group.HasTurret = Array.IndexOf(group.PartKinds, MovingPart.Turret) >= 0;
+                }
             }
 
             group.FrameMeshes[key] = parts;
@@ -1219,7 +1247,22 @@ public partial class TerrainView
                 // Unit models face along their own +Y axis (measured from the walk cycles: feet on
                 // the ground slide toward -Y in every walking model).
                 float wanted = MathF.Atan2(-step.X, step.Y);
-                unit.Yaw = Mathf.LerpAngle(unit.Yaw, wanted, 0.25f);
+                if (unit.Group.HasTurret && fighting)
+                {
+                    // A tank keeps its hull still and swings its turret onto the target.
+                    unit.TurretWanted = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                }
+                else
+                {
+                    unit.Yaw = Mathf.LerpAngle(unit.Yaw, wanted, 0.25f);
+                }
+            }
+
+            TurnTurret(unit, id, moving, (float)delta);
+            if (moving)
+            {
+                // Wheels roll with the ground covered (their radius in the models is about 0.11).
+                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (step.Length() / Math.Max(0.01f, unit.Group.Scale) / 0.11f * (float)(delta / TickSeconds)), -Mathf.Pi, Mathf.Pi);
             }
 
             SceneryModel model = unit.Group.Model;
@@ -1243,6 +1286,7 @@ public partial class TerrainView
                 if (ShowSwing(unit, id, blend))
                 {
                     PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
+                    ShowGunfire(unit, id, position, unit.ShownHeight);
                     continue;
                 }
             }
@@ -1269,6 +1313,10 @@ public partial class TerrainView
             }
 
             PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
+            if ((fighting || aircraft) && _world.GetTarget(id) >= 0)
+            {
+                ShowGunfire(unit, id, position, unit.ShownHeight);
+            }
         }
     }
 
@@ -1356,11 +1404,21 @@ public partial class TerrainView
 
     private void PlaceUnit(PlayUnit unit, float column, float row, float height, float yaw)
     {
+        unit.ShownHeight = height;
         Transform3D placement = Placement(unit.Group.Scale, column, row, height, yaw);
         List<(ArrayMesh Mesh, Transform3D Local)> parts = unit.ShownParts;
+        MovingPart[]? kinds = unit.Group.PartKinds;
         for (int i = 0; i < unit.Nodes.Count && i < parts.Count; i++)
         {
-            unit.Nodes[i].Transform = placement * parts[i].Local;
+            MovingPart kind = kinds is not null && i < kinds.Length ? kinds[i] : MovingPart.Fixed;
+            Transform3D local = kind switch
+            {
+                // Turrets turn about their own base; wheels roll about their axle (the model's X).
+                MovingPart.Turret => parts[i].Local * new Transform3D(new Basis(Vector3.Up, unit.TurretYaw), Vector3.Zero),
+                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, unit.WheelSpin), Vector3.Zero),
+                _ => parts[i].Local,
+            };
+            unit.Nodes[i].Transform = placement * local;
         }
     }
 
