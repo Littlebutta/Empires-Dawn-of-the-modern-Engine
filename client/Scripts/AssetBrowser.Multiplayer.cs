@@ -87,6 +87,22 @@ public partial class AssetBrowser
     {
         SteamService.RunCallbacks();
         _net?.Poll();
+
+        // Automated check: the host starts once enough people sit in the lobby.
+        if (_net is { IsHost: true, Match: null } && int.TryParse(GetArgument("--net-autostart="), out int people))
+        {
+            int seated = 0;
+            foreach (SeatInfo seat in _net.Setup.Seats)
+            {
+                seated += seat.Kind == SeatKind.Human ? 1 : 0;
+            }
+
+            if (seated >= people)
+            {
+                StartNetworkGame();
+            }
+        }
+
         if (_netLobbyDirty && _netLobby is not null && _net?.Match is null && _menu.Visible)
         {
             _netLobbyDirty = false;
@@ -251,6 +267,7 @@ public partial class AssetBrowser
         }
 
         _mapPicker = null;
+        _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int orderTick) ? orderTick : 0;
         GD.Print($"Network match: seed {setup.Seed}, {setup.Tiles} tiles, {players.Count} players, this computer plays {match.LocalPlayer}{(match.IsHost ? " and hosts" : string.Empty)}.");
         StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names);
     }

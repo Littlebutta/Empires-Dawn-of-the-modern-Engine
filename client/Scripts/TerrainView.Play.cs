@@ -202,6 +202,7 @@ public partial class TerrainView
             }
 
             _tickAccumulator -= TickSeconds;
+            NetworkTickDone();
             RunComputerPlayers();
             StepTechTest();
             StepMoveTest();

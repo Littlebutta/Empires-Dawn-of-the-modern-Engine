@@ -155,6 +155,42 @@ public partial class TerrainView
         _netLabel.Text = text ?? string.Empty;
     }
 
+    /// <summary>For automated checks: the tick on which this computer's person orders all their units to the middle of the map; 0 for never.</summary>
+    public int CheckOrderTick { get; set; }
+
+    /// <summary>
+    /// After each tick of a network match: prints the checksum every 200 ticks so the logs of
+    /// two computers can be compared, and gives the automated check's order.
+    /// </summary>
+    private void NetworkTickDone()
+    {
+        if (Lockstep is null || _world is null)
+        {
+            return;
+        }
+
+        if (_world.Tick % 200 == 0)
+        {
+            GD.Print($"Net check: tick {_world.Tick} checksum {_world.ComputeChecksum():X16}");
+        }
+
+        if (CheckOrderTick > 0 && _world.Tick == CheckOrderTick && _humanPlayer > 0)
+        {
+            var units = new List<int>();
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (_world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer && !_playUnits[id].Building)
+                {
+                    units.Add(id);
+                }
+            }
+
+            int middle = _world.Grid.Width / 2;
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, units.ToArray(), FixVector2.FromInts(middle, middle)));
+            GD.Print($"Net check: player {_humanPlayer} sends {units.Count} units to the middle.");
+        }
+    }
+
     private void OnDesync(int turn, int player)
     {
         _netNote = $"The games drifted apart at {turn * LockstepSession.TicksPerTurn * TickSeconds:0.0} s (player {player}). Please report this.";
