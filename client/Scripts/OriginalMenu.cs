@@ -347,13 +347,16 @@ public partial class OriginalMenu : Control
                     return;
                 }
 
-                Place(MakeLabel(text, font, color, control.Alignment, wrap: false), control.Rect, font);
+                Label plain = MakeLabel(text, font, color, control.Alignment, wrap: false);
+                BackLabel(plain);
+                Place(plain, control.Rect, font);
                 break;
 
             case UiControlKind.TextBox:
             case UiControlKind.MultiLineLabel:
                 Label box = MakeLabel(_help is null ? RestingNote : string.Empty, font, color, control.Alignment, wrap: true);
                 _help ??= box;
+                BackLabel(box);
                 Place(box, control.Rect, font);
                 break;
 
@@ -364,6 +367,32 @@ public partial class OriginalMenu : Control
                 break;
         }
     }
+
+    /// <summary>
+    /// Text laid straight on a window's light picture gets the same dark fill the game's buttons
+    /// have behind their words (Devin: white text was hard to read on the parchment).
+    /// </summary>
+    private void BackLabel(Label label)
+    {
+        if (_form is not null && _form.Name.StartsWith("Main Menu", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var fill = new StyleBoxFlat
+        {
+            BgColor = LabelFill,
+            ContentMarginLeft = 6f,
+            ContentMarginRight = 6f,
+            ContentMarginTop = 2f,
+            ContentMarginBottom = 2f,
+        };
+        fill.SetCornerRadiusAll(3);
+        label.AddThemeStyleboxOverride("normal", fill);
+    }
+
+    /// <summary>The dark brown-black inside the game's button art, a little see-through.</summary>
+    private static readonly Color LabelFill = new(0.12f, 0.10f, 0.07f, 0.78f);
 
     private Label MakeLabel(string text, UiFont? font, Color color, int alignment, bool wrap)
     {
