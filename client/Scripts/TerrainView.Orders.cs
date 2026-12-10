@@ -100,6 +100,32 @@ public partial class TerrainView
         return _selected.Count > 0;
     }
 
+    /// <summary>
+    /// Automated check: selects the first building of a player and gives it a rally point a few
+    /// tiles away. Returns a one-line summary.
+    /// </summary>
+    public string RunRallyTest(int player)
+    {
+        if (_world is null)
+        {
+            return "Rally test: no match is running";
+        }
+
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Building && _world.GetOwner(id) == player)
+            {
+                _selected.Clear();
+                _selected.Add(id);
+                Vector2 tile = ToVector(_world.GetPosition(id)) + new Vector2(4f, 3f);
+                OrderRally(tile);
+                return $"Rally test: building {id} of player {player} sends units to {tile.X:0.0}, {tile.Y:0.0}";
+            }
+        }
+
+        return $"Rally test: player {player} has no building";
+    }
+
     /// <summary>Gives the selected buildings a rally point: the units they train walk there.</summary>
     private void OrderRally(Vector2 tile)
     {
