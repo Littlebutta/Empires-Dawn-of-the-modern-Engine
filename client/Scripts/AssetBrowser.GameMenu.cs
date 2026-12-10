@@ -237,6 +237,8 @@ public partial class AssetBrowser
     /// What an object type can make at the human nation's first epoch: every object entry of the
     /// technology table that names it as its maker, with the picture and place of its button.
     /// </summary>
+    private const string PlaceholderPicture = "zut_smileyface";
+
     private IReadOnlyList<Production> FindProductions(int makerTypeId)
     {
         const int Epoch = 5;
@@ -263,6 +265,12 @@ public partial class AssetBrowser
             }
 
             GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
+            if (button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal))
+            {
+                // Entries the game never shows have no button, or the table's stand-in picture.
+                continue;
+            }
+
             string name = _gameMenu?.TextOfString(entry.NameStringId) ?? string.Empty;
             found.Add(new Production(
                 entry.ObjectId,

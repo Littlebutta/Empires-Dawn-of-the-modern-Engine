@@ -366,7 +366,7 @@ public sealed partial class GameHud : Control
         Font face = _fontFor(font);
         Rect2 area = Place(control.Rect);
         // Never taller than its line, never wider than its place.
-        int size = Math.Max(8, Mathf.RoundToInt(Mathf.Min((font?.Size ?? 10) * PointsToPixels * Unit / DesignHeight, area.Size.Y * 0.8f)));
+        int size = Math.Max(8, Mathf.RoundToInt(Mathf.Min((font?.Size ?? 10) * PointsToPixels * Unit / DesignHeight, area.Size.Y * 0.68f)));
         float width = face.GetStringSize(text, HorizontalAlignment.Left, -1f, size).X;
         if (width > area.Size.X && width > 0f)
         {
@@ -465,7 +465,8 @@ public sealed partial class GameHud : Control
                 continue;
             }
 
-            Rect2 area = Place(place.Rect).Grow(-1f);
+            // The button rows start at the unit box and run right from there, whatever the screen's width.
+            Rect2 area = Place(place.Rect, Side.Left).Grow(-1f);
             bool hover = area.HasPoint(_pointer) && button.Enabled;
             DrawRect(area, new Color(0.08f, 0.07f, 0.06f, 0.85f));
             Texture2D? picture = button.Icon is null ? null : TextureOf(button.Icon);
