@@ -12,7 +12,7 @@ namespace OpenEDMW.Client;
 /// </summary>
 public partial class TerrainView
 {
-    private PanelContainer? _nationChoice;
+    private Control? _nationChoice;
 
     /// <summary>Each player's starting nation, for the nations the computer players may join.</summary>
     public IReadOnlyDictionary<int, Nation>? PlayerNations { get; set; }
@@ -111,7 +111,8 @@ public partial class TerrainView
                 IconAlignment = HorizontalAlignment.Center,
                 VerticalIconAlignment = VerticalAlignment.Top,
                 ExpandIcon = true,
-                CustomMinimumSize = new Vector2(120f, 120f),
+                CustomMinimumSize = new Vector2(150f, 120f),
+                ClipText = true,
                 Disabled = !CanAfford(_humanPlayer, choice.Cost),
                 TooltipText = $"{choice.Name} ({CostText(choice.Cost)})",
             };
@@ -120,6 +121,7 @@ public partial class TerrainView
                 button.Icon = picture;
             }
 
+            button.AddThemeConstantOverride("icon_max_width", 96);
             button.Pressed += () => ChooseNation(building, picked);
             row.AddChild(button);
         }
@@ -127,12 +129,13 @@ public partial class TerrainView
         var cancel = new Button { Text = "Cancel" };
         cancel.Pressed += CloseNationChoice;
         column.AddChild(cancel);
-        // Over the map and the bar, like the bar itself.
-        _container.AddChild(frame);
-        frame.SetAnchorsPreset(LayoutPreset.Center);
-        frame.GrowHorizontal = GrowDirection.Both;
-        frame.GrowVertical = GrowDirection.Both;
-        _nationChoice = frame;
+        // Over the map and the bar, in the middle of the window whatever its size.
+        var middle = new CenterContainer { Name = "NationChoice", MouseFilter = Control.MouseFilterEnum.Ignore };
+        middle.AddChild(frame);
+        frame.Name = "NationChoiceFrame";
+        _container.AddChild(middle);
+        middle.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        _nationChoice = middle;
         Sounds?.Play("game-select building");
     }
 

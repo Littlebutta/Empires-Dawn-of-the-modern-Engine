@@ -141,7 +141,14 @@ public partial class OriginalMenu
     private bool AddHostedControl(UiControl control, UiFont? font, string text)
     {
         IMenuFormHost host = _host!;
-        switch ((int)control.Kind)
+        int kind = (int)control.Kind;
+        if (control.Kind == UiControlKind.Label && host.OptionsOf(control, out _) is { Count: > 0 })
+        {
+            // The host turned a caption into a drop-down list (the lobby's difficulty).
+            kind = ComboKind;
+        }
+
+        switch (kind)
         {
             case ComboKind:
             {
@@ -419,15 +426,14 @@ public partial class OriginalMenu
     /// <summary>The game's own window frame ("EEGenericBack") as a box for pop-ups.</summary>
     private StyleBox GameFrame()
     {
-        Texture2D? art = _loadTexture("eegenericback");
-        if (art is null)
+        // Dark with a gold rim like the game's buttons: the parchment frame made white words hard to read.
+        var box = new StyleBoxFlat
         {
-            return new StyleBoxFlat { BgColor = new Color(0.1f, 0.09f, 0.07f, 0.95f), BorderColor = new Color(0.82f, 0.68f, 0.2f) };
-        }
-
-        float rim = art.GetWidth() / 8f;
-        var box = new StyleBoxTexture { Texture = art };
-        box.SetTextureMarginAll(rim);
+            BgColor = new Color(0.09f, 0.08f, 0.06f, 0.96f),
+            BorderColor = new Color(0.82f, 0.68f, 0.2f),
+        };
+        box.SetBorderWidthAll(2);
+        box.SetCornerRadiusAll(3);
         box.SetContentMarginAll(10f);
         return box;
     }

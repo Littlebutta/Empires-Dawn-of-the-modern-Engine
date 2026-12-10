@@ -18,7 +18,7 @@ global uniform sampler2D fog_map;
 global uniform sampler2D fog_swirl;
 global uniform vec4 fog_area;
 const vec3 FOG_HAZE = vec3(0.70, 0.77, 0.80);
-const float FOG_DIM = 0.62;
+const float FOG_DIM = 0.5;
 // The game's own swirling fog picture (advancedfogofwar), two layers drifting across each other.
 float fog_swirls(vec3 world) {
     vec2 p = vec2(world.x, -world.z);
@@ -43,7 +43,8 @@ vec2 fog_state(vec3 world) {
         f = 0.0;
     }
     float wisp = (smoothstep(0.72, 1.0, swirl) - 0.5) * 0.3;
-    return vec2(smoothstep(0.1, 0.5, f - wisp), smoothstep(0.55, 0.9, f));
+    // Explored land (0.5) is never hazed, only darkened; the haze stays on unexplored ground.
+    return vec2(smoothstep(0.05, 0.3, f - wisp), smoothstep(0.55, 0.9, f));
 }
 // Colour of a fogged surface: the haze over ground nobody has explored lets a trace of it show.
 vec3 fog_albedo(vec3 colour, vec2 fog) {

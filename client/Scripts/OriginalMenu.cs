@@ -347,9 +347,26 @@ public partial class OriginalMenu : Control
                     return;
                 }
 
-                Label plain = MakeLabel(text, font, color, control.Alignment, wrap: false);
-                BackLabel(plain);
-                Place(plain, control.Rect, font);
+                if (_form is not null && !_form.Name.StartsWith("Main Menu", StringComparison.OrdinalIgnoreCase)
+                    && control.Rect.Bottom - control.Rect.Top >= 0.02f)
+                {
+                    // Words on a window sit in the game's gold-rimmed button frame, like the buttons
+                    // beside them (Devin: plain text was hard to read on the parchment).
+                    Place(new TextButton
+                    {
+                        Art = _loadTexture("eegenericbutton"),
+                        Text = text,
+                        TextFont = FontFor(font),
+                        Color = color,
+                        HoverColor = color,
+                        Shadow = font?.Shadow ?? true,
+                        Alignment = 2,
+                        Passive = true,
+                    }, control.Rect, font);
+                    break;
+                }
+
+                Place(MakeLabel(text, font, color, control.Alignment, wrap: false), control.Rect, font);
                 break;
 
             case UiControlKind.TextBox:
@@ -382,6 +399,11 @@ public partial class OriginalMenu : Control
         var fill = new StyleBoxFlat
         {
             BgColor = LabelFill,
+            BorderColor = new Color(0.78f, 0.62f, 0.22f),
+            BorderWidthLeft = 2,
+            BorderWidthRight = 2,
+            BorderWidthTop = 2,
+            BorderWidthBottom = 2,
             ContentMarginLeft = 6f,
             ContentMarginRight = 6f,
             ContentMarginTop = 2f,
@@ -553,8 +575,17 @@ public partial class OriginalMenu : Control
 
         public int Alignment { get; init; } = 2;
 
+        /// <summary>True for words in a frame that cannot be clicked: no hover light, clicks pass through.</summary>
+        public bool Passive { get; init; }
+
         public override void _Ready()
         {
+            if (Passive)
+            {
+                MouseFilter = MouseFilterEnum.Ignore;
+                return;
+            }
+
             MouseDefaultCursorShape = CursorShape.PointingHand;
             MouseEntered += () =>
             {

@@ -56,11 +56,14 @@ public sealed class SkirmishLobby : IMenuFormHost
         "M-SS Player Label", "M-SS Civilization Label", "M-SS Colors Label", "M-SS Map Type Title",
         "M-SS Map Size Title", "M-SS Map Size Combo", MapTypeButton, MapTypePicture, "M-SS Help Text Box",
         "M-SS Start Game Button", "M-SS Cancel Button",
-        "M-SS Difficulty Title", DifficultySlider, "M-SS Difficulty Label",
+        "M-SS Difficulty Title", DifficultyLabel,
     };
 
     /// <summary>The slider of the computer players' difficulty, in the form where the original has it.</summary>
     public const string DifficultySlider = "M-SS Difficulty Slider";
+
+    /// <summary>The caption under the difficulty title; shown as a drop-down list of the levels.</summary>
+    public const string DifficultyLabel = "M-SS Difficulty Label";
 
     /// <summary>The game's names of the difficulty levels (strings 32900 to 32904), easiest first.</summary>
     private static readonly (int StringId, string Fallback)[] DifficultyNames =
@@ -267,11 +270,6 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <inheritdoc/>
     public string? TextOf(UiControl control)
     {
-        if (control.Name == "M-SS Difficulty Label")
-        {
-            (int id, string fallback) = DifficultyNames[Difficulty];
-            return Strings?.Invoke(id) is { Length: > 0 } name ? name : fallback;
-        }
 
         if (control.Name == MapTypeButton)
         {
@@ -307,6 +305,20 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
 
             return labels;
+        }
+
+        if (control.Name == DifficultyLabel)
+        {
+            // A drop-down list of the game's own level names (Devin found the slider hard to use).
+            selected = Difficulty;
+            var levels = new string[DifficultyNames.Length];
+            for (int i = 0; i < levels.Length; i++)
+            {
+                (int id, string fallback) = DifficultyNames[i];
+                levels[i] = Strings?.Invoke(id) is { Length: > 0 } name ? name : fallback;
+            }
+
+            return levels;
         }
 
         int seat = SeatOf(control.Name);
@@ -364,6 +376,12 @@ public sealed class SkirmishLobby : IMenuFormHost
         if (control.Name == "M-SS Map Size Combo")
         {
             _size = Math.Clamp(index, 0, Sizes.Length - 1);
+            return;
+        }
+
+        if (control.Name == DifficultyLabel)
+        {
+            Difficulty = Math.Clamp(index, 0, DifficultyNames.Length - 1);
             return;
         }
 
