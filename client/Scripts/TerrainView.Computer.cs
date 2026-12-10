@@ -15,8 +15,8 @@ public partial class TerrainView
     /// <summary>How often each computer player thinks, in simulation ticks (two seconds).</summary>
     private const int ComputerThinkTicks = 40;
 
-    /// <summary>How many citizens a computer player trains up to.</summary>
-    private const int ComputerCitizens = 14;
+    /// <summary>The most citizens a computer player ever keeps, whatever its needs.</summary>
+    private const int ComputerCitizenLimit = 80;
 
     /// <summary>How many soldiers a computer player gathers before it marches on the nearest enemy.</summary>
     private const int ComputerArmySize = 8;
@@ -131,6 +131,7 @@ public partial class TerrainView
         ComputerArmy(player);
 
         bool advancing = _world.IsAdvancing(player);
+        int wanted = WantedCitizens(player, advancing);
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != player
@@ -164,7 +165,7 @@ public partial class TerrainView
             Production? citizen = makes.Find(item => citizenTypes.Contains(item.TypeId) && _world.IsTypeAvailable(player, item.TypeId));
             if (citizen is not null)
             {
-                if (citizens < ComputerCitizens && CanPay(player, citizen.Cost))
+                if (citizens < wanted && CanPay(player, citizen.Cost))
                 {
                     _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, citizen.TypeId));
                     citizens++;
@@ -190,6 +191,81 @@ public partial class TerrainView
             }
         }
     }
+
+    /// <summary>
+    /// How many citizens a computer player wants now. It starts from enough hands to keep every resource
+    /// worked (12), then adds what its spending needs: 4 for each building that trains soldiers, 1 for
+    /// every 2 soldiers it keeps, 6 while it saves up for the next age, and 3 for each resource it is
+    /// nearly out of. It never wants more than there are resources left to work, nor more than 80.
+    /// </summary>
+    private int WantedCitizens(int player, bool advancing)
+    {
+        if (_world is null)
+        {
+            return 0;
+        }
+
+        int wanted = 12;
+        int soldiers = 0;
+        bool canAdvance = false;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+            {
+                continue;
+            }
+
+            int type = _world.GetTypeId(id);
+            if (_playUnits[id].Building)
+            {
+                if (_world.IsUnderConstruction(id))
+                {
+                    continue;
+                }
+
+                if (_makes.TryGetValue(type, out List<Production>? makes) && makes.Count > 0
+                    && !makes.Exists(item => _world.IsTypeAvailable(player, item.TypeId) && IsCitizenType(item.TypeId)))
+                {
+                    wanted += 4;
+                }
+
+                if (_researchAt.TryGetValue(type, out List<Research>? researches)
+                    && researches.Exists(item => item.FromEpoch == _world.GetEpoch(player)))
+                {
+                    canAdvance = true;
+                }
+            }
+            else if (!_world.IsGatherer(id))
+            {
+                soldiers++;
+            }
+        }
+
+        wanted += soldiers / 2;
+        if (canAdvance || advancing)
+        {
+            wanted += 6;
+        }
+
+        foreach ((ResourceKind kind, _) in ComputerWants)
+        {
+            if (_world.GetStockpile(player, kind) < 200)
+            {
+                wanted += 3;
+            }
+        }
+
+        int nodesLeft = 0;
+        for (int node = 0; node < _world.ResourceNodeCount; node++)
+        {
+            nodesLeft += _world.GetNodeAmount(node) > 0 ? 1 : 0;
+        }
+
+        return Math.Min(Math.Min(wanted, ComputerCitizenLimit), Math.Max(4, nodesLeft * 2));
+    }
+
+    /// <summary>True for the citizen types of any nation (they gather).</summary>
+    private bool IsCitizenType(int typeId) => _resolveScenery?.Invoke(typeId) is { FamilyId: CitizenFamily };
 
     private static int Total(TrainCost cost) => cost.Wood + cost.Stone + cost.Food + cost.Gold;
 
