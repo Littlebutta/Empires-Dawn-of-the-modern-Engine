@@ -100,7 +100,7 @@ public partial class AssetBrowser : Control
                 ShowLobby();
                 if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--map-picker") && _lobby is not null)
                 {
-                    _mapPicker = new MapTypePicker(_lobby.MapType);
+                    _mapPicker = new MapTypePicker(_lobby.MapType, id => _originalMenu?.TextOfString(id));
                     ShowLobby();
                 }
 

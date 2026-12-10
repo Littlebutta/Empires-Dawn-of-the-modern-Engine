@@ -393,7 +393,7 @@ public partial class OriginalMenu
             return;
         }
 
-        var strip = new ScrollStrip(position, visible, total, _loadTexture("eegenericback"), _loadTexture("eegenericbutton_gold") ?? _loadTexture("eegenericbutton"));
+        var strip = new ScrollStrip(position, visible, total, _loadTexture("eegenericback"), _loadTexture("eegenericbutton_gold") ?? _loadTexture("eegenericbutton"), _loadTexture("uicontrols"));
         strip.Paged += steps =>
         {
             if (_host is not null && _host.Scrolled(steps))
@@ -418,9 +418,11 @@ public partial class OriginalMenu
         private readonly int _total;
         private readonly Texture2D? _trackArt;
         private readonly Texture2D? _thumbArt;
+        private readonly Texture2D? _arrowArt;
 
-        public ScrollStrip(int position, int visible, int total, Texture2D? trackArt, Texture2D? thumbArt)
+        public ScrollStrip(int position, int visible, int total, Texture2D? trackArt, Texture2D? thumbArt, Texture2D? arrowArt)
         {
+            _arrowArt = arrowArt;
             _position = position;
             _visible = visible;
             _total = Math.Max(1, total);
@@ -435,13 +437,20 @@ public partial class OriginalMenu
         /// <summary>The thumb was grabbed; the value is how far below the thumb's top the pointer is, in pixels.</summary>
         public event Action<float>? Grabbed;
 
-        private Rect2 Thumb => new(0f, Size.Y * _position / _total, Size.X, Mathf.Max(12f, Size.Y * _visible / _total));
+        /// <summary>Height of the arrow button at each end; none when the game's control art is missing.</summary>
+        private float Arrow => _arrowArt is null ? 0f : Size.X;
+
+        private float TrackTop => Arrow;
+
+        private float TrackHeight => Mathf.Max(1f, Size.Y - (2f * Arrow));
+
+        private Rect2 Thumb => new(0f, TrackTop + (TrackHeight * _position / _total), Size.X, Mathf.Max(12f, TrackHeight * _visible / _total));
 
         /// <summary>How many rows to scroll so that the thumb's top comes to a height on screen.</summary>
         public int StepsTo(float globalTop)
         {
-            float local = globalTop - GlobalPosition.Y;
-            int wanted = Mathf.RoundToInt(local / Mathf.Max(1f, Size.Y) * _total);
+            float local = globalTop - GlobalPosition.Y - TrackTop;
+            int wanted = Mathf.RoundToInt(local / TrackHeight * _total);
             return Math.Clamp(wanted, 0, _total - _visible) - _position;
         }
 
@@ -454,7 +463,15 @@ public partial class OriginalMenu
 
             AcceptEvent();
             Rect2 thumb = Thumb;
-            if (thumb.HasPoint(button.Position))
+            if (button.Position.Y < Arrow)
+            {
+                Paged?.Invoke(-1);
+            }
+            else if (button.Position.Y > Size.Y - Arrow)
+            {
+                Paged?.Invoke(1);
+            }
+            else if (thumb.HasPoint(button.Position))
             {
                 Grabbed?.Invoke(button.Position.Y - thumb.Position.Y);
             }
@@ -466,9 +483,18 @@ public partial class OriginalMenu
 
         public override void _Draw()
         {
-            var whole = new Rect2(Vector2.Zero, Size);
+            var whole = new Rect2(0f, TrackTop, Size.X, TrackHeight);
             DrawRect(whole, new Color(0.05f, 0.04f, 0.03f, 0.75f));
             Slice(_trackArt, whole, 3f);
+            if (_arrowArt is not null)
+            {
+                // The game's control sheet is a grid of six by six buttons; the up arrow is the third of
+                // the second row and the down arrow the fifth.
+                float cell = _arrowArt.GetWidth() / 6f;
+                DrawTextureRectRegion(_arrowArt, new Rect2(0f, 0f, Size.X, Arrow), new Rect2(2f * cell, cell, cell, cell));
+                DrawTextureRectRegion(_arrowArt, new Rect2(0f, Size.Y - Arrow, Size.X, Arrow), new Rect2(4f * cell, cell, cell, cell));
+            }
+
             DrawRect(Thumb.Grow(-2f), new Color(0.45f, 0.33f, 0.1f));
             Slice(_thumbArt, Thumb.Grow(-1f), 4f);
         }

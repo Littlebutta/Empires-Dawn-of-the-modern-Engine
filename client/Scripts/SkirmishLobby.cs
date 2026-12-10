@@ -164,7 +164,8 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
         }
 
-        area = new UiRect(right + 0.004f, top, right + 0.018f, bottom);
+        // Kept left of the map options, which begin where the rows' last column ends.
+        area = new UiRect(right - 0.018f, top, right - 0.002f, bottom);
         position = _scroll;
         visible = VisibleRows;
         total = Seats;

@@ -25,27 +25,59 @@ public sealed class MapTypePicker : IMenuFormHost
     private const string ButtonPrefix = "LRMS Random Map Button";
     private const string TextPrefix = "LRMS Random Map Text";
 
-    private static readonly (string Title, string Texture, SkirmishMapType? Type, string About)[] Entries =
+    /// <summary>What a slot of the window stands for.</summary>
+    private enum Pick
     {
-        ("Plains", "plains", SkirmishMapType.Plains, "Open land with gentle hills. Every player starts on the same landmass."),
-        ("Highlands", "highlands", SkirmishMapType.Highlands, "Mountains and cliffs divide the land into valleys and passes."),
-        ("Continental", "continental", SkirmishMapType.Continental, "One large continent with the sea around it."),
-        ("Small Islands", "small islands", SkirmishMapType.Islands, "Each player starts on an island. Ships are not in OpenEDMW yet, so players cannot reach each other."),
-        ("Large Islands", "large islands", null, string.Empty),
-        ("Team Islands", "team islands", null, string.Empty),
-        ("Mediterranean", "mediterranean", null, string.Empty),
-        ("Coastal", "coastal", null, string.Empty),
-        ("Rivers", "rivers", null, string.Empty),
-        ("Caspian Sea", "caspian sea", null, string.Empty),
-        ("Channels", "channels", null, string.Empty),
-        ("Oceania", "oceania", null, string.Empty),
-        ("Peloponnese", "defaultrandommap", null, string.Empty),
+        /// <summary>One map type.</summary>
+        One,
+
+        /// <summary>Any map type, chosen by chance.</summary>
+        Random,
+
+        /// <summary>One of the tournament map types, chosen by chance.</summary>
+        Tournament,
+    }
+
+    /// <summary>
+    /// The window's slots in order: title, picture, the generator's type (null when OpenEDMW cannot make it yet),
+    /// the game's own help text (string id) and what the slot stands for.
+    /// </summary>
+    private static readonly (string Title, string Texture, SkirmishMapType? Type, int HelpId, Pick Pick)[] Entries =
+    {
+        ("Plains", "plains", SkirmishMapType.Plains, 26908, Pick.One),
+        ("Highlands", "highlands", SkirmishMapType.Highlands, 26905, Pick.One),
+        ("Continental", "continental", SkirmishMapType.Continental, 26904, Pick.One),
+        ("Small Islands", "small islands", SkirmishMapType.Islands, 26910, Pick.One),
+        ("Large Islands", "large islands", null, 26906, Pick.One),
+        ("Team Islands", "team islands", null, 26911, Pick.One),
+        ("Mediterranean", "mediterranean", null, 26907, Pick.One),
+        ("Coastal", "coastal", null, 26903, Pick.One),
+        ("Rivers", "rivers", null, 26909, Pick.One),
+        ("Caspian Sea", "caspian sea", null, 26901, Pick.One),
+        ("Channels", "channels", null, 26902, Pick.One),
+        ("Oceania", "oceania", null, 26912, Pick.One),
+        ("Peloponnese", "defaultrandommap", null, 26916, Pick.One),
+        ("Random", "random", null, 26914, Pick.Random),
+        ("Tourney", "tournament random", null, 26915, Pick.Tournament),
     };
+
+    /// <summary>The tournament map types OpenEDMW can generate (the game's list also has Coastal, Mediterranean and Rivers).</summary>
+    private static readonly SkirmishMapType[] TournamentTypes = { SkirmishMapType.Continental, SkirmishMapType.Plains };
+
+    private readonly Func<int, string?> _text;
+    private int _entry = -1;
 
     private string? _refused;
 
     /// <summary>Opens the window with a map type already picked.</summary>
-    public MapTypePicker(SkirmishMapType current) => Selected = current;
+    /// <param name="current">The map type chosen so far.</param>
+    /// <param name="text">Looks up a text of the game by its string id.</param>
+    public MapTypePicker(SkirmishMapType current, Func<int, string?>? text = null)
+    {
+        Selected = current;
+        _text = text ?? (_ => null);
+        _entry = Array.FindIndex(Entries, entry => entry.Type == current);
+    }
 
     /// <summary>The map type picked in the window.</summary>
     public SkirmishMapType Selected { get; private set; }
@@ -53,7 +85,7 @@ public sealed class MapTypePicker : IMenuFormHost
     /// <summary>The texture with the game's picture of a map type.</summary>
     public static string TextureOf(SkirmishMapType type)
     {
-        foreach ((_, string texture, SkirmishMapType? entry, _) in Entries)
+        foreach ((_, string texture, SkirmishMapType? entry, _, _) in Entries)
         {
             if (entry == type)
             {
@@ -67,7 +99,7 @@ public sealed class MapTypePicker : IMenuFormHost
     /// <summary>The name of a map type as the window shows it.</summary>
     public static string TitleOf(SkirmishMapType type)
     {
-        foreach ((string title, _, SkirmishMapType? entry, _) in Entries)
+        foreach ((string title, _, SkirmishMapType? entry, _, _) in Entries)
         {
             if (entry == type)
             {
@@ -87,18 +119,29 @@ public sealed class MapTypePicker : IMenuFormHost
             return false;
         }
 
-        if (Entries[entry].Type is not SkirmishMapType type)
+        SkirmishMapType type;
+        switch (Entries[entry].Pick)
         {
-            _refused = Entries[entry].Title;
-            return true;
+            case Pick.Random:
+                type = Enum.GetValues<SkirmishMapType>()[Random.Shared.Next(Enum.GetValues<SkirmishMapType>().Length)];
+                break;
+            case Pick.Tournament:
+                type = TournamentTypes[Random.Shared.Next(TournamentTypes.Length)];
+                break;
+            default:
+                if (Entries[entry].Type is not SkirmishMapType one)
+                {
+                    _refused = Entries[entry].Title;
+                    _entry = entry;
+                    return true;
+                }
+
+                type = one;
+                break;
         }
 
         _refused = null;
-        if (type == Selected)
-        {
-            return false;
-        }
-
+        _entry = entry;
         Selected = type;
         return true;
     }
@@ -118,8 +161,8 @@ public sealed class MapTypePicker : IMenuFormHost
         int entry = EntryOf(control.Name, TextPrefix);
         if (entry >= 0)
         {
-            (string title, _, SkirmishMapType? type, _) = Entries[entry];
-            return type == Selected ? "> " + title + " <" : title;
+            string title = Entries[entry].Title;
+            return entry == _entry && _refused is null ? "> " + title + " <" : title;
         }
 
         return null;
@@ -130,24 +173,24 @@ public sealed class MapTypePicker : IMenuFormHost
     {
         get
         {
+            if (_entry < 0)
+            {
+                return string.Empty;
+            }
+
+            (string title, _, _, int helpId, Pick pick) = Entries[_entry];
+            string help = _text(helpId)?.Trim() ?? string.Empty;
             if (_refused is not null)
             {
-                return _refused + " maps cannot be generated in OpenEDMW yet.";
+                return title + ": " + help + " (OpenEDMW cannot generate this map yet.)";
             }
 
-            foreach ((string title, _, SkirmishMapType? type, string about) in Entries)
-            {
-                if (type == Selected)
-                {
-                    return title + ": " + about;
-                }
-            }
-
-            return string.Empty;
+            return pick == Pick.One
+                ? title + ": " + help
+                : title + ": " + help + " (This time: " + TitleOf(Selected) + ".)";
         }
     }
 
-    /// <inheritdoc/>
     public string? PictureOf(UiControl control, out bool dimmed)
     {
         dimmed = false;
@@ -157,7 +200,7 @@ public sealed class MapTypePicker : IMenuFormHost
             return null;
         }
 
-        dimmed = Entries[entry].Type is null;
+        dimmed = Entries[entry].Type is null && Entries[entry].Pick == Pick.One;
         return Entries[entry].Texture;
     }
 
