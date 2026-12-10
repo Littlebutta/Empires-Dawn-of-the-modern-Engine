@@ -52,6 +52,8 @@ public sealed partial class GameHud : Control
     private Rect2 _idleArea;
     private readonly List<(string? Icon, float Health)> _selectedUnits = new();
     private readonly List<Rect2> _unitAreas = new();
+    private readonly List<(string? Icon, string Name, float Progress)> _queue = new();
+    private readonly List<(Rect2 Area, string Tip)> _queueAreas = new();
     private readonly List<(Rect2 Area, string Tip)> _storedAreas = new();
     private Rect2 _speedArea;
     private Vector2 _pointer = new(-1f, -1f);
@@ -140,17 +142,178 @@ public sealed partial class GameHud : Control
         return false;
     }
 
+    /// <summary>Separates a button's short tip from its help text in the tooltip string.</summary>
+    private const char HelpMark = '\u001f';
+
+    private static readonly System.Text.RegularExpressions.Regex HelpCode = new(
+        @"/t\[(?<texture>[^\]]*)\]|/co(?<preset>\d+)|/fb|/fn|/r(?<r>\d+)/g(?<g>\d+)/b(?<b>\d+)|\\n|\n|/[a-z]+\d*(\[\])?",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The pop-up for a button: its name and cost, then the game's own help text with its codes
+    /// read (pictures such as the bullets, bold labels, colours). The frame and colours are mine.
+    /// </summary>
+    public override GodotObject? _MakeCustomTooltip(string forText)
+    {
+        if (string.IsNullOrEmpty(forText))
+        {
+            return null;
+        }
+
+        string[] parts = forText.Split(HelpMark, 2);
+        var text = new RichTextLabel
+        {
+            BbcodeEnabled = false,
+            FitContent = true,
+            ScrollActive = false,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(parts.Length > 1 ? 360f : 0f, 0f),
+        };
+        if (parts.Length == 1)
+        {
+            text.AutowrapMode = TextServer.AutowrapMode.Off;
+        }
+
+        Font bold = _fontFor(null);
+        text.AddThemeColorOverride("default_color", new Color(0.95f, 0.92f, 0.85f));
+        text.PushColor(new Color(1f, 0.86f, 0.45f));
+        text.AddText(parts[0]);
+        text.Pop();
+        if (parts.Length > 1)
+        {
+            text.Newline();
+            AddGameText(text, parts[1], bold);
+        }
+
+        var frame = new PanelContainer();
+        frame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.07f, 0.05f, 0.92f),
+            BorderColor = new Color(0.7f, 0.58f, 0.3f),
+            BorderWidthBottom = 1,
+            BorderWidthTop = 1,
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            ContentMarginLeft = 8,
+            ContentMarginRight = 8,
+            ContentMarginTop = 6,
+            ContentMarginBottom = 6,
+        });
+        frame.AddChild(text);
+        return frame;
+    }
+
+    /// <summary>Writes the game's coded help text into a label.</summary>
+    private void AddGameText(RichTextLabel label, string coded, Font bold)
+    {
+        int at = 0;
+        int colours = 0;
+        bool inBold = false;
+        foreach (System.Text.RegularExpressions.Match code in HelpCode.Matches(coded))
+        {
+            if (code.Index > at)
+            {
+                label.AddText(coded[at..code.Index]);
+            }
+
+            at = code.Index + code.Length;
+            string value = code.Value;
+            if (code.Groups["texture"].Success)
+            {
+                string name = code.Groups["texture"].Value;
+                int slash = name.LastIndexOfAny(new[] { '\\', '/' });
+                Texture2D? picture = TextureOf((slash >= 0 ? name[(slash + 1)..] : name).ToLowerInvariant());
+                if (picture is not null)
+                {
+                    label.AddImage(picture, 12, 12);
+                    label.AddText(" ");
+                }
+            }
+            else if (code.Groups["preset"].Success)
+            {
+                for (; colours > 0; colours--)
+                {
+                    label.Pop();
+                }
+
+                if (code.Groups["preset"].Value != "0")
+                {
+                    label.PushColor(new Color(1f, 0.86f, 0.45f));
+                    colours++;
+                }
+            }
+            else if (code.Groups["r"].Success)
+            {
+                label.PushColor(new Color(
+                    int.Parse(code.Groups["r"].Value, System.Globalization.CultureInfo.InvariantCulture) / 255f,
+                    int.Parse(code.Groups["g"].Value, System.Globalization.CultureInfo.InvariantCulture) / 255f,
+                    int.Parse(code.Groups["b"].Value, System.Globalization.CultureInfo.InvariantCulture) / 255f));
+                colours++;
+            }
+            else if (value == "/fb" && !inBold)
+            {
+                for (; colours > 0; colours--)
+                {
+                    label.Pop();
+                }
+
+                label.PushColor(new Color(1f, 0.86f, 0.45f));
+                colours++;
+                inBold = true;
+            }
+            else if (value == "/fn" && inBold)
+            {
+                if (colours > 0)
+                {
+                    label.Pop();
+                    colours--;
+                }
+
+                inBold = false;
+            }
+            else if (value is "\\n" or "\n")
+            {
+                for (; colours > 0; colours--)
+                {
+                    label.Pop();
+                }
+
+                inBold = false;
+                label.Newline();
+            }
+        }
+
+        if (at < coded.Length)
+        {
+            label.AddText(coded[at..]);
+        }
+
+        for (; colours > 0; colours--)
+        {
+            label.Pop();
+        }
+    }
+
     public override string _GetTooltip(Vector2 atPosition)
     {
         foreach ((Rect2 area, int index) in _buttonAreas)
         {
             if (area.HasPoint(atPosition) && index < _buttons.Count)
             {
-                return _buttons[index].Tip;
+                HudButton button = _buttons[index];
+                return button.Help.Length > 0 ? $"{button.Tip}{HelpMark}{button.Help}" : button.Tip;
             }
         }
 
         foreach ((Rect2 area, string tip) in _storedAreas)
+        {
+            if (area.HasPoint(atPosition))
+            {
+                return tip;
+            }
+        }
+
+        foreach ((Rect2 area, string tip) in _queueAreas)
         {
             if (area.HasPoint(atPosition))
             {
@@ -229,6 +392,15 @@ public sealed partial class GameHud : Control
             }
         }
 
+        for (int i = 0; i < _queueAreas.Count; i++)
+        {
+            if (_queueAreas[i].Area.HasPoint(button.Position))
+            {
+                Source.HudCancelQueued(i);
+                return;
+            }
+        }
+
         for (int i = 0; i < _unitAreas.Count; i++)
         {
             if (_unitAreas[i].HasPoint(button.Position))
@@ -276,6 +448,7 @@ public sealed partial class GameHud : Control
         _solid.Clear();
         _buttonAreas.Clear();
         _unitAreas.Clear();
+        _queueAreas.Clear();
         _storedAreas.Clear();
         DrawPanels();
         DrawNumbers(source);
@@ -594,6 +767,7 @@ public sealed partial class GameHud : Control
         source.HudSelectedUnits(_selectedUnits);
         if (_selectedUnits.Count < 2 || Find("SRMUnit Icon Bar") is not { } bar)
         {
+            DrawQueue(source);
             return;
         }
 
@@ -616,6 +790,38 @@ public sealed partial class GameHud : Control
             DrawRect(new Rect2(healthArea.Position, new Vector2(healthArea.Size.X * health, barHeight)), new Color(1f - health, 0.25f + (0.5f * health), 0.1f));
             DrawRect(cell, new Color(0.82f, 0.68f, 0.2f), false, 1f);
             _unitAreas.Add(cell);
+            _solid.Add(cell);
+        }
+    }
+
+    /// <summary>
+    /// What the one selected building is making, as small pictures along the bar under its picture
+    /// ("SRMUnit Icon Bar"), the one under way first with its green tint. Clicking one cancels it.
+    /// </summary>
+    private void DrawQueue(IHudSource source)
+    {
+        source.HudQueue(_queue);
+        if (_queue.Count == 0 || Find("SRMUnit Icon Bar") is not { } bar)
+        {
+            return;
+        }
+
+        Rect2 strip = Place(bar.Rect);
+        float side = strip.Size.Y;
+        int fits = Math.Max(1, (int)(strip.Size.X / side));
+        for (int i = 0; i < _queue.Count && i < fits; i++)
+        {
+            (string? icon, string name, float progress) = _queue[i];
+            var cell = new Rect2(strip.Position.X + (i * side), strip.Position.Y, side, side);
+            DrawRect(cell, new Color(0.08f, 0.07f, 0.05f, 0.85f));
+            if (icon is not null && TextureOf(icon) is { } picture)
+            {
+                DrawTextureRect(picture, cell.Grow(-1f), false);
+            }
+
+            DrawProgress(cell.Grow(-1f), progress);
+            DrawRect(cell, new Color(0.82f, 0.68f, 0.2f), false, 1f);
+            _queueAreas.Add((cell, $"{name}: click to cancel and get the price back"));
             _solid.Add(cell);
         }
     }

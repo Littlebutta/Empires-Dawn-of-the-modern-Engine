@@ -145,7 +145,8 @@ public partial class TerrainView
             if (!advancing && _researchAt.TryGetValue(type, out List<Research>? researches))
             {
                 // With several ways forward (the modern nations), each computer player keeps to one by its number.
-                List<Research> open = researches.FindAll(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null);
+                List<Research> open = researches.FindAll(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null
+                    && (item.Becomes is null || PlayerNations is null || !PlayerNations.TryGetValue(player, out Nation? own) || item.Becomes.Side == own.Side));
                 if (open.Count > 0)
                 {
                     Research pick = open[player % open.Count];

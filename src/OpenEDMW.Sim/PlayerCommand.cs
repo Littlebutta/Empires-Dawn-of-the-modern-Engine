@@ -64,6 +64,12 @@ public enum CommandType
     /// the units (or the temple) it is used with. Each ability rests for a while after use.
     /// </summary>
     UsePower = 13,
+
+    /// <summary>
+    /// Take an item out of a building's queue and get its price back: the first of <c>UnitIds</c>
+    /// is the building, <c>TargetUnitId</c> the item's place in the queue (0 is the one being made).
+    /// </summary>
+    CancelQueued = 14,
 }
 
 /// <summary>

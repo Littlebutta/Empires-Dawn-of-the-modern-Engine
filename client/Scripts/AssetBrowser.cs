@@ -1138,6 +1138,11 @@ public partial class AssetBrowser : Control
             _terrainView.CheckRate = rate;
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--nation-choice"))
+        {
+            GD.Print(_terrainView.RunNationChoiceTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build"))
         {
             GD.Print(_terrainView.RunBuildTest(1));

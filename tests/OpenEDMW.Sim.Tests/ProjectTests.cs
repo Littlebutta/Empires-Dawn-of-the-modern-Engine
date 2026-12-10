@@ -114,4 +114,22 @@ public class ProjectTests
         Assert.Equal(max * 3 / 2, world.GetMaxHitPoints(university));
         Assert.Equal(50, world.GetBuildingBonus(1));
     }
+
+    [Fact]
+    public void CancellingAQueuedUnitGivesItsPriceBack()
+    {
+        SimWorld world = World(out _);
+        int centre = world.SpawnUnit(1, TownCenter, NavGrid.CellCenter(20, 20), Fix64.Zero);
+        int food = world.GetStockpile(1, ResourceKind.Food);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Train, new[] { centre }, default, Soldier));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Train, new[] { centre }, default, Soldier));
+        world.Step();
+        Assert.Equal(2, world.GetTrainQueueLength(centre));
+        Assert.Equal(food - 80, world.GetStockpile(1, ResourceKind.Food));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.CancelQueued, new[] { centre }, default, 1));
+        world.Step();
+        Assert.Equal(1, world.GetTrainQueueLength(centre));
+        Assert.Equal(food - 40, world.GetStockpile(1, ResourceKind.Food));
+    }
 }

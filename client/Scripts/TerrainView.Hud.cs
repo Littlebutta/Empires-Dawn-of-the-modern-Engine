@@ -41,7 +41,11 @@ public enum HudStatIcon
 /// <param name="Enabled">False when it cannot be paid for.</param>
 /// <param name="Queued">How many are waiting; shown as a number on the button.</param>
 /// <param name="Progress">How far the one being made has come, 0 to 1; below 0 when none is.</param>
-public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, bool Enabled, int Queued, float Progress = -1f);
+public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, bool Enabled, int Queued, float Progress = -1f)
+{
+    /// <summary>The game's help text for the button (what it makes and does), with the game's text codes; empty when none.</summary>
+    public string Help { get; init; } = string.Empty;
+}
 
 /// <summary>What the in-game bar needs to know about the match it is drawn over.</summary>
 public interface IHudSource
@@ -111,6 +115,12 @@ public interface IHudSource
 
     /// <summary>The person clicked one of <see cref="HudStored"/>.</summary>
     void HudUseStored(int index);
+
+    /// <summary>Collects the pictures of what the one selected building is making, first the one under way, with its progress (below 0 for those waiting).</summary>
+    void HudQueue(List<(string? Icon, string Name, float Progress)> into);
+
+    /// <summary>Takes the item at a place of <see cref="HudQueue"/> out of the queue, with its price back.</summary>
+    void HudCancelQueued(int place);
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
@@ -182,9 +192,14 @@ public partial class TerrainView : IHudSource
     {
         get
         {
-            if (_world is null || _selected.Count == 0)
+            if (_world is null)
             {
                 return null;
+            }
+
+            if (_selected.Count == 0)
+            {
+                return NodeSelection();
             }
 
             int id = _selected[0];
@@ -442,5 +457,85 @@ public partial class TerrainView : IHudSource
         }
 
         return image;
+    }
+
+    private readonly Dictionary<int, int> _nodeFullAmount = new();
+    private int _selectedNode = -1;
+
+    /// <summary>A tree, mine or bush picked with a click: its name and what is left in it, as in the original.</summary>
+    private HudSelection? NodeSelection()
+    {
+        if (_world is null || _selectedNode < 0 || _selectedNode >= _world.ResourceNodeCount || _selectedNode >= _nodeObjects.Count)
+        {
+            return null;
+        }
+
+        int left = _world.GetNodeAmount(_selectedNode);
+        if (left <= 0)
+        {
+            _selectedNode = -1;
+            return null;
+        }
+
+        if (!_nodeFullAmount.TryGetValue(_selectedNode, out int full) || full < left)
+        {
+            full = left;
+            _nodeFullAmount[_selectedNode] = full;
+        }
+
+        ResourceKind kind = _world.GetNodeKind(_selectedNode);
+        string name = DisplayName(_nodeObjects[_selectedNode].Group.Model.Name);
+        string? icon = kind switch
+        {
+            ResourceKind.Gold => "but_xgoldminet",
+            ResourceKind.Stone => "but_xstoneminet",
+            ResourceKind.Wood => "but_xdeciduoustreet",
+            ResourceKind.Food when _world.IsFarmPlot(_selectedNode) => "but_xfarms",
+            ResourceKind.Food => "but_xapplet",
+            _ => null,
+        };
+        var details = new List<HudDetail> { new(null, $"{left} {kind.ToString().ToLowerInvariant()} left") };
+        return new HudSelection(name, left, full, icon, 1, details, -1f);
+    }
+
+    /// <inheritdoc />
+    public void HudQueue(List<(string? Icon, string Name, float Progress)> into)
+    {
+        into.Clear();
+        if (_world is null || _selected.Count != 1 || !_playUnits[_selected[0]].Building || _world.GetOwner(_selected[0]) != _humanPlayer)
+        {
+            return;
+        }
+
+        int building = _selected[0];
+        for (int place = 0; place < _world.GetTrainQueueLength(building); place++)
+        {
+            int item = _world.GetTrainQueueType(building, place);
+            float progress = place == 0 ? _world.GetTrainProgressPermille(building) / 1000f : -1f;
+            if (item < 0)
+            {
+                Research? research = FindKnownResearch(-item);
+                into.Add((research?.Icon, research?.Name ?? "Research", progress));
+            }
+            else
+            {
+                string name = _makes.TryGetValue(_world.GetTypeId(building), out List<Production>? made)
+                    ? made.Find(entry => entry.TypeId == item)?.Name ?? "Unit"
+                    : "Unit";
+                into.Add((ButtonLookup?.Invoke(item).Icon, name, progress));
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void HudCancelQueued(int place)
+    {
+        if (_world is null || _selected.Count != 1)
+        {
+            return;
+        }
+
+        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { _selected[0] }, FixVector2.Zero, place));
+        Sounds?.Play("game-select building");
     }
 }

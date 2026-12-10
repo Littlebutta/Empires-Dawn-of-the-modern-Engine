@@ -580,6 +580,9 @@ public sealed partial class SimWorld
     /// <summary>What a resource node yields.</summary>
     public ResourceKind GetNodeKind(int nodeId) => (ResourceKind)_nodeKind[nodeId];
 
+    /// <summary>How close a gatherer stands to work a resource, from its middle.</summary>
+    public Fix64 GetNodeReach(int nodeId) => _nodeReach[nodeId];
+
     /// <summary>Where a resource node is, in tiles.</summary>
     public FixVector2 GetNodePosition(int nodeId) => new(_nodeX[nodeId], _nodeY[nodeId]);
 
@@ -933,6 +936,13 @@ public sealed partial class SimWorld
                     if (command.UnitIds.Count > 0)
                     {
                         GiveInnovation(command.PlayerId, command.TargetUnitId, command.UnitIds[0]);
+                    }
+
+                    break;
+                case CommandType.CancelQueued:
+                    if (command.UnitIds.Count > 0)
+                    {
+                        CancelQueued(command.PlayerId, command.UnitIds[0], command.TargetUnitId);
                     }
 
                     break;
@@ -1331,6 +1341,46 @@ public sealed partial class SimWorld
         }
 
         return true;
+    }
+
+    /// <summary>Takes an item out of a building's queue and gives its price back.</summary>
+    private void CancelQueued(int player, int building, int place)
+    {
+        if (!IsAlive(building) || _owner[building] != player || place < 0 || place >= _trainQueue[building].Count)
+        {
+            return;
+        }
+
+        int item = _trainQueue[building][place];
+        UnitType price;
+        if (item < 0)
+        {
+            if (!_researches.TryGetValue(-item, out ResearchType? research))
+            {
+                return;
+            }
+
+            price = ResearchPrice(player, research);
+        }
+        else if (_unitTypes.TryGetValue(item, out UnitType type))
+        {
+            price = CostFor(player, type);
+        }
+        else
+        {
+            return;
+        }
+
+        _trainQueue[building].RemoveAt(place);
+        if (place == 0)
+        {
+            _trainProgress[building] = 0;
+        }
+
+        AddToStockpile(player, ResourceKind.Wood, price.Wood);
+        AddToStockpile(player, ResourceKind.Stone, price.Stone);
+        AddToStockpile(player, ResourceKind.Food, price.Food);
+        AddToStockpile(player, ResourceKind.Gold, price.Gold);
     }
 
     /// <summary>Starts a building where the command says, if the place is free and the player can pay.</summary>
