@@ -38,7 +38,32 @@ public enum CommandType
     /// researches are the advances to the next epoch.
     /// </summary>
     Research = 9,
+
+    /// <summary>
+    /// Plant again the farm plots of a granary that were used up or never planted:
+    /// <c>TargetUnitId</c> is the granary. Each plot costs its wood again.
+    /// </summary>
+    Replant = 10,
 }
+
+/// <summary>
+/// The farm plots that a granary plants around itself once it is finished. Plots are resource
+/// nodes of food that only their owner's citizens may work, one farmer each.
+/// </summary>
+/// <param name="GranaryTypeId">The granary type.</param>
+/// <param name="PlotTypeIds">The object type of each plot, for drawing; one per side.</param>
+/// <param name="Offsets">Where each plot lies from the granary's centre, in tiles.</param>
+/// <param name="Reach">Half the size of a plot: how close a farmer has to stand.</param>
+/// <param name="Food">Food in a freshly planted plot.</param>
+/// <param name="Wood">Wood each plot costs to plant; 0 for nations whose farms are free.</param>
+public sealed record FarmLayout(int GranaryTypeId, IReadOnlyList<int> PlotTypeIds, IReadOnlyList<FixVector2> Offsets, Fix64 Reach, int Food, int Wood);
+
+/// <summary>A farm plot planted by a granary.</summary>
+/// <param name="Node">The resource node farmers work.</param>
+/// <param name="Granary">The granary it belongs to.</param>
+/// <param name="Slot">Which side of the granary, an index into the layout's plots.</param>
+/// <param name="TypeId">The plot's object type, for drawing.</param>
+public readonly record struct FarmPlot(int Node, int Granary, int Slot, int TypeId);
 
 /// <summary>Everything the simulation needs to know to train a kind of unit.</summary>
 /// <param name="TypeId">Object type from the game's object table.</param>

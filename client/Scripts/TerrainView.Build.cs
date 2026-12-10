@@ -50,6 +50,7 @@ public partial class TerrainView
     private readonly List<PlacedGroup> _runtimeGroups = new();
     private readonly List<Node> _runtimeNodes = new();
     private readonly List<(char Kind, int TypeId)> _hudActions = new();
+    private const string ReplantActionName = "ACTION - Replant Farms";
     private readonly Dictionary<int, List<Research>> _researchAt = new();
     private int _shownEpoch = -1;
 
@@ -415,6 +416,7 @@ public partial class TerrainView
                     halfDepth,
                     dropSite));
                 _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
+                DefineFarmsFor(world, item, model);
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
                     // England's food warehouse: the game gives the amount, not how often; every 10 s is my guess.
@@ -648,6 +650,15 @@ public partial class TerrainView
             }
         }
 
+        if (building && IsOwnGranarySelected())
+        {
+            (string? icon, int slot) = ActionButtonLookup?.Invoke(ReplantActionName) ?? (null, 0);
+            slot = slot > 0 ? slot : 41;
+            used.Add(slot);
+            _hudButtons.Add(new HudButton(slot, icon, "Replant Farms", "Replant Farms that have been destroyed or removed.", true, 0, -1f));
+            _hudActions.Add(('p', first));
+        }
+
         foreach (Production item in items)
         {
             if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
@@ -685,6 +696,12 @@ public partial class TerrainView
         }
 
         (char kind, int typeId) = _hudActions[index];
+        if (kind == 'p')
+        {
+            _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Replant, Array.Empty<int>(), FixVector2.Zero, typeId));
+            return;
+        }
+
         if (kind == 'r')
         {
             if (_researchAt.TryGetValue(_world.GetTypeId(_selected[0]), out List<Research>? offered))

@@ -563,6 +563,7 @@ public partial class AssetBrowser : Control
                 AnimationRange mine = default;
                 AnimationRange forage = default;
                 AnimationRange hammer = default;
+                AnimationRange farm = default;
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
                 {
@@ -582,6 +583,7 @@ public partial class AssetBrowser : Control
                         mine = unit.Mine;
                         forage = unit.Forage;
                         hammer = unit.Build;
+                        farm = unit.Farm;
                     }
                 }
                 else if (graphic.ModelPath.Length > 0)
@@ -597,6 +599,7 @@ public partial class AssetBrowser : Control
                     {
                         ReloadSeconds = item.ReloadSeconds,
                         ProjectileId = item.ProjectileId,
+                        Farm = farm,
                         YieldKind = item.YieldKind,
                         YieldAmount = item.YieldAmount,
                     };

@@ -513,7 +513,7 @@ public partial class AssetBrowser
                 float towardX = townCenter.X < map.Tiles / 2f ? 1f : -1f;
                 float towardY = townCenter.Y < map.Tiles / 2f ? 1f : -1f;
                 float x = townCenter.X + towardX;
-                float y = townCenter.Y - (towardY * 7f);
+                float y = townCenter.Y - (towardY * 4f);
                 if (x < 2f || y < 2f || x > map.Tiles - 2f || y > map.Tiles - 2f)
                 {
                     continue;
@@ -544,6 +544,7 @@ public partial class AssetBrowser
         ShowOnly(_terrainView);
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
         _terrainView.TrainCostLookup = FindTrainCost;
+        _terrainView.ObjectIdLookup = name => FindObject(name);
         _terrainView.PropLookup = ResolveProp;
         _terrainView.EffectLookup = ResolveEffect;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);

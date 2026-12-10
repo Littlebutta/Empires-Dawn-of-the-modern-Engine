@@ -73,6 +73,14 @@ public sealed class SimWorld
     private readonly List<Fix64> _nodeY = new();
     private readonly List<Fix64> _nodeReach = new();
     private readonly List<int> _nodeAmount = new();
+    private readonly List<int> _nodeOwner = new();
+    private readonly List<int> _nodeLimit = new();
+    private readonly List<int> _nodeClaim = new();
+    private readonly List<int> _nodeHome = new();
+    private readonly SortedDictionary<int, FarmLayout> _farmLayouts = new();
+    private readonly List<FarmPlot> _farmPlots = new();
+    private readonly List<int> _siteKind = new();
+    private readonly List<int> _siteBuilding = new();
     private readonly List<int> _siteOwner = new();
     private readonly List<Fix64> _siteX = new();
     private readonly List<Fix64> _siteY = new();
@@ -419,15 +427,124 @@ public sealed class SimWorld
         _nodeY.Add(position.Y);
         _nodeReach.Add(Fix64.Max(MeleeReach, reach));
         _nodeAmount.Add(Math.Max(0, amount));
+        _nodeOwner.Add(-1);
+        _nodeLimit.Add(0);
+        _nodeClaim.Add(-1);
+        _nodeHome.Add(-1);
         return _nodeKind.Count - 1;
+    }
+
+    /// <summary>
+    /// Tells the world which farm plots a type of granary plants when it is finished, and makes
+    /// that granary a place to hand in food.
+    /// </summary>
+    public void DefineFarms(FarmLayout layout)
+    {
+        if (layout.PlotTypeIds.Count == layout.Offsets.Count && layout.Offsets.Count > 0)
+        {
+            _farmLayouts[layout.GranaryTypeId] = layout;
+        }
+    }
+
+    /// <summary>Every farm plot planted so far, used up or not.</summary>
+    public IReadOnlyList<FarmPlot> FarmPlots => _farmPlots;
+
+    /// <summary>Whether a unit may take up work at a node now: it holds something, belongs to nobody or the unit's player, and is not another farmer's.</summary>
+    public bool MayGather(int unitId, int nodeId) => (uint)nodeId < (uint)_nodeKind.Count && IsAlive(unitId) && MayWork(unitId, nodeId);
+
+    /// <summary>True when a node is a farm plot planted by a granary.</summary>
+    public bool IsFarmPlot(int nodeId) => _nodeHome[nodeId] >= 0;
+
+    /// <summary>The player whose citizens alone may work a node; -1 when anyone may.</summary>
+    public int GetNodeOwner(int nodeId) => _nodeOwner[nodeId];
+
+    /// <summary>True when a node takes one farmer at a time and has one.</summary>
+    public bool IsNodeFull(int nodeId) => _nodeLimit[nodeId] > 0 && HasValidClaim(nodeId, -1);
+
+    private bool HasValidClaim(int node, int except)
+    {
+        int claim = _nodeClaim[node];
+        return claim >= 0 && claim != except && _alive[claim] && _gatherNode[claim] == node && _gatherPhase[claim] != GatherIdle;
+    }
+
+    /// <summary>Whether a unit may take up work at a node: its owner's, and not another farmer's.</summary>
+    private bool MayWork(int unit, int node) =>
+        _nodeAmount[node] > 0
+        && (_nodeHome[node] < 0 || _alive[_nodeHome[node]])
+        && (_nodeOwner[node] < 0 || _nodeOwner[node] == _owner[unit])
+        && (_nodeLimit[node] == 0 || !HasValidClaim(node, unit));
+
+    /// <summary>
+    /// Plants the plots of a finished granary that are missing or used up. The first planting
+    /// comes with the granary; replanting costs each plot's wood, as far as the owner can pay.
+    /// Plots that would lie on blocked or unwalkable ground are left out.
+    /// </summary>
+    private void PlantFarms(int granary, bool replant)
+    {
+        if (!_farmLayouts.TryGetValue(_typeId[granary], out FarmLayout? layout) || !_alive[granary] || _buildLeft[granary] > 0)
+        {
+            return;
+        }
+
+        int owner = _owner[granary];
+        for (int slot = 0; slot < layout.Offsets.Count; slot++)
+        {
+            int existing = -1;
+            foreach (FarmPlot plot in _farmPlots)
+            {
+                if (plot.Granary == granary && plot.Slot == slot)
+                {
+                    existing = plot.Node;
+                    break;
+                }
+            }
+
+            if (existing >= 0 && _nodeAmount[existing] > 0)
+            {
+                continue;
+            }
+
+            Fix64 x = _x[granary] + layout.Offsets[slot].X;
+            Fix64 y = _y[granary] + layout.Offsets[slot].Y;
+            if (!Grid.IsWalkable(x.FloorToInt(), y.FloorToInt()))
+            {
+                continue;
+            }
+
+            if (replant && layout.Wood > 0)
+            {
+                if (GetStockpile(owner, ResourceKind.Wood) < layout.Wood)
+                {
+                    continue;
+                }
+
+                _stockpiles[owner][(int)ResourceKind.Wood] -= layout.Wood;
+            }
+
+            if (existing >= 0)
+            {
+                _nodeAmount[existing] = layout.Food;
+                continue;
+            }
+
+            int node = AddResourceNode(ResourceKind.Food, new FixVector2(x, y), layout.Reach, layout.Food);
+            _nodeOwner[node] = owner;
+            _nodeLimit[node] = 1;
+            _nodeHome[node] = granary;
+            _farmPlots.Add(new FarmPlot(node, granary, slot, layout.PlotTypeIds[slot]));
+        }
     }
 
     /// <summary>Adds a place where a player's gatherers hand in what they carry.</summary>
     /// <param name="owner">The player it belongs to.</param>
     /// <param name="position">Its centre in tiles.</param>
     /// <param name="reach">How close a gatherer has to come, in tiles.</param>
-    public void AddDropSite(int owner, FixVector2 position, Fix64 reach)
+    public void AddDropSite(int owner, FixVector2 position, Fix64 reach) => AddDropSite(owner, position, reach, -1, -1);
+
+    private void AddDropSite(int owner, FixVector2 position, Fix64 reach, int onlyKind, int building)
     {
+        _siteKind.Add(onlyKind);
+        _siteBuilding.Add(building);
         _siteOwner.Add(owner);
         _siteX.Add(position.X);
         _siteY.Add(position.Y);
@@ -646,7 +763,12 @@ public sealed class SimWorld
             Mix(_nodeX[node].Raw);
             Mix(_nodeY[node].Raw);
             Mix(_nodeAmount[node]);
+            Mix(_nodeOwner[node]);
+            Mix(_nodeLimit[node]);
+            Mix(_nodeClaim[node]);
         }
+
+        Mix(_farmPlots.Count);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -793,6 +915,14 @@ public sealed class SimWorld
                     }
 
                     break;
+                case CommandType.Replant:
+                    if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId)
+                    {
+                        PlantFarms(command.TargetUnitId, replant: true);
+                    }
+
+                    break;
+
                 case CommandType.Gather:
                     foreach (int unit in command.UnitIds)
                     {
@@ -1344,7 +1474,14 @@ public sealed class SimWorld
         _hitPoints[job] = Math.Min(_maxHitPoints[job], Math.Max(_hitPoints[job], earned));
         if (_buildLeft[job] == 0 && _buildingTypes.TryGetValue(_typeId[job], out BuildingType type) && type.DropSite)
         {
-            AddDropSite(_owner[job], new FixVector2(_x[job], _y[job]), BuildReach(job));
+            AddDropSite(_owner[job], new FixVector2(_x[job], _y[job]), BuildReach(job), -1, job);
+        }
+
+        if (_buildLeft[job] == 0 && _farmLayouts.ContainsKey(_typeId[job]))
+        {
+            // Farmers hand in their harvest at the granary.
+            AddDropSite(_owner[job], new FixVector2(_x[job], _y[job]), BuildReach(job), (int)ResourceKind.Food, job);
+            PlantFarms(job, replant: false);
         }
     }
 
@@ -1489,7 +1626,7 @@ public sealed class SimWorld
             case GatherWalkToNode:
             {
                 int node = _gatherNode[unit];
-                if (_nodeAmount[node] <= 0)
+                if (!MayWork(unit, node))
                 {
                     node = FindNodeLike(unit, node);
                     if (node < 0)
@@ -1504,6 +1641,11 @@ public sealed class SimWorld
                     _walkTried[unit] = false;
                     _waypoints[unit].Clear();
                     _waypointIndex[unit] = 0;
+                }
+
+                if (_nodeLimit[node] > 0)
+                {
+                    _nodeClaim[node] = unit;
                 }
 
                 if (WalkToWorkSpot(unit, node))
@@ -1577,11 +1719,12 @@ public sealed class SimWorld
 
     /// <summary>
     /// Brings a gatherer to its own place beside a resource: one of eight spots around it, picked
-    /// by the unit's number, three quarters of the reach out. When that spot cannot be stood on,
+    /// by the unit's number, three quarters of the reach out (a third on a farm plot, where the
+    /// farmer works among the crops). When that spot cannot be stood on,
     /// the unit stops as soon as it is within reach instead. Returns true once it is in place.
     /// </summary>
     private bool WalkToWorkSpot(int unit, int node) =>
-        WalkToSpotAround(unit, _nodeX[node], _nodeY[node], _nodeReach[node], _nodeReach[node] * Fix64.FromRatio(3, 4));
+        WalkToSpotAround(unit, _nodeX[node], _nodeY[node], _nodeReach[node], _nodeReach[node] * (_nodeHome[node] >= 0 ? Fix64.FromRatio(1, 3) : Fix64.FromRatio(3, 4)));
 
     /// <summary>
     /// Brings a unit to its own place around a point: one of eight spots, picked by the unit's
@@ -1671,7 +1814,8 @@ public sealed class SimWorld
         int found = -1;
         for (int node = 0; node < _nodeKind.Count; node++)
         {
-            if (_nodeAmount[node] <= 0 || _nodeKind[node] != _nodeKind[exhausted])
+            if (_nodeAmount[node] <= 0 || _nodeKind[node] != _nodeKind[exhausted]
+                || (_nodeLimit[node] > 0) != (_nodeLimit[exhausted] > 0) || !MayWork(unit, node))
             {
                 continue;
             }
@@ -1696,7 +1840,9 @@ public sealed class SimWorld
         int found = -1;
         for (int site = 0; site < _siteOwner.Count; site++)
         {
-            if (_siteOwner[site] != _owner[unit])
+            if (_siteOwner[site] != _owner[unit]
+                || (_siteKind[site] >= 0 && _siteKind[site] != _carryKind[unit])
+                || (_siteBuilding[site] >= 0 && !_alive[_siteBuilding[site]]))
             {
                 continue;
             }

@@ -219,6 +219,7 @@ public partial class TerrainView
 
         DrawSelection();
         DrawHealthBars();
+        ShowFarmPlots();
         HideEmptyNodes();
         UpdateTrainPanel();
         if (_labelTick != _world.Tick)
@@ -406,6 +407,7 @@ public partial class TerrainView
         _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
         _nodeObjects.Clear();
         _nodeShown.Clear();
+        _farmPlotsShown = 0;
         foreach (PlacedGroup group in _placedGroups)
         {
             if (!IsMobile(group))
@@ -500,6 +502,7 @@ public partial class TerrainView
 
         _nodeObjects.Clear();
         _nodeShown.Clear();
+        _farmPlotsShown = 0;
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
@@ -737,6 +740,13 @@ public partial class TerrainView
         }
 
         text.Append($"; {_world.Projectiles.Count} shots in flight");
+        int farmed = 0;
+        foreach (FarmPlot plot in _world.FarmPlots)
+        {
+            farmed += _world.IsNodeFull(plot.Node) ? 1 : 0;
+        }
+
+        text.Append($"; {_world.FarmPlots.Count} farm plots, {farmed} with a farmer");
         return text.ToString();
     }
 
@@ -1164,6 +1174,11 @@ public partial class TerrainView
         if (_world is null || node < 0)
         {
             return default;
+        }
+
+        if (_world.IsFarmPlot(node) && IsUsable(model.Farm, model))
+        {
+            return model.Farm;
         }
 
         return _world.GetNodeKind(node) switch

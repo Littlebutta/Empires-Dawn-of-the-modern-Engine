@@ -167,6 +167,7 @@ public partial class AssetBrowser
         };
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
+        _terrainView.ActionButtonLookup = FindActionButton;
         _terrainView.ProductionLookup = FindProductions;
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.EpochChanged -= OnEpochChanged;
@@ -527,6 +528,20 @@ public partial class AssetBrowser
     }
 
     /// <summary>The picture and the place on the bar of the button that makes an object type.</summary>
+    /// <summary>The button of a technology entry found by its name, such as "ACTION - Replant Farms".</summary>
+    private (string? Icon, int Slot) FindActionButton(string name)
+    {
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Name == name && entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? button))
+            {
+                return (button.TextureName, button.Slot);
+            }
+        }
+
+        return (null, 0);
+    }
+
     private (string? Icon, int Slot) FindButton(int typeId)
     {
         foreach (TechEntry entry in TechEntries())

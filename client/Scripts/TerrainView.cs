@@ -42,6 +42,9 @@ public sealed record SceneryModel(
     /// <summary>Object type of the shot it fires; 0 for none.</summary>
     public int ProjectileId { get; init; }
 
+    /// <summary>The citizen's farming animation (unit slot 6).</summary>
+    public AnimationRange Farm { get; init; }
+
     /// <summary>dbobjects +412: 1 makes food by itself, 2 is a farm plot.</summary>
     public int YieldKind { get; init; }
 

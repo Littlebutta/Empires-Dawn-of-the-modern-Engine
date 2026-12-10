@@ -29,6 +29,7 @@ public partial class TerrainView
     {
         ("House", 1),
         ("Barracks", 1),
+        ("Granary", 1),
         ("House", 2),
         ("Stable", 1),
         ("House", 3),
@@ -327,7 +328,8 @@ public partial class TerrainView
         foreach ((string name, int count) in ComputerBuildOrder)
         {
             Production? choice = can.Find(item => item.Name.Contains(name, StringComparison.OrdinalIgnoreCase)
-                && _world.IsTypeAvailable(player, item.TypeId) && item.Cost.Wood + item.Cost.Stone > 0);
+                && _world.IsTypeAvailable(player, item.TypeId)
+                && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary"));
             if (choice is null || have.GetValueOrDefault(choice.TypeId) >= count)
             {
                 continue;
@@ -441,7 +443,7 @@ public partial class TerrainView
         Fix64 best = Fix64.Zero;
         for (int node = 0; node < _world.ResourceNodeCount; node++)
         {
-            if (_world.GetNodeAmount(node) <= 0 || _world.GetNodeKind(node) != kind)
+            if (_world.GetNodeKind(node) != kind || !_world.MayGather(unitId, node))
             {
                 continue;
             }
@@ -450,6 +452,12 @@ public partial class TerrainView
             Fix64 dx = at.X - from.X;
             Fix64 dy = at.Y - from.Y;
             Fix64 distance = (dx * dx) + (dy * dy);
+            if (_world.IsFarmPlot(node))
+            {
+                // A free plot of its own is worth walking further for than a bush.
+                distance /= Fix64.FromInt(16);
+            }
+
             if (nearest < 0 || distance < best)
             {
                 nearest = node;
