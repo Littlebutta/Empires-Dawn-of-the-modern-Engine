@@ -18,4 +18,7 @@ public partial class OriginalMenu
 
         return new GameHud(_tables.BackgroundsOf(form.Id), _tables.ControlsOf(form.Id), _tables.FindFont, FontFor, _loadTexture);
     }
+
+    /// <summary>A text of the game's language files by its number; empty when the game has none.</summary>
+    public string TextOfString(int id) => id > 0 ? _strings.Find(id) ?? string.Empty : string.Empty;
 }

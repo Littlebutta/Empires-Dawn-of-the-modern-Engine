@@ -109,6 +109,9 @@ public partial class TerrainView
 
         /// <summary>True for a unit that was trained during play and has no place in the shared instanced meshes.</summary>
         public bool Trained { get; init; }
+
+        /// <summary>How far a building under construction was when it was last drawn, 0 to 1000; -1 before the first time.</summary>
+        public int BuildShown { get; set; } = -1;
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -170,6 +173,7 @@ public partial class TerrainView
             }
 
             AddTrainedUnits();
+            UpdateConstruction();
         }
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
@@ -1049,7 +1053,8 @@ public partial class TerrainView
             }
 
             bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
-            bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.IsHarvesting(id));
+            bool hammering = !moving && _world.IsConstructing(id);
+            bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.IsHarvesting(id) || hammering);
             if (!moving && !fighting && !unit.WasMoving)
             {
                 continue;
@@ -1079,6 +1084,10 @@ public partial class TerrainView
                 // Citizens walk differently with a load on their back.
                 action = _world.GetCarriedAmount(id) > 0 && IsUsable(model.CarryWalk, model) ? model.CarryWalk : model.Walk;
             }
+            else if (hammering)
+            {
+                action = model.Hammer;
+            }
             else if (_world.IsHarvesting(id))
             {
                 action = WorkAnimation(model, _world.GetGatherNode(id));
@@ -1099,7 +1108,7 @@ public partial class TerrainView
             {
                 unit.AnimationTime += delta;
                 ShowAnimation(unit, action, unit.AnimationTime);
-                if (_world.IsHarvesting(id))
+                if (hammering || _world.IsHarvesting(id))
                 {
                     PlayWorkSound(unit, id, action);
                 }
@@ -1374,6 +1383,11 @@ public partial class TerrainView
 
     private void OnPlayInput(InputEvent inputEvent)
     {
+        if (PlacingInput(inputEvent))
+        {
+            return;
+        }
+
         if (inputEvent is InputEventMouseMotion motion)
         {
             if ((motion.ButtonMask & MouseButtonMask.Middle) != 0)
@@ -1446,6 +1460,13 @@ public partial class TerrainView
                     OrderRally(rally, 0f);
                 }
 
+                return;
+            }
+
+            int site = PickUnit(button.Position, ownOnly: true);
+            if (site >= 0 && _playUnits[site].Building && OrderAssist(site))
+            {
+                PlayOrderSound();
                 return;
             }
 

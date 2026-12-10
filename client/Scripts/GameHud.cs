@@ -477,7 +477,7 @@ public sealed partial class GameHud : Control
             else
             {
                 Font face = _fontFor(_findFont(place.FontId));
-                int size = Math.Max(8, Mathf.RoundToInt(area.Size.Y * 0.2f));
+                int size = Math.Max(7, Mathf.RoundToInt(area.Size.Y * 0.15f));
                 DrawMultilineString(
                     face, new Vector2(area.Position.X + 2f, area.Position.Y + size + 2f), button.Name, HorizontalAlignment.Center,
                     area.Size.X - 4f, size, 3, button.Enabled ? Colors.White : Colors.Gray);

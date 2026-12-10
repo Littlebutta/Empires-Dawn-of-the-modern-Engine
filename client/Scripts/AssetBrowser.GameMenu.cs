@@ -34,6 +34,13 @@ public partial class AssetBrowser
         }
         else if (!_menu.Visible && _terrainView.MatchRunning)
         {
+            if (_terrainView.CancelPlacing())
+            {
+                // Escape first gives up placing a building.
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
             OpenGameMenu();
             GetViewport().SetInputAsHandled();
         }
@@ -158,6 +165,7 @@ public partial class AssetBrowser
         };
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
+        _terrainView.ProductionLookup = FindProductions;
         _hud = hud;
     }
 
@@ -222,6 +230,61 @@ public partial class AssetBrowser
         }
 
         return _gameButtons;
+    }
+
+    /// <summary>
+    /// What an object type can make at the human nation's first epoch: every object entry of the
+    /// technology table that names it as its maker, with the picture and place of its button.
+    /// </summary>
+    private IReadOnlyList<Production> FindProductions(int makerTypeId)
+    {
+        const int Epoch = 5;
+        var found = new List<Production>();
+        var seen = new HashSet<int>();
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || entry.Epoch != Epoch || !seen.Add(entry.ObjectId)
+                || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            bool makes = false;
+            foreach (int maker in entry.BuiltByObjectIds)
+            {
+                makes |= maker == makerTypeId;
+            }
+
+            if (!makes)
+            {
+                seen.Remove(entry.ObjectId);
+                continue;
+            }
+
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
+            string name = _gameMenu?.TextOfString(entry.NameStringId) ?? string.Empty;
+            found.Add(new Production(
+                entry.ObjectId,
+                name.Length > 0 ? name : PlainName(entry.Name),
+                button?.TextureName,
+                button?.Slot ?? 0,
+                new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds)));
+        }
+
+        return found;
+    }
+
+    /// <summary>A table name without its sorting letters and nation: "Q b  Barracks (English)" becomes "Barracks".</summary>
+    private static string PlainName(string name)
+    {
+        string text = name.Trim();
+        while (text.Length > 2 && (text.StartsWith("Q ", StringComparison.Ordinal) || text.StartsWith("b ", StringComparison.Ordinal)))
+        {
+            text = text[2..].TrimStart();
+        }
+
+        int bracket = text.IndexOf(" (", StringComparison.Ordinal);
+        return bracket > 0 ? text[..bracket] : text;
     }
 
     /// <summary>The picture and the place on the bar of the button that makes an object type.</summary>

@@ -33,7 +33,8 @@ public sealed record SceneryModel(
     AnimationRange CarryWalk = default,
     AnimationRange Chop = default,
     AnimationRange Mine = default,
-    AnimationRange Forage = default);
+    AnimationRange Forage = default,
+    AnimationRange Hammer = default);
 
 /// <summary>
 /// Renders the terrain of a scenario: heightmap mesh, blended ground textures, water and sun shadows.
@@ -207,6 +208,7 @@ void fragment() {
     {
         ClearScenery();
         _objects = set;
+        _resolveScenery = resolve;
         _textureLoader = textureLoader;
         var groups = new Dictionary<(int TypeId, int Player), List<ScenarioObject>>();
         foreach (ScenarioObject item in set.Objects)

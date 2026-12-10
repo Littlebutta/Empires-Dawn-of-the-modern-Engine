@@ -538,6 +538,7 @@ public partial class AssetBrowser : Control
                 AnimationRange chop = default;
                 AnimationRange mine = default;
                 AnimationRange forage = default;
+                AnimationRange hammer = default;
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
                 {
@@ -556,6 +557,7 @@ public partial class AssetBrowser : Control
                         chop = unit.Chop;
                         mine = unit.Mine;
                         forage = unit.Forage;
+                        hammer = unit.Build;
                     }
                 }
                 else if (graphic.ModelPath.Length > 0)
@@ -567,7 +569,7 @@ public partial class AssetBrowser : Control
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
                     result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
-                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage);
+                        item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer);
                 }
             }
         }
@@ -1090,6 +1092,11 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--game-menu"))
         {
             OpenGameMenu();
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build"))
+        {
+            GD.Print(_terrainView.RunBuildTest(1));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-rally"))

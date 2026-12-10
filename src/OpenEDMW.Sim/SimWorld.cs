@@ -981,7 +981,7 @@ public sealed class SimWorld
             return;
         }
 
-        if (!WalkWithin(unit, _x[job], _y[job], BuildReach(job)))
+        if (!WalkToSpotAround(unit, _x[job], _y[job], BuildReach(job), BuildReach(job) - Fix64.FromRatio(1, 2)))
         {
             if (!IsMoving(unit) && _walkTried[unit])
             {
@@ -1166,22 +1166,28 @@ public sealed class SimWorld
     /// by the unit's number, three quarters of the reach out. When that spot cannot be stood on,
     /// the unit stops as soon as it is within reach instead. Returns true once it is in place.
     /// </summary>
-    private bool WalkToWorkSpot(int unit, int node)
+    private bool WalkToWorkSpot(int unit, int node) =>
+        WalkToSpotAround(unit, _nodeX[node], _nodeY[node], _nodeReach[node], _nodeReach[node] * Fix64.FromRatio(3, 4));
+
+    /// <summary>
+    /// Brings a unit to its own place around a point: one of eight spots, picked by the unit's
+    /// number, <paramref name="distance"/> out. When that spot cannot be stood on, the unit stops
+    /// as soon as it is within <paramref name="reach"/> instead. Returns true once it is in place.
+    /// </summary>
+    private bool WalkToSpotAround(int unit, Fix64 x, Fix64 y, Fix64 reach, Fix64 distance)
     {
-        Fix64 reach = _nodeReach[node];
         (int dx, int dy) = WorkSpotDirections[unit % WorkSpotDirections.Length];
-        Fix64 out75 = reach * Fix64.FromRatio(3, 4);
-        Fix64 spotX = _nodeX[node] + (out75 * Fix64.FromRatio(dx, 1000));
-        Fix64 spotY = _nodeY[node] + (out75 * Fix64.FromRatio(dy, 1000));
+        Fix64 spotX = x + (distance * Fix64.FromRatio(dx, 1000));
+        Fix64 spotY = y + (distance * Fix64.FromRatio(dy, 1000));
         int cellX = spotX.FloorToInt();
         int cellY = spotY.FloorToInt();
         FixVector2 centre = NavGrid.CellCenter(cellX, cellY);
         bool spotUsable = Grid.IsWalkable(cellX, cellY)
-            && new FixVector2(centre.X - _nodeX[node], centre.Y - _nodeY[node]).Length <= reach
+            && new FixVector2(centre.X - x, centre.Y - y).Length <= reach
             && Grid.GetRegion(cellX, cellY) == Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         if (!spotUsable)
         {
-            return WalkWithin(unit, _nodeX[node], _nodeY[node], reach);
+            return WalkWithin(unit, x, y, reach);
         }
 
         if (_x[unit].FloorToInt() == cellX && _y[unit].FloorToInt() == cellY && !IsMoving(unit))
@@ -1196,8 +1202,8 @@ public sealed class SimWorld
 
         if (_walkTried[unit])
         {
-            // The walk ended somewhere else: good enough when the resource is within reach.
-            if (new FixVector2(_nodeX[node] - _x[unit], _nodeY[node] - _y[unit]).Length <= reach)
+            // The walk ended somewhere else: good enough when the point is within reach.
+            if (new FixVector2(x - _x[unit], y - _y[unit]).Length <= reach)
             {
                 return true;
             }

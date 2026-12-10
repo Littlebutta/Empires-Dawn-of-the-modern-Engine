@@ -136,12 +136,14 @@ public partial class TerrainView
             return;
         }
 
-        string[] sounds = _world.GetNodeKind(_world.GetGatherNode(id)) switch
-        {
-            ResourceKind.Wood => ChopSounds,
-            ResourceKind.Food => ForageSounds,
-            _ => MineSounds,
-        };
+        string[] sounds = _world.IsConstructing(id)
+            ? HammerSounds
+            : _world.GetNodeKind(_world.GetGatherNode(id)) switch
+            {
+                ResourceKind.Wood => ChopSounds,
+                ResourceKind.Food => ForageSounds,
+                _ => MineSounds,
+            };
         Sounds.PlayAny(sounds, loudness);
     }
 

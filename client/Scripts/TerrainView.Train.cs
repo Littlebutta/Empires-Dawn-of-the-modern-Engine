@@ -127,6 +127,8 @@ public partial class TerrainView
                 _trainableCost.Gold,
                 Math.Max(1, _trainableCost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
         }
+
+        DefineProductions(world);
     }
 
     /// <summary>Gives units that the simulation has just trained a body in the view.</summary>
@@ -143,22 +145,11 @@ public partial class TerrainView
             int typeId = _world.GetTypeId(id);
             int owner = _world.GetOwner(id);
             Vector2 at = ToVector(_world.GetPosition(id));
-            PlacedGroup? group = null;
-            foreach (PlacedGroup candidate in _placedGroups)
+            PlacedGroup? group = GroupFor(typeId, owner);
+            if (group is not null && _buildingFootprints.ContainsKey(typeId))
             {
-                if (!IsMobile(candidate) || candidate.Items[0].TypeId != typeId)
-                {
-                    continue;
-                }
-
-                // The same kind of unit of the same player, so the team colour is right.
-                if (candidate.Items[0].PlayerIndex == owner)
-                {
-                    group = candidate;
-                    break;
-                }
-
-                group ??= candidate;
+                AddBuiltBuilding(id, group, at);
+                continue;
             }
 
             if (group is null || _placedGroups.Count == 0)
@@ -171,7 +162,7 @@ public partial class TerrainView
                 continue;
             }
 
-            if (!_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+            if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
             {
                 _itemCounts.Add((group, group.Items.Count));
             }
@@ -194,10 +185,15 @@ public partial class TerrainView
             if (group.Items.Count > count)
             {
                 group.Items.RemoveRange(count, group.Items.Count - count);
+                if (!IsMobile(group))
+                {
+                    ResizeInstances(group);
+                }
             }
         }
 
         _itemCounts.Clear();
+        RemoveRuntimeGroups();
         _trainPanel?.QueueFree();
         _trainPanel = null;
         _trainLabel = null;

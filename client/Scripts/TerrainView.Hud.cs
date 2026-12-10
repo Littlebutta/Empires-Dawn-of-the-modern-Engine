@@ -129,8 +129,14 @@ public partial class TerrainView : IHudSource
             int id = _selected[0];
             PlayUnit unit = _playUnits[id];
             string? icon = ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon;
+            string name = DisplayName(unit.Group.Model.Name);
+            if (unit.Building && _world.IsUnderConstruction(id))
+            {
+                name += $" ({_world.GetBuildProgressPermille(id) / 10}%)";
+            }
+
             return new HudSelection(
-                DisplayName(unit.Group.Model.Name), Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count);
+                name, Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count);
         }
     }
 
@@ -139,17 +145,7 @@ public partial class TerrainView : IHudSource
     {
         get
         {
-            _hudButtons.Clear();
-            int building = SelectedTrainer();
-            if (building >= 0)
-            {
-                (string? icon, int slot) = ButtonLookup?.Invoke(_trainableTypeId) ?? (null, 1);
-                string name = DisplayName(_trainableName);
-                _hudButtons.Add(new HudButton(
-                    Math.Max(1, slot), icon, name, $"Train {name} ({CostText(_trainableCost)})", CanAfford(_world!.GetOwner(building), _trainableCost),
-                    _world.GetTrainQueueLength(building)));
-            }
-
+            CollectHudButtons();
             return _hudButtons;
         }
     }
@@ -157,10 +153,7 @@ public partial class TerrainView : IHudSource
     /// <inheritdoc />
     public void HudPress(int index)
     {
-        if (index == 0 && SelectedTrainer() >= 0)
-        {
-            TrainAtSelected();
-        }
+        PressHudButton(index);
     }
 
     /// <inheritdoc />
@@ -251,14 +244,6 @@ public partial class TerrainView : IHudSource
 
         return false;
     }
-
-    /// <summary>The selected building when it is one that trains, or -1.</summary>
-    private int SelectedTrainer() =>
-        _world is not null && _selected.Count == 1 && _playUnits[_selected[0]].Building && _world.IsAlive(_selected[0])
-        && _trainableTypeId >= 0 && _world.GetTypeId(_selected[0]) == _trainerTypeId
-        && _world.GetOwner(_selected[0]) == _humanPlayer
-            ? _selected[0]
-            : -1;
 
     private bool CanAfford(int owner, TrainCost cost) =>
         _world is not null
