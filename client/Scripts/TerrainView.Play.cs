@@ -116,6 +116,9 @@ public partial class TerrainView
         /// <summary>The object type the unit is drawn as; -1 until the first look at the simulation.</summary>
         public int TypeId { get; set; } = -1;
 
+        /// <summary>A mobile building drawn on its own while it rolls (see DrawMobileBuilding).</summary>
+        public bool Rolling { get; set; }
+
         /// <summary>The player the simulation last said owned it; -1 until first looked at.</summary>
         public int Owner { get; set; } = -1;
     }
@@ -193,6 +196,7 @@ public partial class TerrainView
             _world.Step();
             RunComputerPlayers();
             StepTechTest();
+            StepMoveTest();
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
@@ -771,7 +775,7 @@ public partial class TerrainView
         {
             if (_world.IsAlive(id) && _world.IsMobileBuilding(id))
             {
-                text.Append($"; mobile building {id} at {ToVector(_world.GetPosition(id))}{(_world.IsPacked(id) ? " packed" : " settled")}");
+                text.Append($"; mobile building {id} at {ToVector(_world.GetPosition(id))}{(_world.IsPacked(id) ? " packed" : " settled")}{(_playUnits[id].Rolling ? $", rolling on wheels, frame {_playUnits[id].ShownFrame}, time {_playUnits[id].AnimationTime:0.00}, {_playUnits[id].Nodes.Count} parts" : string.Empty)}");
             }
         }
 
@@ -1118,7 +1122,7 @@ public partial class TerrainView
                 }
                 else
                 {
-                    DrawMobileBuilding(unit, id, blend);
+                    DrawMobileBuilding(unit, id, blend, (float)delta);
                 }
 
                 continue;

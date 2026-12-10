@@ -228,6 +228,12 @@ public partial class TerrainView
             instances.SetInstanceTransform(unit.Index, hidden);
         }
 
+        if (unit.Rolling)
+        {
+            unit.Rolling = false;
+            FreeRollingNodes(unit);
+        }
+
         unit.Dead = true;
         unit.Gone = true;
         _selected.Remove(id);

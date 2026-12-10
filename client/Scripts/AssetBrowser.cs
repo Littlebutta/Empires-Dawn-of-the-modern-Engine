@@ -1150,11 +1150,11 @@ public partial class AssetBrowser : Control
         }
 
         string[] moveBuilding = (GetArgument("--play-move-building=") ?? string.Empty).Split(',');
-        if (moveBuilding.Length == 2
+        if (moveBuilding.Length is 2 or 3
             && float.TryParse(moveBuilding[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveX)
             && float.TryParse(moveBuilding[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveY))
         {
-            GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY));
+            GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY, moveBuilding.Length == 3 ? moveBuilding[2] : null));
         }
 
         if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)

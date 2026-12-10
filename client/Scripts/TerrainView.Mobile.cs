@@ -71,7 +71,7 @@ public partial class TerrainView
     }
 
     /// <summary>Keeps the drawing of a building that moves where the simulation has it.</summary>
-    private void DrawMobileBuilding(PlayUnit unit, int id, float blend)
+    private void DrawMobileBuilding(PlayUnit unit, int id, float blend, float delta)
     {
         if (_world is null || !_world.IsMobileBuilding(id) || unit.Index >= unit.Group.Items.Count)
         {
@@ -80,13 +80,40 @@ public partial class TerrainView
 
         Vector2 at = unit.Previous.Lerp(unit.Current, blend);
         Vector2 step = ToVector(_world.GetFacing(id));
-        if (_world.IsPacked(id) && step.LengthSquared() > 1e-8f)
+        bool packed = _world.IsPacked(id);
+        if (packed && step.LengthSquared() > 1e-8f)
         {
             unit.Yaw = Mathf.LerpAngle(unit.Yaw, MathF.Atan2(-step.X, step.Y), 0.15f);
         }
 
+        // A building with a walk animation in its unit file (China's War Camp, whose wheels turn)
+        // is drawn on its own while it rolls, like a unit, and goes back among the others when it settles.
+        SceneryModel model = unit.Group.Model;
+        bool rolls = model.Walk.IsValid && model.Walk.LastFrame < model.Model.Frames.Count && model.Walk.FrameCount > 1;
+        if (rolls && packed)
+        {
+            if (!unit.Rolling)
+            {
+                unit.Rolling = true;
+                HideInstance(unit);
+            }
+
+            if (unit.Current.DistanceSquaredTo(unit.Previous) > 1e-8f)
+            {
+                unit.AnimationTime += delta;
+            }
+
+            ShowAnimation(unit, model.Walk, unit.AnimationTime);
+            PlaceUnit(unit, at.X, at.Y, Math.Max(GroundHeight(at.X, at.Y), 0f), unit.Yaw);
+        }
+        else if (unit.Rolling)
+        {
+            unit.Rolling = false;
+            FreeRollingNodes(unit);
+        }
+
         ScenarioObject item = unit.Group.Items[unit.Index];
-        if (MathF.Abs(item.X - at.X) < 1e-4f && MathF.Abs(item.Y - at.Y) < 1e-4f && MathF.Abs(item.Angle - unit.Yaw) < 1e-4f)
+        if (unit.Rolling || (MathF.Abs(item.X - at.X) < 1e-4f && MathF.Abs(item.Y - at.Y) < 1e-4f && MathF.Abs(item.Angle - unit.Yaw) < 1e-4f))
         {
             return;
         }
@@ -103,27 +130,98 @@ public partial class TerrainView
         }
     }
 
-    /// <summary>Automated check: sends the human player's first building that can move some tiles away. Returns a one-line summary.</summary>
-    public string RunMoveBuildingTest(float dx, float dy)
+    private static void HideInstance(PlayUnit unit)
+    {
+        var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
+        foreach ((MultiMesh instances, _) in unit.Group.Parts)
+        {
+            if (unit.Index < instances.InstanceCount)
+            {
+                instances.SetInstanceTransform(unit.Index, hidden);
+            }
+        }
+    }
+
+    /// <summary>Frees the nodes a rolling building was drawn with.</summary>
+    private static void FreeRollingNodes(PlayUnit unit)
+    {
+        foreach (MeshInstance3D node in unit.Nodes)
+        {
+            node.QueueFree();
+        }
+
+        unit.Nodes.Clear();
+        unit.ShownKey = -1;
+        unit.ShownFrame = -1;
+        unit.ShownBlend = 0f;
+        unit.AnimationTime = 0;
+    }
+
+    private string? _moveTestBuilding;
+    private Vector2 _moveTestDelta;
+
+    /// <summary>
+    /// Automated check: sends the human player's first building that can move some tiles away; with
+    /// a building name, the citizens first put one up and that one is sent when finished.
+    /// Returns a one-line summary.
+    /// </summary>
+    public string RunMoveBuildingTest(float dx, float dy, string? building = null)
     {
         if (_world is null)
         {
             return "Move building test: no match is running";
         }
 
+        if (building is { Length: > 0 })
+        {
+            foreach (ResourceKind kind in new[] { ResourceKind.Wood, ResourceKind.Stone, ResourceKind.Food, ResourceKind.Gold })
+            {
+                _world.AddToStockpile(_humanPlayer, kind, 5000);
+            }
+
+            _moveTestBuilding = building;
+            _moveTestDelta = new Vector2(dx, dy);
+            return $"Move building test: {RunBuildTest(_humanPlayer, building)}";
+        }
+
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (_playUnits[id].Building && _world.GetOwner(id) == _humanPlayer && _world.IsMobileBuilding(id))
             {
-                FixVector2 from = _world.GetPosition(id);
-                var target = new FixVector2(from.X + Fix64.FromFloatData(dx), from.Y + Fix64.FromFloatData(dy));
-                _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, new[] { id }, target));
-                _selected.Clear();
-                _selected.Add(id);
-                return $"Move building test: {_playUnits[id].Group.Model.Name.Trim()} (unit {id}) from {ToVector(from)} to {ToVector(target)}";
+                return SendBuildingAway(id, dx, dy);
             }
         }
 
         return "Move building test: the human player has no building that can move";
+    }
+
+    private string SendBuildingAway(int id, float dx, float dy)
+    {
+        FixVector2 from = _world!.GetPosition(id);
+        var target = new FixVector2(from.X + Fix64.FromFloatData(dx), from.Y + Fix64.FromFloatData(dy));
+        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Move, new[] { id }, target));
+        _selected.Clear();
+        _selected.Add(id);
+        return $"Move building test: {_playUnits[id].Group.Model.Name.Trim()} (unit {id}) from {ToVector(from)} to {ToVector(target)}";
+    }
+
+    /// <summary>One tick of the named-building move check: sends the building once it stands.</summary>
+    private void StepMoveTest()
+    {
+        if (_world is null || _moveTestBuilding is null)
+        {
+            return;
+        }
+
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer && !_world.IsUnderConstruction(id)
+                && _world.IsMobileBuilding(id) && _playUnits[id].Group.Model.Name.Contains(_moveTestBuilding, StringComparison.OrdinalIgnoreCase))
+            {
+                _moveTestBuilding = null;
+                GD.Print($"{SendBuildingAway(id, _moveTestDelta.X, _moveTestDelta.Y)} at tick {_world.Tick}");
+                return;
+            }
+        }
     }
 }
