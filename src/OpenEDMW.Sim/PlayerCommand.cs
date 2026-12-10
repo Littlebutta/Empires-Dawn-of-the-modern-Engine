@@ -93,6 +93,21 @@ public enum CommandType
     /// <summary>Fires a flare at Target for the player and its allies to see; it changes nothing else.</summary>
     Flare = 18,
 
+    /// <summary>Walk to Target, fighting every enemy met on the way, then go on.</summary>
+    AttackMove = 19,
+
+    /// <summary>Walk back and forth between where the units stand and Target, fighting what comes.</summary>
+    Patrol = 20,
+
+    /// <summary>Sets how the units behave: <c>TargetUnitId</c> is the <see cref="UnitStance"/>.</summary>
+    SetStance = 21,
+
+    /// <summary>Changes the units to their other mode (a machine gun team digs in or gets up, a gun switches fire).</summary>
+    ChangeMode = 22,
+
+    /// <summary>The units walk off to the nearest ground their player has not seen, again and again.</summary>
+    Explore = 23,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
@@ -468,6 +483,22 @@ public enum ResourceKind
 
     /// <summary>Iron, from iron deposits.</summary>
     Iron = 4,
+}
+
+/// <summary>How a unit behaves on its own, as the game's behaviour buttons set it.</summary>
+public enum UnitStance
+{
+    /// <summary>Attacks and chases any enemy that comes into sight.</summary>
+    Aggressive = 0,
+
+    /// <summary>Attacks enemies in range but never moves on its own.</summary>
+    StandGround = 1,
+
+    /// <summary>Stays near the spot it was told to guard; chases enemies a little way and comes back.</summary>
+    Guard = 2,
+
+    /// <summary>Attacks nothing unless ordered; runs from those who hit it.</summary>
+    Scout = 3,
 }
 
 /// <summary>What a unit can take and deal in a fight.</summary>

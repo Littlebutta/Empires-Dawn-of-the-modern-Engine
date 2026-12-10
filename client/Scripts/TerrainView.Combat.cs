@@ -213,8 +213,11 @@ public partial class TerrainView
     /// <summary>
     /// Automated check: puts a few units of one type for player 1 and of another for player 2 a short way
     /// from player 1's first building, and sends them at each other. Returns a one-line summary.
+    /// With <paramref name="order"/> "mode" the first side changes mode instead; "patrol" or
+    /// "attackmove" sends it past the other side that way; "stand" makes it hold its ground with
+    /// the behaviour buttons open. The first side is selected.
     /// </summary>
-    public string RunFightTest(int firstType, int secondType, int count)
+    public string RunFightTest(int firstType, int secondType, int count, string order = "")
     {
         if (_world is null || _resolveScenery is null)
         {
@@ -252,7 +255,29 @@ public partial class TerrainView
         _fighters.Clear();
         _fighters.Add(mine[0]);
         _fighters.Add(theirs[0]);
-        Issue(new PlayerCommand(_world.Tick + 1, 1, CommandType.Attack, mine.ToArray(), FixVector2.Zero, theirs[0]));
+        _selected.Clear();
+        _selected.AddRange(mine);
+        if (order == "mode")
+        {
+            // Check of the Change Mode button: the first side changes instead of attacking.
+            Issue(new PlayerCommand(_world.Tick + 1, 1, CommandType.ChangeMode, mine.ToArray(), FixVector2.Zero));
+        }
+        else if (order == "patrol" || order == "attackmove")
+        {
+            var end = new FixVector2(Fix64.FromFloatData(home.X + 26f), Fix64.FromFloatData(home.Y + 3f));
+            Issue(new PlayerCommand(_world.Tick + 1, 1, order == "patrol" ? CommandType.Patrol : CommandType.AttackMove, mine.ToArray(), end));
+        }
+        else if (order == "stand")
+        {
+            // Check of the behaviour buttons: the first side holds its ground with the buttons open.
+            Issue(new PlayerCommand(_world.Tick + 1, 1, CommandType.SetStance, mine.ToArray(), FixVector2.Zero, (int)UnitStance.StandGround));
+            _behaviourOpen = true;
+        }
+        else
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, 1, CommandType.Attack, mine.ToArray(), FixVector2.Zero, theirs[0]));
+        }
+
         Issue(new PlayerCommand(_world.Tick + 1, 2, CommandType.Attack, theirs.ToArray(), FixVector2.Zero, mine[0]));
         FocusOn(home.X + 11f, home.Y + 3f, 22f);
         UnitStats a = StatsFor(first);

@@ -752,6 +752,7 @@ public sealed partial class SimWorld
         TopUpCheaters();
         RunCommands();
         StepAircraft();
+        StepStandingOrders();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (_alive[unit])
@@ -812,6 +813,7 @@ public sealed partial class SimWorld
         MixTeamState(Mix);
         MixRuleState(Mix);
         MixAirState(Mix);
+        MixStanceState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -931,6 +933,7 @@ public sealed partial class SimWorld
                     {
                         _buildJob[unit] = -1;
                         _dropAt[unit] = -1;
+                        ForgetStandingOrders(unit);
                     }
                 }
             }
@@ -948,6 +951,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Flare:
                     FireFlare(command);
+                    break;
+                case CommandType.AttackMove or CommandType.Patrol or CommandType.SetStance or CommandType.ChangeMode or CommandType.Explore:
+                    RunStandingOrder(command);
                     break;
                 case CommandType.Move:
                     PackForMove(command);
@@ -975,6 +981,7 @@ public sealed partial class SimWorld
                             && unit != command.TargetUnitId
                             && IsAlive(command.TargetUnitId))
                         {
+                            _toldToAttack.Add(unit);
                             _target[unit] = command.TargetUnitId;
                             _gatherPhase[unit] = GatherIdle;
                             _repathLeft[unit] = 0;
@@ -1267,9 +1274,16 @@ public sealed partial class SimWorld
         }
 
         // Units standing around look for trouble now and then; units on the move or at work do not.
-        if (target < 0 && !IsMoving(unit) && _gatherPhase[unit] == GatherIdle && (Tick + unit) % AcquireIntervalTicks == 0)
+        if (target < 0 && MayAcquire(unit) && _gatherPhase[unit] == GatherIdle && (Tick + unit) % AcquireIntervalTicks == 0)
         {
             target = FindEnemyInSight(unit);
+            if (target >= 0 && IsMoving(unit))
+            {
+                // A marching unit stops to fight what it meets.
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+            }
+
             _target[unit] = target;
             _repathLeft[unit] = 0;
         }
@@ -1338,7 +1352,7 @@ public sealed partial class SimWorld
         }
 
         _engageWait[unit] = EngageDelayTicks;
-        if (_speedPerTick[unit] <= Fix64.Zero)
+        if (_speedPerTick[unit] <= Fix64.Zero || (GetStance(unit) == UnitStance.StandGround && !_toldToAttack.Contains(unit)))
         {
             // Things that cannot move give up on targets that are out of reach.
             _target[unit] = -1;
@@ -1462,6 +1476,11 @@ public sealed partial class SimWorld
         _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
         if (_hitPoints[unit] > 0 && _hitter >= 0 && _carryCapacity[unit] > 0 && IsIdleWorker(unit))
         {
+            RunFrom(unit, _hitter);
+        }
+        else if (_hitPoints[unit] > 0 && _hitter >= 0 && GetStance(unit) == UnitStance.Scout && !IsMoving(unit))
+        {
+            // Scouts run from whatever hits them instead of fighting back.
             RunFrom(unit, _hitter);
         }
 

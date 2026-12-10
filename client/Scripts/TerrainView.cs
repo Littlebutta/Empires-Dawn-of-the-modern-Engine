@@ -68,6 +68,9 @@ public sealed record SceneryModel(
 
     /// <summary>Seconds an aircraft stays up; 0 when it needs no fuel.</summary>
     public int FuelSeconds { get; init; }
+
+    /// <summary>The type the Change Mode action turns this one into; 0 when none.</summary>
+    public int ModeChangeId { get; init; }
 }
 
 /// <summary>

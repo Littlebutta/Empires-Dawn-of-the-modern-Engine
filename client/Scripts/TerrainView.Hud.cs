@@ -45,6 +45,9 @@ public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, 
 {
     /// <summary>The game's help text for the button (what it makes and does), with the game's text codes; empty when none.</summary>
     public string Help { get; init; } = string.Empty;
+
+    /// <summary>The bar control the button sits on when it is not a numbered button place (the behaviour buttons); null for those.</summary>
+    public string? Control { get; init; }
 }
 
 /// <summary>What the in-game bar needs to know about the match it is drawn over.</summary>

@@ -1028,7 +1028,7 @@ public sealed partial class GameHud : Control
         for (int i = 0; i < _buttons.Count; i++)
         {
             HudButton button = _buttons[i];
-            UiControl? place = Find($"SRMTrain/Research Button {button.Slot:000}");
+            UiControl? place = Find(button.Control ?? $"SRMTrain/Research Button {button.Slot:000}");
             if (place is null)
             {
                 continue;

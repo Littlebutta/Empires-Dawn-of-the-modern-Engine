@@ -1670,14 +1670,15 @@ void fragment() {
         {
             HudFlareAt(flareTile);
         }
-        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position)))
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || GiveOrderAt(button.Position)))
         {
             return;
         }
-        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0))
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null))
         {
             _givingInnovation = -1;
             _movingBuilding = -1;
+            _orderMode = null;
         }
         else if (button.ButtonIndex == MouseButton.Left && button.Pressed)
         {

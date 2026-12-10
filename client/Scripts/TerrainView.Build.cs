@@ -441,6 +441,8 @@ public partial class TerrainView
                         world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
                     }
 
+                    DefineOtherMode(world, item, model, unitTypes);
+
                     items.Add(item);
                     _typeNames.TryAdd(item.TypeId, item.Name);
                     if (gathers)
@@ -909,6 +911,11 @@ public partial class TerrainView
             _hudActions.Add((building ? 't' : 'b', item.TypeId));
         }
 
+        if (!building)
+        {
+            AddUnitActionButtons();
+        }
+
         AddPowerButtons(first, building, used);
     }
 
@@ -920,6 +927,11 @@ public partial class TerrainView
         }
 
         (char kind, int typeId) = _hudActions[index];
+        if (PressActionButton(kind, typeId))
+        {
+            return;
+        }
+
         if (kind == 'v')
         {
             _movingBuilding = _movingBuilding == typeId ? -1 : typeId;
@@ -1156,6 +1168,41 @@ public partial class TerrainView
         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Assist, builders, FixVector2.Zero, building));
         return true;
     }
+
+    /// <summary>
+    /// A unit with a second mode in the object table (+964: a machine gun team and its dug-in
+    /// form, a gun with two kinds of fire) gets that mode defined too, so the Change Mode button
+    /// can turn it. Ships name their flagship there, which is not a mode.
+    /// </summary>
+    private void DefineOtherMode(SimWorld world, Production item, SceneryModel model, HashSet<int> unitTypes)
+    {
+        int otherId = model.ModeChangeId;
+        if (otherId <= 0 || otherId == item.TypeId || IsShipModel(model) || _resolveScenery?.Invoke(otherId) is not { } other
+            || other.Model.Frames.Count == 0 || IsShipModel(other))
+        {
+            return;
+        }
+
+        if (!unitTypes.Contains(otherId))
+        {
+            // Nobody trains the other mode; it only comes from changing.
+            world.DefineUnitType(new UnitType(
+                otherId, StatsFor(other), Fix64.FromFloatData(Math.Max(0f, other.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+            if (other.FootprintX > 0f && other.FootprintY > 0f && other.FootprintX < 8f)
+            {
+                world.DefineUnitRadius(otherId, Fix64.FromFloatData((other.FootprintX + other.FootprintY) / 4f));
+            }
+
+            _typeNames.TryAdd(otherId, item.Name);
+        }
+
+        world.DefineModeChange(item.TypeId, otherId);
+        world.DefineModeChange(otherId, item.TypeId);
+    }
+
+    /// <summary>Ships are named "s06 - ..." in the object table.</summary>
+    private static bool IsShipModel(SceneryModel model) =>
+        model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);
 
     /// <summary>
     /// Gives units and buildings whose type the simulation has changed (their owner became

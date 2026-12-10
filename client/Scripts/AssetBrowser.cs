@@ -629,6 +629,7 @@ public partial class AssetBrowser : Control
                         Housing = item.Housing,
                         Flies = item.Flies,
                         FuelSeconds = item.FuelSeconds,
+                        ModeChangeId = item.ModeChangeId,
                     };
                 }
             }
@@ -1214,9 +1215,9 @@ public partial class AssetBrowser : Control
         }
 
         string[] fight = (GetArgument("--play-fight=") ?? string.Empty).Split(',');
-        if (fight.Length == 3 && int.TryParse(fight[0], out int fightFirst) && int.TryParse(fight[1], out int fightSecond) && int.TryParse(fight[2], out int fightCount))
+        if (fight.Length >= 3 && int.TryParse(fight[0], out int fightFirst) && int.TryParse(fight[1], out int fightSecond) && int.TryParse(fight[2], out int fightCount))
         {
-            GD.Print(_terrainView.RunFightTest(fightFirst, fightSecond, fightCount));
+            GD.Print(_terrainView.RunFightTest(fightFirst, fightSecond, fightCount, fight.Length > 3 ? fight[3] : string.Empty));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--game-menu"))

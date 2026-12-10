@@ -64,6 +64,9 @@ public sealed record GameObject(
     /// <summary>Seconds an aircraft can stay up, at +176; 0 for those that need no fuel.</summary>
     public int FuelSeconds { get; init; }
 
+    /// <summary>+964: the type this one turns into with the Change Mode action (a machine gun team and its dug-in form); 0 or its own id when none. Ships name their flagship here.</summary>
+    public int ModeChangeId { get; init; }
+
     /// <summary>The amount that goes with <see cref="YieldKind"/> (+416): 10 food per payment for the warehouse, 90000 food in a farm plot.</summary>
     public float YieldAmount { get; init; }
 
@@ -93,6 +96,7 @@ public static class GameObjectTable
     private const int HousingOffset = 712;
     private const int FliesOffset = 172;
     private const int FuelOffset = 176;
+    private const int ModeChangeOffset = 964;
     private const int ModelScaleOffset = 236;
     private const int NameTextIdOffset = 296;
     private const int GraphicIdOffset = 304;
@@ -141,6 +145,7 @@ public static class GameObjectTable
                 Housing = BinaryPrimitives.ReadInt32LittleEndian(bytes[HousingOffset..]),
                 Flies = BinaryPrimitives.ReadInt32LittleEndian(bytes[FliesOffset..]) == 1,
                 FuelSeconds = BinaryPrimitives.ReadInt32LittleEndian(bytes[FuelOffset..]),
+                ModeChangeId = BinaryPrimitives.ReadInt32LittleEndian(bytes[ModeChangeOffset..]),
             });
         }
 
