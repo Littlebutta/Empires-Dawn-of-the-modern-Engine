@@ -112,6 +112,9 @@ public partial class TerrainView
 
         /// <summary>How far a building under construction was when it was last drawn, 0 to 1000; -1 before the first time.</summary>
         public int BuildShown { get; set; } = -1;
+
+        /// <summary>The object type the unit is drawn as; -1 until the first look at the simulation.</summary>
+        public int TypeId { get; set; } = -1;
     }
 
     private readonly List<PlacedGroup> _placedGroups = new();
@@ -159,6 +162,9 @@ public partial class TerrainView
     private const int NormalSpeed = 2;
     private int _gameSpeed = NormalSpeed;
 
+    /// <summary>Extra speed for automated checks only (<c>--play-rate=</c>); 1 in play.</summary>
+    public double CheckRate { get; set; } = 1.0;
+
     /// <summary>Place of the current speed in <see cref="GameSpeeds"/>.</summary>
     public int GameSpeed
     {
@@ -177,7 +183,7 @@ public partial class TerrainView
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
-        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * GameSpeeds[_gameSpeed].Rate;
+        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * GameSpeeds[_gameSpeed].Rate * CheckRate;
         while (_tickAccumulator >= TickSeconds)
         {
             _tickAccumulator -= TickSeconds;
@@ -189,6 +195,7 @@ public partial class TerrainView
             }
 
             AddTrainedUnits();
+            ShowConvertedUnits();
             LeaveTracks();
             UpdateConstruction();
             WatchEpoch();

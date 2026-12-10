@@ -200,6 +200,78 @@ public sealed class SimWorld
     public bool IsTypeAvailable(int player, int typeId) =>
         !_typeEpochs.TryGetValue(typeId, out (int First, int Last) epochs) || (GetEpoch(player) >= epochs.First && GetEpoch(player) <= epochs.Last);
 
+    /// <summary>True when any advance waits or runs in a building of a player; only one may at a time.</summary>
+    public bool IsAdvancing(int player)
+    {
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (!_alive[unit] || _owner[unit] != player)
+            {
+                continue;
+            }
+
+            foreach (int queued in _trainQueue[unit])
+            {
+                if (queued < 0)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Makes a player's units and buildings of the listed types into other types, as when a
+    /// nation becomes another one. Hit points keep their share of the new full value.
+    /// </summary>
+    private void Convert(int player, IReadOnlyDictionary<int, int> conversions)
+    {
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (!_alive[unit] || _owner[unit] != player)
+            {
+                continue;
+            }
+
+            List<int> queue = _trainQueue[unit];
+            for (int i = 0; i < queue.Count; i++)
+            {
+                if (queue[i] > 0 && conversions.TryGetValue(queue[i], out int trained) && _unitTypes.ContainsKey(trained))
+                {
+                    queue[i] = trained;
+                }
+            }
+
+            if (!conversions.TryGetValue(_typeId[unit], out int to))
+            {
+                continue;
+            }
+
+            _typeId[unit] = to;
+            int full = _maxHitPoints[unit];
+            if (_unitTypes.TryGetValue(to, out UnitType type))
+            {
+                full = Math.Max(1, type.Stats.HitPoints);
+                _speedPerTick[unit] = Fix64.Max(Fix64.Zero, type.SpeedPerSecond) / Fix64.FromInt(TicksPerSecond);
+                if (_carryCapacity[unit] > 0 && type.CarryCapacity > 0)
+                {
+                    _carryCapacity[unit] = type.CarryCapacity;
+                    _ticksPerResource[unit] = Math.Max(1, type.TicksPerResource);
+                    _carryAmount[unit] = Math.Min(_carryAmount[unit], type.CarryCapacity);
+                }
+            }
+            else if (_buildingTypes.TryGetValue(to, out BuildingType building))
+            {
+                full = Math.Max(1, building.HitPoints);
+            }
+
+            _hitPoints[unit] = Math.Max(1, (int)((long)_hitPoints[unit] * full / Math.Max(1, _maxHitPoints[unit])));
+            _maxHitPoints[unit] = full;
+        }
+    }
+
     /// <summary>True when a research waits or runs in any building of a player.</summary>
     public bool IsResearching(int player, int researchId)
     {
@@ -653,7 +725,7 @@ public sealed class SimWorld
                             && _researches.TryGetValue(command.TargetUnitId, out ResearchType? research)
                             && research.FromEpoch == GetEpoch(command.PlayerId)
                             && research.AtTypeIds.Contains(_typeId[unit])
-                            && !IsResearching(command.PlayerId, research.Id)
+                            && !IsAdvancing(command.PlayerId)
                             && TryPay(command.PlayerId, new UnitType(0, default, Fix64.Zero, 0, 0, 0, research.Wood, research.Stone, research.Food, research.Gold, 0)))
                         {
                             _trainQueue[unit].Add(-research.Id);
@@ -1167,6 +1239,10 @@ public sealed class SimWorld
                 _trainProgress[unit] = 0;
                 queue.RemoveAt(0);
                 SetEpoch(_owner[unit], Math.Max(GetEpoch(_owner[unit]), research.ToEpoch));
+                if (research.Conversions is { Count: > 0 })
+                {
+                    Convert(_owner[unit], research.Conversions);
+                }
             }
 
             return;

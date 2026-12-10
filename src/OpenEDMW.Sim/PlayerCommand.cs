@@ -75,7 +75,21 @@ public readonly record struct UnitType(
 /// <param name="Food">Food cost.</param>
 /// <param name="Gold">Gold cost.</param>
 /// <param name="Ticks">How long it takes.</param>
-public sealed record ResearchType(int Id, IReadOnlyList<int> AtTypeIds, int FromEpoch, int ToEpoch, int Wood, int Stone, int Food, int Gold, int Ticks);
+/// <param name="Conversions">
+/// For an advance that makes the player another nation: object types of the old nation and the
+/// types of the new nation that the player's units and buildings of those types become.
+/// </param>
+public sealed record ResearchType(
+    int Id,
+    IReadOnlyList<int> AtTypeIds,
+    int FromEpoch,
+    int ToEpoch,
+    int Wood,
+    int Stone,
+    int Food,
+    int Gold,
+    int Ticks,
+    IReadOnlyDictionary<int, int>? Conversions = null);
 
 /// <summary>A kind of building that units can put up.</summary>
 /// <param name="TypeId">Object type from the game's object table.</param>

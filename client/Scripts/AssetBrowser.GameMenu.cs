@@ -171,6 +171,8 @@ public partial class AssetBrowser
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.EpochChanged -= OnEpochChanged;
         _terrainView.EpochChanged += OnEpochChanged;
+        _terrainView.NationChanged -= OnNationChanged;
+        _terrainView.NationChanged += OnNationChanged;
         hud.EpochName = EpochName;
         _hud = hud;
     }
@@ -271,6 +273,13 @@ public partial class AssetBrowser
         GD.Print($"Epoch: the human player is now in epoch {epoch} ({EpochName(epoch)}).");
     }
 
+    /// <summary>The human player has become another nation: its bar art and music take over.</summary>
+    private void OnNationChanged(Nation nation)
+    {
+        ShowNation(nation);
+        GD.Print($"Nation: the human player is now {nation.Name}.");
+    }
+
     /// <summary>The human player's nation decides the art of the in-game bar and the music.</summary>
     private void ShowNation(Nation nation)
     {
@@ -333,7 +342,10 @@ public partial class AssetBrowser
         return found;
     }
 
-    /// <summary>The advances to the next epoch that a building type can research, one per epoch.</summary>
+    /// <summary>
+    /// The advances to the next epoch that a building type can research. Out of the last
+    /// medieval epoch there is one per modern nation: the player picks who they become.
+    /// </summary>
     private IReadOnlyList<Research> FindResearches(int makerTypeId)
     {
         var found = new List<Research>();
@@ -344,19 +356,135 @@ public partial class AssetBrowser
                 continue;
             }
 
+            var makers = new List<int>(entry.BuiltByObjectIds);
+            var choices = new List<Research>();
+            foreach (Nation nation in Nation.Modern)
+            {
+                foreach (TechEntry choice in TechEntries())
+                {
+                    if (choice.Kind != TechKind.Epoch || choice.Epoch != entry.Epoch || !choice.Name.EndsWith($"Up - {nation.AdvanceName}", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    (int citizen, int townCenter) = NationTypes(nation);
+                    if (citizen < 0)
+                    {
+                        break;
+                    }
+
+                    GameButton? picture = choice.ButtonIndex > 0 && GameButtons().TryGetValue(choice.ButtonIndex, out GameButton? found1) ? found1 : null;
+                    choices.Add(new Research(
+                        choice.Id,
+                        _gameMenu?.TextOfString(choice.NameStringId) is { Length: > 0 } title ? title : $"Advance to {EpochName(entry.Epoch + 1)} as {nation.Name}",
+                        picture is null || picture.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : picture.TextureName,
+                        picture?.Slot ?? 0,
+                        new TrainCost(choice.Wood, choice.Stone, choice.Food, choice.Gold, choice.BuildTimeMilliseconds),
+                        entry.Epoch,
+                        makers)
+                    {
+                        Becomes = nation,
+                        Conversions = FindConversions(nation),
+                        NewTownCenter = townCenter,
+                    });
+                    break;
+                }
+            }
+
+            if (choices.Count > 0)
+            {
+                found.AddRange(choices);
+                continue;
+            }
+
             GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
             string next = EpochName(entry.Epoch + 1);
             found.Add(new Research(
                 entry.Id,
-                next.Length > 0 ? $"Advance to {next}" : "Advance to the next epoch",
+                _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : next.Length > 0 ? $"Advance to {next}" : "Advance to the next epoch",
                 button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : button.TextureName,
                 button?.Slot ?? 0,
                 new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
                 entry.Epoch,
-                new List<int>(entry.BuiltByObjectIds)));
+                makers));
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// What a nation's citizen and the things it builds are for: "citizen", "town center",
+    /// "barracks", "tower" and so on, taken from the names in the technology table without
+    /// the nation and the epoch.
+    /// </summary>
+    private List<(string Role, int TypeId)> NationRoles(Nation nation)
+    {
+        var roles = new List<(string Role, int TypeId)>();
+        int citizen = -1;
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind == TechKind.Object && entry.Name == nation.CitizenEntry && entry.ObjectId > 0)
+            {
+                citizen = entry.ObjectId;
+                break;
+            }
+        }
+
+        if (citizen < 0)
+        {
+            return roles;
+        }
+
+        roles.Add(("citizen", citizen));
+        foreach (TechEntry entry in TechEntries())
+        {
+            if ((entry.Kind != TechKind.Object && entry.Kind != TechKind.Wall) || entry.ObjectId <= 0 || entry.Epoch < TerrainView.FirstEpoch
+                || !entry.Name.Contains('(') || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal)
+                || !entry.BuiltByObjectIds.Contains(citizen))
+            {
+                continue;
+            }
+
+            string role = entry.Name[..entry.Name.IndexOf('(')];
+            int dash = role.IndexOf(" - ", StringComparison.Ordinal);
+            role = (dash >= 0 ? role[..dash] : role).Trim();
+            while (role.StartsWith("Q ", StringComparison.Ordinal) || role.StartsWith("b ", StringComparison.Ordinal))
+            {
+                role = role[2..].TrimStart();
+            }
+
+            roles.Add((role.ToLowerInvariant(), entry.ObjectId));
+        }
+
+        return roles;
+    }
+
+    /// <summary>
+    /// What the citizens and buildings of the medieval nations become when their player turns
+    /// into a modern nation: the new nation's thing of the same purpose. That buildings change
+    /// with the nation is how I remember the original; units other than citizens stay.
+    /// </summary>
+    private IReadOnlyDictionary<int, int> FindConversions(Nation to)
+    {
+        var target = new Dictionary<string, int>();
+        foreach ((string role, int typeId) in NationRoles(to))
+        {
+            target.TryAdd(role, typeId);
+        }
+
+        var conversions = new Dictionary<int, int>();
+        foreach (Nation from in Nation.Medieval)
+        {
+            foreach ((string role, int typeId) in NationRoles(from))
+            {
+                if (target.TryGetValue(role, out int becomes) && becomes != typeId && ResolveScenery(becomes) is not null)
+                {
+                    conversions.TryAdd(typeId, becomes);
+                }
+            }
+        }
+
+        return conversions;
     }
 
     /// <summary>
@@ -365,6 +493,13 @@ public partial class AssetBrowser
     /// </summary>
     private string EpochName(int epoch)
     {
+        // The five ages of the game have their names in a row in the language files.
+        if (epoch >= TerrainView.FirstEpoch && epoch < TerrainView.FirstEpoch + 5
+            && _gameMenu?.TextOfString(30150 + epoch - TerrainView.FirstEpoch) is { Length: > 0 } age)
+        {
+            return age;
+        }
+
         foreach (TechEntry entry in TechEntries())
         {
             if (entry.Kind == TechKind.Epoch && entry.Epoch == epoch && entry.BuiltByObjectIds.Count == 2

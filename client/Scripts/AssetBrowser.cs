@@ -1112,6 +1112,11 @@ public partial class AssetBrowser : Control
             OpenGameMenu();
         }
 
+        if (double.TryParse(GetArgument("--play-rate="), System.Globalization.CultureInfo.InvariantCulture, out double rate) && rate > 0)
+        {
+            _terrainView.CheckRate = rate;
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build"))
         {
             GD.Print(_terrainView.RunBuildTest(1));
@@ -1119,7 +1124,8 @@ public partial class AssetBrowser : Control
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-research"))
         {
-            GD.Print(_terrainView.RunResearchTest(1));
+            string[] start = (GetArgument("--play-epoch=") ?? string.Empty).Split(',');
+            GD.Print(_terrainView.RunResearchTest(1, int.TryParse(start[0], out int epoch) ? epoch : 0, start.Length > 1 ? start[1] : null));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-rally"))

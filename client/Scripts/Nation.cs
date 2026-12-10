@@ -22,4 +22,21 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         new Nation("China", "Q Citizen (China)", "c", "06", 3),
         new Nation("Korea", "Q Citizen (Korea)", "k", "06", 4),
     };
+
+    /// <summary>
+    /// The five nations of the World War epochs. A player becomes one of them with the advance
+    /// out of the last medieval epoch; <see cref="AdvanceName"/> is how the technology table
+    /// names that advance ("Epoch 9 Up - UK").
+    /// </summary>
+    public static IReadOnlyList<Nation> Modern { get; } = new[]
+    {
+        new Nation("United Kingdom", "Q Citizen (UK)", "gb", "09", 6) { AdvanceName = "UK" },
+        new Nation("United States", "Q Citizen (USA)", "us", "09", 11) { AdvanceName = "USA" },
+        new Nation("France", "Q Citizen (French)", "f", "09", 9) { AdvanceName = "France" },
+        new Nation("Germany", "Q Citizen (German)", "g", "09", 7) { AdvanceName = "Germany" },
+        new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8) { AdvanceName = "Russia" },
+    };
+
+    /// <summary>The last word of the advance that leads to this nation, for the modern ones.</summary>
+    public string AdvanceName { get; init; } = string.Empty;
 }

@@ -24,7 +24,17 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
 /// <param name="Cost">What it costs and how long it takes.</param>
 /// <param name="FromEpoch">The epoch in which it is on offer; it leads to the next one.</param>
 /// <param name="Makers">Types of the buildings that can research it.</param>
-public sealed record Research(int Id, string Name, string? Icon, int Slot, TrainCost Cost, int FromEpoch, IReadOnlyList<int> Makers);
+public sealed record Research(int Id, string Name, string? Icon, int Slot, TrainCost Cost, int FromEpoch, IReadOnlyList<int> Makers)
+{
+    /// <summary>The nation the player becomes with this advance; null for an advance within a nation.</summary>
+    public Nation? Becomes { get; init; }
+
+    /// <summary>For such an advance: what each type of the old nations turns into, and the new nation's town centre.</summary>
+    public IReadOnlyDictionary<int, int>? Conversions { get; init; }
+
+    /// <summary>The town centre type of the new nation, or -1.</summary>
+    public int NewTownCenter { get; init; } = -1;
+}
 
 /// <summary>
 /// Citizens put up buildings and buildings train units: what each can make comes from the
@@ -52,6 +62,15 @@ public partial class TerrainView
     /// <summary>The epoch every player starts in: the first medieval one.</summary>
     public const int FirstEpoch = 5;
 
+    /// <summary>Tells the owner when the human player has become another nation.</summary>
+    public event Action<Nation>? NationChanged;
+
+    /// <summary>The advance the human player ordered last; it tells which nation they become.</summary>
+    private Research? _humanAdvance;
+
+    /// <summary>Old looks that were replaced when their owner became another nation.</summary>
+    private readonly HashSet<(PlacedGroup Group, int Index)> _retired = new();
+
     /// <summary>Tells the owner when the human player has moved on to another epoch.</summary>
     private void WatchEpoch()
     {
@@ -67,6 +86,12 @@ public partial class TerrainView
             _shownEpoch = epoch;
             if (!first)
             {
+                if (_humanAdvance is { Becomes: { } nation } advance && advance.FromEpoch + 1 == epoch)
+                {
+                    NationChanged?.Invoke(nation);
+                }
+
+                _humanAdvance = null;
                 EpochChanged?.Invoke(epoch);
             }
         }
@@ -151,11 +176,16 @@ public partial class TerrainView
     /// Automated check: gives a player plenty of food and gold and orders the advance to the next
     /// epoch at their first building that offers one. Returns a one-line summary.
     /// </summary>
-    public string RunResearchTest(int player)
+    public string RunResearchTest(int player, int startEpoch = 0, string? nation = null)
     {
         if (_world is null)
         {
             return "Research test: no match is running";
+        }
+
+        if (startEpoch > 0)
+        {
+            _world.SetEpoch(player, startEpoch);
         }
 
         for (int id = 0; id < _playUnits.Count; id++)
@@ -166,7 +196,8 @@ public partial class TerrainView
                 continue;
             }
 
-            Research? research = researches.Find(item => item.FromEpoch == _world.GetEpoch(player));
+            Research? research = researches.Find(item => item.FromEpoch == _world.GetEpoch(player)
+                && (nation is null || item.Becomes is null || item.Becomes.AdvanceName.Equals(nation, StringComparison.OrdinalIgnoreCase)));
             if (research is null)
             {
                 continue;
@@ -175,6 +206,10 @@ public partial class TerrainView
             _world.AddToStockpile(player, ResourceKind.Food, 5000);
             _world.AddToStockpile(player, ResourceKind.Gold, 5000);
             _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, research.Id));
+            if (player == _humanPlayer)
+            {
+                _humanAdvance = research;
+            }
             _selected.Clear();
             _selected.Add(id);
             return $"Research test: player {player} in epoch {_world.GetEpoch(player)} orders '{research.Name}' ({CostText(research.Cost)}, "
@@ -247,6 +282,7 @@ public partial class TerrainView
         _buildingFootprints.Clear();
         _researchAt.Clear();
         _shownEpoch = -1;
+        _humanAdvance = null;
         if (ProductionLookup is null || _resolveScenery is null)
         {
             return;
@@ -280,7 +316,13 @@ public partial class TerrainView
                     world.DefineResearch(new ResearchType(
                         research.Id, research.Makers, research.FromEpoch, research.FromEpoch + 1,
                         research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
-                        Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
+                        Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
+                        research.Conversions));
+                    if (research.NewTownCenter >= 0)
+                    {
+                        // What the new nation can make has to be known before anyone becomes it.
+                        waiting.Enqueue((research.NewTownCenter, false));
+                    }
                 }
 
                 if (researches.Count > 0)
@@ -472,6 +514,14 @@ public partial class TerrainView
                     instances.SetInstanceTransform(unit.Index, hidden);
                 }
             }
+
+            foreach ((PlacedGroup old, int index) in _retired)
+            {
+                if (ReferenceEquals(old, group) && index < group.Items.Count)
+                {
+                    instances.SetInstanceTransform(index, hidden);
+                }
+            }
         }
 
         foreach (PlayUnit unit in _playUnits)
@@ -586,7 +636,7 @@ public partial class TerrainView
                 bool running = _world.IsResearching(_humanPlayer, research.Id);
                 _hudButtons.Add(new HudButton(
                     place, research.Icon, research.Name, $"{research.Name} ({CostText(research.Cost)})",
-                    !running && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
+                    !_world.IsAdvancing(_humanPlayer) && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
                     _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f));
                 _hudActions.Add(('r', research.Id));
             }
@@ -631,6 +681,11 @@ public partial class TerrainView
         (char kind, int typeId) = _hudActions[index];
         if (kind == 'r')
         {
+            if (_researchAt.TryGetValue(_world.GetTypeId(_selected[0]), out List<Research>? offered))
+            {
+                _humanAdvance = offered.Find(item => item.Id == typeId) ?? _humanAdvance;
+            }
+
             _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _selected[0] }, FixVector2.Zero, typeId));
             return;
         }
@@ -828,5 +883,83 @@ public partial class TerrainView
 
         _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Assist, builders, FixVector2.Zero, building));
         return true;
+    }
+
+    /// <summary>
+    /// Gives units and buildings whose type the simulation has changed (their owner became
+    /// another nation) the look of the new type. What has no model in the install keeps its
+    /// old look.
+    /// </summary>
+    private void ShowConvertedUnits()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        var resized = new HashSet<PlacedGroup>();
+        for (int id = 0; id < _playUnits.Count && id < _world.UnitCount; id++)
+        {
+            PlayUnit old = _playUnits[id];
+            int typeId = _world.GetTypeId(id);
+            if (old.TypeId < 0)
+            {
+                old.TypeId = typeId;
+            }
+
+            if (old.TypeId == typeId)
+            {
+                continue;
+            }
+
+            old.TypeId = typeId;
+            int owner = _world.GetOwner(id);
+            PlacedGroup? group = old.Gone || !_world.IsAlive(id) ? null : GroupFor(typeId, owner);
+            if (group is null || ReferenceEquals(group, old.Group))
+            {
+                continue;
+            }
+
+            if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+            {
+                _itemCounts.Add((group, group.Items.Count));
+            }
+
+            ScenarioObject before = old.Group.Items[old.Index];
+            Vector2 at = old.Current;
+            foreach (MeshInstance3D node in old.Nodes)
+            {
+                node.QueueFree();
+            }
+
+            old.Nodes.Clear();
+            if (old.Building)
+            {
+                _retired.Add((old.Group, old.Index));
+                resized.Add(old.Group);
+                group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, before.X, before.Y, before.Z, before.Angle, true, owner));
+                resized.Add(group);
+                _playUnits[id] = new PlayUnit
+                {
+                    Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Building = true, Trained = true, TypeId = typeId,
+                };
+                continue;
+            }
+
+            group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, at.X, at.Y, 0f, 0f, true, owner));
+            var unit = new PlayUnit
+            {
+                Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Trained = true, TypeId = typeId,
+                AnimationTime = old.AnimationTime, WasMoving = old.WasMoving,
+            };
+            _playUnits[id] = unit;
+            ShowFrame(unit, IdleFrame(unit));
+            PlaceUnit(unit, at.X, at.Y, GroundHeight(at.X, at.Y), old.Yaw);
+        }
+
+        foreach (PlacedGroup group in resized)
+        {
+            ResizeInstances(group);
+        }
     }
 }

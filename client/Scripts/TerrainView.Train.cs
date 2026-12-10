@@ -187,6 +187,7 @@ public partial class TerrainView
     /// <summary>Forgets the units trained during play when the match ends.</summary>
     private void RemoveTrainedUnits()
     {
+        _retired.Clear();
         foreach ((PlacedGroup group, int count) in _itemCounts)
         {
             if (group.Items.Count > count)
