@@ -27,6 +27,12 @@ public sealed partial class SimWorld
     /// <summary>How far, in tiles, a builder looks for another unfinished building when its own is done.</summary>
     private static readonly Fix64 NextSiteRange = Fix64.FromInt(20);
 
+    /// <summary>How far an idle citizen looks for an unfinished building to help with, in tiles (my choice).</summary>
+    private static readonly Fix64 IdleBuildRange = Fix64.FromInt(12);
+
+    /// <summary>How far an idle citizen runs from an attacker, in tiles (my choice).</summary>
+    private static readonly Fix64 FleeDistance = Fix64.FromInt(7);
+
     private const int GatherIdle = 0;
     private const int GatherWalkToNode = 1;
     private const int GatherHarvest = 2;
@@ -1171,6 +1177,26 @@ public sealed partial class SimWorld
             _waypointIndex[unit] = 0;
         }
 
+        // Citizens fight only when told to. An idle one goes to help with an unfinished building
+        // of its player close by instead.
+        if (_carryCapacity[unit] > 0 && target < 0)
+        {
+            if (IsIdleWorker(unit) && (Tick + unit) % AcquireIntervalTicks == 0)
+            {
+                int site = FindSiteAround(unit);
+                if (site >= 0)
+                {
+                    _buildJob[unit] = site;
+                    _walkTried[unit] = false;
+                    _waypoints[unit].Clear();
+                    _waypointIndex[unit] = 0;
+                }
+            }
+
+            _swingLeft[unit] = 0;
+            return;
+        }
+
         // Units standing around look for trouble now and then; units on the move or at work do not.
         if (target < 0 && !IsMoving(unit) && _gatherPhase[unit] == GatherIdle && (Tick + unit) % AcquireIntervalTicks == 0)
         {
@@ -1365,6 +1391,11 @@ public sealed partial class SimWorld
     {
         amount = DamageTaken(unit, amount);
         _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
+        if (_hitPoints[unit] > 0 && _hitter >= 0 && _carryCapacity[unit] > 0 && IsIdleWorker(unit))
+        {
+            RunFrom(unit, _hitter);
+        }
+
         if (_hitPoints[unit] == 0)
         {
             _alive[unit] = false;
@@ -1639,6 +1670,55 @@ public sealed partial class SimWorld
     }
 
     /// <summary>The nearest unfinished building of the unit's player within reach of a finished job; -1 when none.</summary>
+    /// <summary>True for a citizen with nothing to do: no order, no work, not walking anywhere.</summary>
+    private bool IsIdleWorker(int unit) =>
+        !IsMoving(unit) && _gatherPhase[unit] == GatherIdle && _buildJob[unit] < 0 && _target[unit] < 0;
+
+    /// <summary>The nearest unfinished building of a unit's player within reach of an idle citizen; -1 when none.</summary>
+    private int FindSiteAround(int unit)
+    {
+        Fix64 best = IdleBuildRange * IdleBuildRange;
+        int found = -1;
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            if (!_alive[other] || _buildLeft[other] <= 0 || _owner[other] != _owner[unit])
+            {
+                continue;
+            }
+
+            Fix64 dx = _x[other] - _x[unit];
+            Fix64 dy = _y[other] - _y[unit];
+            Fix64 squared = (dx * dx) + (dy * dy);
+            if (squared < best)
+            {
+                best = squared;
+                found = other;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>An idle citizen that is hit runs a few tiles straight away from whoever hit it.</summary>
+    private void RunFrom(int unit, int attacker)
+    {
+        var away = new FixVector2(_x[unit] - _x[attacker], _y[unit] - _y[attacker]);
+        Fix64 length = away.Length;
+        if (length <= Fix64.FromRatio(1, 100))
+        {
+            away = new FixVector2(Fix64.One, Fix64.Zero);
+            length = Fix64.One;
+        }
+
+        FixVector2 goal = new(
+            _x[unit] + (away.X * FleeDistance / length),
+            _y[unit] + (away.Y * FleeDistance / length));
+        goal = new FixVector2(
+            Fix64.Max(Fix64.Zero, Fix64.Min(Fix64.FromInt(Grid.Width - 1), goal.X)),
+            Fix64.Max(Fix64.Zero, Fix64.Min(Fix64.FromInt(Grid.Height - 1), goal.Y)));
+        RunMove(new PlayerCommand(Tick, _owner[unit], CommandType.Move, new[] { unit }, goal, -1));
+    }
+
     private int FindSiteNear(int unit, int finished)
     {
         Fix64 best = NextSiteRange * NextSiteRange;
