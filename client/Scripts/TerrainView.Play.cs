@@ -1341,12 +1341,13 @@ void fragment() {
 
             float share = Mathf.Clamp(hitPoints / (float)Math.Max(1, full), 0f, 1f);
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
-            float lift = HealthBarHeight;
-            float width = 0.55f;
+            // Just over the head, about as wide as the unit; a building's is a little wider.
+            float lift = 0.44f;
+            float width = 0.3f;
             if (unit.Building && TryGroundBox(unit, out Vector3 low, out Vector3 high))
             {
-                lift = high.Y + 0.3f;
-                width = Mathf.Clamp((high.X - low.X) * 0.6f, 0.8f, 3f);
+                lift = high.Y + 0.15f;
+                width = Mathf.Clamp((high.X - low.X) * 0.35f, 0.5f, 1.2f);
             }
 
             Vector3 world = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y) + lift);
