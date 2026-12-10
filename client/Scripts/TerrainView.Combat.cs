@@ -27,6 +27,7 @@ public partial class TerrainView
     private readonly Dictionary<int, List<(ArrayMesh Mesh, Transform3D Local)>?> _shotMeshes = new();
     private readonly List<Node3D> _shotNodes = new();
     private Node3D? _shotRoot;
+    private readonly List<int> _fighters = new();
 
     /// <summary>
     /// The fighting values of a unit type for the simulation. One attack takes the table's reload time,
@@ -118,6 +119,12 @@ public partial class TerrainView
         foreach (Projectile shot in shots)
         {
             List<(ArrayMesh Mesh, Transform3D Local)>? parts = ShotMeshes(shot.Type);
+            if (parts is null && !_shotMeshes.ContainsKey(-shot.Type))
+            {
+                _shotMeshes[-shot.Type] = null;
+                GD.Print($"Shots: no model for shot type {shot.Type} ({_resolveScenery?.Invoke(shot.Type)?.Name ?? "not in the install"})");
+            }
+
             if (parts is null || shot.Target >= _playUnits.Count)
             {
                 continue;
@@ -201,5 +208,55 @@ public partial class TerrainView
 
         _shotMeshes[type] = parts;
         return parts;
+    }
+
+    /// <summary>
+    /// Automated check: puts a few units of one type for player 1 and of another for player 2 a short way
+    /// from player 1's first building, and sends them at each other. Returns a one-line summary.
+    /// </summary>
+    public string RunFightTest(int firstType, int secondType, int count)
+    {
+        if (_world is null || _resolveScenery is null)
+        {
+            return "Fight test: no match is running";
+        }
+
+        SceneryModel? first = _resolveScenery(firstType);
+        SceneryModel? second = _resolveScenery(secondType);
+        if (first is null || second is null)
+        {
+            return $"Fight test: the install has no model for type {firstType} or {secondType}";
+        }
+
+        Vector2 home = Vector2.Zero;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Building && _world.GetOwner(id) == 1)
+            {
+                home = _playUnits[id].Current;
+                break;
+            }
+        }
+
+        var mine = new List<int>();
+        var theirs = new List<int>();
+        for (int i = 0; i < count; i++)
+        {
+            var near = new FixVector2(Fix64.FromFloatData(home.X + 6f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));
+            var far = new FixVector2(Fix64.FromFloatData(home.X + 16f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));
+            mine.Add(_world.SpawnUnit(1, firstType, near, Fix64.FromFloatData(first.Speed * SpeedScale), StatsFor(first)));
+            theirs.Add(_world.SpawnUnit(2, secondType, far, Fix64.FromFloatData(second.Speed * SpeedScale), StatsFor(second)));
+        }
+
+        AddTrainedUnits();
+        _fighters.Clear();
+        _fighters.Add(mine[0]);
+        _fighters.Add(theirs[0]);
+        _world.Enqueue(new PlayerCommand(_world.Tick + 1, 1, CommandType.Attack, mine.ToArray(), FixVector2.Zero, theirs[0]));
+        _world.Enqueue(new PlayerCommand(_world.Tick + 1, 2, CommandType.Attack, theirs.ToArray(), FixVector2.Zero, mine[0]));
+        FocusOn(home.X + 11f, home.Y + 3f, 22f);
+        UnitStats a = StatsFor(first);
+        return $"Fight test: {count} x '{first.Name}' (wind-up {a.AttackWindupTicks}, rest {a.AttackCooldownTicks} ticks, shot {a.ProjectileType}) "
+            + $"against {count} x '{second.Name}'";
     }
 }

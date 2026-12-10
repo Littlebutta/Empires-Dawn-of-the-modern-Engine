@@ -1117,6 +1117,12 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunTrainTest(1, trainCount));
         }
 
+        string[] fight = (GetArgument("--play-fight=") ?? string.Empty).Split(',');
+        if (fight.Length == 3 && int.TryParse(fight[0], out int fightFirst) && int.TryParse(fight[1], out int fightSecond) && int.TryParse(fight[2], out int fightCount))
+        {
+            GD.Print(_terrainView.RunFightTest(fightFirst, fightSecond, fightCount));
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--game-menu"))
         {
             OpenGameMenu();

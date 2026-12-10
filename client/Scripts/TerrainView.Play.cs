@@ -731,6 +731,12 @@ public partial class TerrainView
             text.Append($"; {Sounds.Played} sounds played, ambience '{Sounds.Ambient}'");
         }
 
+        foreach (int id in _fighters)
+        {
+            text.Append($"; fighter {id} hp {_world.GetHitPoints(id)} target {_world.GetTarget(id)} swinging {_world.IsSwinging(id)} last {_world.GetLastAttackTick(id)}");
+        }
+
+        text.Append($"; {_world.Projectiles.Count} shots in flight");
         return text.ToString();
     }
 
