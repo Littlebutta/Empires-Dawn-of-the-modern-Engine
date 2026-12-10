@@ -149,7 +149,7 @@ public partial class OriginalMenu
             case PictureButtonKind:
             {
                 string? name = host.PictureOf(control, out bool dimmed);
-                Texture2D? texture = name is null ? null : _loadTexture(name);
+                Texture2D? texture = name is null ? null : CropToContent(_loadTexture(name));
                 if (name is null)
                 {
                     return true;
@@ -205,6 +205,44 @@ public partial class OriginalMenu
             default:
                 return false;
         }
+    }
+
+    private readonly Dictionary<Texture2D, Texture2D> _cropped = new();
+
+    /// <summary>
+    /// The part of a picture that is not see-through. The game's map pictures sit in a corner of
+    /// a larger empty texture; shown whole they would be small and off to one side.
+    /// </summary>
+    private Texture2D? CropToContent(Texture2D? texture)
+    {
+        if (texture is null)
+        {
+            return null;
+        }
+
+        if (_cropped.TryGetValue(texture, out Texture2D? known))
+        {
+            return known;
+        }
+
+        Texture2D result = texture;
+        Image? image = texture.GetImage();
+        if (image is not null && image.DetectAlpha() != Image.AlphaMode.None)
+        {
+            if (image.IsCompressed())
+            {
+                image.Decompress();
+            }
+
+            Rect2I used = image.GetUsedRect();
+            if (used.Size.X > 0 && used.Size.Y > 0 && (used.Size.X < image.GetWidth() || used.Size.Y < image.GetHeight()))
+            {
+                result = new AtlasTexture { Atlas = texture, Region = new Rect2(used.Position, used.Size) };
+            }
+        }
+
+        _cropped[texture] = result;
+        return result;
     }
 
     private static UiRect Inset(UiRect rect, float part)

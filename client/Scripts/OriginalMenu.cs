@@ -233,6 +233,13 @@ public partial class OriginalMenu : Control
     private bool AddBackground(UiBackground background)
     {
         UiRect rect = background.Rect.IsEmpty ? UiRect.Full : background.Rect;
+        if (background.Kind == UiBackgroundKind.Image && _form is not null && !_form.Rect.IsEmpty)
+        {
+            // The picture of a window fills the window: its controls line up with the picture
+            // only then (seen on the random map window, whose own rectangle is a little smaller).
+            rect = _form.Rect;
+        }
+
         if (background.Kind == UiBackgroundKind.Scene3D)
         {
             if (!_scenes.TryGetValue(background.Texture, out MenuScene3D? scene))

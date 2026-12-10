@@ -39,8 +39,10 @@ public sealed class MapTypePicker : IMenuFormHost
         ("Caspian Sea", "caspian sea", null, string.Empty),
         ("Channels", "channels", null, string.Empty),
         ("Oceania", "oceania", null, string.Empty),
-        ("Peloponnese", "peloponnese", null, string.Empty),
+        ("Peloponnese", "defaultrandommap", null, string.Empty),
     };
+
+    private string? _refused;
 
     /// <summary>Opens the window with a map type already picked.</summary>
     public MapTypePicker(SkirmishMapType current) => Selected = current;
@@ -80,7 +82,19 @@ public sealed class MapTypePicker : IMenuFormHost
     public bool Pressed(UiControl control)
     {
         int entry = EntryOf(control.Name, ButtonPrefix);
-        if (entry < 0 || Entries[entry].Type is not SkirmishMapType type || type == Selected)
+        if (entry < 0)
+        {
+            return false;
+        }
+
+        if (Entries[entry].Type is not SkirmishMapType type)
+        {
+            _refused = Entries[entry].Title;
+            return true;
+        }
+
+        _refused = null;
+        if (type == Selected)
         {
             return false;
         }
@@ -105,7 +119,7 @@ public sealed class MapTypePicker : IMenuFormHost
         if (entry >= 0)
         {
             (string title, _, SkirmishMapType? type, _) = Entries[entry];
-            return type is null ? title + " (not yet)" : type == Selected ? "> " + title + " <" : title;
+            return type == Selected ? "> " + title + " <" : title;
         }
 
         return null;
@@ -116,6 +130,11 @@ public sealed class MapTypePicker : IMenuFormHost
     {
         get
         {
+            if (_refused is not null)
+            {
+                return _refused + " maps cannot be generated in OpenEDMW yet.";
+            }
+
             foreach ((string title, _, SkirmishMapType? type, string about) in Entries)
             {
                 if (type == Selected)
