@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
 using Steamworks;
 using Steamworks.Data;
 
@@ -21,6 +23,8 @@ public static class SteamService
     public const string GameKey = "openedmw";
 
     private static bool _hooked;
+    private static bool _resolverSet;
+    private static string[] _searchFolders = Array.Empty<string>();
 
     /// <summary>Raised when the player accepted an invite or clicked "Join game" in Steam.</summary>
     public static event Action<ulong>? JoinRequested;
@@ -38,12 +42,19 @@ public static class SteamService
     public static string PlayerName => IsRunning ? SteamClient.Name : Environment.UserName;
 
     /// <summary>Starts Steam for the given app; false (with <see cref="Error"/>) when it cannot.</summary>
-    public static bool TryStart(uint appId = DevelopmentAppId)
+    /// <param name="appId">The Steam app id.</param>
+    /// <param name="searchFolders">
+    /// Folders to look in for steam_api64.dll before the usual places. Godot loads the game's
+    /// code without searching its build folder for native libraries, so the client names it here.
+    /// </param>
+    public static bool TryStart(uint appId = DevelopmentAppId, IReadOnlyList<string>? searchFolders = null)
     {
         if (IsRunning)
         {
             return true;
         }
+
+        UseNativeLibraryFrom(searchFolders);
 
         try
         {
@@ -68,6 +79,62 @@ public static class SteamService
         }
 
         return IsRunning;
+    }
+
+    /// <summary>
+    /// Points Steamworks' native calls at steam_api64.dll in the given folders, then beside this
+    /// library, then the program's own folder.
+    /// </summary>
+    private static void UseNativeLibraryFrom(IReadOnlyList<string>? searchFolders)
+    {
+        var folders = new List<string>();
+        if (searchFolders is not null)
+        {
+            folders.AddRange(searchFolders);
+        }
+
+        string? here = Path.GetDirectoryName(typeof(SteamService).Assembly.Location);
+        if (!string.IsNullOrEmpty(here))
+        {
+            folders.Add(here);
+        }
+
+        folders.Add(AppContext.BaseDirectory);
+        _searchFolders = folders.ToArray();
+        if (_resolverSet)
+        {
+            return;
+        }
+
+        _resolverSet = true;
+        try
+        {
+            NativeLibrary.SetDllImportResolver(typeof(SteamClient).Assembly, ResolveSteamLibrary);
+        }
+        catch (InvalidOperationException)
+        {
+            // Someone already set a resolver for Steamworks; theirs stays.
+        }
+    }
+
+    private static IntPtr ResolveSteamLibrary(string name, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        if (!name.StartsWith("steam_api", StringComparison.OrdinalIgnoreCase))
+        {
+            return IntPtr.Zero;
+        }
+
+        string file = name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll";
+        foreach (string folder in _searchFolders)
+        {
+            string path = Path.Combine(folder, file);
+            if (File.Exists(path) && NativeLibrary.TryLoad(path, out IntPtr handle))
+            {
+                return handle;
+            }
+        }
+
+        return IntPtr.Zero;
     }
 
     /// <summary>Lets Steam deliver its callbacks; call once a frame.</summary>

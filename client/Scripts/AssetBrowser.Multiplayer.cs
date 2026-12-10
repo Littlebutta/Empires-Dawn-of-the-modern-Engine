@@ -32,7 +32,14 @@ public partial class AssetBrowser
         arguments.AddRange(OS.GetCmdlineUserArgs());
         if (!arguments.Contains("--no-steam"))
         {
-            if (SteamService.TryStart(SteamAppId()))
+            // Godot does not search its build folder for native libraries, so the client says where steam_api64.dll is.
+            var folders = new List<string>
+            {
+                ProjectSettings.GlobalizePath("res://.godot/mono/temp/bin/Debug"),
+                ProjectSettings.GlobalizePath("res://.godot/mono/temp/bin/Release"),
+                System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".",
+            };
+            if (SteamService.TryStart(SteamAppId(), folders))
             {
                 GD.Print($"Steam: signed in as {SteamService.PlayerName}.");
                 SteamService.JoinRequested += lobby => JoinSteamLobby(lobby);
