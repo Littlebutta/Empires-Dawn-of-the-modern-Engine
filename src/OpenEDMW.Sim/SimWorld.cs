@@ -806,6 +806,7 @@ public sealed partial class SimWorld
         MixPowerState(Mix);
         MixCheatState(Mix);
         MixTeamState(Mix);
+        MixRuleState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1019,6 +1020,7 @@ public sealed partial class SimWorld
                             && _buildLeft[unit] == 0
                             && _researches.TryGetValue(command.TargetUnitId, out ResearchType? research)
                             && research.FromEpoch == GetEpoch(command.PlayerId)
+                            && (research.Effect is not null || !IsBeyondLastEpoch(research.ToEpoch))
                             && research.AtTypeIds.Contains(_typeId[unit])
                             && (research.Effect is null ? !IsAdvancing(command.PlayerId) : !HasResearched(command.PlayerId, research.Id) && !IsResearching(command.PlayerId, research.Id))
                             && TryPay(command.PlayerId, ResearchPrice(command.PlayerId, research)))
@@ -1841,6 +1843,13 @@ public sealed partial class SimWorld
             return;
         }
 
+        if (!HasRoomForOneMore(_owner[unit]))
+        {
+            // Finished, but waiting for room: a house, or a unit lost.
+            _trainProgress[unit] = type.TrainTicks;
+            return;
+        }
+
         _trainProgress[unit] = 0;
         queue.RemoveAt(0);
 
@@ -1962,7 +1971,7 @@ public sealed partial class SimWorld
                 {
                     _facingX[unit] = _nodeX[node] - _x[unit];
                     _facingY[unit] = _nodeY[node] - _y[unit];
-                    _gatherProgress[unit] += 100 + GatherBonus(_owner[unit], node);
+                    _gatherProgress[unit] += (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
                     if (_gatherProgress[unit] >= _ticksPerResource[unit] * 100)
                     {
                         _gatherProgress[unit] -= _ticksPerResource[unit] * 100;

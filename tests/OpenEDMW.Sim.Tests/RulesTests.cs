@@ -1,0 +1,88 @@
+using OpenEDMW.Sim;
+using Xunit;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class RulesTests
+{
+    private const int Hall = 100;
+    private const int House = 101;
+    private const int Worker = 7;
+
+    private static SimWorld World(out int hall)
+    {
+        var walkable = new bool[30 * 30];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(30, 30, walkable));
+        world.DefineBuildingType(new BuildingType(Hall, 500, Fix64.FromInt(1), Fix64.FromInt(4), Worker, 0, 0, 0, 0, 10, 1, 1, true));
+        world.DefineBuildingType(new BuildingType(House, 100, Fix64.FromInt(1), Fix64.FromInt(2), Worker, 0, 0, 0, 0, 10, 0, 0, false));
+        world.DefineHousing(House, 10);
+        world.DefineUnitType(new UnitType(Worker, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20), Fix64.FromInt(2), 10, 20, 100, 0, 0, 0, 0, 2));
+        hall = world.SpawnUnit(1, Hall, NavGrid.CellCenter(15, 15), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        return world;
+    }
+
+    private static void Train(SimWorld world, int hall, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, Worker));
+        }
+
+        for (int tick = 0; tick < (count * 3) + 20; tick++)
+        {
+            world.Step();
+        }
+    }
+
+    [Fact]
+    public void Training_waits_for_room_and_houses_give_room_up_to_the_shared_limit()
+    {
+        SimWorld world = World(out int hall);
+        world.ApplyRules(new MatchRules(PopulationLimit: 60), 2);
+        Assert.Equal(30, world.PopulationLimitPerPlayer);
+
+        Train(world, hall, SimWorld.BasePopulationCapacity + 5);
+        Assert.Equal(SimWorld.BasePopulationCapacity, world.GetPopulation(1));
+        Assert.Equal(5, world.GetTrainQueueLength(hall));
+
+        int builder = world.UnitCount - 1;
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(5, 5), House));
+        for (int tick = 0; tick < 300; tick++)
+        {
+            world.Step();
+        }
+
+        // The house gives ten more, the share of the world limit stops it at thirty.
+        Assert.Equal(25, world.GetPopulation(1));
+        Train(world, hall, 10);
+        Assert.Equal(30, world.GetPopulation(1));
+        Assert.Equal(30, world.GetPopulationCapacity(1));
+    }
+
+    [Fact]
+    public void Nations_without_houses_have_room_up_to_the_limit()
+    {
+        SimWorld world = World(out int hall);
+        world.ApplyRules(new MatchRules(PopulationLimit: 50), 2);
+        world.SetNoHousesNeeded(1, true);
+        Train(world, hall, 26);
+        Assert.Equal(25, world.GetPopulation(1));
+    }
+
+    [Fact]
+    public void Deathmatch_reveal_teams_and_the_last_epoch_come_from_the_rules()
+    {
+        SimWorld world = World(out _);
+        world.SetEpoch(1, 5);
+        world.SetEpoch(2, 5);
+        world.ApplyRules(new MatchRules(StartEpoch: 6, EndEpoch: 7, Deathmatch: true, RevealMap: true, LockTeams: true, Teams: new[] { 1, 1 }), 2);
+        Assert.Equal(6, world.GetEpoch(1));
+        Assert.Equal(SimWorld.DeathmatchStockpile, world.GetStockpile(2, ResourceKind.Gold));
+        Assert.True(world.IsTileExplored(1, 29, 29));
+        Assert.True(world.AreAllies(1, 2));
+        Assert.True(world.TeamsLocked);
+        Assert.True(world.IsBeyondLastEpoch(8));
+        Assert.False(world.IsBeyondLastEpoch(7));
+    }
+}

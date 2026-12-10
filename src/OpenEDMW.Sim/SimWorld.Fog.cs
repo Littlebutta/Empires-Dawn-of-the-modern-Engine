@@ -39,6 +39,26 @@ public sealed partial class SimWorld
         _fogTick = -1;
     }
 
+    /// <summary>Marks the whole map explored for a player, as the lobby's "Reveal Map" does; what is out of sight stays dim.</summary>
+    public void ExploreMap(int player)
+    {
+        if (!_fog.TryGetValue(player, out byte[]? map))
+        {
+            map = new byte[Grid.Width * Grid.Height];
+            _fog[player] = map;
+        }
+
+        for (int i = 0; i < map.Length; i++)
+        {
+            if (map[i] == FogUnexplored)
+            {
+                map[i] = FogExplored;
+            }
+        }
+
+        FogVersion++;
+    }
+
     /// <summary>True when a player sees the whole map: a revealed start, or "/gooch" switched on.</summary>
     private bool SeesAll(int player) => _fogRevealed.Contains(player) || HasCheat(player, CheatCode.Gooch);
 

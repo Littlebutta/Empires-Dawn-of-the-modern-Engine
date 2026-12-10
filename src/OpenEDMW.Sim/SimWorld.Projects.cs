@@ -576,7 +576,8 @@ public sealed partial class SimWorld
     private UnitType ResearchPrice(int player, ResearchType research)
     {
         bool half = _halfPriceEpoch.TryGetValue(player, out int epoch) && epoch == GetEpoch(player);
-        int Cut(int amount) => half ? amount / 2 : amount;
+        int variant = research.Effect is null ? VariantAdvancePercent : 100;
+        int Cut(int amount) => (half ? amount / 2 : amount) * variant / 100;
         return new UnitType(0, default, Fix64.Zero, 0, 0, 0, Cut(research.Wood), Cut(research.Stone), Cut(research.Food), Cut(research.Gold), 0);
     }
 
