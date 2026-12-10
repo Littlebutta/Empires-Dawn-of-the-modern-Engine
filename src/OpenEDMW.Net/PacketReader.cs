@@ -1,0 +1,54 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace OpenEDMW.Net;
+
+/// <summary>Reads a message written by <see cref="PacketWriter"/>; a short or damaged message throws <see cref="InvalidDataException"/>.</summary>
+public ref struct PacketReader
+{
+    private readonly ReadOnlySpan<byte> _data;
+    private int _position;
+
+    /// <summary>Starts reading at the first byte.</summary>
+    public PacketReader(ReadOnlySpan<byte> data)
+    {
+        _data = data;
+        _position = 0;
+    }
+
+    /// <summary>Bytes not read yet.</summary>
+    public readonly int Remaining => _data.Length - _position;
+
+    /// <summary>Reads one byte.</summary>
+    public byte ReadByte() => Take(1)[0];
+
+    /// <summary>Reads a true/false.</summary>
+    public bool ReadBool() => ReadByte() != 0;
+
+    /// <summary>Reads a 16-bit number.</summary>
+    public ushort ReadUInt16() => BinaryPrimitives.ReadUInt16LittleEndian(Take(2));
+
+    /// <summary>Reads a 32-bit number.</summary>
+    public int ReadInt32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+
+    /// <summary>Reads a 64-bit number.</summary>
+    public long ReadInt64() => BinaryPrimitives.ReadInt64LittleEndian(Take(8));
+
+    /// <summary>Reads an unsigned 64-bit number.</summary>
+    public ulong ReadUInt64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
+
+    /// <summary>Reads a text.</summary>
+    public string ReadString() => Encoding.UTF8.GetString(Take(ReadUInt16()));
+
+    private ReadOnlySpan<byte> Take(int count)
+    {
+        if (count < 0 || _position + count > _data.Length)
+        {
+            throw new InvalidDataException("The network message ended too soon.");
+        }
+
+        ReadOnlySpan<byte> span = _data.Slice(_position, count);
+        _position += count;
+        return span;
+    }
+}
