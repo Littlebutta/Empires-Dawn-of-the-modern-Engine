@@ -371,8 +371,17 @@ public partial class OriginalMenu : Control
 
             case UiControlKind.TextBox:
             case UiControlKind.MultiLineLabel:
-                Label box = MakeLabel(_help is null ? RestingNote : string.Empty, font, color, control.Alignment, wrap: true);
-                _help ??= box;
+                // A host's text (a recording's summary) stays; otherwise the box shows help.
+                string? hosted = _host?.TextOf(control);
+                Label box = MakeLabel(hosted ?? (_help is null ? RestingNote : string.Empty), font, color, control.Alignment, wrap: true);
+                if (hosted is null)
+                {
+                    _help ??= box;
+                }
+                else
+                {
+                    box.ClipText = true;
+                }
                 BackLabel(box);
                 Place(box, control.Rect, font);
                 break;

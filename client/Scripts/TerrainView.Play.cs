@@ -1574,6 +1574,23 @@ void fragment() {
             direction.X -= 1f;
         }
 
+        // Arrow keys at the chosen speed (5 is the old speed).
+        float speed = GameSettings.KeyScrollSpeed / 5f;
+
+        // The mouse at an edge of the window scrolls that way, as in the game.
+        if (direction == Vector2.Zero && GameSettings.EdgeScrollSpeed > 0 && !Paused && DisplayServer.WindowIsFocused())
+        {
+            const float Margin = 4f;
+            Vector2 mouse = GetViewport().GetMousePosition();
+            Vector2 size = GetViewport().GetVisibleRect().Size;
+            if (mouse.X >= 0f && mouse.Y >= 0f && mouse.X <= size.X && mouse.Y <= size.Y)
+            {
+                direction.X = mouse.X <= Margin ? -1f : mouse.X >= size.X - Margin ? 1f : 0f;
+                direction.Y = mouse.Y <= Margin ? 1f : mouse.Y >= size.Y - Margin ? -1f : 0f;
+                speed = GameSettings.EdgeScrollSpeed / 5f;
+            }
+        }
+
         if (direction == Vector2.Zero)
         {
             return;
@@ -1582,7 +1599,7 @@ void fragment() {
         Basis basis = _camera.GlobalTransform.Basis;
         Vector3 right = new Vector3(basis.X.X, 0f, basis.X.Z).Normalized();
         Vector3 forward = new Vector3(-basis.Z.X, 0f, -basis.Z.Z).Normalized();
-        _target += ((right * direction.X) + (forward * direction.Y)) * _distance * 0.6f * delta;
+        _target += ((right * direction.X) + (forward * direction.Y)) * _distance * 0.6f * speed * delta;
         UpdateCamera();
     }
 

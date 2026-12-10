@@ -93,6 +93,7 @@ public partial class OriginalMenu
     private const int BitmapKind = 0;
     private const int PictureButtonKind = 1025;
     private const int ListBoxKind = 22;
+    private const int OldListBoxKind = 9;
 
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
@@ -302,6 +303,7 @@ public partial class OriginalMenu
             }
 
             case ListBoxKind:
+            case OldListBoxKind:
             {
                 IReadOnlyList<string>? items = host.ItemsOf(control, out int chosen);
                 if (items is null)

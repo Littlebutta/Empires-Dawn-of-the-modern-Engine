@@ -78,6 +78,11 @@ public partial class AssetBrowser : Control
     {
         BuildInterface();
         BuildMenu();
+        GameSettings.Load();
+        GameSettings.Changed += () => _music?.SetVolume(GameSettings.MusicFactor);
+
+        // Automated checks keep their window as it is asked for on the command line.
+        GameSettings.Apply(window: GetArgument("--screenshot=") is null && GetArgument("--frames=") is null);
 
         string? saved = LoadSavedPath();
         string? requested = GetArgument("--game=") ?? saved;
@@ -109,6 +114,11 @@ public partial class AssetBrowser : Control
                 {
                     ShowLobby();
                 }
+            }
+            else if (form == SettingsMenu.FormName)
+            {
+                _menuSettings = new SettingsMenu();
+                _originalMenu.ShowForm(form, _menuSettings);
             }
             else if (form == RecordingList.FormName)
             {

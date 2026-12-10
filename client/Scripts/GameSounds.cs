@@ -72,7 +72,7 @@ public partial class GameSounds : Node
 
         if (_players.Count < Voices)
         {
-            var created = new AudioStreamPlayer();
+            var created = new AudioStreamPlayer { Bus = GameSettings.SoundBus };
             AddChild(created);
             _players.Add(created);
         }
@@ -138,7 +138,7 @@ public partial class GameSounds : Node
 
         if (_ambient is null)
         {
-            _ambient = new AudioStreamPlayer();
+            _ambient = new AudioStreamPlayer { Bus = GameSettings.AmbientBus };
             AddChild(_ambient);
         }
 

@@ -28,6 +28,7 @@ public partial class AssetBrowser
     };
 
     private SkirmishLobby? _lobby;
+    private SettingsMenu? _menuSettings;
     private MapTypePicker? _mapPicker;
     private Control _leftPanel = null!;
     private Control _menu = null!;
@@ -80,6 +81,10 @@ public partial class AssetBrowser
             {
                 ShowReplays();
             }
+            else if (_menuSettings is not null)
+            {
+                // Sliders and boxes keep their own state; nothing to show again.
+            }
             else
             {
                 ShowLobby();
@@ -110,7 +115,7 @@ public partial class AssetBrowser
 
         if (_themePlayer is null)
         {
-            _themePlayer = new AudioStreamPlayer();
+            _themePlayer = new AudioStreamPlayer { Bus = GameSettings.MusicBus };
             AddChild(_themePlayer);
         }
 
@@ -212,8 +217,39 @@ public partial class AssetBrowser
             return;
         }
 
+        if (_menuSettings is { } settings)
+        {
+            switch (control.Name)
+            {
+                case SettingsMenu.OkButton:
+                    settings.Accept();
+                    _menuSettings = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    return;
+                case SettingsMenu.CancelButton:
+                    _menuSettings = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    return;
+                default:
+                    if (settings.Pressed(control))
+                    {
+                        _originalMenu.ShowForm(SettingsMenu.FormName, settings);
+                    }
+
+                    return;
+            }
+        }
+
         switch (control.Name)
         {
+            case "Game Settings Button":
+                _menuSettings = new SettingsMenu();
+                if (!_originalMenu.ShowForm(SettingsMenu.FormName, _menuSettings))
+                {
+                    _menuSettings = null;
+                }
+
+                break;
             case "SP Load Recorded Game Button":
                 ShowReplays();
                 break;

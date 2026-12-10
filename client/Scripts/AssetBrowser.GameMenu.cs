@@ -111,9 +111,12 @@ public partial class AssetBrowser
         }
     }
 
+    private SettingsMenu? _settings;
+
     private void CloseGameMenu()
     {
         _diplomacy = null;
+        _settings = null;
         if (_gameMenu is not null)
         {
             _gameMenu.Visible = false;
@@ -125,6 +128,31 @@ public partial class AssetBrowser
     private void OnGameMenuPressed(UiControl control)
     {
         _sounds.PlayTableSound(control.SoundId);
+        if (_settings is { } settings && _gameMenu is not null)
+        {
+            switch (control.Name)
+            {
+                case SettingsMenu.OkButton:
+                    settings.Accept();
+                    _settings = null;
+                    OpenGameMenu();
+                    break;
+                case SettingsMenu.CancelButton:
+                    _settings = null;
+                    OpenGameMenu();
+                    break;
+                default:
+                    if (settings.Pressed(control))
+                    {
+                        _gameMenu.ShowFormOverGame(SettingsMenu.FormName, settings);
+                    }
+
+                    break;
+            }
+
+            return;
+        }
+
         if (_diplomacy is { } diplomacy)
         {
             switch (control.Name)
@@ -150,6 +178,14 @@ public partial class AssetBrowser
 
         switch (control.Name)
         {
+            case "IGO Game Settings Button" when _gameMenu is not null:
+                _settings = new SettingsMenu();
+                if (!_gameMenu.ShowFormOverGame(SettingsMenu.FormName, _settings))
+                {
+                    _settings = null;
+                }
+
+                break;
             case "IGO Return to Game Button":
                 CloseGameMenu();
                 break;

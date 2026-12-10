@@ -146,6 +146,10 @@ public partial class MusicPlayer : Node
         long window = DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle);
         Send($"init {window.ToString(CultureInfo.InvariantCulture)}");
         Send($"dls {instruments}");
+        if (_volume != 0)
+        {
+            Send($"volume {_volume.ToString(CultureInfo.InvariantCulture)}");
+        }
         string reverb = Path.Combine(_musicFolder, "Reverb.aud");
         if (File.Exists(reverb))
         {
@@ -189,6 +193,20 @@ public partial class MusicPlayer : Node
             }
         }
     }
+
+    /// <summary>Sets the music volume, 0 (silent) to 1 (full), in the music host.</summary>
+    public void SetVolume(float factor)
+    {
+        // The host takes hundredths of a decibel: 0 is full, -10000 silent.
+        int hundredths = factor <= 0.001f ? -10000 : Math.Max(-10000, (int)Math.Round(Mathf.LinearToDb(Math.Clamp(factor, 0f, 1f)) * 100f));
+        _volume = hundredths;
+        if (_host is not null && !_host.HasExited)
+        {
+            Send($"volume {hundredths.ToString(CultureInfo.InvariantCulture)}");
+        }
+    }
+
+    private int _volume;
 
     /// <summary>Stops the music and the host.</summary>
     public void Shutdown()
