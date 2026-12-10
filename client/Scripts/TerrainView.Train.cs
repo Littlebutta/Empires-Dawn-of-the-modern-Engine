@@ -95,6 +95,12 @@ public partial class TerrainView
                     AttackCooldownTicks);
                 int id = world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.Zero, stats);
                 world.SetRadius(id, Fix64.FromFloatData(BuildingRadius));
+                if (IsMobileBuildingModel(group.Model))
+                {
+                    DefineMobileBuildingType(world, item.TypeId, group.Model);
+                    world.HoldGround(id);
+                }
+
                 Vector2 at = ToVector(position);
                 _playUnits.Add(new PlayUnit { Group = group, Index = i, Previous = at, Current = at, Yaw = item.Angle, Building = true });
                 if (_trainerTypeId < 0 && trainer)

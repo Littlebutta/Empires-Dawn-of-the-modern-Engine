@@ -667,6 +667,7 @@ public sealed partial class SimWorld
 
         LandProjectiles();
         PayIncomes();
+        SettleArrivedBuildings();
         Tick++;
     }
 
@@ -770,6 +771,7 @@ public sealed partial class SimWorld
 
         Mix(_farmPlots.Count);
         MixResearchState(Mix);
+        MixMobileState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -824,6 +826,7 @@ public sealed partial class SimWorld
             switch (command.Type)
             {
                 case CommandType.Move:
+                    PackForMove(command);
                     RunMove(command);
                     break;
                 case CommandType.Stop:
@@ -1341,9 +1344,14 @@ public sealed partial class SimWorld
             }
         }
 
-        Grid.BlockCells(cells);
+        _heldCells[building] = Grid.BlockCells(cells);
+        StepAside(building, cellX, cellY, type.HalfWidth, type.HalfDepth);
+        SendBuilders(command, building);
+    }
 
-        // Whoever stands where the walls go steps out of the way.
+    /// <summary>Whoever stands where the walls of a building go steps out of the way.</summary>
+    private void StepAside(int building, int cellX, int cellY, int halfWidth, int halfDepth)
+    {
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (unit == building || !_alive[unit] || _speedPerTick[unit] == Fix64.Zero)
@@ -1353,7 +1361,7 @@ public sealed partial class SimWorld
 
             int x = _x[unit].FloorToInt();
             int y = _y[unit].FloorToInt();
-            if (Math.Abs(x - cellX) <= type.HalfWidth && Math.Abs(y - cellY) <= type.HalfDepth
+            if (Math.Abs(x - cellX) <= halfWidth && Math.Abs(y - cellY) <= halfDepth
                 && Grid.TryFindNearestWalkable(x, y, TargetSearchRadius, out int freeX, out int freeY))
             {
                 FixVector2 free = NavGrid.CellCenter(freeX, freeY);
@@ -1363,8 +1371,6 @@ public sealed partial class SimWorld
                 _waypointIndex[unit] = 0;
             }
         }
-
-        SendBuilders(command, building);
     }
 
     /// <summary>Puts the command's units to work on a building.</summary>
@@ -1522,7 +1528,7 @@ public sealed partial class SimWorld
     private void Train(int unit)
     {
         List<int> queue = _trainQueue[unit];
-        if (queue.Count == 0)
+        if (queue.Count == 0 || _packed.Contains(unit))
         {
             return;
         }

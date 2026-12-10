@@ -394,8 +394,9 @@ public partial class TerrainView
         // Buildings, walls, trees and rocks block the cells they stand on.
         foreach (PlacedGroup group in _placedGroups)
         {
-            if (IsMobile(group))
+            if (IsMobile(group) || (IsMobileBuildingModel(group.Model) && group.Items.Count > 0 && group.Items[0].IsUnit))
             {
+                // Moving buildings close their ground in the simulation, which opens it again when they move.
                 continue;
             }
 
@@ -748,6 +749,14 @@ public partial class TerrainView
         }
 
         text.Append($"; {_world.FarmPlots.Count} farm plots, {farmed} with a farmer");
+        foreach (int id in _selected)
+        {
+            if (_world.IsAlive(id) && _world.IsMobileBuilding(id))
+            {
+                text.Append($"; mobile building {id} at {ToVector(_world.GetPosition(id))}{(_world.IsPacked(id) ? " packed" : " settled")}");
+            }
+        }
+
         if (TechTestText() is { Length: > 0 } techText)
         {
             text.Append($"\n{techText}");
@@ -1088,6 +1097,10 @@ public partial class TerrainView
                 if (!_world.IsAlive(id))
                 {
                     RemoveBuilding(unit, id);
+                }
+                else
+                {
+                    DrawMobileBuilding(unit, id, blend);
                 }
 
                 continue;
@@ -1510,13 +1523,14 @@ void fragment() {
             _distance *= 1.14f;
             UpdateCamera();
         }
-        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && GiveInnovationAt(button.Position))
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position)))
         {
             return;
         }
-        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && _givingInnovation >= 0)
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0))
         {
             _givingInnovation = -1;
+            _movingBuilding = -1;
         }
         else if (button.ButtonIndex == MouseButton.Left && button.Pressed)
         {

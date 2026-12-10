@@ -1149,6 +1149,14 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunResearchTest(1, int.TryParse(start[0], out int epoch) ? epoch : 0, start.Length > 1 ? start[1] : null));
         }
 
+        string[] moveBuilding = (GetArgument("--play-move-building=") ?? string.Empty).Split(',');
+        if (moveBuilding.Length == 2
+            && float.TryParse(moveBuilding[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveX)
+            && float.TryParse(moveBuilding[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveY))
+        {
+            GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY));
+        }
+
         if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)
         {
             GD.Print(_terrainView.RunTechTest(techBuilding));

@@ -421,6 +421,7 @@ public partial class TerrainView
                     dropSite));
                 _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
                 DefineFarmsFor(world, item, model);
+                DefineMobileBuildingType(world, item.TypeId, model);
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
                     // England's food warehouse: the game gives the amount, not how often; every 10 s is my guess.
@@ -655,6 +656,16 @@ public partial class TerrainView
             }
         }
 
+        if (building && SelectedMobileBuilding() >= 0)
+        {
+            (string? icon, int slot) = ActionButtonLookup?.Invoke(MoveActionName) ?? (null, 0);
+            slot = slot > 0 ? slot : MoveButtonSlot;
+            used.Add(slot);
+            bool packed = _world.IsPacked(first);
+            _hudButtons.Add(new HudButton(slot, icon, "Move", packed ? "On the move" : "Move: click, then click where it should go (right click to cancel)", !packed, 0, _movingBuilding == first ? 1f : -1f));
+            _hudActions.Add(('v', first));
+        }
+
         if (building && IsOwnGranarySelected())
         {
             (string? icon, int slot) = ActionButtonLookup?.Invoke(ReplantActionName) ?? (null, 0);
@@ -701,6 +712,13 @@ public partial class TerrainView
         }
 
         (char kind, int typeId) = _hudActions[index];
+        if (kind == 'v')
+        {
+            _movingBuilding = _movingBuilding == typeId ? -1 : typeId;
+            Sounds?.Play("game-select building");
+            return;
+        }
+
         if (kind == 'p')
         {
             _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Replant, Array.Empty<int>(), FixVector2.Zero, typeId));
