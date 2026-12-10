@@ -134,6 +134,12 @@ public partial class TerrainView
         /// <summary>True while the fog of war hides the unit from the human player.</summary>
         public bool FogHidden { get; set; }
 
+        /// <summary>For another player's building: the human player has seen it at least once.</summary>
+        public bool Spotted { get; set; }
+
+        /// <summary>For another player's building out of sight: it is drawn as it was last seen, not as it is.</summary>
+        public bool FogFrozen { get; set; }
+
         /// <summary>True for a building that the simulation knows as a unit that never moves.</summary>
         public bool Building { get; init; }
 
@@ -472,6 +478,7 @@ public partial class TerrainView
         _prospectGroup = null;
         _treesShown = 0;
         _forestGroup = null;
+        _plotBuiltShown.Clear();
         foreach (PlacedGroup group in _placedGroups)
         {
             if (!IsMobile(group))
@@ -573,6 +580,7 @@ public partial class TerrainView
         _prospectGroup = null;
         _treesShown = 0;
         _forestGroup = null;
+        _plotBuiltShown.Clear();
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
@@ -1217,9 +1225,14 @@ public partial class TerrainView
             {
                 if (!_world.IsAlive(id))
                 {
-                    RemoveBuilding(unit, id);
+                    // A building that was seen and fell out of sight still stands for the player
+                    // until they see the ground again.
+                    if (!RememberedInFog(unit))
+                    {
+                        RemoveBuilding(unit, id);
+                    }
                 }
-                else if (!HideInFog(unit, id))
+                else if (!HideInFog(unit, id) && !unit.FogFrozen)
                 {
                     DrawMobileBuilding(unit, id, blend, (float)delta);
                 }

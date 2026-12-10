@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
@@ -182,8 +183,9 @@ vec3 fog_haze(vec2 fog, vec3 world) {
 
     /// <summary>
     /// Hides or shows a unit's model as it leaves or comes into the human player's sight.
-    /// Buildings stay where they were once explored; only ones on unexplored ground are hidden.
-    /// True when the unit is hidden.
+    /// Another player's building is hidden until the player has seen it; after that it stays
+    /// on the map as it was last seen (not built further, not moved, not knocked down) until
+    /// the player sees it again. True when the unit is hidden.
     /// </summary>
     private bool HideInFog(PlayUnit unit, int id)
     {
@@ -195,9 +197,14 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         bool hidden;
         if (unit.Building)
         {
-            Vector2 at = unit.Current;
-            hidden = _humanPlayer > 0 && ShowFog && _world.GetOwner(id) != _humanPlayer
-                && !_world.IsTileExplored(_humanPlayer, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y));
+            bool fogged = IsFogged(id);
+            if (!fogged)
+            {
+                unit.Spotted = true;
+            }
+
+            hidden = fogged && !unit.Spotted;
+            unit.FogFrozen = fogged && unit.Spotted;
         }
         else
         {
@@ -212,11 +219,64 @@ vec3 fog_haze(vec2 fog, vec3 world) {
                 node.Visible = !hidden;
             }
 
+            if (unit.Building)
+            {
+                ShowBuildingInFog(unit, id, !hidden);
+            }
+
             // Make sure a unit that comes into sight is put where it stands now.
             unit.WasMoving = true;
         }
 
         return hidden;
+    }
+
+    /// <summary>
+    /// True while a building that is gone should still be drawn: the player saw it standing and
+    /// has not seen its ground since.
+    /// </summary>
+    private bool RememberedInFog(PlayUnit unit)
+    {
+        if (_world is null || !unit.Spotted || unit.FogHidden || _humanPlayer <= 0 || !ShowFog)
+        {
+            return false;
+        }
+
+        Vector2 at = unit.Current;
+        return !_world.IsTileVisible(_humanPlayer, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y));
+    }
+
+    /// <summary>Takes a building's model and scaffold off the map, or puts them back where its map entry says.</summary>
+    private void ShowBuildingInFog(PlayUnit unit, int id, bool shown)
+    {
+        if (_scaffolds.TryGetValue(id, out Node3D? scaffold) && IsInstanceValid(scaffold))
+        {
+            scaffold.Visible = shown;
+        }
+
+        if (unit.Index >= unit.Group.Items.Count)
+        {
+            return;
+        }
+
+        if (!shown)
+        {
+            HideInstance(unit);
+            return;
+        }
+
+        ScenarioObject item = unit.Group.Items[unit.Index];
+        Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
+        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        {
+            if (unit.Index < instances.InstanceCount)
+            {
+                instances.SetInstanceTransform(unit.Index, placement * local);
+            }
+        }
+
+        // A building under construction is sunk to its progress again on the next update.
+        unit.BuildShown = -1;
     }
 
     /// <summary>
@@ -241,15 +301,28 @@ vec3 fog_haze(vec2 fog, vec3 world) {
 
         int hidden = 0;
         int others = 0;
+        int hiddenBuildings = 0;
+        int otherBuildings = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_world.IsAlive(id) && _world.GetOwner(id) != _humanPlayer && _world.GetOwner(id) > 0 && !_playUnits[id].Building)
+            if (!_world.IsAlive(id) || _world.GetOwner(id) == _humanPlayer || _world.GetOwner(id) <= 0)
+            {
+                continue;
+            }
+
+            if (_playUnits[id].Building)
+            {
+                otherBuildings++;
+                hiddenBuildings += _playUnits[id].FogHidden ? 1 : 0;
+            }
+            else
             {
                 others++;
                 hidden += _playUnits[id].FogHidden ? 1 : 0;
             }
         }
 
-        return $"Fog test: {map.Length} tiles, {explored} explored, {seen} seen now; {hidden} of {others} other players' units hidden";
+        return $"Fog test: {map.Length} tiles, {explored} explored, {seen} seen now; {hidden} of {others} other players' units "
+            + $"and {hiddenBuildings} of {otherBuildings} of their buildings hidden";
     }
 }

@@ -660,6 +660,12 @@ public partial class TerrainView
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
+            if (unit.Building && !unit.Gone && (unit.FogHidden || unit.FogFrozen || (!_world.IsAlive(id) && RememberedInFog(unit))))
+            {
+                // Out of sight a building stays as the player last saw it.
+                continue;
+            }
+
             if (!unit.Building || !unit.Trained || unit.Gone || !_world.IsAlive(id))
             {
                 if (_scaffolds.ContainsKey(id))

@@ -27,12 +27,16 @@ public partial class TerrainView
     /// <summary>Finds an object type by the end of its name (for example "Farm 1 (CHI)"); -1 when none.</summary>
     public Func<string, int>? ObjectIdLookup { get; set; }
 
-    private readonly List<(MeshInstance3D Patch, StandardMaterial3D Material)> _plotGhosts = new();
+    /// <summary>The farm models shown where a granary being placed would plant its plots, with whether each would be planted.</summary>
+    private readonly List<(Node3D Model, int TypeId, bool Usable)> _plotGhosts = new();
 
     private int _farmPlotsShown;
     private int _prospectsShown;
     private PlacedGroup? _prospectGroup;
     private int _treesShown;
+
+    /// <summary>How far each farm plot was built when it was last drawn, by node.</summary>
+    private readonly Dictionary<int, int> _plotBuiltShown = new();
     private PlacedGroup? _forestGroup;
 
     /// <summary>
@@ -191,17 +195,25 @@ public partial class TerrainView
             }
 
             bool wanted = _world.GetNodeAmount(plot.Node) > 0 && _world.IsAlive(plot.Granary);
-            if (wanted == _nodeShown[plot.Node])
+            int built = wanted ? _world.GetPlotBuildPermille(plot.Node) : -1;
+            if (wanted == _nodeShown[plot.Node] && _plotBuiltShown.GetValueOrDefault(plot.Node, 1000) == built)
             {
                 continue;
             }
 
             _nodeShown[plot.Node] = wanted;
+            _plotBuiltShown[plot.Node] = built;
             (PlacedGroup group, int index) = _nodeObjects[plot.Node];
             ScenarioObject item = group.Items[index];
             Transform3D placement = wanted
                 ? Placement(group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle)
                 : new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
+            if (wanted && built < 1000)
+            {
+                // A plot being laid out grows up out of the ground as its farmer works.
+                placement = new Transform3D(placement.Basis * Basis.FromScale(new Vector3(1f, Math.Max(0.04f, built / 1000f), 1f)), placement.Origin);
+            }
+
             foreach ((MultiMesh instances, Transform3D local) in group.Parts)
             {
                 instances.SetInstanceTransform(index, wanted ? placement * local : placement);
@@ -210,8 +222,9 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// While a granary is being placed, shows a see-through patch where each of its plots would
-    /// go: green where the plot would be planted, red where the ground is blocked.
+    /// While a granary is being placed, shows the finished farm model where each of its plots
+    /// would go; a plot on blocked ground, which would not be planted, is tinted red. The plots
+    /// themselves still have to be built by a citizen once the granary stands.
     /// </summary>
     private void ShowPlotGhosts(float column, float row)
     {
@@ -222,51 +235,104 @@ public partial class TerrainView
             return;
         }
 
-        while (_plotGhosts.Count < layout.Offsets.Count)
+        for (int slot = 0; slot < layout.Offsets.Count; slot++)
         {
-            var material = new StandardMaterial3D
+            int type = layout.PlotTypeIds[slot];
+            if (slot < _plotGhosts.Count && _plotGhosts[slot].TypeId == type && IsInstanceValid(_plotGhosts[slot].Model))
             {
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                NoDepthTest = true,
-            };
-            var patch = new MeshInstance3D
+                continue;
+            }
+
+            Node3D model = FarmGhostModel(type);
+            if (slot < _plotGhosts.Count)
             {
-                Mesh = new BoxMesh { Size = Vector3.One },
-                MaterialOverride = material,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-            };
-            _viewport.AddChild(patch);
-            _plotGhosts.Add((patch, material));
+                if (IsInstanceValid(_plotGhosts[slot].Model))
+                {
+                    _plotGhosts[slot].Model.QueueFree();
+                }
+
+                _plotGhosts[slot] = (model, type, true);
+            }
+            else
+            {
+                _plotGhosts.Add((model, type, true));
+            }
         }
 
-        float side = layout.PlotHalf.ToFloat() * 2f * GridSpacing;
+        _ghostBlockedMaterial ??= new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(1f, 0.1f, 0.05f, 0.45f),
+        };
         for (int slot = 0; slot < _plotGhosts.Count; slot++)
         {
-            (MeshInstance3D patch, StandardMaterial3D material) = _plotGhosts[slot];
+            (Node3D model, int type, _) = _plotGhosts[slot];
             if (slot >= layout.Offsets.Count)
             {
-                patch.Visible = false;
+                model.Visible = false;
                 continue;
             }
 
             float x = column + layout.Offsets[slot].X.ToFloat();
             float y = row + layout.Offsets[slot].Y.ToFloat();
             bool usable = _world.CanPlantPlotAt(_placingType, new FixVector2(Fix64.FromFloatData(x), Fix64.FromFloatData(y)));
-            material.AlbedoColor = usable ? new Color(1f, 0.9f, 0.45f, 0.45f) : new Color(1f, 0.15f, 0.1f, 0.35f);
-            patch.Visible = true;
-            patch.Transform = new Transform3D(Basis.FromScale(new Vector3(side * 0.94f, 0.12f, side * 0.94f)), ToWorld(x, y, Math.Max(GroundHeight(x, y), 0f) + 0.1f));
+            _plotGhosts[slot] = (model, type, usable);
+            foreach (Node child in model.GetChildren())
+            {
+                if (child is GeometryInstance3D mesh)
+                {
+                    mesh.MaterialOverlay = usable ? null : _ghostBlockedMaterial;
+                }
+            }
+
+            model.Visible = true;
+            model.Position = ToWorld(x, y, Math.Max(GroundHeight(x, y), 0f) + 0.02f);
         }
+    }
+
+    /// <summary>The finished model of a farm plot type, solid, for the placing preview; a flat patch when the type has no model.</summary>
+    private Node3D FarmGhostModel(int type)
+    {
+        var root = new Node3D();
+        SceneryModel? model = _resolveScenery?.Invoke(type);
+        var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
+        if (model is not null && _textureLoader is not null)
+        {
+            CollectParts(model.Model, 0, model.TextureName, _textureLoader, null, new Color(0.75f, 0.75f, 0.75f), parts);
+        }
+
+        if (parts.Count == 0)
+        {
+            float side = (_world?.GetFarmLayout(_placingType)?.PlotHalf.ToFloat() ?? 1f) * 2f * GridSpacing;
+            root.AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(side * 0.94f, 0.05f, side * 0.94f) },
+                MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.55f, 0.42f, 0.25f) },
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            });
+        }
+        else
+        {
+            root.Scale = Vector3.One * (model!.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f);
+            foreach ((ArrayMesh mesh, Transform3D local) in parts)
+            {
+                root.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
+            }
+        }
+
+        _viewport.AddChild(root);
+        return root;
     }
 
     /// <summary>Takes the plot previews of a granary being placed away.</summary>
     private void ClearPlotGhosts()
     {
-        foreach ((MeshInstance3D patch, _) in _plotGhosts)
+        foreach ((Node3D model, _, _) in _plotGhosts)
         {
-            if (IsInstanceValid(patch))
+            if (IsInstanceValid(model))
             {
-                patch.QueueFree();
+                model.QueueFree();
             }
         }
 
@@ -305,12 +371,12 @@ public partial class TerrainView
         ShowGhost(middle);
         int usable = 0;
         int shown = 0;
-        foreach ((MeshInstance3D patch, StandardMaterial3D material) in _plotGhosts)
+        foreach ((Node3D model, _, bool plantable) in _plotGhosts)
         {
-            if (patch.Visible)
+            if (model.Visible)
             {
                 shown++;
-                usable += material.AlbedoColor.G > 0.5f ? 1 : 0;
+                usable += plantable ? 1 : 0;
             }
         }
 
