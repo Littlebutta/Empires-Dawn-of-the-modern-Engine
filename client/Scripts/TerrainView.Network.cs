@@ -69,6 +69,29 @@ public partial class TerrainView
         }
     }
 
+    /// <summary>Switches a cheat on or off for this computer's player, on the next tick.</summary>
+    public void UseCheat(CheatCode code)
+    {
+        if (_world is not null && _humanPlayer > 0)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)code));
+        }
+    }
+
+    /// <summary>The tick of the running match; 0 without one.</summary>
+    public int MatchTick => _world?.Tick ?? 0;
+
+    /// <summary>One line on this player's cheats and stockpiles, for automated checks.</summary>
+    public string CheatSummary()
+    {
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return "no match";
+        }
+
+        return $"player {_humanPlayer} gooch {(_world.HasCheat(_humanPlayer, CheatCode.Gooch) ? "on" : "off")}, wood {_world.GetStockpile(_humanPlayer, ResourceKind.Wood)}, food {_world.GetStockpile(_humanPlayer, ResourceKind.Food)}, gold {_world.GetStockpile(_humanPlayer, ResourceKind.Gold)}, stone {_world.GetStockpile(_humanPlayer, ResourceKind.Stone)}.";
+    }
+
     /// <summary>Runs one tick when the network allows it; false while waiting for another computer.</summary>
     private bool StepWorld()
     {

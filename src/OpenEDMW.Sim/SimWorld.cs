@@ -716,6 +716,7 @@ public sealed partial class SimWorld
     /// <summary>Advances the game by one tick.</summary>
     public void Step()
     {
+        TopUpCheaters();
         RunCommands();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -770,6 +771,7 @@ public sealed partial class SimWorld
 
         MixProjectState(Mix);
         MixPowerState(Mix);
+        MixCheatState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -993,6 +995,9 @@ public sealed partial class SimWorld
                         GiveInnovation(command.PlayerId, command.TargetUnitId, command.UnitIds[0]);
                     }
 
+                    break;
+                case CommandType.Cheat:
+                    ToggleCheat(command.PlayerId, (CheatCode)command.TargetUnitId);
                     break;
                 case CommandType.CancelQueued:
                     if (command.UnitIds.Count > 0)
@@ -1621,6 +1626,11 @@ public sealed partial class SimWorld
     /// <summary>One tick of work on a building; it opens for use when the last one is done.</summary>
     private void AdvanceBuild(int job)
     {
+        if (HasCheat(_owner[job], CheatCode.Gooch))
+        {
+            _buildLeft[job] = Math.Min(_buildLeft[job], 1);
+        }
+
         _buildLeft[job]--;
         int done = _buildTotal[job] - _buildLeft[job];
         int earned = (int)((long)_maxHitPoints[job] * done / _buildTotal[job]);
@@ -1676,7 +1686,7 @@ public sealed partial class SimWorld
         {
             // A research: when its time is up, the owner moves on to the next epoch.
             ResearchType research = _researches[-queue[0]];
-            _trainProgress[unit]++;
+            _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? research.Ticks : _trainProgress[unit] + 1;
             if (_trainProgress[unit] >= research.Ticks)
             {
                 _trainProgress[unit] = 0;
@@ -1703,7 +1713,7 @@ public sealed partial class SimWorld
         }
 
         UnitType type = _unitTypes[queue[0]];
-        _trainProgress[unit]++;
+        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? Math.Max(1, type.TrainTicks) : _trainProgress[unit] + 1;
         if (_trainProgress[unit] < type.TrainTicks)
         {
             return;

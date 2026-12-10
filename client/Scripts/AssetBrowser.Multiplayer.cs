@@ -28,6 +28,7 @@ public partial class AssetBrowser
     /// </summary>
     private void StartNetworking()
     {
+        BuildChat();
         var arguments = new List<string>(OS.GetCmdlineArgs());
         arguments.AddRange(OS.GetCmdlineUserArgs());
         if (!arguments.Contains("--no-steam"))
@@ -98,6 +99,7 @@ public partial class AssetBrowser
     {
         SteamService.RunCallbacks();
         _net?.Poll();
+        UpdateChat();
 
         // Automated check: the host starts once enough people sit in the lobby.
         if (_net is { IsHost: true, Match: null } && int.TryParse(GetArgument("--net-autostart="), out int people))
@@ -207,6 +209,7 @@ public partial class AssetBrowser
         _netLobby = new NetworkLobby(session, steam) { Status = status };
         session.SetupChanged += () => _netLobbyDirty = true;
         session.ChatReceived += (_, _) => _netLobbyDirty = true;
+        session.ChatReceived += OnNetworkChat;
         session.MatchStarted += StartNetworkMatch;
         session.Refused += reason =>
         {
