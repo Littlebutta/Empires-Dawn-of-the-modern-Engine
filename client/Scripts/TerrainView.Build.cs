@@ -587,6 +587,11 @@ public partial class TerrainView
             PlayUnit unit = _playUnits[id];
             if (!unit.Building || !unit.Trained || unit.Gone || !_world.IsAlive(id))
             {
+                if (_scaffolds.ContainsKey(id))
+                {
+                    ShowScaffold(id, unit, default, false);
+                }
+
                 continue;
             }
 
@@ -599,9 +604,12 @@ public partial class TerrainView
             unit.BuildShown = progress;
             ScenarioObject item = unit.Group.Items[unit.Index];
             Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
-            // The building comes up out of the ground at its full size.
             float height = TryGroundBox(unit, out _, out Vector3 top) ? Math.Max(0.5f, top.Y) : 2f;
-            float sunk = height * 0.95f * (1f - (progress / 1000f));
+            // While it is being built the game shows a wooden scaffold of the building's size; the
+            // finished building takes its place. Without a scaffold model the building comes up out
+            // of the ground instead.
+            bool scaffold = ShowScaffold(id, unit, item, progress < 1000);
+            float sunk = scaffold && progress < 1000 ? height * 1.1f : height * 0.95f * (1f - (progress / 1000f));
             var shown = new Transform3D(placement.Basis, placement.Origin - new Vector3(0f, sunk, 0f));
             foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
             {
@@ -610,10 +618,90 @@ public partial class TerrainView
         }
     }
 
+    /// <summary>Scaffolds on the map, by building.</summary>
+    private readonly Dictionary<int, Node3D> _scaffolds = new();
+
+    /// <summary>
+    /// Puts up or takes down the scaffold of a building under construction: the game's "Scaffolding
+    /// 1x1/2x2/3x3" object that fits the building's ground, or the dock's own. True when the building
+    /// has a scaffold to show.
+    /// </summary>
+    private bool ShowScaffold(int id, PlayUnit unit, ScenarioObject item, bool wanted)
+    {
+        if (!wanted || _world is null || !_world.IsAlive(id))
+        {
+            if (_scaffolds.Remove(id, out Node3D? old) && IsInstanceValid(old))
+            {
+                old.QueueFree();
+            }
+
+            return false;
+        }
+
+        if (_scaffolds.ContainsKey(id))
+        {
+            return true;
+        }
+
+        int tiles = _buildingFootprints.TryGetValue(_world.GetTypeId(id), out (int HalfWidth, int HalfDepth) half)
+            ? (Math.Max(half.HalfWidth, half.HalfDepth) * 2) + 1
+            : 3;
+        int scaffoldType = unit.Group.Model.Name.Contains("Dock", StringComparison.OrdinalIgnoreCase) ? ScaffoldDock
+            : tiles <= 1 ? Scaffold1x1
+            : tiles == 2 ? Scaffold2x2
+            : Scaffold3x3;
+        if (_resolveScenery?.Invoke(scaffoldType) is not { } model || _textureLoader is null || model.Model.Frames.Count == 0)
+        {
+            return false;
+        }
+
+        var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
+        CollectParts(model.Model, 0, model.TextureName, _textureLoader, null, unit.Group.TeamColor, parts);
+        if (parts.Count == 0)
+        {
+            return false;
+        }
+
+        // Sized to the building's ground, a little inside its edge.
+        System.Numerics.Vector3 low = model.Model.Frames[0].BoundsMin;
+        System.Numerics.Vector3 high = model.Model.Frames[0].BoundsMax;
+        float across = MathF.Max(0.01f, MathF.Max(high.X - low.X, high.Y - low.Y));
+        float scale = tiles * GridSpacing * 0.95f / across;
+        var node = new Node3D
+        {
+            Scale = Vector3.One * scale,
+            Position = ToWorld(item.X, item.Y, Math.Max(GroundHeight(item.X, item.Y), 0f)),
+            Rotation = new Vector3(0f, item.Angle, 0f),
+        };
+        foreach ((ArrayMesh mesh, Transform3D local) in parts)
+        {
+            node.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local });
+        }
+
+        _scenery.AddChild(node);
+        _scaffolds[id] = node;
+        return true;
+    }
+
+    // dbobjects "Scaffolding 1x1/2x2/3x3" and "Scaffolding - Dock".
+    private const int Scaffold1x1 = 56;
+    private const int Scaffold2x2 = 184;
+    private const int Scaffold3x3 = 200;
+    private const int ScaffoldDock = 1969;
+
     /// <summary>Takes away the groups made during the match.</summary>
     private void RemoveRuntimeGroups()
     {
         CancelPlacing();
+        foreach (Node3D scaffold in _scaffolds.Values)
+        {
+            if (IsInstanceValid(scaffold))
+            {
+                scaffold.QueueFree();
+            }
+        }
+
+        _scaffolds.Clear();
         foreach (PlacedGroup group in _runtimeGroups)
         {
             _placedGroups.Remove(group);
