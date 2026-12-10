@@ -569,9 +569,14 @@ public sealed partial class GameHud : Control
         return TextureOf(nation) ?? TextureOf($"uib_xcbackground_06t{(box ? "b" : "a")}") ?? TextureOf(background.TextureName);
     }
 
+    private (Texture2D Texture, Rect2 Source)? _titleArt;
+    private float _titleWidth;
+
     private void DrawPanels()
     {
         int drawn = 0;
+        _titleArt = null;
+        _titleWidth = 0f;
         Texture2D? bar = null;
         float barScale = 1f;
         foreach (UiBackground background in _backgrounds)
@@ -597,6 +602,17 @@ public sealed partial class GameHud : Control
             }
 
             Rect2 target = Place(background.Rect);
+            if (background.Rect.Top < 0.02f && background.Rect.Bottom < 0.1f && (_titleArt is null || background.Rect.Right - background.Rect.Left > _titleWidth))
+            {
+                // The epoch bar at the top: its art also frames the clock (see DrawClock).
+                _titleWidth = background.Rect.Right - background.Rect.Left;
+                _titleArt = (texture, new Rect2(
+                    background.SourceLeft * scale,
+                    background.SourceTop * scale,
+                    (background.SourceRight - background.SourceLeft) * scale,
+                    (background.SourceBottom - background.SourceTop) * scale));
+            }
+
             var source = new Rect2(
                 background.SourceLeft * scale,
                 background.SourceTop * scale,
@@ -1137,19 +1153,54 @@ public sealed partial class GameHud : Control
             DrawText(title, epoch, Colors.White, 2);
         }
 
-        int seconds = (int)source.HudSeconds;
-        DrawText(clock, $"{seconds / 3600:00}:{seconds / 60 % 60:00}:{seconds % 60:00}", Colors.White, 3);
+        // The clock and the speed under it sit in a small copy of the epoch bar's frame, in the
+        // nation's own art (wood, bamboo, painted beams).
+        Rect2 clockPlace = Place(clock.Rect);
+        var box = new Rect2(clockPlace.Position.X - (clockPlace.Size.Y * 0.4f), clockPlace.Position.Y,
+            clockPlace.Size.X + (clockPlace.Size.Y * 0.4f), clockPlace.Size.Y * 2.15f);
+        if (_titleArt is { } art)
+        {
+            DrawFramed(art.Texture, art.Source, box, art.Source.Size.Y * 0.22f, Mathf.Max(3f, box.Size.Y * 0.16f));
+        }
 
-        // Under the clock: the speed of the match. A click moves to the next speed.
-        Rect2 place = Place(clock.Rect);
-        _speedArea = new Rect2(place.Position.X, place.End.Y, place.Size.X, place.Size.Y);
+        int seconds = (int)source.HudSeconds;
         Font face = _fontFor(_findFont(clock.FontId));
-        int size = Math.Max(8, Mathf.RoundToInt(place.Size.Y * 0.6f));
-        bool hover = _speedArea.HasPoint(_pointer);
-        float baseline = _speedArea.Position.Y + ((_speedArea.Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f);
-        string speed = $"Speed: {source.HudSpeed}";
-        DrawString(face, new Vector2(_speedArea.Position.X + 1f, baseline + 1f), speed, HorizontalAlignment.Right, _speedArea.Size.X, size, new Color(0f, 0f, 0f, 0.8f));
-        DrawString(face, new Vector2(_speedArea.Position.X, baseline), speed, HorizontalAlignment.Right, _speedArea.Size.X, size, hover ? Colors.Yellow : Colors.White);
+        int size = Math.Max(8, Mathf.RoundToInt(clockPlace.Size.Y * 0.62f));
+        var top = new Rect2(box.Position, new Vector2(box.Size.X, box.Size.Y / 2f));
+        _speedArea = new Rect2(box.Position.X, top.End.Y, box.Size.X, box.Size.Y / 2f);
+
+        // The clock on the first line, the speed of the match on the second; a click on it moves to the next speed.
+        void Line(Rect2 area, string text, Color color, float lift)
+        {
+            float baseline = area.Position.Y + ((area.Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f) + lift;
+            DrawString(face, new Vector2(area.Position.X + 1f, baseline + 1f), text, HorizontalAlignment.Center, area.Size.X, size, new Color(0f, 0f, 0f, 0.8f));
+            DrawString(face, new Vector2(area.Position.X, baseline), text, HorizontalAlignment.Center, area.Size.X, size, color);
+        }
+
+        Line(top, $"{seconds / 3600:00}:{seconds / 60 % 60:00}:{seconds % 60:00}", Colors.White, box.Size.Y * 0.05f);
+        Line(_speedArea, $"Speed: {source.HudSpeed}", _speedArea.HasPoint(_pointer) ? Colors.Yellow : Colors.White, -box.Size.Y * 0.05f);
         _solid.Add(_speedArea);
+        _solid.Add(box);
+    }
+
+    /// <summary>Draws a framed piece of art into a box of another size: corners and edges keep their thickness, the middle stretches.</summary>
+    private void DrawFramed(Texture2D texture, Rect2 source, Rect2 target, float sourceBorder, float targetBorder)
+    {
+        float[] sx = { source.Position.X, source.Position.X + sourceBorder, source.End.X - sourceBorder, source.End.X };
+        float[] sy = { source.Position.Y, source.Position.Y + sourceBorder, source.End.Y - sourceBorder, source.End.Y };
+        float[] tx = { target.Position.X, target.Position.X + targetBorder, target.End.X - targetBorder, target.End.X };
+        float[] ty = { target.Position.Y, target.Position.Y + targetBorder, target.End.Y - targetBorder, target.End.Y };
+        for (int row = 0; row < 3; row++)
+        {
+            for (int column = 0; column < 3; column++)
+            {
+                var to = new Rect2(tx[column], ty[row], tx[column + 1] - tx[column], ty[row + 1] - ty[row]);
+                var from = new Rect2(sx[column], sy[row], sx[column + 1] - sx[column], sy[row + 1] - sy[row]);
+                if (to.Size.X > 0f && to.Size.Y > 0f && from.Size.X > 0f && from.Size.Y > 0f)
+                {
+                    DrawTextureRectRegion(texture, to.Grow(0.25f), from);
+                }
+            }
+        }
     }
 }
