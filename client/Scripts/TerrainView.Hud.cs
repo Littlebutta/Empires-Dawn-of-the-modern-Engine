@@ -535,7 +535,7 @@ public partial class TerrainView : IHudSource
             return;
         }
 
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { _selected[0] }, FixVector2.Zero, place));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { _selected[0] }, FixVector2.Zero, place));
         Sounds?.Play("game-select building");
     }
 }

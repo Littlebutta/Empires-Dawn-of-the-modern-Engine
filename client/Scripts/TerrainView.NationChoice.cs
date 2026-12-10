@@ -145,7 +145,7 @@ public partial class TerrainView
         }
 
         _humanAdvance = choice;
-        _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { building }, FixVector2.Zero, choice.Id));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { building }, FixVector2.Zero, choice.Id));
         Sounds?.Play("game-rally point");
     }
 

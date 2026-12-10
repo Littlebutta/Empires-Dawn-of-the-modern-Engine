@@ -24,7 +24,7 @@ public partial class AssetBrowser
 
     /// <summary>
     /// Starts Steam (unless <c>--no-steam</c>), listens for invites, and acts on
-    /// <c>+connect_lobby</c>, <c>--host-direct[=port]</c> and <c>--join=address[:port]</c>.
+    /// <c>+connect_lobby</c>, <c>--host-steam</c>, <c>--host-direct[=port]</c> and <c>--join=address[:port]</c>.
     /// </summary>
     private void StartNetworking()
     {
@@ -58,6 +58,10 @@ public partial class AssetBrowser
         else if (GetArgument("--join=") is string address)
         {
             JoinDirect(address);
+        }
+        else if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--host-steam"))
+        {
+            HostMultiplayer();
         }
         else if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument.StartsWith("--host-direct", StringComparison.Ordinal)))
         {
