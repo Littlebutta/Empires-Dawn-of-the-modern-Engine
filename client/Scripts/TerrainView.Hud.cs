@@ -83,7 +83,7 @@ public interface IHudSource
     /// <summary>The picture of the land for the small map, one pixel per tile; null before a map is shown.</summary>
     Texture2D? HudMapPicture { get; }
 
-    /// <summary>The fog of war over the small map, one pixel per tile like the map picture; null when everything is seen.</summary>
+    /// <summary>Resources and the fog of war over the small map, one pixel per tile like the map picture.</summary>
     Texture2D? HudFogPicture { get; }
 
     /// <summary>Side of the map in tiles.</summary>
@@ -297,36 +297,99 @@ public partial class TerrainView : IHudSource
     {
         get
         {
-            ReadOnlySpan<byte> map = _world is not null && _humanPlayer > 0 && ShowFog && _terrain is not null
-                ? _world.GetFogMap(_humanPlayer)
-                : ReadOnlySpan<byte>.Empty;
-            if (map.IsEmpty || _world is null || _terrain is null)
+            if (_world is null || _terrain is null)
             {
                 return null;
             }
 
-            if (_hudFogPicture is not null && _hudFogVersion == _world.FogVersion)
+            ReadOnlySpan<byte> map = _humanPlayer > 0 && ShowFog ? _world.GetFogMap(_humanPlayer) : ReadOnlySpan<byte>.Empty;
+            // Redrawn when the fog changes, and at least every few seconds for used-up resources.
+            int version = _world.FogVersion + (_world.Tick / 100 * 100000);
+            if (_hudFogPicture is not null && _hudFogVersion == version)
             {
                 return _hudFogPicture;
             }
 
-            _hudFogVersion = _world.FogVersion;
+            _hudFogVersion = version;
             int side = Math.Max(1, _terrain.GridSize - 1);
             int width = _world.Grid.Width;
             var pixels = new byte[side * side * 4];
-            for (int row = 0; row < side; row++)
+
+            static byte FogAt(ReadOnlySpan<byte> map, int width, int column, int row)
             {
-                for (int column = 0; column < side; column++)
+                int tile = (row * width) + column;
+                return map.IsEmpty ? SimWorld.FogVisible : column < width && tile < map.Length ? map[tile] : SimWorld.FogUnexplored;
+            }
+
+            // Trees, mines and bushes on explored land, as the original's small map shows them.
+            for (int node = 0; node < _world.ResourceNodeCount; node++)
+            {
+                if (_world.GetNodeAmount(node) <= 0 || _world.IsFarmPlot(node))
                 {
-                    int tile = (row * width) + column;
-                    byte fog = column < width && tile < map.Length ? map[tile] : SimWorld.FogUnexplored;
-                    // Unexplored land is black, as in the original; explored land out of sight is dimmed.
-                    pixels[(((row * side) + column) * 4) + 3] = fog switch
+                    continue;
+                }
+
+                Vector2 at = ToVector(_world.GetNodePosition(node));
+                int column = (int)MathF.Floor(at.X);
+                int row = (int)MathF.Floor(at.Y);
+                ResourceKind kind = _world.GetNodeKind(node);
+                (byte r, byte g, byte b, int size) = kind switch
+                {
+                    ResourceKind.Wood => ((byte)10, (byte)46, (byte)12, 1),
+                    ResourceKind.Gold => ((byte)236, (byte)196, (byte)40, 3),
+                    ResourceKind.Stone => ((byte)196, (byte)196, (byte)190, 3),
+                    _ => ((byte)200, (byte)60, (byte)60, 2),
+                };
+                for (int dy = 0; dy < size; dy++)
+                {
+                    for (int dx = 0; dx < size; dx++)
                     {
-                        SimWorld.FogVisible => 0,
-                        SimWorld.FogExplored => 110,
-                        _ => 255,
-                    };
+                        int x = column + dx - (size / 2);
+                        int y = row + dy - (size / 2);
+                        if ((uint)x >= (uint)side || (uint)y >= (uint)side || FogAt(map, width, x, y) == SimWorld.FogUnexplored)
+                        {
+                            continue;
+                        }
+
+                        // Rows run bottom to top, like the map picture.
+                        int at4 = (((side - 1 - y) * side) + x) * 4;
+                        pixels[at4] = r;
+                        pixels[at4 + 1] = g;
+                        pixels[at4 + 2] = b;
+                        pixels[at4 + 3] = 255;
+                    }
+                }
+            }
+
+            if (!map.IsEmpty)
+            {
+                for (int row = 0; row < side; row++)
+                {
+                    for (int column = 0; column < side; column++)
+                    {
+                        int at4 = (((side - 1 - row) * side) + column) * 4;
+                        byte fog = FogAt(map, width, column, row);
+                        if (pixels[at4 + 3] == 255)
+                        {
+                            // A resource out of sight is drawn a little darker.
+                            if (fog == SimWorld.FogExplored)
+                            {
+                                pixels[at4] = (byte)(pixels[at4] * 3 / 5);
+                                pixels[at4 + 1] = (byte)(pixels[at4 + 1] * 3 / 5);
+                                pixels[at4 + 2] = (byte)(pixels[at4 + 2] * 3 / 5);
+                            }
+
+                            continue;
+                        }
+
+                        // Unexplored land is black, as in the original; explored land out of sight is dimmed.
+                        pixels[at4 + 3] = fog switch
+                        {
+                            SimWorld.FogVisible => 0,
+                            SimWorld.FogExplored => 110,
+                            _ => 255,
+                        };
+                    }
                 }
             }
 
