@@ -290,6 +290,9 @@ public sealed partial class GameHud : Control
         return new Rect2(left, top, (rect.Right - rect.Left) * wide, (rect.Bottom - rect.Top) * unit);
     }
 
+    /// <summary>The game's sheet of stat pictures: sword, winged foot, binoculars, armours.</summary>
+    private const string StatSheet = "unit improvements_01";
+
     private Texture2D? TextureOf(string name)
     {
         if (!_textures.TryGetValue(name, out Texture2D? texture))
@@ -476,9 +479,25 @@ public sealed partial class GameHud : Control
         for (int line = 0; line < selection.Details.Count && line < 4; line++)
         {
             // The game's four stat lines to the left of the picture.
-            if (Find($"SRMUpgrade Button {line + 1}") is { } stat)
+            if (Find($"SRMUpgrade Button {line + 1}") is not { } stat)
             {
-                DrawText(stat, selection.Details[line], new Color(0.95f, 0.93f, 0.85f), 2);
+                continue;
+            }
+
+            HudDetail detail = selection.Details[line];
+            if (detail.Icon is HudStatIcon icon && TextureOf(StatSheet) is { } sheet)
+            {
+                // The picture sits at the left of the slot, as tall as the slot; the value follows it.
+                Rect2 slot = Place(stat.Rect);
+                float side = slot.Size.Y;
+                float cell = sheet.GetWidth() / 3f;
+                int index = (int)icon;
+                DrawTextureRectRegion(sheet, new Rect2(slot.Position.X - (side * 0.35f), slot.Position.Y, side, side), new Rect2(index % 3 * cell, index / 3 * cell, cell, cell));
+                DrawText(stat, detail.Text, new Color(0.95f, 0.93f, 0.85f), 2);
+            }
+            else
+            {
+                DrawText(stat, detail.Text, new Color(0.95f, 0.93f, 0.85f), 2);
             }
         }
 

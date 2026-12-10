@@ -7,10 +7,31 @@ using OpenEDMW.Sim;
 namespace OpenEDMW.Client;
 
 /// <summary>What is selected, as the in-game bar shows it.</summary>
-/// <param name="Details">Short lines beside the picture: what it carries, how hard it hits.</param>
+/// <param name="Details">Short lines beside the picture: how hard it hits, how far it reaches, how fast it goes, what it carries.</param>
 /// <param name="Progress">How far its building, training or research has come, 0 to 1; below 0 when nothing is under way.</param>
 public sealed record HudSelection(
-    string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count, IReadOnlyList<string> Details, float Progress);
+    string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count, IReadOnlyList<HudDetail> Details, float Progress);
+
+/// <summary>One stat line beside the selection's picture.</summary>
+/// <param name="Icon">Which picture of the game's stat sheet ("unit improvements_01") goes before it, or null for none.</param>
+/// <param name="Text">The value.</param>
+public sealed record HudDetail(HudStatIcon? Icon, string Text);
+
+/// <summary>The pictures of the game's stat sheet, a grid of three by three, in reading order.</summary>
+public enum HudStatIcon
+{
+    /// <summary>A sword: attack.</summary>
+    Attack = 0,
+
+    /// <summary>A winged foot: speed.</summary>
+    Speed = 1,
+
+    /// <summary>Binoculars: range.</summary>
+    Range = 2,
+
+    /// <summary>A helmet: armour.</summary>
+    Armour = 3,
+}
 
 /// <summary>One button of the in-game bar: something the selection can make.</summary>
 /// <param name="Slot">Place on the bar, from 1, as the game's button table gives it.</param>
@@ -165,23 +186,26 @@ public partial class TerrainView : IHudSource
                 progress = _world.GetTrainProgressPermille(id) / 1000f;
             }
 
-            var details = new List<string>();
+            var details = new List<HudDetail>();
             SceneryModel model = unit.Group.Model;
             if (!unit.Building)
             {
+                // The original shows attack, range and speed with the pictures of its stat sheet; its speed
+                // figure is the table's speed times 20 (Franks citizen: 0.65 shows as 13).
                 if (model.Attack > 0)
                 {
-                    details.Add($"Attack {model.Attack}");
+                    details.Add(new HudDetail(HudStatIcon.Attack, $"{model.Attack}"));
+                    details.Add(new HudDetail(HudStatIcon.Range, $"{Math.Max(1, Mathf.RoundToInt(model.AttackRange))}"));
                 }
 
-                if (model.AttackRange > 2.5f)
+                if (model.Speed > 0.01f && float.IsFinite(model.Speed))
                 {
-                    details.Add($"Range {model.AttackRange:0.#}");
+                    details.Add(new HudDetail(HudStatIcon.Speed, $"{Mathf.RoundToInt(model.Speed * 20f)}"));
                 }
 
                 if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)
                 {
-                    details.Add($"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}");
+                    details.Add(new HudDetail(null, $"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}"));
                 }
             }
 

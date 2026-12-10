@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Godot;
 using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
@@ -16,6 +17,26 @@ public partial class TerrainView
 
     /// <summary>How many citizens a computer player trains up to.</summary>
     private const int ComputerCitizens = 14;
+
+    /// <summary>How many soldiers a computer player gathers before it marches on the nearest enemy.</summary>
+    private const int ComputerArmySize = 8;
+
+    /// <summary>
+    /// What a computer player builds, in order, by words in the building's name, with how many of each it wants.
+    /// The first entry its citizens can build and it does not have enough of is started next.
+    /// </summary>
+    private static readonly (string Name, int Count)[] ComputerBuildOrder =
+    {
+        ("House", 1),
+        ("Barracks", 1),
+        ("House", 2),
+        ("Stable", 1),
+        ("House", 3),
+        ("Archery", 1),
+        ("Siege", 1),
+        ("House", 5),
+        ("Barracks", 2),
+    };
 
     /// <summary>The resources a computer player gathers, with how much of each it likes to hold against the others.</summary>
     private static readonly (ResourceKind Kind, int Weight)[] ComputerWants =
@@ -106,6 +127,9 @@ public partial class TerrainView
             }
         }
 
+        ComputerBuild(player, idle.Count > 0 ? idle : null);
+        ComputerArmy(player);
+
         bool advancing = _world.IsAdvancing(player);
         for (int id = 0; id < _playUnits.Count; id++)
         {
@@ -132,15 +156,192 @@ public partial class TerrainView
                 }
             }
 
-            if (citizens < ComputerCitizens && _makes.TryGetValue(type, out List<Production>? makes))
+            if (!_makes.TryGetValue(type, out List<Production>? makes))
             {
-                Production? citizen = makes.Find(item => citizenTypes.Contains(item.TypeId) && _world.IsTypeAvailable(player, item.TypeId));
-                if (citizen is not null && CanPay(player, citizen.Cost))
+                continue;
+            }
+
+            Production? citizen = makes.Find(item => citizenTypes.Contains(item.TypeId) && _world.IsTypeAvailable(player, item.TypeId));
+            if (citizen is not null)
+            {
+                if (citizens < ComputerCitizens && CanPay(player, citizen.Cost))
                 {
                     _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, citizen.TypeId));
                     citizens++;
                 }
+
+                continue;
             }
+
+            // A military building: train the dearest soldier it can pay for while keeping enough for the next advance.
+            Production? soldier = null;
+            foreach (Production item in makes)
+            {
+                if (_world.IsTypeAvailable(player, item.TypeId) && CanPay(player, item.Cost)
+                    && (soldier is null || Total(item.Cost) > Total(soldier.Cost)))
+                {
+                    soldier = item;
+                }
+            }
+
+            if (soldier is not null)
+            {
+                _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, soldier.TypeId));
+            }
+        }
+    }
+
+    private static int Total(TrainCost cost) => cost.Wood + cost.Stone + cost.Food + cost.Gold;
+
+    /// <summary>Starts the next building of the build order when nothing of the player's is being built.</summary>
+    private void ComputerBuild(int player, List<int>? idle)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        var have = new Dictionary<int, int>();
+        Vector2 home = Vector2.Zero;
+        bool homeFound = false;
+        List<Production>? can = null;
+        var builders = new List<int>();
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+            {
+                continue;
+            }
+
+            int type = _world.GetTypeId(id);
+            if (_playUnits[id].Building)
+            {
+                if (_world.IsUnderConstruction(id))
+                {
+                    return;
+                }
+
+                have[type] = have.GetValueOrDefault(type) + 1;
+                if (!homeFound)
+                {
+                    home = _playUnits[id].Current;
+                    homeFound = true;
+                }
+            }
+            else if (_makes.TryGetValue(type, out List<Production>? makes) && makes.Count > 0)
+            {
+                can = makes;
+                if (_world.IsConstructing(id))
+                {
+                    return;
+                }
+
+                if (builders.Count < 2 && (idle is null || idle.Contains(id) || builders.Count == 0))
+                {
+                    builders.Add(id);
+                }
+            }
+        }
+
+        if (can is null || builders.Count == 0 || !homeFound)
+        {
+            return;
+        }
+
+        foreach ((string name, int count) in ComputerBuildOrder)
+        {
+            Production? choice = can.Find(item => item.Name.Contains(name, StringComparison.OrdinalIgnoreCase)
+                && _world.IsTypeAvailable(player, item.TypeId) && item.Cost.Wood + item.Cost.Stone > 0);
+            if (choice is null || have.GetValueOrDefault(choice.TypeId) >= count)
+            {
+                continue;
+            }
+
+            if (!CanPay(player, choice.Cost))
+            {
+                return;
+            }
+
+            // Rings around the first building, starting at a different turn for each building already standing.
+            int standing = 0;
+            foreach (int n in have.Values)
+            {
+                standing += n;
+            }
+
+            for (int ring = 6; ring < 18; ring += 2)
+            {
+                for (int step = 0; step < 12; step++)
+                {
+                    float angle = ((step + (standing * 5)) % 12) * Mathf.Tau / 12f;
+                    var spot = new FixVector2(
+                        Fix64.FromInt((int)MathF.Floor(home.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
+                        Fix64.FromInt((int)MathF.Floor(home.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
+                    if (_world.CanPlaceBuilding(choice.TypeId, spot))
+                    {
+                        _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
+                        return;
+                    }
+                }
+            }
+
+            return;
+        }
+    }
+
+    /// <summary>Sends the player's idle soldiers at the nearest enemy once there are enough of them.</summary>
+    private void ComputerArmy(int player)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        var idle = new List<int>();
+        int army = 0;
+        Vector2 centre = Vector2.Zero;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsAlive(id) || _world.GetOwner(id) != player || _playUnits[id].Building || _world.IsGatherer(id))
+            {
+                continue;
+            }
+
+            army++;
+            centre += _playUnits[id].Current;
+            if (_world.GetTarget(id) < 0 && !_world.IsMoving(id))
+            {
+                idle.Add(id);
+            }
+        }
+
+        if (army < ComputerArmySize || idle.Count == 0)
+        {
+            return;
+        }
+
+        centre /= army;
+        int target = -1;
+        float best = float.MaxValue;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            int owner = _world.IsAlive(id) ? _world.GetOwner(id) : SimWorld.NeutralPlayer;
+            if (owner == SimWorld.NeutralPlayer || owner == player)
+            {
+                continue;
+            }
+
+            float distance = _playUnits[id].Current.DistanceSquaredTo(centre);
+            if (distance < best)
+            {
+                best = distance;
+                target = id;
+            }
+        }
+
+        if (target >= 0)
+        {
+            _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
         }
     }
 
