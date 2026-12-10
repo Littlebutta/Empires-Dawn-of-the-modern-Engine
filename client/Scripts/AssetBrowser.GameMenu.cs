@@ -98,6 +98,7 @@ public partial class AssetBrowser
 
     private void OnGameMenuPressed(UiControl control)
     {
+        _sounds.PlayTableSound(control.SoundId);
         switch (control.Name)
         {
             case "IGO Return to Game Button":

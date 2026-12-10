@@ -189,6 +189,7 @@ public partial class AssetBrowser
 
     private void OnOriginalMenuPressed(OpenEDMW.Assets.Ui.UiControl control)
     {
+        _sounds.PlayTableSound(control.SoundId);
         if (_originalMenu is null)
         {
             return;

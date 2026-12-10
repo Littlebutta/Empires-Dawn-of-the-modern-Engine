@@ -43,6 +43,7 @@ public partial class GameSounds : Node
         _fileSystem = fileSystem;
         _cache.Clear();
         _ambientLevels = null;
+        _tableSounds = null;
         Played = 0;
         StopAll();
     }
@@ -180,6 +181,54 @@ public partial class GameSounds : Node
         }
 
         return _ambientLevels.TryGetValue(tableEntry, out float level) ? level : 0.3f;
+    }
+
+    private Dictionary<int, string>? _tableSounds;
+
+    /// <summary>
+    /// Plays a sound by its number in the game's sound table (<c>db/dbsounds.dat</c>), which is
+    /// how the game's menus name the click of each button. False when the table has no such sound.
+    /// </summary>
+    public bool PlayTableSound(int index, float gain = 1f)
+    {
+        if (index < 0)
+        {
+            return false;
+        }
+
+        if (_tableSounds is null)
+        {
+            _tableSounds = new Dictionary<int, string>();
+            if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbsounds.dat", out GameFile? file))
+            {
+                // A count, then per sound: a counted wave path, a name of 100 bytes, the sound
+                // definition's name of 100 bytes, and eight numbers of which the second is the index.
+                byte[] data = _fileSystem.ReadAllBytes(file);
+                int position = 4;
+                while (position + 4 <= data.Length)
+                {
+                    int length = BitConverter.ToInt32(data, position);
+                    position += 4;
+                    if (length < 0 || position + length + 232 > data.Length)
+                    {
+                        break;
+                    }
+
+                    position += length;
+                    int end = Array.IndexOf(data, (byte)0, position + 100, 100);
+                    string definition = System.Text.Encoding.Latin1.GetString(data, position + 100, (end < 0 ? position + 200 : end) - (position + 100));
+                    int number = BitConverter.ToInt32(data, position + 204);
+                    if (definition.Length > 0 && number >= 0)
+                    {
+                        _tableSounds[number] = definition;
+                    }
+
+                    position += 232;
+                }
+            }
+        }
+
+        return _tableSounds.TryGetValue(index, out string? name) && Play(name, gain);
     }
 
     /// <summary>Stops every sound and the ambience.</summary>
