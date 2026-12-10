@@ -16,7 +16,7 @@ public sealed class TcpTransport : INetTransport
     /// <summary>The port used unless another is given.</summary>
     public const int DefaultPort = 27615;
 
-    private const int MaxMessage = 4 * 1024 * 1024;
+    private const int MaxMessage = 64 * 1024 * 1024;
 
     private readonly ConcurrentQueue<NetEvent> _events = new();
     private readonly ConcurrentDictionary<ulong, Peer> _peers = new();

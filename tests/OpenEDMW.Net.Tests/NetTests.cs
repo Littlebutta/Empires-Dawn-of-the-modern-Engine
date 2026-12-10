@@ -388,3 +388,57 @@ public class LockstepTests
         return world;
     }
 }
+
+public class BandwidthTests
+{
+    [Fact]
+    public void A_huge_selection_costs_about_a_byte_a_unit_and_comes_back_whole()
+    {
+        int[] units = Enumerable.Range(5000, 200_000).ToArray();
+        units[10] = 3;
+        var command = new PlayerCommand(8, 2, CommandType.Move, units, FixVector2.FromInts(40, 50));
+        var writer = new PacketWriter();
+        CommandCodec.WriteList(writer, new[] { command, command });
+        Assert.InRange(writer.Length, 400_000, 420_000);
+
+        var reader = new PacketReader(writer.Written);
+        List<PlayerCommand> back = CommandCodec.ReadList(ref reader);
+        Assert.Equal(2, back.Count);
+        Assert.Equal(units, back[1].UnitIds);
+    }
+
+    [Fact]
+    public void Direct_connections_carry_messages_of_many_megabytes()
+    {
+        using TcpTransport host = TcpTransport.Host(0);
+        using TcpTransport joiner = TcpTransport.Join("127.0.0.1", host.Port);
+        var big = new byte[6 * 1024 * 1024];
+        new Random(3).NextBytes(big);
+        byte[]? got = null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool sent = false;
+        while (got is null && clock.ElapsedMilliseconds < 10000)
+        {
+            while (host.TryReceive(out NetEvent hostEvent))
+            {
+                if (hostEvent.Kind == NetEventKind.Connected && !sent)
+                {
+                    host.Send(hostEvent.Peer, big);
+                    sent = true;
+                }
+            }
+
+            while (joiner.TryReceive(out NetEvent joinEvent))
+            {
+                if (joinEvent.Kind == NetEventKind.Data)
+                {
+                    got = joinEvent.Data;
+                }
+            }
+
+            Thread.Sleep(2);
+        }
+
+        Assert.Equal(big, got);
+    }
+}

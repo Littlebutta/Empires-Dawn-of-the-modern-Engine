@@ -12,6 +12,18 @@ public sealed class SteamTransport : INetTransport
 {
     private const int Channel = 0;
 
+    /// <summary>
+    /// Steam sends at most 1 MB in one reliable packet, so longer messages go in parts of this
+    /// size; the first byte of every packet says whether more parts follow.
+    /// </summary>
+    private const int PartSize = 512 * 1024;
+
+    private const byte Whole = 0;
+    private const byte MorePart = 1;
+    private const byte LastPart = 2;
+
+    private readonly Dictionary<ulong, MemoryStream> _partial = new();
+
     private readonly Queue<NetEvent> _events = new();
     private readonly HashSet<ulong> _dropped = new();
     private Lobby _lobby;
@@ -54,8 +66,19 @@ public sealed class SteamTransport : INetTransport
             return;
         }
 
-        byte[] copy = data.ToArray();
-        SteamNetworking.SendP2PPacket(peer, copy, copy.Length, Channel, P2PSend.Reliable);
+        for (int start = 0; start < data.Length || start == 0; start += PartSize)
+        {
+            int length = Math.Min(PartSize, data.Length - start);
+            bool last = start + length >= data.Length;
+            var packet = new byte[length + 1];
+            packet[0] = start == 0 && last ? Whole : last ? LastPart : MorePart;
+            data.Slice(start, length).CopyTo(packet.AsSpan(1));
+            SteamNetworking.SendP2PPacket(peer, packet, packet.Length, Channel, P2PSend.Reliable);
+            if (last)
+            {
+                break;
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -84,9 +107,9 @@ public sealed class SteamTransport : INetTransport
 
             ulong from = received.SteamId.Value;
             bool listened = IsHost ? IsMember(from) : from == HostId;
-            if (listened && !_dropped.Contains(from))
+            if (listened && !_dropped.Contains(from) && received.Data.Length > 0)
             {
-                _events.Enqueue(new NetEvent(NetEventKind.Data, from, received.Data));
+                Reassemble(from, received.Data);
             }
         }
     }
@@ -116,6 +139,29 @@ public sealed class SteamTransport : INetTransport
         }
 
         _lobby.Leave();
+    }
+
+    private void Reassemble(ulong from, byte[] packet)
+    {
+        byte kind = packet[0];
+        if (kind == Whole && !_partial.ContainsKey(from))
+        {
+            _events.Enqueue(new NetEvent(NetEventKind.Data, from, packet[1..]));
+            return;
+        }
+
+        if (!_partial.TryGetValue(from, out MemoryStream? parts))
+        {
+            parts = new MemoryStream();
+            _partial[from] = parts;
+        }
+
+        parts.Write(packet, 1, packet.Length - 1);
+        if (kind != MorePart)
+        {
+            _partial.Remove(from);
+            _events.Enqueue(new NetEvent(NetEventKind.Data, from, parts.ToArray()));
+        }
     }
 
     private bool IsMember(ulong id)

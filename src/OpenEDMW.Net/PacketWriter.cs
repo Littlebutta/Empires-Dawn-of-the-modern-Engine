@@ -38,6 +38,21 @@ public sealed class PacketWriter
     /// <summary>Writes an unsigned 64-bit number.</summary>
     public void WriteUInt64(ulong value) => BinaryPrimitives.WriteUInt64LittleEndian(Reserve(8), value);
 
+    /// <summary>Writes an unsigned number in 1 to 5 bytes, 7 bits a byte: small numbers take one byte.</summary>
+    public void WriteVarUInt(uint value)
+    {
+        while (value >= 0x80)
+        {
+            WriteByte((byte)(value | 0x80));
+            value >>= 7;
+        }
+
+        WriteByte((byte)value);
+    }
+
+    /// <summary>Writes a signed number so that small values either side of 0 take one byte.</summary>
+    public void WriteVarInt(int value) => WriteVarUInt((uint)((value << 1) ^ (value >> 31)));
+
     /// <summary>Writes a text of at most 65535 bytes in UTF-8.</summary>
     public void WriteString(string value)
     {

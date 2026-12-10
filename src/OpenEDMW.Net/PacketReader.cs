@@ -37,6 +37,30 @@ public ref struct PacketReader
     /// <summary>Reads an unsigned 64-bit number.</summary>
     public ulong ReadUInt64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
 
+    /// <summary>Reads a number written by <c>WriteVarUInt</c>.</summary>
+    public uint ReadVarUInt()
+    {
+        uint value = 0;
+        for (int shift = 0; shift < 35; shift += 7)
+        {
+            byte part = ReadByte();
+            value |= (uint)(part & 0x7F) << shift;
+            if (part < 0x80)
+            {
+                return value;
+            }
+        }
+
+        throw new InvalidDataException("A number in a network message is too long.");
+    }
+
+    /// <summary>Reads a number written by <c>WriteVarInt</c>.</summary>
+    public int ReadVarInt()
+    {
+        uint raw = ReadVarUInt();
+        return (int)(raw >> 1) ^ -(int)(raw & 1);
+    }
+
     /// <summary>Reads a text.</summary>
     public string ReadString() => Encoding.UTF8.GetString(Take(ReadUInt16()));
 
