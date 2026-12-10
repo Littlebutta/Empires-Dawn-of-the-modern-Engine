@@ -369,11 +369,10 @@ public sealed partial class SimWorld
             return false;
         }
 
-        int cellX = position.X.FloorToInt();
-        int cellY = position.Y.FloorToInt();
-        for (int y = cellY - type.HalfDepth; y <= cellY + type.HalfDepth; y++)
+        (int left, int top) = FootprintCorner(type, position);
+        for (int y = top; y < top + type.CellsDeep; y++)
         {
-            for (int x = cellX - type.HalfWidth; x <= cellX + type.HalfWidth; x++)
+            for (int x = left; x < left + type.CellsWide; x++)
             {
                 if (!Grid.IsWalkable(x, y))
                 {
@@ -384,6 +383,30 @@ public sealed partial class SimWorld
 
         return true;
     }
+
+    /// <summary>
+    /// The first cell of the footprint a building of the type covers when placed as near to a
+    /// spot as its size allows: an odd size is centred on a cell, an even one on a cell corner.
+    /// </summary>
+    private static (int Left, int Top) FootprintCorner(BuildingType type, FixVector2 position) =>
+        ((position.X - Fix64.FromRatio(type.CellsWide, 2) + Fix64.Half).FloorToInt(),
+         (position.Y - Fix64.FromRatio(type.CellsDeep, 2) + Fix64.Half).FloorToInt());
+
+    /// <summary>Where a building of the type stands when it is placed as near to a spot as its size allows.</summary>
+    public FixVector2 SnapBuildingPosition(int typeId, FixVector2 position)
+    {
+        if (!_buildingTypes.TryGetValue(typeId, out BuildingType type))
+        {
+            return position;
+        }
+
+        (int left, int top) = FootprintCorner(type, position);
+        return new FixVector2(Fix64.FromInt(left) + Fix64.FromRatio(type.CellsWide, 2), Fix64.FromInt(top) + Fix64.FromRatio(type.CellsDeep, 2));
+    }
+
+    /// <summary>Cells a building type covers, across and deep; (0, 0) for an unknown type.</summary>
+    public (int Wide, int Deep) GetBuildingCells(int typeId) =>
+        _buildingTypes.TryGetValue(typeId, out BuildingType type) ? (type.CellsWide, type.CellsDeep) : (0, 0);
 
     /// <summary>How many units a building has waiting to be trained, counting the one in progress.</summary>
     public int GetTrainQueueLength(int unitId) => _trainQueue[unitId].Count;
@@ -1488,9 +1511,8 @@ public sealed partial class SimWorld
             hasBuilder |= IsAlive(unit) && _owner[unit] == command.PlayerId && _typeId[unit] == type.BuiltByTypeId;
         }
 
-        int cellX = command.Target.X.FloorToInt();
-        int cellY = command.Target.Y.FloorToInt();
-        FixVector2 position = NavGrid.CellCenter(cellX, cellY);
+        FixVector2 position = SnapBuildingPosition(type.TypeId, command.Target);
+        (int left, int top) = FootprintCorner(type, position);
         var price = new UnitType(type.TypeId, default, Fix64.Zero, 0, 0, 0, type.Wood, type.Stone, type.Food, type.Gold, 0);
         if (!hasBuilder || !IsTypeAvailable(command.PlayerId, type.TypeId) || !CanPlaceBuilding(type.TypeId, position) || !TryPay(command.PlayerId, price))
         {
@@ -1505,21 +1527,21 @@ public sealed partial class SimWorld
         _hitPoints[building] = Math.Max(1, _maxHitPoints[building] / 20);
 
         var cells = new List<(int, int)>();
-        for (int y = cellY - type.HalfDepth; y <= cellY + type.HalfDepth; y++)
+        for (int y = top; y < top + type.CellsDeep; y++)
         {
-            for (int x = cellX - type.HalfWidth; x <= cellX + type.HalfWidth; x++)
+            for (int x = left; x < left + type.CellsWide; x++)
             {
                 cells.Add((x, y));
             }
         }
 
         _heldCells[building] = Grid.BlockCells(cells);
-        StepAside(building, cellX, cellY, type.HalfWidth, type.HalfDepth);
+        StepAside(building, left, top, type.CellsWide, type.CellsDeep);
         SendBuilders(command, building);
     }
 
     /// <summary>Whoever stands where the walls of a building go steps out of the way.</summary>
-    private void StepAside(int building, int cellX, int cellY, int halfWidth, int halfDepth)
+    private void StepAside(int building, int left, int top, int wide, int deep)
     {
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1530,7 +1552,7 @@ public sealed partial class SimWorld
 
             int x = _x[unit].FloorToInt();
             int y = _y[unit].FloorToInt();
-            if (Math.Abs(x - cellX) <= halfWidth && Math.Abs(y - cellY) <= halfDepth
+            if (x >= left && x < left + wide && y >= top && y < top + deep
                 && Grid.TryFindNearestWalkable(x, y, TargetSearchRadius, out int freeX, out int freeY))
             {
                 FixVector2 free = NavGrid.CellCenter(freeX, freeY);
@@ -1571,8 +1593,9 @@ public sealed partial class SimWorld
         if (_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
         {
             // Far enough to work from the open cell at a corner of the footprint.
-            int half = Math.Max(type.HalfWidth, type.HalfDepth) + 1;
-            reach = Fix64.Max(reach, Fix64.FromRatio((half * 3) + 1, 2));
+            // Half the wider side plus a cell, as far again diagonally.
+            int across = Math.Max(type.CellsWide, type.CellsDeep) + 2;
+            reach = Fix64.Max(reach, Fix64.FromRatio((across * 3) + 2, 4));
         }
 
         return reach;

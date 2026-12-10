@@ -23,6 +23,8 @@ public class CheatTests
         Assert.True(world.HasCheat(1, CheatCode.Gooch));
         Assert.Equal(SimWorld.CheatStockpile, world.GetStockpile(1, ResourceKind.Gold));
         Assert.Equal(0, world.GetStockpile(2, ResourceKind.Gold));
+        Assert.True(world.IsTileVisible(1, 30, 30));
+        Assert.False(world.IsTileVisible(2, 30, 30));
 
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
         world.Step();
@@ -43,6 +45,7 @@ public class CheatTests
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)CheatCode.Gooch));
         world.Step();
         Assert.False(world.HasCheat(1, CheatCode.Gooch));
+        Assert.False(world.IsTileVisible(1, 30, 30));
         Assert.NotEqual(with, world.ComputeChecksum());
     }
 }

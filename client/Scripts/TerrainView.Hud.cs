@@ -208,7 +208,7 @@ public partial class TerrainView : IHudSource
             int id = _selected[0];
             PlayUnit unit = _playUnits[id];
             string? icon = ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon;
-            string name = DisplayName(unit.Group.Model.Name);
+            string name = _typeNames.TryGetValue(_world.GetTypeId(id), out string? known) ? known : DisplayName(unit.Group.Model.Name);
             float progress = -1f;
             if (unit.Building && _world.IsUnderConstruction(id))
             {

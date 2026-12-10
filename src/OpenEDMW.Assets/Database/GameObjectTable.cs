@@ -46,6 +46,18 @@ public sealed record GameObject(
     /// </summary>
     public int YieldKind { get; init; }
 
+    /// <summary>
+    /// Half the width (+520) and depth (+524) of a building's ground, in tiles: 1 for houses and
+    /// towers, 1.5 by 2 for the English food storehouse, 2 for town centres and granaries.
+    /// </summary>
+    public float FootprintX { get; init; }
+
+    /// <inheritdoc cref="FootprintX"/>
+    public float FootprintY { get; init; }
+
+    /// <summary>+712: people a building houses (10 for every nation's house).</summary>
+    public int Housing { get; init; }
+
     /// <summary>The amount that goes with <see cref="YieldKind"/> (+416): 10 food per payment for the warehouse, 90000 food in a farm plot.</summary>
     public float YieldAmount { get; init; }
 
@@ -70,6 +82,9 @@ public static class GameObjectTable
     private const int ProjectileOffset = 224;
     private const int YieldKindOffset = 412;
     private const int YieldAmountOffset = 416;
+    private const int FootprintXOffset = 520;
+    private const int FootprintYOffset = 524;
+    private const int HousingOffset = 712;
     private const int ModelScaleOffset = 236;
     private const int NameTextIdOffset = 296;
     private const int GraphicIdOffset = 304;
@@ -113,6 +128,9 @@ public static class GameObjectTable
                 ProjectileId = BinaryPrimitives.ReadInt32LittleEndian(bytes[ProjectileOffset..]),
                 YieldKind = BinaryPrimitives.ReadInt32LittleEndian(bytes[YieldKindOffset..]),
                 YieldAmount = BinaryPrimitives.ReadSingleLittleEndian(bytes[YieldAmountOffset..]),
+                FootprintX = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintXOffset..]),
+                FootprintY = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintYOffset..]),
+                Housing = BinaryPrimitives.ReadInt32LittleEndian(bytes[HousingOffset..]),
             });
         }
 

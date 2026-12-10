@@ -610,6 +610,9 @@ public partial class AssetBrowser : Control
                         Farm = farm,
                         YieldKind = item.YieldKind,
                         YieldAmount = item.YieldAmount,
+                        FootprintX = item.FootprintX,
+                        FootprintY = item.FootprintY,
+                        Housing = item.Housing,
                     };
                 }
             }
@@ -1167,9 +1170,9 @@ public partial class AssetBrowser : Control
             GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunPlotPreviewTest());
         }
 
-        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build"))
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build") || GetArgument("--play-build=") is not null)
         {
-            GD.Print(_terrainView.RunBuildTest(1));
+            GD.Print(_terrainView.RunBuildTest(1, GetArgument("--play-build=")));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-research"))

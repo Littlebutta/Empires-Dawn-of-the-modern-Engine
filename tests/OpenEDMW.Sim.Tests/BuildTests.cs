@@ -46,6 +46,30 @@ public class BuildTests
     }
 
     [Fact]
+    public void EvenSizedBuildingsSitOnCellCornersAndCannotOverlap()
+    {
+        const int Granary = 900;
+        SimWorld world = World(out int builder);
+        world.AddToStockpile(1, ResourceKind.Wood, 500);
+        world.DefineBuildingType(new BuildingType(Granary, 400, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 25, 0, 0, 0, 40, 0, 0, false) { Width = 2, Depth = 2 });
+
+        FixVector2 snapped = world.SnapBuildingPosition(Granary, new FixVector2(Fix64.FromRatio(143, 10), Fix64.FromRatio(98, 10)));
+        Assert.Equal(new FixVector2(Fix64.FromInt(14), Fix64.FromInt(10)), snapped);
+        Assert.Equal((2, 2), world.GetBuildingCells(Granary));
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, snapped, Granary));
+        world.Step();
+        Assert.False(world.Grid.IsWalkable(13, 9));
+        Assert.False(world.Grid.IsWalkable(14, 10));
+        Assert.True(world.Grid.IsWalkable(15, 10));
+        Assert.True(world.Grid.IsWalkable(12, 10));
+
+        // A second granary one cell over would overlap; two cells over it fits beside the first.
+        Assert.False(world.CanPlaceBuilding(Granary, new FixVector2(Fix64.FromInt(15), Fix64.FromInt(10))));
+        Assert.True(world.CanPlaceBuilding(Granary, new FixVector2(Fix64.FromInt(16), Fix64.FromInt(10))));
+    }
+
+    [Fact]
     public void BuilderGoesOnToTheNextUnfinishedBuilding()
     {
         SimWorld world = World(out int builder);

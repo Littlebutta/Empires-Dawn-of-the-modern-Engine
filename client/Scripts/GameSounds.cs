@@ -156,8 +156,8 @@ public partial class GameSounds : Node
     /// <c>db/dbambientsounds.dat</c> (0.2 for "Day Town", 0.3 for "Forest"). Ambiences are a
     /// quiet bed under the other sounds; 0.3 when the table has no such entry.
     /// </summary>
-    /// <summary>Extra quietening of ambiences, by ear: Devin asked for them to be much quieter than the table's level alone.</summary>
-    private const float AmbientTrim = 0.3f;
+    /// <summary>Extra quietening of ambiences, by ear: Devin asked twice for the nature sounds to be quieter than the table's level alone.</summary>
+    private const float AmbientTrim = 0.15f;
 
     private float AmbientLevel(string tableEntry)
     {

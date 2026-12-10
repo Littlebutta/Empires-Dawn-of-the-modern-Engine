@@ -65,7 +65,29 @@ public partial class TerrainView
     private static readonly string[] HammerSounds = { "cit-hammer 1", "cit-hammer 2" };
 
     private readonly Dictionary<int, List<Production>> _makes = new();
-    private readonly Dictionary<int, (int HalfWidth, int HalfDepth)> _buildingFootprints = new();
+    /// <summary>The game's own name of each type that can be built or trained, as its button says ("Food Warehouse").</summary>
+    private readonly Dictionary<int, string> _typeNames = new();
+
+    /// <summary>Cells each building type covers, across and deep.</summary>
+    private readonly Dictionary<int, (int Wide, int Deep)> _buildingFootprints = new();
+
+    /// <summary>
+    /// Cells a building covers: the object table's ground size (+520/+524, in tiles), or the
+    /// model's own outline where that is bigger (the airport's runway).
+    /// </summary>
+    private static (int Wide, int Deep) FootprintCells(SceneryModel model)
+    {
+        float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
+        System.Numerics.Vector3 min = model.Model.Frames.Count > 0 ? model.Model.Frames[0].BoundsMin * scale : default;
+        System.Numerics.Vector3 max = model.Model.Frames.Count > 0 ? model.Model.Frames[0].BoundsMax * scale : default;
+        static int Cells(float table, float outline)
+        {
+            float size = MathF.Max(float.IsFinite(table) ? table : 0f, outline - 0.15f);
+            return Math.Clamp((int)MathF.Round(size, MidpointRounding.AwayFromZero), 1, 16);
+        }
+
+        return (Cells(model.FootprintX, max.X - min.X), Cells(model.FootprintY, max.Y - min.Y));
+    }
     private readonly List<PlacedGroup> _runtimeGroups = new();
     private readonly List<Node> _runtimeNodes = new();
     private readonly List<(char Kind, int TypeId)> _hudActions = new();
@@ -185,7 +207,8 @@ public partial class TerrainView
                     _selected.Clear();
                     _selected.AddRange(builders);
                     return $"Build test: {builders.Count} citizens of player {player} start '{choice.Name}' (type {choice.TypeId}, "
-                        + $"{CostText(choice.Cost)}) at {spot.X.ToFloat():0.0}, {spot.Y.ToFloat():0.0}; citizens can build {buildings.Count} kinds";
+                        + $"{CostText(choice.Cost)}) at {spot.X.ToFloat():0.0}, {spot.Y.ToFloat():0.0}; citizens can build {buildings.Count} kinds: "
+                        + string.Join(", ", buildings.ConvertAll(item => item.Name));
                 }
             }
         }
@@ -401,6 +424,7 @@ public partial class TerrainView
                         Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
                     world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
                     items.Add(item);
+                    _typeNames.TryAdd(item.TypeId, item.Name);
                     if (gathers)
                     {
                         waiting.Enqueue((item.TypeId, true));
@@ -415,17 +439,13 @@ public partial class TerrainView
                     continue;
                 }
 
-                float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
-                System.Numerics.Vector3 min = model.Model.Frames[0].BoundsMin * scale;
-                System.Numerics.Vector3 max = model.Model.Frames[0].BoundsMax * scale;
-                int halfWidth = Math.Clamp((int)MathF.Round(((max.X - min.X) / 2f) - 0.5f), 0, 8);
-                int halfDepth = Math.Clamp((int)MathF.Round(((max.Y - min.Y) / 2f) - 0.5f), 0, 8);
+                (int wide, int deep) = FootprintCells(model);
                 bool dropSite = model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase)
                     || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
                 world.DefineBuildingType(new BuildingType(
                     item.TypeId,
                     model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints,
-                    Fix64.FromFloatData(Math.Max(halfWidth, halfDepth) + 0.5f),
+                    Fix64.FromFloatData(Math.Max(wide, deep) / 2f),
                     Fix64.FromFloatData(model.LineOfSight),
                     maker,
                     item.Cost.Wood,
@@ -433,10 +453,15 @@ public partial class TerrainView
                     item.Cost.Food,
                     item.Cost.Gold,
                     Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
-                    halfWidth,
-                    halfDepth,
-                    dropSite));
-                _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
+                    (wide - 1) / 2,
+                    (deep - 1) / 2,
+                    dropSite)
+                {
+                    Width = wide,
+                    Depth = deep,
+                });
+                _buildingFootprints[item.TypeId] = (wide, deep);
+                _typeNames.TryAdd(item.TypeId, item.Name);
                 DefineFarmsFor(world, item, model);
                 DefineMobileBuildingType(world, item.TypeId, model);
                 if (model.Name.Contains("Wall", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Tower", StringComparison.OrdinalIgnoreCase)
@@ -608,8 +633,9 @@ public partial class TerrainView
             // While it is being built the game shows a wooden scaffold of the building's size; the
             // finished building takes its place. Without a scaffold model the building comes up out
             // of the ground instead.
-            bool scaffold = ShowScaffold(id, unit, item, progress < 1000);
-            float sunk = scaffold && progress < 1000 ? height * 1.1f : height * 0.95f * (1f - (progress / 1000f));
+            ShowScaffold(id, unit, item, progress < 1000);
+            // The building rises out of the ground inside its scaffold as the work goes on.
+            float sunk = height * 0.98f * (1f - (progress / 1000f));
             var shown = new Transform3D(placement.Basis, placement.Origin - new Vector3(0f, sunk, 0f));
             foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
             {
@@ -643,12 +669,13 @@ public partial class TerrainView
             return true;
         }
 
-        int tiles = _buildingFootprints.TryGetValue(_world.GetTypeId(id), out (int HalfWidth, int HalfDepth) half)
-            ? (Math.Max(half.HalfWidth, half.HalfDepth) * 2) + 1
-            : 3;
+        // The game's scaffolds are named by their posts: one-tile buildings get the 1x1, anything
+        // bigger the 3x3 (Devin: the two-tile storehouse uses the 3x3), the dock its own.
+        int tiles = _buildingFootprints.TryGetValue(_world.GetTypeId(id), out (int Wide, int Deep) cells)
+            ? Math.Max(cells.Wide, cells.Deep)
+            : 2;
         int scaffoldType = unit.Group.Model.Name.Contains("Dock", StringComparison.OrdinalIgnoreCase) ? ScaffoldDock
             : tiles <= 1 ? Scaffold1x1
-            : tiles == 2 ? Scaffold2x2
             : Scaffold3x3;
         if (_resolveScenery?.Invoke(scaffoldType) is not { } model || _textureLoader is null || model.Model.Frames.Count == 0)
         {
@@ -662,20 +689,33 @@ public partial class TerrainView
             return false;
         }
 
-        // Sized to the building's ground, a little inside its edge.
+        // Stretched to hug the finished building: as wide, deep and tall as its model, a hair
+        // outside it, and centred on it.
         System.Numerics.Vector3 low = model.Model.Frames[0].BoundsMin;
         System.Numerics.Vector3 high = model.Model.Frames[0].BoundsMax;
-        float across = MathF.Max(0.01f, MathF.Max(high.X - low.X, high.Y - low.Y));
-        float scale = tiles * GridSpacing * 0.95f / across;
+        OpenEDMW.Assets.Models.CemModel built = unit.Group.Model.Model;
+        System.Numerics.Vector3 buildLow = built.Frames.Count > 0 ? built.Frames[0].BoundsMin * unit.Group.Scale : new System.Numerics.Vector3(-1f, -1f, 0f);
+        System.Numerics.Vector3 buildHigh = built.Frames.Count > 0 ? built.Frames[0].BoundsMax * unit.Group.Scale : new System.Numerics.Vector3(1f, 1f, 2f);
+        const float Hug = 1.06f;
+        var stretch = new Vector3(
+            (buildHigh.X - buildLow.X) * Hug / MathF.Max(0.01f, high.X - low.X),
+            MathF.Max(0.3f, buildHigh.Z) * Hug / MathF.Max(0.01f, high.Z),
+            (buildHigh.Y - buildLow.Y) * Hug / MathF.Max(0.01f, high.Y - low.Y));
+        // Model X runs along the map's X and model Y along its -Z; the scaffold's own middle is moved onto the building's.
+        var offset = new Vector3(
+            ((buildLow.X + buildHigh.X) / 2f) - (((low.X + high.X) / 2f) * stretch.X),
+            0f,
+            -(((buildLow.Y + buildHigh.Y) / 2f) - (((low.Y + high.Y) / 2f) * stretch.Z)));
         var node = new Node3D
         {
-            Scale = Vector3.One * scale,
             Position = ToWorld(item.X, item.Y, Math.Max(GroundHeight(item.X, item.Y), 0f)),
             Rotation = new Vector3(0f, item.Angle, 0f),
         };
+        var body = new Node3D { Scale = stretch, Position = offset };
+        node.AddChild(body);
         foreach ((ArrayMesh mesh, Transform3D local) in parts)
         {
-            node.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local });
+            body.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local });
         }
 
         _scenery.AddChild(node);
@@ -962,7 +1002,7 @@ public partial class TerrainView
             return true;
         }
 
-        FixVector2 spot = NavGrid.CellCenter((int)MathF.Floor(tile.X), (int)MathF.Floor(tile.Y));
+        FixVector2 spot = _world.SnapBuildingPosition(_placingType, new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y)));
         if (!_world.CanPlaceBuilding(_placingType, spot))
         {
             return true;
@@ -978,43 +1018,42 @@ public partial class TerrainView
         return true;
     }
 
-    /// <summary>Draws the outline of the building being placed under the pointer: green where it may stand, red where not.</summary>
+    /// <summary>
+    /// Shows the building being placed under the pointer, snapped to where it would stand: the
+    /// model itself, tinted red where it cannot be built.
+    /// </summary>
     private void ShowGhost(Vector2 screenPoint)
     {
-        if (_world is null || !TryPickGround(screenPoint, out Vector2 tile) || !_buildingFootprints.TryGetValue(_placingType, out (int HalfWidth, int HalfDepth) half))
+        if (_world is null || !TryPickGround(screenPoint, out Vector2 tile) || !_buildingFootprints.ContainsKey(_placingType))
         {
             return;
         }
 
-        if (_ghost is null || !IsInstanceValid(_ghost))
+        FixVector2 spot = _world.SnapBuildingPosition(_placingType, new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y)));
+        float column = spot.X.ToFloat();
+        float row = spot.Y.ToFloat();
+        bool free = _world.CanPlaceBuilding(_placingType, spot);
+        if (ShowGhostModel(column, row))
         {
-            _ghostMaterial = new StandardMaterial3D
+            _ghostBlockedMaterial ??= new StandardMaterial3D
             {
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                NoDepthTest = true,
+                AlbedoColor = new Color(1f, 0.1f, 0.05f, 0.45f),
             };
-            _ghost = new MeshInstance3D
+            foreach (Node child in _ghostModel!.GetChildren())
             {
-                Mesh = new BoxMesh { Size = Vector3.One },
-                MaterialOverride = _ghostMaterial,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-            };
-            _viewport.AddChild(_ghost);
+                if (child is MeshInstance3D mesh)
+                {
+                    mesh.MaterialOverlay = free ? null : _ghostBlockedMaterial;
+                }
+            }
         }
 
-        float column = MathF.Floor(tile.X) + 0.5f;
-        float row = MathF.Floor(tile.Y) + 0.5f;
-        bool free = _world.CanPlaceBuilding(_placingType, new FixVector2(Fix64.FromFloatData(column), Fix64.FromFloatData(row)));
-        // The preview is the building itself, a little see-through; a red patch on the ground
-        // marks a place where it cannot stand.
-        bool modelShown = ShowGhostModel(column, row);
-        _ghost.Visible = !free || !modelShown;
-        _ghostMaterial!.AlbedoColor = free ? new Color(0.2f, 1f, 0.3f, 0.35f) : new Color(1f, 0.15f, 0.1f, 0.4f);
-        var size = new Vector3(((half.HalfWidth * 2) + 1) * GridSpacing, 0.25f, ((half.HalfDepth * 2) + 1) * GridSpacing);
-        _ghost.Transform = new Transform3D(Basis.FromScale(size), ToWorld(column, row, GroundHeight(column, row) + 0.2f));
         ShowPlotGhosts(column, row);
     }
+
+    private StandardMaterial3D? _ghostBlockedMaterial;
 
     /// <summary>Puts a see-through copy of the building being placed on a tile. False when it has no model.</summary>
     private bool ShowGhostModel(float column, float row)
@@ -1048,11 +1087,11 @@ public partial class TerrainView
             _ghostModel = new Node3D { Scale = Vector3.One * scale };
             foreach ((ArrayMesh mesh, Transform3D local) in parts)
             {
+                // Solid, so its parts draw in the right order; see-through parts sorted badly.
                 _ghostModel.AddChild(new MeshInstance3D
                 {
                     Mesh = mesh,
                     Transform = local,
-                    Transparency = 0.45f,
                     CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 });
             }

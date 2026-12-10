@@ -407,7 +407,20 @@ public readonly record struct BuildingType(
     int BuildTicks,
     int HalfWidth,
     int HalfDepth,
-    bool DropSite);
+    bool DropSite)
+{
+    /// <summary>Footprint width in cells; 0 means <c>2 * HalfWidth + 1</c>. An even width centres the building on a cell corner.</summary>
+    public int Width { get; init; }
+
+    /// <summary>Footprint depth in cells; 0 means <c>2 * HalfDepth + 1</c>.</summary>
+    public int Depth { get; init; }
+
+    /// <summary>Cells across, along X.</summary>
+    public int CellsWide => Width > 0 ? Width : (2 * HalfWidth) + 1;
+
+    /// <summary>Cells across, along Y.</summary>
+    public int CellsDeep => Depth > 0 ? Depth : (2 * HalfDepth) + 1;
+}
 
 /// <summary>Resources a finished building hands its owner on its own, every so often.</summary>
 /// <param name="TypeId">The building type.</param>

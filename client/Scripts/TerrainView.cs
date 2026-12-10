@@ -53,6 +53,15 @@ public sealed record SceneryModel(
 
     /// <summary>dbobjects +416: food per payment, or food in a farm plot.</summary>
     public float YieldAmount { get; init; }
+
+    /// <summary>dbobjects +520/+524: half the width and depth of a building's ground, in tiles.</summary>
+    public float FootprintX { get; init; }
+
+    /// <inheritdoc cref="FootprintX"/>
+    public float FootprintY { get; init; }
+
+    /// <summary>dbobjects +712: people the building houses.</summary>
+    public int Housing { get; init; }
 }
 
 /// <summary>

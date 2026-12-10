@@ -814,6 +814,14 @@ public sealed partial class GameHud : Control
         }
     }
 
+    /// <summary>A place moved up and left as needed so that all of it is on the screen.</summary>
+    private Rect2 OnScreen(Rect2 place)
+    {
+        float x = Math.Min(place.Position.X, Size.X - place.Size.X - 2f);
+        float y = Math.Min(place.Position.Y, Size.Y - place.Size.Y - 2f);
+        return new Rect2(Math.Max(0f, x), Math.Max(0f, y), place.Size);
+    }
+
     private void DrawSelection(IHudSource source)
     {
         if (Find("SRMSB: Civ Name") is { } nation && NationName.Length > 0)
@@ -839,10 +847,24 @@ public sealed partial class GameHud : Control
             DrawProgress(shown, selection.Progress);
         }
 
-        for (int line = 0; line < selection.Details.Count && line < 4; line++)
+        // The game's stat lines to the left of the picture. Its fourth slot lies right of the
+        // picture, where the shield art covers it, so with four lines they share the first three
+        // slots' height instead.
+        UiControl? first = Find("SRMUpgrade Button 1");
+        UiControl? third = Find("SRMUpgrade Button 3");
+        int lines = Math.Min(4, selection.Details.Count);
+        for (int line = 0; line < lines; line++)
         {
-            // The game's four stat lines to the left of the picture.
-            if (Find($"SRMUpgrade Button {line + 1}") is not { } stat)
+            UiControl? stat = line < 3 ? Find($"SRMUpgrade Button {line + 1}") : null;
+            if (lines > 3 && first is not null && third is not null)
+            {
+                float top = first.Rect.Top;
+                float step = (third.Rect.Bottom - top) / lines;
+                float tall = Math.Min(first.Rect.Bottom - first.Rect.Top, step);
+                stat = first with { Rect = new UiRect(first.Rect.Left, top + (line * step), first.Rect.Right, top + (line * step) + tall) };
+            }
+
+            if (stat is null)
             {
                 continue;
             }
@@ -887,7 +909,7 @@ public sealed partial class GameHud : Control
             return;
         }
 
-        Rect2 strip = Place(bar.Rect);
+        Rect2 strip = OnScreen(Place(bar.Rect));
         float side = strip.Size.Y;
         int fits = Math.Max(1, (int)(strip.Size.X / side));
         for (int i = 0; i < _selectedUnits.Count && i < fits; i++)
@@ -922,7 +944,7 @@ public sealed partial class GameHud : Control
             return;
         }
 
-        Rect2 strip = Place(bar.Rect);
+        Rect2 strip = OnScreen(Place(bar.Rect));
         float side = strip.Size.Y;
         int fits = Math.Max(1, (int)(strip.Size.X / side));
         for (int i = 0; i < _queue.Count && i < fits; i++)

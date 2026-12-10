@@ -39,10 +39,13 @@ public sealed partial class SimWorld
         _fogTick = -1;
     }
 
+    /// <summary>True when a player sees the whole map: a revealed start, or "/gooch" switched on.</summary>
+    private bool SeesAll(int player) => _fogRevealed.Contains(player) || HasCheat(player, CheatCode.Gooch);
+
     /// <summary>What a player knows of a tile: <see cref="FogUnexplored"/>, <see cref="FogExplored"/> or <see cref="FogVisible"/>.</summary>
     public byte GetFog(int player, int x, int y)
     {
-        if (!FogEnabled || _fogRevealed.Contains(player))
+        if (!FogEnabled || SeesAll(player))
         {
             return FogVisible;
         }
@@ -62,7 +65,7 @@ public sealed partial class SimWorld
     /// </summary>
     public ReadOnlySpan<byte> GetFogMap(int player)
     {
-        if (!FogEnabled || _fogRevealed.Contains(player))
+        if (!FogEnabled || SeesAll(player))
         {
             return ReadOnlySpan<byte>.Empty;
         }
