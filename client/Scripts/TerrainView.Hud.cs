@@ -101,6 +101,21 @@ public interface IHudSource
     /// <summary>Moves the camera to look at a tile.</summary>
     void HudLookAt(Vector2 tile);
 
+    /// <summary>Orders the selected units to a tile (a right-click on the small map).</summary>
+    void HudOrderAt(Vector2 tile);
+
+    /// <summary>True while the next click on the map or the small map fires a flare.</summary>
+    bool HudFlareMode { get; }
+
+    /// <summary>The flare button was clicked: the next click fires a flare.</summary>
+    void HudStartFlare();
+
+    /// <summary>Fires a flare at a tile.</summary>
+    void HudFlareAt(Vector2 tile);
+
+    /// <summary>Collects the flares on show: tile, colour of the player who fired it, seconds since.</summary>
+    void HudFlares(List<(Vector2 Tile, Color Color, float Age)> into);
+
     /// <summary>Selects the next citizen of the human player that has nothing to do. False when all are busy.</summary>
     bool HudSelectIdleCitizen();
 
@@ -434,6 +449,113 @@ public partial class TerrainView : IHudSource
             {
                 into.Add((unit.Current, unit.Group.TeamColor, unit.Building));
             }
+        }
+    }
+
+    /// <inheritdoc />
+    public void HudOrderAt(Vector2 tile)
+    {
+        if (_world is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        if (_selected.TrueForAll(id => _playUnits[id].Building))
+        {
+            OrderRally(tile, 0f);
+            return;
+        }
+
+        OrderMove(tile);
+        PlayOrderSound();
+    }
+
+    /// <summary>The "Alliance and Tribute" window's host for the human player, or null outside a match.</summary>
+    public DiplomacyMenu? DiplomacyHost()
+    {
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return null;
+        }
+
+        var players = new SortedSet<int>();
+        for (int id = 0; id < _world.UnitCount; id++)
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) > SimWorld.NeutralPlayer)
+            {
+                players.Add(_world.GetOwner(id));
+            }
+        }
+
+        return new DiplomacyMenu(_world, _humanPlayer, players,
+            player => player == _humanPlayer ? "You" : PlayerNames?.Invoke(player) ?? $"Player {player}",
+            player => PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? nation) ? nation.Name : "England");
+    }
+
+    /// <summary>Gives a player's name as the lobby had it; null names them by number.</summary>
+    public Func<int, string?>? PlayerNames { get; set; }
+
+    /// <summary>The tick an order given now runs on.</summary>
+    public int NextTick => (_world?.Tick ?? 0) + 1;
+
+    /// <summary>Gives the simulation several orders of the human player at once.</summary>
+    public void IssueAll(IEnumerable<PlayerCommand> commands)
+    {
+        foreach (PlayerCommand command in commands)
+        {
+            Issue(command);
+        }
+    }
+
+    private bool _flareMode;
+    private readonly List<(int Player, FixVector2 At, int Age)> _flareList = new();
+
+    /// <inheritdoc />
+    public bool HudFlareMode => _flareMode;
+
+    /// <inheritdoc />
+    public void HudStartFlare() => _flareMode = !_flareMode;
+
+    /// <inheritdoc />
+    public void HudFlareAt(Vector2 tile)
+    {
+        _flareMode = false;
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return;
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Flare, Array.Empty<int>(),
+            new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y))));
+    }
+
+    private int _flaresHeard = -1;
+
+    /// <inheritdoc />
+    public void HudFlares(List<(Vector2 Tile, Color Color, float Age)> into)
+    {
+        into.Clear();
+        if (_world is null || _humanPlayer <= 0)
+        {
+            return;
+        }
+
+        _world.GetFlares(_humanPlayer, _flareList);
+        int fresh = -1;
+        foreach ((int player, FixVector2 at, int age) in _flareList)
+        {
+            Color color = _objects is not null && player < _objects.Players.Count
+                ? new Color(_objects.Players[player].Red, _objects.Players[player].Green, _objects.Players[player].Blue)
+                : Colors.White;
+            into.Add((ToVector(at), color, age / (float)SimWorld.TicksPerSecond));
+            fresh = Math.Max(fresh, _world.Tick - age);
+        }
+
+        if (fresh > _flaresHeard)
+        {
+            // Each new flare is heard once.
+            _flaresHeard = fresh;
+            Sounds?.Play("game-flare");
         }
     }
 

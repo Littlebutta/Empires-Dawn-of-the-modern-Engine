@@ -84,6 +84,16 @@ public enum CommandType
     SetDiplomacy = 16,
 
     /// <summary>
+    /// Sends the player in <see cref="PlayerCommand.TargetUnitId"/> resources: Target.X is the
+    /// <see cref="ResourceKind"/>, Target.Y the amount paid. The receiver gets 60% of it (the
+    /// game's 40% tribute tax).
+    /// </summary>
+    Tribute = 17,
+
+    /// <summary>Fires a flare at Target for the player and its allies to see; it changes nothing else.</summary>
+    Flare = 18,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

@@ -937,6 +937,12 @@ public sealed partial class SimWorld
                 case CommandType.SetDiplomacy:
                     SetDiplomacy(command);
                     break;
+                case CommandType.Tribute:
+                    SendTribute(command);
+                    break;
+                case CommandType.Flare:
+                    FireFlare(command);
+                    break;
                 case CommandType.Move:
                     PackForMove(command);
                     RunMove(command);

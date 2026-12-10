@@ -62,4 +62,15 @@ public class TeamTests
         Assert.False(world.AreAllies(1, 2));
         Assert.True(world.GetHitPoints(first) < 100 || world.GetHitPoints(second) < 100 || !world.IsAlive(first) || !world.IsAlive(second));
     }
+
+    [Fact]
+    public void Tribute_pays_the_other_player_less_the_tax()
+    {
+        SimWorld world = World(out _, out _);
+        world.AddToStockpile(1, ResourceKind.Gold, 300);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Tribute, Array.Empty<int>(), new FixVector2(Fix64.FromInt((int)ResourceKind.Gold), Fix64.FromInt(500)), 2));
+        world.Step();
+        Assert.Equal(0, world.GetStockpile(1, ResourceKind.Gold));
+        Assert.Equal(180, world.GetStockpile(2, ResourceKind.Gold));
+    }
 }

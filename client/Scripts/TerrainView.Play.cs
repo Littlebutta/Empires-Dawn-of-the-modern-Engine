@@ -1624,6 +1624,10 @@ void fragment() {
             _distance *= 1.14f;
             UpdateCamera();
         }
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && _flareMode && TryPickGround(button.Position, out Vector2 flareTile))
+        {
+            HudFlareAt(flareTile);
+        }
         else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position)))
         {
             return;

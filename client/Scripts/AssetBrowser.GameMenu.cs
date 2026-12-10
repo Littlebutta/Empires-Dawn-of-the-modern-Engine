@@ -89,8 +89,31 @@ public partial class AssetBrowser
         _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
     }
 
+    private DiplomacyMenu? _diplomacy;
+
+    /// <summary>Opens the game's "Alliance and Tribute" window over the match.</summary>
+    private void OpenDiplomacy()
+    {
+        if (_gameMenu is null || _gameMenu.Visible || !_terrainView.MatchRunning || _terrainView.DiplomacyHost() is not { } host)
+        {
+            return;
+        }
+
+        _diplomacy = host;
+        if (_gameMenu.ShowFormOverGame(DiplomacyMenu.FormName, host))
+        {
+            _gameMenu.Visible = true;
+            _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
+        }
+        else
+        {
+            _diplomacy = null;
+        }
+    }
+
     private void CloseGameMenu()
     {
+        _diplomacy = null;
         if (_gameMenu is not null)
         {
             _gameMenu.Visible = false;
@@ -102,6 +125,29 @@ public partial class AssetBrowser
     private void OnGameMenuPressed(UiControl control)
     {
         _sounds.PlayTableSound(control.SoundId);
+        if (_diplomacy is { } diplomacy)
+        {
+            switch (control.Name)
+            {
+                case DiplomacyMenu.OkButton:
+                    _terrainView.IssueAll(diplomacy.Orders(_terrainView.NextTick));
+                    CloseGameMenu();
+                    break;
+                case DiplomacyMenu.CancelButton:
+                    CloseGameMenu();
+                    break;
+                default:
+                    if (diplomacy.Pressed(control))
+                    {
+                        _gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy);
+                    }
+
+                    break;
+            }
+
+            return;
+        }
+
         switch (control.Name)
         {
             case "IGO Return to Game Button":
@@ -175,6 +221,7 @@ public partial class AssetBrowser
                 OpenGameMenu();
             }
         };
+        hud.DiplomacyPressed += OpenDiplomacy;
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
         _terrainView.ActionButtonLookup = FindActionButton;

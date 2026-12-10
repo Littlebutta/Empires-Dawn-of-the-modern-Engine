@@ -106,6 +106,13 @@ public sealed partial class GameHud : Control
     /// <summary>Raised when the options button of the bar is clicked.</summary>
     public event Action? MenuPressed;
 
+    /// <summary>Raised when the alliance button beside the small map is clicked.</summary>
+    public event Action? DiplomacyPressed;
+
+    private Rect2 _allyArea;
+    private readonly List<(Vector2 Tile, Color Color, float Age)> _flares = new();
+    private Rect2 _flareArea;
+
     /// <summary>How many of the form's backgrounds found their texture at the last draw; for automated checks.</summary>
     public int DrawnPanels { get; private set; }
 
@@ -331,7 +338,10 @@ public sealed partial class GameHud : Control
             return "Game speed: click for the next speed, or press + and -";
         }
 
-        return _idleArea.HasPoint(atPosition) ? "Select a citizen with nothing to do" : string.Empty;
+        return _idleArea.HasPoint(atPosition) ? "Select a citizen with nothing to do"
+            : _allyArea.HasPoint(atPosition) ? "Alliance and Tribute"
+            : _flareArea.HasPoint(atPosition) ? "Fire a flare: click the map or the small map"
+            : string.Empty;
     }
 
     public override void _GuiInput(InputEvent inputEvent)
@@ -359,6 +369,13 @@ public sealed partial class GameHud : Control
         }
 
         AcceptEvent();
+        if (button.ButtonIndex == MouseButton.Right && button.Pressed && _mapArea.HasPoint(button.Position))
+        {
+            // A right-click on the small map orders the selected units there, as on the map itself.
+            Source.HudOrderAt(MapTileAt(button.Position));
+            return;
+        }
+
         if (button.ButtonIndex != MouseButton.Left)
         {
             return;
@@ -410,10 +427,22 @@ public sealed partial class GameHud : Control
             }
         }
 
-        if (_mapArea.HasPoint(button.Position))
+        if (_mapArea.HasPoint(button.Position) && Source.HudFlareMode)
+        {
+            Source.HudFlareAt(MapTileAt(button.Position));
+        }
+        else if (_mapArea.HasPoint(button.Position))
         {
             _draggingMap = true;
             Source.HudLookAt(MapTileAt(button.Position));
+        }
+        else if (_allyArea.HasPoint(button.Position))
+        {
+            DiplomacyPressed?.Invoke();
+        }
+        else if (_flareArea.HasPoint(button.Position))
+        {
+            Source.HudStartFlare();
         }
         else if (_menuArea.HasPoint(button.Position))
         {
@@ -1113,6 +1142,16 @@ public sealed partial class GameHud : Control
         Vector2 camera = MapPoint(source, source.HudCameraTile);
         var view = new Vector2(_mapArea.Size.X * 0.16f, _mapArea.Size.X * 0.11f);
         DrawRect(new Rect2(camera - (view / 2f), view), Colors.White, false, 1f);
+
+        // Flares pulse as widening rings in the colour of whoever fired them.
+        source.HudFlares(_flares);
+        foreach ((Vector2 tile, Color color, float age) in _flares)
+        {
+            Vector2 at = MapPoint(source, tile);
+            float pulse = (age * 1.5f) % 1f;
+            DrawArc(at, dot * (1.5f + (pulse * 4f)), 0f, Mathf.Tau, 20, new Color(color, 1f - pulse), 2f);
+            DrawCircle(at, dot, color);
+        }
     }
 
     /// <summary>
@@ -1122,8 +1161,12 @@ public sealed partial class GameHud : Control
     private void DrawSideButtons(IHudSource source)
     {
         _menuArea = DrawSideButton(Find("SRMIngame Options"), null);
-        DrawSideButton(Find("SRMDiplomacy(alliances)"), null);
-        DrawSideButton(Find("SRMMinimap Flare Button"), null);
+        _allyArea = DrawSideButton(Find("SRMDiplomacy(alliances)"), null);
+        _flareArea = DrawSideButton(Find("SRMMinimap Flare Button"), null);
+        if (Source?.HudFlareMode == true)
+        {
+            DrawRect(_flareArea.Grow(1f), new Color(0.95f, 0.8f, 0.2f), false, 2f);
+        }
         int idle = source.HudIdleCitizens;
         _idleArea = idle > 0 ? DrawSideButton(Find("SRMIdle Citizen Button"), idle.ToString()) : default;
     }

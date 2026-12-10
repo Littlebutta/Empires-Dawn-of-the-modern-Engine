@@ -1144,6 +1144,11 @@ public partial class AssetBrowser : Control
             OpenGameMenu();
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--diplomacy"))
+        {
+            OpenDiplomacy();
+        }
+
         if (double.TryParse(GetArgument("--play-rate="), System.Globalization.CultureInfo.InvariantCulture, out double rate) && rate > 0)
         {
             _terrainView.CheckRate = rate;

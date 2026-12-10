@@ -72,6 +72,59 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>Share of a tribute the receiver gets, in percent: the game taxes tributes 40%.</summary>
+    public const int TributeKeptPercent = 60;
+
+    /// <summary>Carries out <see cref="CommandType.Tribute"/>.</summary>
+    private void SendTribute(PlayerCommand command)
+    {
+        int other = command.TargetUnitId;
+        int kind = command.Target.X.FloorToInt();
+        int amount = command.Target.Y.FloorToInt();
+        if (other <= NeutralPlayer || other == command.PlayerId || command.PlayerId <= NeutralPlayer
+            || kind < 0 || kind >= ResourceKindCount || amount <= 0)
+        {
+            return;
+        }
+
+        amount = Math.Min(amount, GetStockpile(command.PlayerId, (ResourceKind)kind));
+        if (amount <= 0)
+        {
+            return;
+        }
+
+        _stockpiles[command.PlayerId][kind] -= amount;
+        AddToStockpile(other, (ResourceKind)kind, amount * TributeKeptPercent / 100);
+    }
+
+    /// <summary>How long a flare shows, in ticks.</summary>
+    public const int FlareTicks = 8 * TicksPerSecond;
+
+    private readonly List<(int Player, FixVector2 At, int Tick)> _flares = new();
+
+    /// <summary>Collects the flares a player sees now: its own and its allies', with the ticks since each was fired.</summary>
+    public void GetFlares(int viewer, List<(int Player, FixVector2 At, int Age)> into)
+    {
+        into.Clear();
+        foreach ((int player, FixVector2 at, int tick) in _flares)
+        {
+            int age = Tick - tick;
+            if (age >= 0 && age < FlareTicks && AreAllies(player, viewer))
+            {
+                into.Add((player, at, age));
+            }
+        }
+    }
+
+    private void FireFlare(PlayerCommand command)
+    {
+        _flares.RemoveAll(flare => Tick - flare.Tick >= FlareTicks);
+        if (command.PlayerId > NeutralPlayer)
+        {
+            _flares.Add((command.PlayerId, command.Target, Tick));
+        }
+    }
+
     /// <summary>Allies see what each other's units see.</summary>
     private void ShareAllyVision()
     {
