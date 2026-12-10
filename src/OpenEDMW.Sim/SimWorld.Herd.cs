@@ -311,6 +311,10 @@ public sealed partial class SimWorld
         return (animal.Traits & HerdTrait.Amphibious) != 0 && _shoreGrid is not null ? _shoreGrid : Grid;
     }
 
+    /// <summary>True for the Ox: a new one is born even when the herd is full, since it brings the room with it.</summary>
+    private bool IsHerdLeaderType(int typeId) =>
+        _herdAnimals.Count > 0 && _herdAnimals.TryGetValue(typeId, out HerdAnimal? animal) && animal.Role == HerdRole.Leader;
+
     /// <summary>True for animals that slopes do not slow.</summary>
     private bool IgnoresSlope(int unit) => HasTrait(unit, HerdTrait.SureFooted) || HasTrait(unit, HerdTrait.Aquatic);
 

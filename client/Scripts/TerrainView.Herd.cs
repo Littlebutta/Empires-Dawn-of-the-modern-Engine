@@ -217,12 +217,14 @@ public partial class TerrainView
             _barrenNode = new MeshInstance3D
             {
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                // Earth brown, unlit so the grass and the light under it do not turn it green; each
+                // patch fades out towards its edges so it does not look like a box laid on the grass.
                 MaterialOverride = new StandardMaterial3D
                 {
-                    AlbedoColor = new Color(0.38f, 0.29f, 0.17f, 0.8f),
+                    VertexColorUseAsAlbedo = true,
+                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                     Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
                     CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                    Roughness = 1f,
                 },
             };
             _scenery.AddChild(_barrenNode);
@@ -235,21 +237,33 @@ public partial class TerrainView
             return;
         }
 
-        var vertices = new Vector3[cells.Count * 6];
+        // Each cell is four triangles around its middle: solid brown there, see-through at the corners,
+        // so neighbouring bare cells run together into one soft patch.
+        var vertices = new Vector3[cells.Count * 12];
+        var colors = new Color[vertices.Length];
+        var middleColor = new Color(0.42f, 0.31f, 0.19f, 0.92f);
+        var edgeColor = new Color(0.45f, 0.35f, 0.22f, 0.25f);
         int at = 0;
         const float Lift = 0.03f;
         foreach ((int x, int y) in cells)
         {
-            Vector3 a = ToWorld(x, y, PointHeight(x, y) + Lift);
-            Vector3 b = ToWorld(x + 1, y, PointHeight(x + 1, y) + Lift);
-            Vector3 c = ToWorld(x + 1, y + 1, PointHeight(x + 1, y + 1) + Lift);
-            Vector3 d = ToWorld(x, y + 1, PointHeight(x, y + 1) + Lift);
-            vertices[at++] = a;
-            vertices[at++] = b;
-            vertices[at++] = c;
-            vertices[at++] = a;
-            vertices[at++] = c;
-            vertices[at++] = d;
+            Vector3[] corners =
+            {
+                ToWorld(x, y, PointHeight(x, y) + Lift),
+                ToWorld(x + 1, y, PointHeight(x + 1, y) + Lift),
+                ToWorld(x + 1, y + 1, PointHeight(x + 1, y + 1) + Lift),
+                ToWorld(x, y + 1, PointHeight(x, y + 1) + Lift),
+            };
+            Vector3 middle = (corners[0] + corners[1] + corners[2] + corners[3]) / 4f;
+            for (int side = 0; side < 4; side++)
+            {
+                vertices[at] = middle;
+                colors[at++] = middleColor;
+                vertices[at] = corners[side];
+                colors[at++] = edgeColor;
+                vertices[at] = corners[(side + 1) % 4];
+                colors[at++] = edgeColor;
+            }
         }
 
         var normals = new Vector3[vertices.Length];
@@ -258,6 +272,7 @@ public partial class TerrainView
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.Color] = colors;
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         _barrenNode.Mesh = mesh;

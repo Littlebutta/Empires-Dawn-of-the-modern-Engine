@@ -331,6 +331,10 @@ public partial class TerrainView
             {
                 _followUnit = id;
                 _distance = distance;
+
+                // Selected too, so a check's picture shows its buttons on the bar.
+                _selected.Clear();
+                _selected.Add(id);
                 return $"Following unit {id}: {_playUnits[id].Group.Model.Name}";
             }
         }

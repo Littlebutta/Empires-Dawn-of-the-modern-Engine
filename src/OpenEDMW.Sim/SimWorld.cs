@@ -1952,7 +1952,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!HasRoomForOneMore(_owner[unit]))
+        if (!HasRoomForOneMore(_owner[unit]) && !IsHerdLeaderType(type.TypeId))
         {
             // Finished, but waiting for room: a house, or a unit lost.
             _trainProgress[unit] = type.TrainTicks;

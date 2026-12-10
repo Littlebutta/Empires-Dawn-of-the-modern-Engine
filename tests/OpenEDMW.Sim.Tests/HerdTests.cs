@@ -161,10 +161,12 @@ public class HerdTests
         world.Step();
         Assert.Equal(1, world.GetTrainQueueLength(ox));
 
-        // The second Ox would be the 21st animal: it waits, finished, until there is room.
-        Run(world, 50);
-        Assert.Equal(1, world.GetTrainQueueLength(ox));
-        Assert.Equal(1000, world.GetTrainProgressPermille(ox));
+        // A second Ox is born even into a full herd, and brings room for twenty more.
+        Run(world, 46);
+        Assert.Equal(0, world.GetTrainQueueLength(ox));
+        Assert.Equal(2 * SimWorld.HerdRoomPerOx, world.GetPopulationCapacity(1));
+        Run(world, 31);
+        Assert.True(world.HerdBirths > 0);
     }
 
     [Fact]
