@@ -142,6 +142,7 @@ public partial class AssetBrowser
     private void BuildHud(OriginalMenu menu)
     {
         _techEntries = null;
+        _techByKey = null;
         _gameButtons = null;
         if (_hud is not null)
         {
@@ -469,6 +470,17 @@ public partial class AssetBrowser
                 effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)kind, 50);
             }
 
+            Dictionary<int, int>? conversions = null;
+            List<int>? unlocks = null;
+            if (effect is null && entry.Kind == TechKind.Upgrade && entry.Name.StartsWith("UP-", StringComparison.Ordinal))
+            {
+                (conversions, unlocks) = UpgradeParts(entry);
+                if (conversions.Count > 0)
+                {
+                    effect = new ResearchEffect(ResearchEffectKind.Upgrade, 0, 0);
+                }
+            }
+
             if (effect is null)
             {
                 continue;
@@ -486,11 +498,53 @@ public partial class AssetBrowser
                 new List<int>(entry.BuiltByObjectIds))
             {
                 Effect = effect,
+                Conversions = conversions,
+                Unlocks = unlocks,
             });
         }
 
         return found;
     }
+
+    /// <summary>
+    /// What an upgrade entry does: its own old and new object types (+284, +308), those of the
+    /// upgrades it sets off (towers and gates with a wall upgrade, found in its list of keys), and
+    /// the object entries in that list, which can be made only once the upgrade is done.
+    /// </summary>
+    private (Dictionary<int, int> Conversions, List<int> Unlocks) UpgradeParts(TechEntry entry)
+    {
+        _techByKey ??= TechEntries().GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.ToList());
+        var conversions = new Dictionary<int, int>();
+        var unlocks = new List<int>();
+        if (entry.UpgradeFrom > 0 && entry.UpgradeTo > 0)
+        {
+            conversions[entry.UpgradeFrom] = entry.UpgradeTo;
+        }
+
+        foreach (int key in entry.ExtraValues)
+        {
+            if (!_techByKey.TryGetValue(key, out List<TechEntry>? linked))
+            {
+                continue;
+            }
+
+            foreach (TechEntry part in linked)
+            {
+                if (part.Kind == TechKind.Upgrade && part.UpgradeFrom > 0 && part.UpgradeTo > 0)
+                {
+                    conversions[part.UpgradeFrom] = part.UpgradeTo;
+                }
+                else if (part.Kind is TechKind.Object or TechKind.Wall && part.ObjectId > 0)
+                {
+                    unlocks.Add(part.ObjectId);
+                }
+            }
+        }
+
+        return (conversions, unlocks);
+    }
+
+    private Dictionary<int, List<TechEntry>>? _techByKey;
 
     /// <summary>"Tech-Gold Gather Rate +20% - Mid - ENG" becomes "Gold Gather Rate +20%".</summary>
     private static string TechDisplayName(string name)

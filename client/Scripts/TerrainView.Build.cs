@@ -37,6 +37,9 @@ public sealed record Research(int Id, string Name, string? Icon, int Slot, Train
 
     /// <summary>For a technology or innovation, what it does; null for an advance to the next epoch.</summary>
     public ResearchEffect? Effect { get; init; }
+
+    /// <summary>For an upgrade, the types that wait for it.</summary>
+    public IReadOnlyList<int>? Unlocks { get; init; }
 }
 
 /// <summary>
@@ -322,7 +325,7 @@ public partial class TerrainView
                         research.Id, research.Makers, research.FromEpoch, research.Effect is null ? research.FromEpoch + 1 : research.FromEpoch,
                         research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
                         Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
-                        research.Conversions) { Effect = research.Effect });
+                        research.Conversions) { Effect = research.Effect, Unlocks = research.Unlocks });
                     if (research.NewTownCenter >= 0)
                     {
                         // What the new nation can make has to be known before anyone becomes it.

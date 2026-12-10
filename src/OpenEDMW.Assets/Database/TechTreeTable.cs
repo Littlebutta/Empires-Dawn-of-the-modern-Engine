@@ -74,6 +74,18 @@ public sealed record TechEntry(
 {
     /// <summary>True when the entry is the epoch advance itself.</summary>
     public bool IsEpoch => Kind == TechKind.Epoch;
+
+    /// <summary>
+    /// The entry's number in the table's own cross references (+104): the second list of other
+    /// entries (<see cref="ExtraValues"/>) names the entries it unlocks by this number.
+    /// </summary>
+    public int Key { get; init; }
+
+    /// <summary>For an upgrade, the object type that is upgraded (+284); 0 for none.</summary>
+    public int UpgradeFrom { get; init; }
+
+    /// <summary>For an upgrade, the object type it becomes (+308); 0 for none.</summary>
+    public int UpgradeTo { get; init; }
 }
 
 /// <summary>
@@ -100,6 +112,9 @@ public static class TechTreeTable
     private const int NameStringOffset = 176;
     private const int EpochOffset = 108;
     private const int LastEpochOffset = 112;
+    private const int KeyOffset = 104;
+    private const int UpgradeFromOffset = 284;
+    private const int UpgradeToOffset = 308;
     private const int MaxListLength = 4096;
 
     /// <summary>Reads every entry in file order.</summary>
@@ -144,7 +159,12 @@ public static class TechTreeTable
                     BinaryPrimitives.ReadInt32LittleEndian(record[ButtonOffset..]),
                     BinaryPrimitives.ReadInt32LittleEndian(record[NameStringOffset..]),
                     BinaryPrimitives.ReadInt32LittleEndian(record[EpochOffset..]),
-                    BinaryPrimitives.ReadInt32LittleEndian(record[LastEpochOffset..])));
+                    BinaryPrimitives.ReadInt32LittleEndian(record[LastEpochOffset..]))
+                {
+                    Key = BinaryPrimitives.ReadInt32LittleEndian(record[KeyOffset..]),
+                    UpgradeFrom = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeFromOffset..]),
+                    UpgradeTo = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeToOffset..]),
+                });
             }
 
             epochIndex++;

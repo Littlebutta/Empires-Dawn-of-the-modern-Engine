@@ -18,11 +18,16 @@ public partial class TerrainView
     private readonly List<string> _techTestLog = new();
 
     /// <summary>Starts the check; the building is ordered on the next tick. Returns a one-line summary.</summary>
-    public string RunTechTest(string building)
+    public string RunTechTest(string building, int epoch = 0)
     {
         if (_world is null || _humanPlayer < 0)
         {
             return "Tech test: no match is running";
+        }
+
+        if (epoch > 0)
+        {
+            _world.SetEpoch(_humanPlayer, epoch);
         }
 
         foreach (ResourceKind kind in new[] { ResourceKind.Wood, ResourceKind.Stone, ResourceKind.Food, ResourceKind.Gold })
@@ -113,6 +118,12 @@ public partial class TerrainView
         string selected = _selected.Count > 0 && _world.IsAlive(_selected[0])
             ? $"; selected unit {_selected[0]} has {_world.GetMaxHitPoints(_selected[0])} hp, innovation {_world.GetInnovation(_humanPlayer, _world.GetTypeId(_selected[0]))?.ToString() ?? "none"}"
             : string.Empty;
-        return $"Tech test: {string.Join("; ", _techTestLog)}; gather bonuses: {(bonuses.Count > 0 ? string.Join(", ", bonuses) : "none")}{selected}";
+        int researched = 0;
+        foreach (int id in _techTestOrdered)
+        {
+            researched += _world.HasResearched(_humanPlayer, id) ? 1 : 0;
+        }
+
+        return $"Tech test: {string.Join("; ", _techTestLog)}; {researched} of {_techTestOrdered.Count} finished; gather bonuses: {(bonuses.Count > 0 ? string.Join(", ", bonuses) : "none")}{selected}";
     }
 }

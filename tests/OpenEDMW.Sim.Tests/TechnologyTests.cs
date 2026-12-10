@@ -100,3 +100,41 @@ public class TechnologyTests
         Assert.Equal((0, 0, 40, 20), world.GetTrainCost(1, Knight));
     }
 }
+
+public class UpgradeTests
+{
+    [Fact]
+    public void AnUpgradeTurnsTheLineIntoTheNextAndSwapsWhatCanBeTrained()
+    {
+        const int Barracks = 881, Infantryman = 893, Infantryman2 = 894, Upgrade = 1680;
+        var walkable = new bool[24 * 24];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(24, 24, walkable));
+        world.SetEpoch(1, 6);
+        world.AddToStockpile(1, ResourceKind.Gold, 500);
+        world.AddToStockpile(1, ResourceKind.Food, 500);
+        world.DefineUnitType(new UnitType(Infantryman, new UnitStats(100, 10, Fix64.One, Fix64.FromInt(5), 20), Fix64.FromInt(2), 0, 0, Barracks, 0, 0, 50, 30, 5));
+        world.DefineUnitType(new UnitType(Infantryman2, new UnitStats(140, 14, Fix64.One, Fix64.FromInt(5), 20), Fix64.FromInt(2), 0, 0, Barracks, 0, 0, 45, 35, 5));
+        world.DefineResearch(new ResearchType(Upgrade, new[] { Barracks }, 6, 6, 0, 0, 0, 20, 10, new Dictionary<int, int> { [Infantryman] = Infantryman2 })
+        {
+            Effect = new ResearchEffect(ResearchEffectKind.Upgrade, 0, 0),
+            Unlocks = new[] { Infantryman2 },
+        });
+        int barracks = world.SpawnUnit(1, Barracks, NavGrid.CellCenter(10, 10), Fix64.Zero);
+        int soldier = world.SpawnUnit(1, Infantryman, NavGrid.CellCenter(4, 4), Fix64.FromInt(2), new UnitStats(100, 10, Fix64.One, Fix64.FromInt(5), 20));
+        Assert.True(world.IsTypeAvailable(1, Infantryman));
+        Assert.False(world.IsTypeAvailable(1, Infantryman2));
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { barracks }, default, Upgrade));
+        for (int i = 0; i < 12; i++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(Infantryman2, world.GetTypeId(soldier));
+        Assert.Equal(140, world.GetMaxHitPoints(soldier));
+        Assert.False(world.IsTypeAvailable(1, Infantryman));
+        Assert.True(world.IsTypeAvailable(1, Infantryman2));
+        Assert.False(world.IsTypeAvailable(2, Infantryman2));
+    }
+}

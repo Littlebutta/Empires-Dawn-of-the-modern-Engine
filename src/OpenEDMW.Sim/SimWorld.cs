@@ -207,6 +207,7 @@ public sealed partial class SimWorld
         if (research.Id > 0)
         {
             _researches[research.Id] = research;
+            LockUnlocks(research);
         }
     }
 
@@ -240,7 +241,8 @@ public sealed partial class SimWorld
 
     /// <summary>True when a player may train or build a type in their present epoch.</summary>
     public bool IsTypeAvailable(int player, int typeId) =>
-        !_typeEpochs.TryGetValue(typeId, out (int First, int Last) epochs) || (GetEpoch(player) >= epochs.First && GetEpoch(player) <= epochs.Last);
+        (!_typeEpochs.TryGetValue(typeId, out (int First, int Last) epochs) || (GetEpoch(player) >= epochs.First && GetEpoch(player) <= epochs.Last))
+        && IsTypeUnlocked(player, typeId);
 
     /// <summary>True when any advance waits or runs in a building of a player; only one may at a time.</summary>
     public bool IsAdvancing(int player)

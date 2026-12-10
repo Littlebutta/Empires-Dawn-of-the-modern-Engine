@@ -1159,7 +1159,7 @@ public partial class AssetBrowser : Control
 
         if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)
         {
-            GD.Print(_terrainView.RunTechTest(techBuilding));
+            GD.Print(_terrainView.RunTechTest(techBuilding, int.TryParse(GetArgument("--play-epoch="), out int techEpoch) ? techEpoch : 0));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-rally"))

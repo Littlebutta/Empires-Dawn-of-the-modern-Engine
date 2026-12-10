@@ -64,6 +64,12 @@ public enum ResearchEffectKind
 
     /// <summary>The player stores an innovation to give to one type of unit later.</summary>
     Innovation = 3,
+
+    /// <summary>
+    /// A unit line moves up: the research's conversions turn the player's units of the old types
+    /// into the new ones, the old types can no longer be made and the unlocked ones can.
+    /// </summary>
+    Upgrade = 4,
 }
 
 /// <summary>Which gatherers a gather-rate technology speeds up.</summary>
@@ -191,6 +197,9 @@ public sealed record ResearchType(
     /// run beside an advance, and a player researches each technology once.
     /// </summary>
     public ResearchEffect? Effect { get; init; }
+
+    /// <summary>For an upgrade, the types that cannot be made until a player has researched it.</summary>
+    public IReadOnlyList<int>? Unlocks { get; init; }
 }
 
 /// <summary>A kind of building that units can put up.</summary>

@@ -13,6 +13,25 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, int> _incomeBonus = new();
     private readonly SortedDictionary<(int Player, int Research), int> _innovationsHeld = new();
     private readonly SortedDictionary<(int Player, int Type), int> _innovated = new();
+    private readonly SortedSet<int> _lockedTypes = new();
+    private readonly SortedSet<(int Player, int Type)> _unlockedTypes = new();
+    private readonly SortedSet<(int Player, int Type)> _replacedTypes = new();
+
+    /// <summary>False while a type waits for an upgrade the player has not researched, or after an upgrade replaced it.</summary>
+    public bool IsTypeUnlocked(int player, int typeId) =>
+        !_replacedTypes.Contains((player, typeId)) && (!_lockedTypes.Contains(typeId) || _unlockedTypes.Contains((player, typeId)));
+
+    /// <summary>Notes the types an upgrade research unlocks, so that they wait for it.</summary>
+    private void LockUnlocks(ResearchType research)
+    {
+        if (research.Effect is { Kind: ResearchEffectKind.Upgrade } && research.Unlocks is not null)
+        {
+            foreach (int type in research.Unlocks)
+            {
+                _lockedTypes.Add(type);
+            }
+        }
+    }
 
     /// <summary>True once a player has finished a technology or innovation.</summary>
     public bool HasResearched(int player, int researchId) => _researched.Contains((player, researchId));
@@ -72,6 +91,23 @@ public sealed partial class SimWorld
                 }
 
                 bonus[effect.Group] += effect.Percent;
+                break;
+            case ResearchEffectKind.Upgrade:
+                foreach (int type in research.Unlocks ?? Array.Empty<int>())
+                {
+                    _unlockedTypes.Add((player, type));
+                }
+
+                if (research.Conversions is { Count: > 0 })
+                {
+                    foreach (int from in research.Conversions.Keys)
+                    {
+                        _replacedTypes.Add((player, from));
+                    }
+
+                    Convert(player, research.Conversions);
+                }
+
                 break;
             case ResearchEffectKind.IncomeRate:
                 _incomeBonus[player] = IncomeBonus(player) + effect.Percent;
@@ -187,6 +223,18 @@ public sealed partial class SimWorld
             mix(player);
             mix(type);
             mix(kind);
+        }
+
+        foreach ((int player, int type) in _unlockedTypes)
+        {
+            mix(player);
+            mix(type);
+        }
+
+        foreach ((int player, int type) in _replacedTypes)
+        {
+            mix(player);
+            mix(type);
         }
     }
 }
