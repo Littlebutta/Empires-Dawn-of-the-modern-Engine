@@ -55,6 +55,8 @@ jobs:
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
             -p:DebugType=none -p:Version=$version -o publish/launcher
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Library documentation files are not needed at run time.
+          Remove-Item publish/launcher/*.xml
           $files = Get-ChildItem publish/launcher
           if ($files.Count -ne 1 -or $files[0].Name -ne "OpenEDMW.Launcher.exe") {
             throw "Expected a single OpenEDMW.Launcher.exe, got: $($files.Name -join ', ')"
