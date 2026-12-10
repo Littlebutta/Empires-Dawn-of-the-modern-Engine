@@ -51,6 +51,77 @@ public enum CommandType
     /// the player's units of that type have it from then on; a type takes one innovation only.
     /// </summary>
     GiveInnovation = 11,
+
+    /// <summary>
+    /// Use a stored classified project: <c>TargetUnitId</c> is its research number, <c>Target</c>
+    /// the place it is aimed at and the first of <c>UnitIds</c>, if any, the unit or building it is
+    /// used on. Projects aimed at a resource use the resource nearest to <c>Target</c>.
+    /// </summary>
+    UseProject = 12,
+}
+
+/// <summary>What a classified project does when it is used.</summary>
+public enum ProjectKind
+{
+    /// <summary>All the player's units are healed fully (Royal Proclamation and the other "Pay Raise" projects).</summary>
+    HealAll = 0,
+
+    /// <summary>Free soldiers appear at the town centre (Mercenaries).</summary>
+    Mercenaries = 1,
+
+    /// <summary>Every unit waiting in the player's production queues is finished at once (Feudal Bonds).</summary>
+    FinishQueues = 2,
+
+    /// <summary>Enemies train nothing for a while (Embargo).</summary>
+    Embargo = 3,
+
+    /// <summary>Enemies see half as far for a while (Night Operations).</summary>
+    NightOperations = 4,
+
+    /// <summary>The player's four stocks are evened out to their average (Black Market).</summary>
+    BlackMarket = 5,
+
+    /// <summary>A mine cannot be worked for a while (Collapse Mine).</summary>
+    CollapseMine = 6,
+
+    /// <summary>A share of an enemy's units of the chosen type join the player (Rebellion).</summary>
+    Rebellion = 7,
+
+    /// <summary>The trees around the chosen place burn away (Slash and Burn).</summary>
+    SlashAndBurn = 8,
+
+    /// <summary>Enemy units and buildings at the chosen place are destroyed (Mother of Lightning).</summary>
+    Lightning = 9,
+
+    /// <summary>Enemies around the chosen place take more damage for a while (Ki Hap).</summary>
+    KiHap = 10,
+
+    /// <summary>A new gold mine appears at the chosen place (Prospecting).</summary>
+    Prospecting = 11,
+
+    /// <summary>The chosen enemy building burns, and so do its neighbours a little (Arson).</summary>
+    Arson = 12,
+
+    /// <summary>Takes the innovation of the chosen enemy unit's type for the player to give out (Battlefield Plunder).</summary>
+    Plunder = 13,
+
+    /// <summary>The chosen resource holds more (Specialized Tools).</summary>
+    SpecializedTools = 14,
+
+    /// <summary>The player's units around the chosen place hit twice as hard and walk a little slower for a while (Death before Dishonour).</summary>
+    Rage = 15,
+
+    /// <summary>A storm at the chosen place hurts enemy land units for a while (Typhoon).</summary>
+    Typhoon = 16,
+
+    /// <summary>A storm at the chosen place hurts enemy ships for a while (Channel Storm).</summary>
+    ChannelStorm = 17,
+
+    /// <summary>Enemies around the chosen place attack whatever is nearest, friend or foe, for a while (Fireworks).</summary>
+    Fireworks = 18,
+
+    /// <summary>Enemies around the chosen place panic and stop fighting for a moment (War Drums).</summary>
+    WarDrums = 19,
 }
 
 /// <summary>What a finished research does besides moving the player to another epoch.</summary>
@@ -64,6 +135,18 @@ public enum ResearchEffectKind
 
     /// <summary>The player stores an innovation to give to one type of unit later.</summary>
     Innovation = 3,
+
+    /// <summary>The player stores a classified project to use later; <see cref="ResearchEffect.Group"/> is its <see cref="ProjectKind"/>.</summary>
+    Project = 5,
+
+    /// <summary>The player's shots hit moving targets.</summary>
+    Ballistics = 6,
+
+    /// <summary>The player's buildings get more hit points by a percentage, those standing and those to come.</summary>
+    BuildingStrength = 7,
+
+    /// <summary>Researches cost the player half until the next epoch.</summary>
+    HalfPriceResearch = 8,
 
     /// <summary>
     /// A unit line moves up: the research's conversions turn the player's units of the old types
@@ -284,7 +367,11 @@ public readonly record struct UnitStats(
 /// <param name="LaunchTick">Tick it was fired.</param>
 /// <param name="ArriveTick">Tick it lands.</param>
 /// <param name="Damage">Hit points it takes off.</param>
-public readonly record struct Projectile(int Shooter, int Target, int Type, FixVector2 From, int LaunchTick, int ArriveTick, int Damage);
+public readonly record struct Projectile(int Shooter, int Target, int Type, FixVector2 From, int LaunchTick, int ArriveTick, int Damage)
+{
+    /// <summary>Where the target stood when the shot left; a target that has walked well away by the time it lands is missed, unless the shooter's player has Ballistics.</summary>
+    public FixVector2 TargetAt { get; init; }
+}
 
 /// <summary>
 /// One order from a player. Human players, AI players and the network all hand the simulation

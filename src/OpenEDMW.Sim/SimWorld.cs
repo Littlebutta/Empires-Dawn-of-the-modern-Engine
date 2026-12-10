@@ -474,7 +474,8 @@ public sealed partial class SimWorld
         _nodeAmount[node] > 0
         && (_nodeHome[node] < 0 || _alive[_nodeHome[node]])
         && (_nodeOwner[node] < 0 || _nodeOwner[node] == _owner[unit])
-        && (_nodeLimit[node] == 0 || !HasValidClaim(node, unit));
+        && (_nodeLimit[node] == 0 || !HasValidClaim(node, unit))
+        && !IsNodeBlocked(node);
 
     /// <summary>
     /// Plants the plots of a finished granary that are missing or used up. The first planting
@@ -668,6 +669,7 @@ public sealed partial class SimWorld
         }
 
         LandProjectiles();
+        StepStorms();
         PayIncomes();
         SettleArrivedBuildings();
         Tick++;
@@ -704,6 +706,7 @@ public sealed partial class SimWorld
             Mix(shot.Damage);
         }
 
+        MixProjectState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -905,7 +908,7 @@ public sealed partial class SimWorld
                             && research.FromEpoch == GetEpoch(command.PlayerId)
                             && research.AtTypeIds.Contains(_typeId[unit])
                             && (research.Effect is null ? !IsAdvancing(command.PlayerId) : !HasResearched(command.PlayerId, research.Id) && !IsResearching(command.PlayerId, research.Id))
-                            && TryPay(command.PlayerId, new UnitType(0, default, Fix64.Zero, 0, 0, 0, research.Wood, research.Stone, research.Food, research.Gold, 0)))
+                            && TryPay(command.PlayerId, ResearchPrice(command.PlayerId, research)))
                         {
                             _trainQueue[unit].Add(-research.Id);
                             break;
@@ -927,6 +930,9 @@ public sealed partial class SimWorld
                         GiveInnovation(command.PlayerId, command.TargetUnitId, command.UnitIds[0]);
                     }
 
+                    break;
+                case CommandType.UseProject:
+                    UseProject(command);
                     break;
                 case CommandType.Replant:
                     if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId)
@@ -1100,7 +1106,7 @@ public sealed partial class SimWorld
             _repathLeft[unit] = 0;
         }
 
-        if (target < 0)
+        if (target < 0 || IsPanicked(unit))
         {
             _swingLeft[unit] = 0;
             return;
@@ -1199,12 +1205,15 @@ public sealed partial class SimWorld
         _cooldownLeft[unit] = _cooldownTicks[unit];
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
-            Damage(target, _attackDamage[unit]);
+            Damage(target, AttackOf(unit));
             return;
         }
 
         int flight = Math.Max(1, (Fix64.Max(Fix64.Zero, gap) / _projectileSpeed[unit]).FloorToInt() + 1);
-        _projectiles.Add(new Projectile(unit, target, _projectileType[unit], new FixVector2(_x[unit], _y[unit]), Tick, Tick + flight, _attackDamage[unit]));
+        _projectiles.Add(new Projectile(unit, target, _projectileType[unit], new FixVector2(_x[unit], _y[unit]), Tick, Tick + flight, AttackOf(unit))
+        {
+            TargetAt = new FixVector2(_x[target], _y[target]),
+        });
     }
 
     /// <summary>Shots that reach their target this tick hit it, if it still lives.</summary>
@@ -1216,7 +1225,7 @@ public sealed partial class SimWorld
             Projectile shot = _projectiles[i];
             if (shot.ArriveTick <= Tick)
             {
-                if (_alive[shot.Target])
+                if (_alive[shot.Target] && !Misses(shot))
                 {
                     Damage(shot.Target, shot.Damage);
                 }
@@ -1238,14 +1247,16 @@ public sealed partial class SimWorld
             return -1;
         }
 
-        Fix64 best = _sightRange[unit] * _sightRange[unit];
+        Fix64 sight = IsInDarkness(owner) ? _sightRange[unit] / Fix64.FromInt(2) : _sightRange[unit];
+        Fix64 best = sight * sight;
         Fix64 reach = _attackRange[unit] * _attackRange[unit];
+        bool confused = IsConfused(unit);
         bool canWalk = _speedPerTick[unit] > Fix64.Zero;
         int region = Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || _owner[other] == owner || _owner[other] == NeutralPlayer)
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (_owner[other] == owner && !confused))
             {
                 continue;
             }
@@ -1275,6 +1286,7 @@ public sealed partial class SimWorld
 
     private void Damage(int unit, int amount)
     {
+        amount = DamageTaken(unit, amount);
         _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
         if (_hitPoints[unit] == 0)
         {
@@ -1335,6 +1347,7 @@ public sealed partial class SimWorld
         _radius[building] = type.Radius;
         _buildTotal[building] = Math.Max(1, type.BuildTicks);
         _buildLeft[building] = _buildTotal[building];
+        _maxHitPoints[building] = _maxHitPoints[building] * (100 + GetBuildingBonus(command.PlayerId)) / 100;
         _hitPoints[building] = Math.Max(1, _maxHitPoints[building] / 20);
 
         var cells = new List<(int, int)>();
@@ -1557,6 +1570,11 @@ public sealed partial class SimWorld
                 }
             }
 
+            return;
+        }
+
+        if (IsEmbargoed(_owner[unit]))
+        {
             return;
         }
 
@@ -1930,7 +1948,7 @@ public sealed partial class SimWorld
 
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
         int groundSpeed = Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
-        Fix64 remaining = _speedPerTick[unit] * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
+        Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {
             FixVector2 target = waypoints[_waypointIndex[unit]];

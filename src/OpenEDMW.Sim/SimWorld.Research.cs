@@ -112,6 +112,19 @@ public sealed partial class SimWorld
             case ResearchEffectKind.IncomeRate:
                 _incomeBonus[player] = IncomeBonus(player) + effect.Percent;
                 break;
+            case ResearchEffectKind.Project:
+                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
+                _researched.Remove((player, research.Id));
+                break;
+            case ResearchEffectKind.Ballistics:
+                GrantBallistics(player);
+                break;
+            case ResearchEffectKind.BuildingStrength:
+                StrengthenBuildings(player, effect.Percent);
+                break;
+            case ResearchEffectKind.HalfPriceResearch:
+                _halfPriceEpoch[player] = GetEpoch(player);
+                break;
             case ResearchEffectKind.Innovation:
                 _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
 

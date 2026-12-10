@@ -1,0 +1,117 @@
+using OpenEDMW.Sim;
+using Xunit;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class ProjectTests
+{
+    private const int University = 1584;
+    private const int TownCenter = 1078;
+    private const int Soldier = 900;
+    private const int Lightning = 4001;
+    private const int Embargo = 4002;
+    private const int KiHap = 4003;
+    private const int Ballistics = 4004;
+    private const int HalfPrice = 4005;
+    private const int Strength = 4006;
+    private static readonly UnitStats SoldierStats = new(100, 10, Fix64.One, Fix64.FromInt(5), 20);
+
+    private static SimWorld World(out int university)
+    {
+        var walkable = new bool[40 * 40];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(40, 40, walkable));
+        world.SetEpoch(1, 5);
+        world.SetEpoch(2, 5);
+        world.AddToStockpile(1, ResourceKind.Food, 5000);
+        world.AddToStockpile(1, ResourceKind.Gold, 5000);
+        world.AddToStockpile(2, ResourceKind.Food, 5000);
+        world.AddToStockpile(2, ResourceKind.Gold, 5000);
+        void Project(int id, ProjectKind kind) =>
+            world.DefineResearch(new ResearchType(id, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)kind, 0) });
+        Project(Lightning, ProjectKind.Lightning);
+        Project(Embargo, ProjectKind.Embargo);
+        Project(KiHap, ProjectKind.KiHap);
+        world.DefineResearch(new ResearchType(Ballistics, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Ballistics, 0, 0) });
+        world.DefineResearch(new ResearchType(HalfPrice, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.HalfPriceResearch, 0, 0) });
+        world.DefineResearch(new ResearchType(Strength, new[] { University }, 5, 5, 0, 0, 0, 400, 10) { Effect = new ResearchEffect(ResearchEffectKind.BuildingStrength, 0, 50) });
+        world.DefineUnitType(new UnitType(Soldier, SoldierStats, Fix64.FromInt(2), 0, 0, TownCenter, 0, 0, 40, 20, 50));
+        university = world.SpawnUnit(1, University, NavGrid.CellCenter(5, 5), Fix64.Zero);
+        return world;
+    }
+
+    private static void Run(SimWorld world, int ticks)
+    {
+        for (int i = 0; i < ticks; i++)
+        {
+            world.Step();
+        }
+    }
+
+    private static void Research(SimWorld world, int university, int id)
+    {
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { university }, default, id));
+        Run(world, 12);
+    }
+
+    [Fact]
+    public void AProjectIsStoredAndUsedOnceOnTheChosenPlace()
+    {
+        SimWorld world = World(out int university);
+        int near = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(30, 30), Fix64.FromInt(2), SoldierStats);
+        int far = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 30), Fix64.FromInt(2), SoldierStats);
+        Research(world, university, Lightning);
+        Assert.Equal(1, world.GetInnovationsHeld(1, Lightning));
+        Assert.False(world.HasResearched(1, Lightning));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(30, 30), Lightning));
+        world.Step();
+        Assert.False(world.IsAlive(near));
+        Assert.True(world.IsAlive(far));
+        Assert.Equal(0, world.GetInnovationsHeld(1, Lightning));
+
+        // Used up: a second strike does nothing.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 30), Lightning));
+        world.Step();
+        Assert.True(world.IsAlive(far));
+    }
+
+    [Fact]
+    public void AnEmbargoHoldsEnemyTrainingAndKiHapMakesEnemiesTakeMore()
+    {
+        SimWorld world = World(out int university);
+        int enemyCentre = world.SpawnUnit(2, TownCenter, NavGrid.CellCenter(30, 30), Fix64.Zero);
+        int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(10, 30), Fix64.FromInt(2), SoldierStats);
+        Research(world, university, Embargo);
+        Research(world, university, KiHap);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), default, Embargo));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Train, new[] { enemyCentre }, default, Soldier));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(10, 30), KiHap));
+        world.Step();
+        Assert.True(world.IsEmbargoed(2));
+        Assert.True(world.IsVulnerable(enemy));
+
+        int units = world.UnitCount;
+        Run(world, 100);
+        Assert.Equal(units, world.UnitCount);
+        Run(world, SimWorld.EffectTicks * 2);
+        Assert.True(world.UnitCount > units);
+        Assert.False(world.IsVulnerable(enemy));
+    }
+
+    [Fact]
+    public void OneOffTechnologiesHalveResearchAndStrengthenBuildings()
+    {
+        SimWorld world = World(out int university);
+        Research(world, university, Ballistics);
+        Assert.True(world.HasBallistics(1));
+
+        Research(world, university, HalfPrice);
+        int gold = world.GetStockpile(1, ResourceKind.Gold);
+        int max = world.GetMaxHitPoints(university);
+        Research(world, university, Strength);
+        Assert.Equal(gold - 200, world.GetStockpile(1, ResourceKind.Gold));
+        Assert.Equal(max * 3 / 2, world.GetMaxHitPoints(university));
+        Assert.Equal(50, world.GetBuildingBonus(1));
+    }
+}
