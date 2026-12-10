@@ -251,7 +251,7 @@ public sealed partial class GameHud : Control
         DrawSelection(source);
         DrawButtons(source);
         DrawMap(source);
-        DrawSideButtons();
+        DrawSideButtons(source);
         DrawClock(source);
     }
 
@@ -638,30 +638,51 @@ public sealed partial class GameHud : Control
         DrawRect(new Rect2(camera - (view / 2f), view), Colors.White, false, 1f);
     }
 
-    /// <summary>The options button and the idle citizen button beside the small map.</summary>
-    private void DrawSideButtons()
+    /// <summary>
+    /// The round buttons beside the small map, drawn with the pictures the game's form names for
+    /// them: idle citizens (only while there are any, with their number), and the game options.
+    /// </summary>
+    private void DrawSideButtons(IHudSource source)
     {
-        _menuArea = Find("SRMIngame Options") is { } menu ? Place(menu.Rect) : default;
-        _idleArea = Find("SRMIdle Citizen Button") is { } idle ? Place(idle.Rect) : default;
-        DrawSideButton(_menuArea, "Menu");
-        DrawSideButton(_idleArea, "Idle");
+        _menuArea = DrawSideButton(Find("SRMIngame Options"), null);
+        DrawSideButton(Find("SRMDiplomacy(alliances)"), null);
+        DrawSideButton(Find("SRMMinimap Flare Button"), null);
+        int idle = source.HudIdleCitizens;
+        _idleArea = idle > 0 ? DrawSideButton(Find("SRMIdle Citizen Button"), idle.ToString()) : default;
     }
 
-    private void DrawSideButton(Rect2 area, string text)
+    private Rect2 DrawSideButton(UiControl? control, string? text)
     {
-        if (area.Size.X <= 0f)
+        if (control is null)
         {
-            return;
+            return default;
         }
 
+        Rect2 area = Place(control.Rect);
         bool hover = area.HasPoint(_pointer);
-        DrawRect(area, new Color(0.12f, 0.1f, 0.08f, 0.9f));
-        DrawRect(area, hover ? new Color(0.95f, 0.8f, 0.2f) : new Color(0.55f, 0.42f, 0.28f), false, 1f);
-        Font face = _fontFor(null);
-        int size = Math.Max(8, Mathf.RoundToInt(area.Size.X * 0.3f));
-        float baseline = area.Position.Y + ((area.Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f);
-        DrawString(face, new Vector2(area.Position.X, baseline), text, HorizontalAlignment.Center, area.Size.X, size, hover ? Colors.Yellow : Colors.White);
+        bool pressed = hover && Input.IsMouseButtonPressed(MouseButton.Left);
+        string path = pressed && control.PressedTexture.Length > 0 ? control.PressedTexture : control.Texture;
+        (int left, int right, int top, int bottom) = pressed ? control.PressedSource : control.Source;
+        Texture2D? picture = path.Length > 0 ? TextureOf(UiControl.TextureName(path)) : null;
+        if (picture is not null)
+        {
+            Rect2 part = right > left && bottom > top
+                ? new Rect2(left, top, right - left, bottom - top)
+                : new Rect2(Vector2.Zero, picture.GetSize());
+            DrawTextureRectRegion(picture, area, part, hover ? new Color(1.15f, 1.15f, 1.15f) : Colors.White);
+        }
+
+        if (text is not null)
+        {
+            Font face = _fontFor(_findFont(control.FontId));
+            int size = Math.Max(8, Mathf.RoundToInt(area.Size.Y * 0.42f));
+            float baseline = area.Position.Y + ((area.Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f);
+            DrawString(face, new Vector2(area.Position.X + 1f, baseline + 1f), text, HorizontalAlignment.Center, area.Size.X, size, new Color(0f, 0f, 0f, 0.85f));
+            DrawString(face, new Vector2(area.Position.X, baseline), text, HorizontalAlignment.Center, area.Size.X, size, Colors.White);
+        }
+
         _solid.Add(area);
+        return area;
     }
 
     private void DrawClock(IHudSource source)

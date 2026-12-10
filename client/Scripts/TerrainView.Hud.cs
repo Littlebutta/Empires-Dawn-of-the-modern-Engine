@@ -75,6 +75,9 @@ public interface IHudSource
 
     /// <summary>Selects the next citizen of the human player that has nothing to do. False when all are busy.</summary>
     bool HudSelectIdleCitizen();
+
+    /// <summary>How many citizens of the human player have nothing to do.</summary>
+    int HudIdleCitizens { get; }
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
@@ -265,6 +268,26 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
+    public int HudIdleCitizens
+    {
+        get
+        {
+            int count = 0;
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                count += IsIdleCitizen(id) ? 1 : 0;
+            }
+
+            return count;
+        }
+    }
+
+    private bool IsIdleCitizen(int id) =>
+        _world is not null && !_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer
+        && _world.IsGatherer(id) && !_world.IsGathering(id) && !_world.IsMoving(id)
+        && _world.GetBuildJob(id) < 0 && _world.GetTarget(id) < 0;
+
+    /// <inheritdoc />
     public bool HudSelectIdleCitizen()
     {
         if (_world is null || _humanPlayer < 0)
@@ -275,8 +298,7 @@ public partial class TerrainView : IHudSource
         for (int step = 1; step <= _playUnits.Count; step++)
         {
             int id = (_lastIdleCitizen + step) % _playUnits.Count;
-            if (_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != _humanPlayer
-                || !_world.IsGatherer(id) || _world.IsGathering(id) || _world.IsMoving(id))
+            if (!IsIdleCitizen(id))
             {
                 continue;
             }
