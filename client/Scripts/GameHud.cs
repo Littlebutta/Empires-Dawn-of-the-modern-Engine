@@ -589,19 +589,9 @@ public sealed partial class GameHud : Control
                 barScale = scale;
             }
 
-            if (background.Rect.Top >= 0.9f && background.Rect.Left < BarCut && background.Rect.Right > BarCut)
+            if (background.Rect.Top >= 0.9f)
             {
-                // The piece that spans the cut is drawn as two halves, one with each side.
-                float share = (BarCut - background.Rect.Left) / (background.Rect.Right - background.Rect.Left);
-                float sourceWidth = (background.SourceRight - background.SourceLeft) * scale;
-                float sourceCut = sourceWidth * share;
-                var top = new Vector2(background.SourceTop * scale, (background.SourceBottom - background.SourceTop) * scale);
-                Rect2 leftHalf = Place(new UiRect(background.Rect.Left, background.Rect.Top, BarCut, background.Rect.Bottom), Side.Left);
-                Rect2 rightHalf = Place(new UiRect(BarCut, background.Rect.Top, background.Rect.Right, background.Rect.Bottom), Side.Right);
-                DrawTextureRectRegion(texture, leftHalf.Grow(0.5f), new Rect2(background.SourceLeft * scale, top.X, sourceCut, top.Y));
-                DrawTextureRectRegion(texture, rightHalf.Grow(0.5f), new Rect2((background.SourceLeft * scale) + sourceCut, top.X, sourceWidth - sourceCut, top.Y));
-                _solid.Add(leftHalf);
-                _solid.Add(rightHalf);
+                // The three pieces of the bottom bar are laid out anew (see DrawBottomBar).
                 drawn++;
                 continue;
             }
@@ -623,30 +613,136 @@ public sealed partial class GameHud : Control
 
         if (bar is not null)
         {
-            // On a wide screen a gap opens at the cut; a plain slice of the bar, repeated at its
-            // own size, covers it.
-            Rect2 leftEnd = Place(new UiRect(BarCut - 0.01f, 0.904f, BarCut, 1f), Side.Left);
-            Rect2 rightStart = Place(new UiRect(BarCut, 0.904f, BarCut + 0.01f, 1f), Side.Right);
-            if (rightStart.Position.X > leftEnd.End.X + 0.5f)
-            {
-                var gap = new Rect2(leftEnd.End.X - 1f, leftEnd.Position.Y, rightStart.Position.X - leftEnd.End.X + 2f, leftEnd.Size.Y);
-                const float PlainLeft = 160f;
-                const float PlainWidth = 150f;
-                float tile = PlainWidth * Unit / DesignHeight;
-                for (float x = gap.Position.X; x < gap.End.X; x += tile)
-                {
-                    float part = Mathf.Min(1f, (gap.End.X - x) / tile);
-                    DrawTextureRectRegion(
-                        bar,
-                        new Rect2(x, gap.Position.Y, (tile * part) + 0.5f, gap.Size.Y),
-                        new Rect2(PlainLeft * barScale, 397f * barScale, PlainWidth * part * barScale, 115f * barScale));
-                }
-
-                _solid.Add(gap);
-            }
+            DrawBottomBar(bar, barScale);
         }
 
         DrawnPanels = drawn;
+    }
+
+    // The bottom bar as one strip of the game's art, in its own pixels: the three pieces of the
+    // form side by side (0-512 from the sheet's rows 397-512, 512-817 from rows 167-282 at x 0-305,
+    // 817-1329 from rows 282-397). A form width is 1600 of these pixels; the strip is 115 high.
+    private const float StripPerForm = 1600f;
+    private const float StripEnd = 1329f;
+    private const float StripHeight = 115f;
+    private const float GoldEnd = 709f;
+    private const float StoneStart = 890f;
+    private const float StoneEnd = 1030f;
+    private const float StoneBoxEnd = 1025f;
+
+    /// <summary>
+    /// Where each nation's bar art has its emblem and a plain stretch, in strip pixels (measured
+    /// from the sheets). England's and the Franks' emblems stand between two dividers at full
+    /// height; China's dragons and Korea's characters lie low across the gold and stone boxes, so
+    /// there the boxes are moved as the upper band only (<c>BoxRows</c>).
+    /// </summary>
+    private readonly record struct BarArt(float EmblemStart, float EmblemEnd, float EmblemTop, float EmblemBottom, float PlainStart, float PlainEnd, float BoxRows, float LowGoldEnd, float TopStart = 0f, float TopEnd = 0f);
+
+    private BarArt ArtOfNation => NationCode switch
+    {
+        "c" => new BarArt(690f, 930f, 48f, 110f, 945f, 1025f, 48f, 688f, 714f, 760f),
+        "k" => new BarArt(678f, 914f, 50f, 112f, 945f, 1025f, 50f, 676f, 714f, 760f),
+        _ => new BarArt(724f, 880f, 0f, StripHeight, 170f, 300f, StripHeight, GoldEnd),
+    };
+
+    /// <summary>Where the stone count goes: in its box, now right after gold.</summary>
+    private float StoneShift => (GoldEnd - StoneStart) / StripPerForm;
+
+    /// <summary>
+    /// Devin's layout (2026-12-10 mockup): food, wood, gold and stone side by side at the left, the
+    /// nation's emblem in the middle of the bar, the population at the right by the small map, and
+    /// the plain part of the bar between them, without the dividers. Every piece is the game's art.
+    /// </summary>
+    private void DrawBottomBar(Texture2D sheet, float scale)
+    {
+        BarArt art = ArtOfNation;
+        Rect2 leftPlace = Place(new UiRect(0f, 0.904166f, GoldEnd / StripPerForm, 1f), Side.Left);
+        Rect2 rightPlace = Place(new UiRect(StoneEnd / StripPerForm, 0.904166f, StripEnd / StripPerForm, 1f), Side.Right);
+        float perPixel = leftPlace.Size.X / GoldEnd;
+        float top = leftPlace.Position.Y;
+        float rowScale = leftPlace.Size.Y / StripHeight;
+
+        void Strip(float from, float to, float x, float rowFrom = 0f, float rowTo = StripHeight, bool flip = false)
+        {
+            // A range of the strip may cross from one piece of the sheet to the next.
+            while (from < to)
+            {
+                (float pieceEnd, float sheetX, float sheetY) = from < 512f ? (512f, 0f, 397f)
+                    : from < 817f ? (817f, -512f, 167f)
+                    : (StripEnd, -817f, 282f);
+                float end = Mathf.Min(to, pieceEnd);
+                // A flipped piece is drawn with a negative width, mirrored, so repeats join without a seam.
+                float width = ((end - from) * perPixel) + 0.5f;
+                if (flip)
+                {
+                    DrawSetTransform(new Vector2((2f * x) + width, 0f), 0f, new Vector2(-1f, 1f));
+                }
+
+                DrawTextureRectRegion(
+                    sheet,
+                    new Rect2(x, top + (rowFrom * rowScale), width, (rowTo - rowFrom) * rowScale),
+                    new Rect2((from + sheetX) * scale, (sheetY + rowFrom) * scale, (end - from) * scale, (rowTo - rowFrom) * scale));
+                if (flip)
+                {
+                    DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
+                }
+                x += (end - from) * perPixel;
+                from = end;
+            }
+        }
+
+        float left = leftPlace.Position.X;
+        float stoneRight = left + ((GoldEnd + StoneBoxEnd - StoneStart) * perPixel);
+        float right = rightPlace.Position.X;
+
+        // The plain bar first, under everything, from the gold box to the population box.
+        float plainStart = left + (art.LowGoldEnd * perPixel) - 1f;
+        void Tile(float start, float end, float rowFrom, float rowTo)
+        {
+            float step = (end - start) * perPixel;
+            bool mirrored = false;
+            for (float x = plainStart; x < right + 1f; x += step)
+            {
+                float part = Mathf.Min(end - start, (right + 1f - x) / perPixel);
+                Strip(mirrored ? end - part : start, mirrored ? end : start + part, x, rowFrom, rowTo, mirrored);
+                mirrored = !mirrored;
+            }
+        }
+
+        if (art.TopEnd > art.TopStart && art.BoxRows < StripHeight)
+        {
+            // Bars whose boxes sit in a band of their own: that band and the rest are tiled apart.
+            Tile(art.TopStart, art.TopEnd, 0f, art.BoxRows);
+            Tile(art.PlainStart, art.PlainEnd, art.BoxRows, StripHeight);
+        }
+        else
+        {
+            Tile(art.PlainStart, art.PlainEnd, 0f, StripHeight);
+        }
+
+        if (art.BoxRows >= StripHeight)
+        {
+            Strip(0f, GoldEnd, left);
+        }
+        else
+        {
+            Strip(0f, GoldEnd, left, 0f, art.BoxRows);
+            Strip(0f, art.LowGoldEnd, left, art.BoxRows, StripHeight);
+        }
+
+        Strip(StoneStart, StoneBoxEnd, left + (GoldEnd * perPixel), 0f, art.BoxRows);
+        Strip(StoneEnd, StripEnd, right);
+
+        // The emblem in the middle of the bar; a full-height one is kept clear of the boxes.
+        float emblemWidth = (art.EmblemEnd - art.EmblemStart) * perPixel;
+        float lowest = art.EmblemTop > 0f ? left + (art.LowGoldEnd * perPixel) : stoneRight;
+        float emblemX = Mathf.Clamp(((left + rightPlace.End.X) / 2f) - (emblemWidth / 2f), lowest, Mathf.Max(lowest, right - emblemWidth));
+        if (right - lowest >= emblemWidth)
+        {
+            Strip(art.EmblemStart, art.EmblemEnd, emblemX, art.EmblemTop, art.EmblemBottom);
+        }
+
+        _solid.Add(new Rect2(left, top, rightPlace.End.X - left, leftPlace.Size.Y));
     }
 
     private UiControl? Find(string name) => _controls.TryGetValue(name, out UiControl? control) ? control : null;
@@ -688,7 +784,11 @@ public sealed partial class GameHud : Control
         {
             if (Find(name) is { } control)
             {
-                DrawText(control, source.HudStock(kind).ToString(CultureInfo.InvariantCulture));
+                // Stone's box now sits right after gold's (see DrawBottomBar).
+                UiControl shown = kind == ResourceKind.Stone
+                    ? control with { Rect = new UiRect(control.Rect.Left + StoneShift, control.Rect.Top, control.Rect.Right + StoneShift, control.Rect.Bottom) }
+                    : control;
+                DrawText(shown, source.HudStock(kind).ToString(CultureInfo.InvariantCulture));
             }
         }
 

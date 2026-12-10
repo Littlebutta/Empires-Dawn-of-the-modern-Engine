@@ -448,6 +448,19 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>Every granary type that plants plots.</summary>
+    public IReadOnlyCollection<int> FarmGranaryTypes => _farmLayouts.Keys;
+
+    /// <summary>The plots a granary type plants, or null when it plants none.</summary>
+    public FarmLayout? GetFarmLayout(int granaryTypeId) => _farmLayouts.TryGetValue(granaryTypeId, out FarmLayout? layout) ? layout : null;
+
+    /// <summary>
+    /// Whether a plot of a granary type would be planted at a place now, for showing the plots
+    /// while the player places a granary.
+    /// </summary>
+    public bool CanPlantPlotAt(int granaryTypeId, FixVector2 position) =>
+        _farmLayouts.TryGetValue(granaryTypeId, out FarmLayout? layout) && CanPlantPlot(layout, position.X, position.Y);
+
     /// <summary>Every farm plot planted so far, used up or not.</summary>
     public IReadOnlyList<FarmPlot> FarmPlots => _farmPlots;
 
@@ -509,7 +522,7 @@ public sealed partial class SimWorld
 
             Fix64 x = _x[granary] + layout.Offsets[slot].X;
             Fix64 y = _y[granary] + layout.Offsets[slot].Y;
-            if (!Grid.IsWalkable(x.FloorToInt(), y.FloorToInt()))
+            if (existing < 0 && !CanPlantPlot(layout, x, y))
             {
                 continue;
             }
@@ -536,6 +549,48 @@ public sealed partial class SimWorld
             _nodeHome[node] = granary;
             _farmPlots.Add(new FarmPlot(node, granary, slot, layout.PlotTypeIds[slot]));
         }
+    }
+
+    /// <summary>
+    /// Whether a new plot fits at a place: every cell under its square is open ground (no
+    /// building, water or map edge) and it does not overlap a plot that is already there.
+    /// </summary>
+    private bool CanPlantPlot(FarmLayout layout, Fix64 x, Fix64 y)
+    {
+        // A small margin keeps plots that only touch a building or another plot allowed.
+        Fix64 margin = Fix64.FromRatio(1, 8);
+        Fix64 half = layout.PlotHalf > margin ? layout.PlotHalf - margin : Fix64.Zero;
+        int minX = (x - half).FloorToInt();
+        int maxX = (x + half).FloorToInt();
+        int minY = (y - half).FloorToInt();
+        int maxY = (y + half).FloorToInt();
+        for (int cellY = minY; cellY <= maxY; cellY++)
+        {
+            for (int cellX = minX; cellX <= maxX; cellX++)
+            {
+                if (!Grid.IsWalkable(cellX, cellY))
+                {
+                    return false;
+                }
+            }
+        }
+
+        Fix64 apart = half + half;
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (!_alive[plot.Granary])
+            {
+                continue;
+            }
+
+            FixVector2 other = GetNodePosition(plot.Node);
+            if (Fix64.Abs(other.X - x) < apart && Fix64.Abs(other.Y - y) < apart)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Adds a place where a player's gatherers hand in what they carry.</summary>

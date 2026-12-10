@@ -1143,6 +1143,12 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunNationChoiceTest());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--plot-preview"))
+        {
+            // The camera needs a moment before the ground can be picked under the view.
+            GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunPlotPreviewTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-build"))
         {
             GD.Print(_terrainView.RunBuildTest(1));

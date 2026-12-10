@@ -293,7 +293,11 @@ public sealed record ResearchEffect(ResearchEffectKind Kind, int Group, int Perc
 /// <param name="Reach">Half the size of a plot: how close a farmer has to stand.</param>
 /// <param name="Food">Food in a freshly planted plot.</param>
 /// <param name="Wood">Wood each plot costs to plant; 0 for nations whose farms are free.</param>
-public sealed record FarmLayout(int GranaryTypeId, IReadOnlyList<int> PlotTypeIds, IReadOnlyList<FixVector2> Offsets, Fix64 Reach, int Food, int Wood);
+/// <param name="PlotHalf">
+/// Half the width of a plot's square, in tiles. A plot is planted only where its whole square is
+/// open ground and clear of other plots; 0 checks only the plot's centre.
+/// </param>
+public sealed record FarmLayout(int GranaryTypeId, IReadOnlyList<int> PlotTypeIds, IReadOnlyList<FixVector2> Offsets, Fix64 Reach, int Food, int Wood, Fix64 PlotHalf = default);
 
 /// <summary>A farm plot planted by a granary.</summary>
 /// <param name="Node">The resource node farmers work.</param>

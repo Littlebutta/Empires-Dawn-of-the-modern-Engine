@@ -289,6 +289,7 @@ public partial class TerrainView
 
         _ghostModel = null;
         _ghostModelType = -1;
+        ClearPlotGhosts();
         return was;
     }
 
@@ -924,6 +925,7 @@ public partial class TerrainView
         _ghostMaterial!.AlbedoColor = free ? new Color(0.2f, 1f, 0.3f, 0.35f) : new Color(1f, 0.15f, 0.1f, 0.4f);
         var size = new Vector3(((half.HalfWidth * 2) + 1) * GridSpacing, 0.25f, ((half.HalfDepth * 2) + 1) * GridSpacing);
         _ghost.Transform = new Transform3D(Basis.FromScale(size), ToWorld(column, row, GroundHeight(column, row) + 0.2f));
+        ShowPlotGhosts(column, row);
     }
 
     /// <summary>Puts a see-through copy of the building being placed on a tile. False when it has no model.</summary>
