@@ -250,6 +250,24 @@ public enum ProjectKind
 
     /// <summary>Enemies around the chosen place panic and stop fighting for a moment (War Drums).</summary>
     WarDrums = 19,
+
+    /// <summary>The fog of war lifts for good around the chosen place (Minister's Report).</summary>
+    Infiltration = 20,
+
+    /// <summary>Every enemy unit shows through the fog of war for a while (Army Recon).</summary>
+    UnitEspionage = 21,
+
+    /// <summary>Every enemy building shows through the fog of war for a while (City Reconnaissance).</summary>
+    BuildingEspionage = 22,
+
+    /// <summary>Every aircraft of the player is refuelled and every gun reloaded at once (Rearm).</summary>
+    Resupply = 23,
+
+    /// <summary>The player's units around the chosen place take almost no damage for a while (Heroism).</summary>
+    Heroism = 24,
+
+    /// <summary>A thick wood grows at the chosen place (New Forest).</summary>
+    NewForest = 25,
 }
 
 /// <summary>What a finished research does besides moving the player to another epoch.</summary>

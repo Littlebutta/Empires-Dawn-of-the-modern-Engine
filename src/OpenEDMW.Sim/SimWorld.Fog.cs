@@ -108,6 +108,12 @@ public sealed partial class SimWorld
             return true;
         }
 
+        if (_owner[unit] != NeutralPlayer
+            && (_buildingTypes.ContainsKey(_typeId[unit]) ? IsSpyingOnBuildings(player) : IsSpyingOnUnits(player)))
+        {
+            return true;
+        }
+
         return IsTileVisible(player, _x[unit].FloorToInt(), _y[unit].FloorToInt());
     }
 
@@ -187,6 +193,7 @@ public sealed partial class SimWorld
             }
         }
 
+        ShineFogLights();
         ShareAllyVision();
         FogVersion++;
     }

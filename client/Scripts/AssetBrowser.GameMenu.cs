@@ -591,8 +591,8 @@ public partial class AssetBrowser
 
     /// <summary>
     /// The game's internal names of the University's classified projects (the shown names, such
-    /// as "Mother of Lightning", come from the language file) and what each does. "The Force" and
-    /// "Infiltration" are left out: there is no conversion or fog of war to work on yet.
+    /// as "Mother of Lightning", come from the language file) and what each does. "The Force"
+    /// (Buddhism) is left out: it lowers conversion resistance, and nothing converts units yet.
     /// </summary>
     private static readonly Dictionary<string, ProjectKind> ProjectKinds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -617,6 +617,12 @@ public partial class AssetBrowser
         ["Hurricane"] = ProjectKind.ChannelStorm,
         ["Battlefield Confusion"] = ProjectKind.Fireworks,
         ["Panic"] = ProjectKind.WarDrums,
+        ["Infiltration"] = ProjectKind.Infiltration,
+        ["Unit Espionage"] = ProjectKind.UnitEspionage,
+        ["Building Espionage"] = ProjectKind.BuildingEspionage,
+        ["Resupply"] = ProjectKind.Resupply,
+        ["Fanatacism"] = ProjectKind.Heroism,
+        ["Ecology"] = ProjectKind.NewForest,
     };
 
     /// <summary>

@@ -192,7 +192,8 @@ public partial class TerrainView
         };
         FixVector2 place = kind switch
         {
-            ProjectKind.Prospecting or ProjectKind.Rage => new FixVector2(home.X + Fix64.FromInt(4), home.Y),
+            ProjectKind.Prospecting or ProjectKind.Rage or ProjectKind.Heroism => new FixVector2(home.X + Fix64.FromInt(4), home.Y),
+            ProjectKind.NewForest => new FixVector2(home.X + Fix64.FromInt(8), home.Y + Fix64.FromInt(3)),
             ProjectKind.SlashAndBurn or ProjectKind.CollapseMine or ProjectKind.SpecializedTools => NearestNode(home, kind == ProjectKind.SlashAndBurn ? ResourceKind.Wood : ResourceKind.Gold),
             _ => target >= 0 ? _world.GetPosition(target) : enemy >= 0 ? _world.GetPosition(enemy) : home,
         };

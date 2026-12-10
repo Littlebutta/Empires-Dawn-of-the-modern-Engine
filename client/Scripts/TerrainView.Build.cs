@@ -599,6 +599,9 @@ public partial class TerrainView
         int owner = _world!.GetOwner(id);
         if (_levelledTypes.Contains(_world.GetTypeId(id)))
         {
+            // The airport's model runs off one way along its strip: it is drawn so that the
+            // middle of hangar and strip together sits on the building's ground plan.
+            at += ModelCentreOffset(group.Model);
             LevelGroundUnder(at, group.Model.Model, group.Scale);
         }
 
@@ -765,9 +768,80 @@ public partial class TerrainView
             body.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local });
         }
 
+        if (DirtPatch(node, buildLow, buildHigh) is { } dirt)
+        {
+            node.AddChild(dirt);
+        }
+
         _scenery.AddChild(node);
         _scaffolds[id] = node;
         return true;
+    }
+
+    private StandardMaterial3D? _dirtMaterial;
+
+    /// <summary>
+    /// The bare, trodden earth under a building site: the game's own "sfx_xtowergrounding_square"
+    /// ground patch, a little wider than the building and laid over the ground's bumps. It goes
+    /// with the scaffold when the building is finished.
+    /// </summary>
+    private MeshInstance3D? DirtPatch(Node3D site, System.Numerics.Vector3 buildLow, System.Numerics.Vector3 buildHigh)
+    {
+        if (_dirtMaterial is null)
+        {
+            if (_textureLoader?.Invoke("sfx_xtowergrounding_square") is not { } dirt)
+            {
+                return null;
+            }
+
+            _dirtMaterial = new StandardMaterial3D
+            {
+                AlbedoTexture = dirt,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                Roughness = 1f,
+                RenderPriority = -1,
+            };
+        }
+
+        const float Spread = 1.5f;
+        const int Steps = 8;
+        const float Lift = 0.04f;
+        float halfX = MathF.Max(0.6f, (buildHigh.X - buildLow.X) * Spread / 2f);
+        float halfZ = MathF.Max(0.6f, (buildHigh.Y - buildLow.Y) * Spread / 2f);
+        var middle = new Vector3((buildLow.X + buildHigh.X) / 2f, 0f, -(buildLow.Y + buildHigh.Y) / 2f);
+        var tool = new SurfaceTool();
+        tool.Begin(Mesh.PrimitiveType.Triangles);
+        var basis = new Basis(Vector3.Up, site.Rotation.Y);
+        Vector3 Corner(int i, int j)
+        {
+            var local = middle + new Vector3((-1f + (2f * i / Steps)) * halfX, 0f, (-1f + (2f * j / Steps)) * halfZ);
+            Vector3 world = site.Position + (basis * local);
+            // Map columns run along X and rows along -Z.
+            local.Y = GroundHeight(world.X, -world.Z) - site.Position.Y + Lift;
+            return local;
+        }
+
+        for (int j = 0; j < Steps; j++)
+        {
+            for (int i = 0; i < Steps; i++)
+            {
+                (int I, int J)[] corners = { (i, j), (i + 1, j), (i + 1, j + 1), (i, j), (i + 1, j + 1), (i, j + 1) };
+                foreach ((int ci, int cj) in corners)
+                {
+                    tool.SetNormal(Vector3.Up);
+                    tool.SetUV(new Vector2((float)ci / Steps, (float)cj / Steps));
+                    tool.AddVertex(Corner(ci, cj));
+                }
+            }
+        }
+
+        return new MeshInstance3D
+        {
+            Mesh = tool.Commit(),
+            MaterialOverride = _dirtMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
     }
 
     // dbobjects "Scaffolding 1x1/2x2/3x3" and "Scaffolding - Dock".
@@ -1169,6 +1243,13 @@ public partial class TerrainView
         if (_ghostModel is null)
         {
             return false;
+        }
+
+        if (_levelledTypes.Contains(_placingType) && _resolveScenery?.Invoke(_placingType) is { } placed)
+        {
+            Vector2 shift = ModelCentreOffset(placed);
+            column += shift.X;
+            row += shift.Y;
         }
 
         _ghostModel.Position = ToWorld(column, row, Math.Max(GroundHeight(column, row), 0f));

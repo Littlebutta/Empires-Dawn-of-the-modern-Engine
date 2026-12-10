@@ -143,7 +143,8 @@ public partial class TerrainView
     private static Aim ProjectAim(ProjectKind kind) => kind switch
     {
         ProjectKind.HealAll or ProjectKind.Mercenaries or ProjectKind.FinishQueues or ProjectKind.Embargo
-            or ProjectKind.NightOperations or ProjectKind.BlackMarket => Aim.None,
+            or ProjectKind.NightOperations or ProjectKind.BlackMarket or ProjectKind.UnitEspionage
+            or ProjectKind.BuildingEspionage or ProjectKind.Resupply => Aim.None,
         ProjectKind.Rebellion or ProjectKind.Plunder => Aim.EnemyUnit,
         ProjectKind.Arson => Aim.EnemyBuilding,
         _ => Aim.Place,
@@ -172,6 +173,12 @@ public partial class TerrainView
             ProjectKind.Typhoon => "a storm hurts enemy units at a place",
             ProjectKind.ChannelStorm => "a storm hurts enemy ships at a place",
             ProjectKind.Fireworks => "enemies at a place attack anyone near them",
+            ProjectKind.Infiltration => "lifts the fog of war for good at a place",
+            ProjectKind.UnitEspionage => "shows every enemy unit through the fog for a while",
+            ProjectKind.BuildingEspionage => "shows every enemy building through the fog for a while",
+            ProjectKind.Resupply => "refuels your aircraft and reloads your guns",
+            ProjectKind.Heroism => "your units at a place take almost no damage for a while",
+            ProjectKind.NewForest => "a thick wood grows at a place",
             _ => "enemies at a place stop fighting for a moment",
         };
 

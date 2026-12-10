@@ -1323,6 +1323,13 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.BuildSummary(1));
         }
 
+        if (GetArgument("--tip-at=")?.Split(',') is [string tipX, string tipY]
+            && float.TryParse(tipX, System.Globalization.CultureInfo.InvariantCulture, out float atX)
+            && float.TryParse(tipY, System.Globalization.CultureInfo.InvariantCulture, out float atY))
+        {
+            GD.Print($"Tip at {atX},{atY}: '{_terrainView.TipAt(new Vector2(atX, atY))}'");
+        }
+
         if (screenshot is not null)
         {
             await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);

@@ -83,31 +83,31 @@ public partial class TerrainView
     private static readonly (string Name, int Count)[] ComputerBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("House", 2), ("Stable", 1), ("House", 3),
-        ("Archery", 1), ("Siege", 1), ("House", 5), ("Barracks", 2),
+        ("Archery", 1), ("Siege", 1), ("University", 1), ("House", 5), ("Barracks", 2),
     };
 
     private static readonly (string Name, int Count)[] BoomerBuildOrder =
     {
         ("House", 1), ("Granary", 1), ("House", 2), ("Barracks", 1), ("House", 3), ("Granary", 2),
-        ("Stable", 1), ("House", 4), ("Archery", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
+        ("Stable", 1), ("House", 4), ("University", 1), ("Archery", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
     };
 
     private static readonly (string Name, int Count)[] RusherBuildOrder =
     {
         ("Barracks", 1), ("House", 1), ("Barracks", 2), ("Granary", 1), ("House", 2), ("Archery", 1),
-        ("House", 3), ("Barracks", 3), ("Stable", 1), ("House", 5), ("Siege", 1),
+        ("House", 3), ("Barracks", 3), ("Stable", 1), ("House", 5), ("Siege", 1), ("University", 1),
     };
 
     private static readonly (string Name, int Count)[] TurtleBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("Tower", 1), ("House", 2), ("Tower", 2), ("Archery", 1),
-        ("Tower", 3), ("House", 3), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
+        ("Tower", 3), ("House", 3), ("University", 1), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
     };
 
     private static readonly (string Name, int Count)[] RaiderBuildOrder =
     {
         ("House", 1), ("Stable", 1), ("Granary", 1), ("House", 2), ("Stable", 2), ("House", 3),
-        ("Barracks", 1), ("Archery", 1), ("House", 5), ("Stable", 3),
+        ("Barracks", 1), ("Archery", 1), ("University", 1), ("House", 5), ("Stable", 3),
     };
 
     /// <summary>The resources a computer player gathers, with how much of each it likes to hold against the others.</summary>
@@ -217,6 +217,7 @@ public partial class TerrainView
 
         ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
         bool threatened = ComputerArmy(player);
+        ComputerProjects(player, threatened, reserve);
 
         int wanted = WantedCitizens(player, advancing) + (style == ComputerStyle.Boomer ? 6 : 0);
         for (int id = 0; id < _playUnits.Count; id++)
