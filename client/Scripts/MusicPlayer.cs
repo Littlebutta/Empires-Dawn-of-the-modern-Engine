@@ -348,7 +348,8 @@ public partial class MusicPlayer : Node
         Send($"load {Path.Combine(_musicFolder, next)}");
         Send($"set Action {_action.ToString(CultureInfo.InvariantCulture)}");
         Send("call Init");
-        Status = $"Music: {Path.GetFileNameWithoutExtension(next)}.";
+        Status = $"Music: {Path.GetFileNameWithoutExtension(next)} (nation {_nation}, epoch {_epoch}; choices: {string.Join(", ", _pieces)}).";
+        GD.Print(Status);
     }
 
     private void Send(string command)
