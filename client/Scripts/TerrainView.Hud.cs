@@ -105,6 +105,12 @@ public interface IHudSource
 
     /// <summary>Keeps only one of the selected units selected, by its place in the selection.</summary>
     void HudSelectOnly(int place);
+
+    /// <summary>Researched innovations waiting to be given out, shown at the top left; <c>Queued</c> is how many.</summary>
+    IReadOnlyList<HudButton> HudStored { get; }
+
+    /// <summary>The person clicked one of <see cref="HudStored"/>.</summary>
+    void HudUseStored(int index);
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
@@ -201,15 +207,24 @@ public partial class TerrainView : IHudSource
             {
                 // The original shows attack, range and speed with the pictures of its stat sheet; its speed
                 // figure is the table's speed times 20 (Franks citizen: 0.65 shows as 13).
+                InnovationKind? innovation = _world.GetInnovation(_world.GetOwner(id), _world.GetTypeId(id));
+                float attack = model.Attack * (innovation == InnovationKind.Attack ? 1.5f : 1f);
+                float range = model.AttackRange * (innovation == InnovationKind.Range ? 1.5f : 1f);
+                float speed = model.Speed * (innovation == InnovationKind.Speed ? 1.5f : 1f);
                 if (model.Attack > 0)
                 {
-                    details.Add(new HudDetail(HudStatIcon.Attack, $"{model.Attack}"));
-                    details.Add(new HudDetail(HudStatIcon.Range, $"{Math.Max(1, Mathf.RoundToInt(model.AttackRange))}"));
+                    details.Add(new HudDetail(HudStatIcon.Attack, $"{Mathf.FloorToInt(attack)}"));
+                    details.Add(new HudDetail(HudStatIcon.Range, $"{Math.Max(1, Mathf.RoundToInt(range))}"));
                 }
 
                 if (model.Speed > 0.01f && float.IsFinite(model.Speed))
                 {
-                    details.Add(new HudDetail(HudStatIcon.Speed, $"{Mathf.RoundToInt(model.Speed * 20f)}"));
+                    details.Add(new HudDetail(HudStatIcon.Speed, $"{Mathf.RoundToInt(speed * 20f)}"));
+                }
+
+                if (InnovationText(id) is { Length: > 0 } innovationText)
+                {
+                    details.Add(new HudDetail(null, innovationText));
                 }
 
                 if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)

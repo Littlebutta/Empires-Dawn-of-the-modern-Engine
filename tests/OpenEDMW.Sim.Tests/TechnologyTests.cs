@@ -1,0 +1,102 @@
+using OpenEDMW.Sim;
+using Xunit;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class TechnologyTests
+{
+    private const int TownCenter = 1078;
+    private const int Armory = 1575;
+    private const int Citizen = 833;
+    private const int Knight = 900;
+    private const int WoodRate = 2311;
+    private const int HitPointsInnovation = 3024;
+    private const int CostInnovation = 2326;
+
+    private static SimWorld World(out int townCenter, out int armory)
+    {
+        var walkable = new bool[32 * 32];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(32, 32, walkable));
+        world.SetEpoch(1, 5);
+        world.AddToStockpile(1, ResourceKind.Food, 2000);
+        world.AddToStockpile(1, ResourceKind.Gold, 2000);
+        world.DefineResearch(new ResearchType(WoodRate, new[] { TownCenter }, 5, 5, 0, 0, 200, 0, 10) { Effect = new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Wood, 100) });
+        world.DefineResearch(new ResearchType(HitPointsInnovation, new[] { Armory }, 5, 5, 0, 0, 0, 200, 10) { Effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)InnovationKind.HitPoints, 50) });
+        world.DefineResearch(new ResearchType(CostInnovation, new[] { Armory }, 5, 5, 0, 0, 0, 300, 10) { Effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)InnovationKind.CostReduction, 50) });
+        world.DefineResearch(new ResearchType(1682, new[] { TownCenter }, 5, 6, 0, 0, 100, 100, 30));
+        world.DefineUnitType(new UnitType(Knight, new UnitStats(100, 10, Fix64.One, Fix64.FromInt(5), 20), Fix64.FromInt(2), 0, 0, TownCenter, 0, 0, 40, 20, 5));
+        townCenter = world.SpawnUnit(1, TownCenter, NavGrid.CellCenter(10, 10), Fix64.Zero);
+        armory = world.SpawnUnit(1, Armory, NavGrid.CellCenter(20, 10), Fix64.Zero);
+        return world;
+    }
+
+    private static void Run(SimWorld world, int ticks)
+    {
+        for (int i = 0; i < ticks; i++)
+        {
+            world.Step();
+        }
+    }
+
+    [Fact]
+    public void AGatherTechnologyRunsBesideAnAdvanceOnceAndSpeedsUpItsGatherers()
+    {
+        SimWorld world = World(out int townCenter, out _);
+        int tree = world.AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(12, 12), Fix64.FromInt(2), 1000);
+        int cutter = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(11, 13), Fix64.FromInt(3));
+        world.MakeGatherer(cutter, 1000, 10);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Gather, new[] { cutter }, default, tree));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { townCenter }, default, 1682));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { townCenter }, default, WoodRate));
+        world.Step();
+        Assert.True(world.IsResearching(1, WoodRate));
+
+        Run(world, 199);
+        int before = 1000 - world.GetNodeAmount(tree);
+        Assert.Equal(6, world.GetEpoch(1));
+        Assert.True(world.HasResearched(1, WoodRate));
+        Assert.Equal(100, world.GetGatherBonus(1, GatherGroup.Wood));
+
+        Run(world, 200);
+        int after = 1000 - world.GetNodeAmount(tree) - before;
+        Assert.InRange(after, 39, 41);
+
+        // A finished technology cannot be ordered again.
+        world.SetEpoch(1, 5);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { townCenter }, default, WoodRate));
+        world.Step();
+        Assert.False(world.IsResearching(1, WoodRate));
+    }
+
+    [Fact]
+    public void AnInnovationGoesToOneUnitTypeAndItsLaterRecruits()
+    {
+        SimWorld world = World(out int townCenter, out int armory);
+        int first = world.SpawnUnit(1, Knight, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), new UnitStats(100, 10, Fix64.One, Fix64.FromInt(5), 20));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { armory }, default, HitPointsInnovation));
+        Run(world, 12);
+        Assert.Equal(1, world.GetInnovationsHeld(1, HitPointsInnovation));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.GiveInnovation, new[] { first }, default, HitPointsInnovation));
+        world.Step();
+        Assert.Equal(150, world.GetMaxHitPoints(first));
+        Assert.Equal(150, world.GetHitPoints(first));
+        Assert.Equal(0, world.GetInnovationsHeld(1, HitPointsInnovation));
+        Assert.Equal(InnovationKind.HitPoints, world.GetInnovation(1, Knight));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Train, new[] { townCenter }, default, Knight));
+        Run(world, 10);
+        int recruit = world.UnitCount - 1;
+        Assert.Equal(Knight, world.GetTypeId(recruit));
+        Assert.Equal(150, world.GetMaxHitPoints(recruit));
+
+        // A type takes one innovation only.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { armory }, default, CostInnovation));
+        Run(world, 12);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.GiveInnovation, new[] { first }, default, CostInnovation));
+        world.Step();
+        Assert.Equal(1, world.GetInnovationsHeld(1, CostInnovation));
+        Assert.Equal((0, 0, 40, 20), world.GetTrainCost(1, Knight));
+    }
+}

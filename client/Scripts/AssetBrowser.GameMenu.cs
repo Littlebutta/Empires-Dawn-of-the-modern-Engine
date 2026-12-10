@@ -410,7 +410,95 @@ public partial class AssetBrowser
                 makers));
         }
 
+        found.AddRange(FindTechnologies(makerTypeId));
         return found;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex GatherTechName = new(
+        @"^Tech-(?<what>Wood|Gold|Stone|Iron|Farm|Fishing|Food Camp|Hunting&Forage)( Gather Rate)? \+(?<percent>\d+)%",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly System.Text.RegularExpressions.Regex InnovationName = new(
+        @"^IMP-(\+50% (?<what>Attack|Hit Points|Range|Speed)|50% (?<what>Cost Reduction))",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The economy technologies ("Tech-Gold Gather Rate +20% - Mid - ENG") and armoury
+    /// innovations ("IMP-+50% Attack - Mid - CHI") a building type offers. Their effect is read
+    /// from the entry's name; entries whose effect is not modelled yet are left out.
+    /// </summary>
+    private List<Research> FindTechnologies(int makerTypeId)
+    {
+        var found = new List<Research>();
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Epoch < TerrainView.FirstEpoch || !entry.BuiltByObjectIds.Contains(makerTypeId)
+                || entry.Name.Contains("Disabled", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            ResearchEffect? effect = null;
+            System.Text.RegularExpressions.Match gather = GatherTechName.Match(entry.Name);
+            System.Text.RegularExpressions.Match innovation = InnovationName.Match(entry.Name);
+            if (entry.Kind == TechKind.Other && gather.Success)
+            {
+                int percent = int.Parse(gather.Groups["percent"].Value, System.Globalization.CultureInfo.InvariantCulture);
+                effect = gather.Groups["what"].Value switch
+                {
+                    "Food Camp" => new ResearchEffect(ResearchEffectKind.IncomeRate, 0, percent),
+                    "Wood" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Wood, percent),
+                    "Gold" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Gold, percent),
+                    "Stone" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Stone, percent),
+                    "Iron" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Iron, percent),
+                    "Farm" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Farm, percent),
+                    "Fishing" => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Fish, percent),
+                    _ => new ResearchEffect(ResearchEffectKind.GatherRate, (int)GatherGroup.Forage, percent),
+                };
+            }
+            else if (entry.Kind == TechKind.Project && innovation.Success)
+            {
+                InnovationKind kind = innovation.Groups["what"].Value switch
+                {
+                    "Attack" => InnovationKind.Attack,
+                    "Hit Points" => InnovationKind.HitPoints,
+                    "Range" => InnovationKind.Range,
+                    "Speed" => InnovationKind.Speed,
+                    _ => InnovationKind.CostReduction,
+                };
+                effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)kind, 50);
+            }
+
+            if (effect is null)
+            {
+                continue;
+            }
+
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
+            string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : TechDisplayName(entry.Name);
+            found.Add(new Research(
+                entry.Id,
+                name,
+                button is null || button.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : button.TextureName,
+                button?.Slot ?? 0,
+                new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
+                entry.Epoch,
+                new List<int>(entry.BuiltByObjectIds))
+            {
+                Effect = effect,
+            });
+        }
+
+        return found;
+    }
+
+    /// <summary>"Tech-Gold Gather Rate +20% - Mid - ENG" becomes "Gold Gather Rate +20%".</summary>
+    private static string TechDisplayName(string name)
+    {
+        int dash = name.IndexOf('-', StringComparison.Ordinal);
+        string rest = dash >= 0 ? name[(dash + 1)..] : name;
+        int tail = rest.IndexOf(" - ", StringComparison.Ordinal);
+        return (tail > 0 ? rest[..tail] : rest).Trim();
     }
 
     /// <summary>

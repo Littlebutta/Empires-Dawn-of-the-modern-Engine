@@ -1149,6 +1149,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunResearchTest(1, int.TryParse(start[0], out int epoch) ? epoch : 0, start.Length > 1 ? start[1] : null));
         }
 
+        if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)
+        {
+            GD.Print(_terrainView.RunTechTest(techBuilding));
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-rally"))
         {
             GD.Print(_terrainView.RunRallyTest(1));

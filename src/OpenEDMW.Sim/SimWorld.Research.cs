@@ -1,0 +1,192 @@
+namespace OpenEDMW.Sim;
+
+/// <summary>
+/// Technologies and innovations: researches that change how fast a player gathers, how much
+/// their buildings make, or what one type of their units can do.
+/// </summary>
+public sealed partial class SimWorld
+{
+    private const int GatherGroupCount = 7;
+
+    private readonly SortedSet<(int Player, int Research)> _researched = new();
+    private readonly SortedDictionary<int, int[]> _gatherBonus = new();
+    private readonly SortedDictionary<int, int> _incomeBonus = new();
+    private readonly SortedDictionary<(int Player, int Research), int> _innovationsHeld = new();
+    private readonly SortedDictionary<(int Player, int Type), int> _innovated = new();
+
+    /// <summary>True once a player has finished a technology or innovation.</summary>
+    public bool HasResearched(int player, int researchId) => _researched.Contains((player, researchId));
+
+    /// <summary>The extra speed in percent that a player's gatherers of a group have from technologies.</summary>
+    public int GetGatherBonus(int player, GatherGroup group) =>
+        _gatherBonus.TryGetValue(player, out int[]? bonus) ? bonus[(int)group] : 0;
+
+    /// <summary>How many of an innovation a player has researched and not given out yet.</summary>
+    public int GetInnovationsHeld(int player, int researchId) =>
+        _innovationsHeld.TryGetValue((player, researchId), out int count) ? count : 0;
+
+    /// <summary>The innovations a player holds, by research number, with how many of each.</summary>
+    public IReadOnlyList<(int Research, int Count)> GetHeldInnovations(int player)
+    {
+        var held = new List<(int, int)>();
+        foreach (((int owner, int research), int count) in _innovationsHeld)
+        {
+            if (owner == player && count > 0)
+            {
+                held.Add((research, count));
+            }
+        }
+
+        return held;
+    }
+
+    /// <summary>The innovation given to a player's unit type, or null when it has none.</summary>
+    public InnovationKind? GetInnovation(int player, int typeId) =>
+        _innovated.TryGetValue((player, typeId), out int kind) ? (InnovationKind)kind : null;
+
+    /// <summary>The group a node's gatherers belong to for gather-rate technologies.</summary>
+    public GatherGroup GetGatherGroup(int nodeId) => (ResourceKind)_nodeKind[nodeId] switch
+    {
+        ResourceKind.Wood => GatherGroup.Wood,
+        ResourceKind.Gold => GatherGroup.Gold,
+        ResourceKind.Stone => GatherGroup.Stone,
+        ResourceKind.Iron => GatherGroup.Iron,
+        _ => _nodeHome[nodeId] >= 0 ? GatherGroup.Farm : GatherGroup.Forage,
+    };
+
+    private int GatherBonus(int player, int node) => GetGatherBonus(player, GetGatherGroup(node));
+
+    private int IncomeBonus(int player) => _incomeBonus.TryGetValue(player, out int bonus) ? bonus : 0;
+
+    private void FinishTechnology(int player, ResearchType research)
+    {
+        ResearchEffect effect = research.Effect!;
+        _researched.Add((player, research.Id));
+        switch (effect.Kind)
+        {
+            case ResearchEffectKind.GatherRate when effect.Group is >= 0 and < GatherGroupCount:
+                if (!_gatherBonus.TryGetValue(player, out int[]? bonus))
+                {
+                    bonus = new int[GatherGroupCount];
+                    _gatherBonus[player] = bonus;
+                }
+
+                bonus[effect.Group] += effect.Percent;
+                break;
+            case ResearchEffectKind.IncomeRate:
+                _incomeBonus[player] = IncomeBonus(player) + effect.Percent;
+                break;
+            case ResearchEffectKind.Innovation:
+                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
+
+                // Innovations may be researched again; each one is given to a single unit type.
+                _researched.Remove((player, research.Id));
+                break;
+        }
+    }
+
+    private void GiveInnovation(int player, int researchId, int unit)
+    {
+        if (!IsAlive(unit) || _owner[unit] != player || _buildingTypes.ContainsKey(_typeId[unit]) || _speedPerTick[unit] <= Fix64.Zero
+            || GetInnovationsHeld(player, researchId) <= 0
+            || !_researches.TryGetValue(researchId, out ResearchType? research)
+            || research.Effect is not { Kind: ResearchEffectKind.Innovation } effect
+            || _innovated.ContainsKey((player, _typeId[unit])))
+        {
+            return;
+        }
+
+        _innovationsHeld[(player, researchId)]--;
+        _innovated[(player, _typeId[unit])] = effect.Group;
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            if (_alive[other] && _owner[other] == player && _typeId[other] == _typeId[unit])
+            {
+                ApplyInnovation(other);
+            }
+        }
+    }
+
+    /// <summary>Gives a unit what the innovation of its type adds.</summary>
+    private void ApplyInnovation(int unit)
+    {
+        if (!_innovated.TryGetValue((_owner[unit], _typeId[unit]), out int kind))
+        {
+            return;
+        }
+
+        switch ((InnovationKind)kind)
+        {
+            case InnovationKind.Attack:
+                _attackDamage[unit] = _attackDamage[unit] * 3 / 2;
+                break;
+            case InnovationKind.HitPoints:
+                _maxHitPoints[unit] = _maxHitPoints[unit] * 3 / 2;
+                _hitPoints[unit] = _hitPoints[unit] * 3 / 2;
+                break;
+            case InnovationKind.Range:
+                _attackRange[unit] = _attackRange[unit] * Fix64.FromRatio(3, 2);
+                break;
+            case InnovationKind.Speed:
+                _speedPerTick[unit] = _speedPerTick[unit] * Fix64.FromRatio(3, 2);
+                break;
+        }
+    }
+
+    /// <summary>What training a type costs a player, after a cost-reduction innovation.</summary>
+    private UnitType CostFor(int player, UnitType type) =>
+        _innovated.TryGetValue((player, type.TypeId), out int kind) && kind == (int)InnovationKind.CostReduction
+            ? type with { Wood = type.Wood / 2, Stone = type.Stone / 2, Food = type.Food / 2, Gold = type.Gold / 2 }
+            : type;
+
+    /// <summary>The training cost of a type for a player, after innovations.</summary>
+    public (int Wood, int Stone, int Food, int Gold) GetTrainCost(int player, int typeId)
+    {
+        if (!_unitTypes.TryGetValue(typeId, out UnitType type))
+        {
+            return default;
+        }
+
+        UnitType cost = CostFor(player, type);
+        return (cost.Wood, cost.Stone, cost.Food, cost.Gold);
+    }
+
+    private void MixResearchState(Action<long> mix)
+    {
+        mix(_researched.Count);
+        foreach ((int player, int research) in _researched)
+        {
+            mix(player);
+            mix(research);
+        }
+
+        foreach ((int player, int[] bonus) in _gatherBonus)
+        {
+            mix(player);
+            foreach (int percent in bonus)
+            {
+                mix(percent);
+            }
+        }
+
+        foreach ((int player, int bonus) in _incomeBonus)
+        {
+            mix(player);
+            mix(bonus);
+        }
+
+        foreach (((int player, int research), int count) in _innovationsHeld)
+        {
+            mix(player);
+            mix(research);
+            mix(count);
+        }
+
+        foreach (((int player, int type), int kind) in _innovated)
+        {
+            mix(player);
+            mix(type);
+            mix(kind);
+        }
+    }
+}

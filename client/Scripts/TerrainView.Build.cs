@@ -34,6 +34,9 @@ public sealed record Research(int Id, string Name, string? Icon, int Slot, Train
 
     /// <summary>The town centre type of the new nation, or -1.</summary>
     public int NewTownCenter { get; init; } = -1;
+
+    /// <summary>For a technology or innovation, what it does; null for an advance to the next epoch.</summary>
+    public ResearchEffect? Effect { get; init; }
 }
 
 /// <summary>
@@ -117,7 +120,7 @@ public partial class TerrainView
     /// Automated check: the citizens of a player start the first building they can make (a house
     /// when there is one) on free ground near their town centre. Returns a one-line summary.
     /// </summary>
-    public string RunBuildTest(int player)
+    public string RunBuildTest(int player, string? buildingName = null)
     {
         if (_world is null)
         {
@@ -150,7 +153,8 @@ public partial class TerrainView
             return $"Build test: the citizens of player {player} have nothing to build";
         }
 
-        Production choice = buildings.Find(item => item.Name.Contains("House", StringComparison.OrdinalIgnoreCase)) ?? buildings[0];
+        Production choice = buildings.Find(item => item.Name.Contains(buildingName ?? "House", StringComparison.OrdinalIgnoreCase)
+            && _world.IsTypeAvailable(player, item.TypeId)) ?? buildings[0];
         for (int ring = 5; ring < 14 && builders.Count > 0; ring++)
         {
             for (int step = 0; step < 8; step++)
@@ -197,7 +201,7 @@ public partial class TerrainView
                 continue;
             }
 
-            Research? research = researches.Find(item => item.FromEpoch == _world.GetEpoch(player)
+            Research? research = researches.Find(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null
                 && (nation is null || item.Becomes is null || item.Becomes.AdvanceName.Equals(nation, StringComparison.OrdinalIgnoreCase)));
             if (research is null)
             {
@@ -315,10 +319,10 @@ public partial class TerrainView
                 foreach (Research research in researches)
                 {
                     world.DefineResearch(new ResearchType(
-                        research.Id, research.Makers, research.FromEpoch, research.FromEpoch + 1,
+                        research.Id, research.Makers, research.FromEpoch, research.Effect is null ? research.FromEpoch + 1 : research.FromEpoch,
                         research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
                         Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
-                        research.Conversions));
+                        research.Conversions) { Effect = research.Effect });
                     if (research.NewTownCenter >= 0)
                     {
                         // What the new nation can make has to be known before anyone becomes it.
@@ -630,7 +634,8 @@ public partial class TerrainView
         {
             foreach (Research research in researches)
             {
-                if (research.FromEpoch != _world.GetEpoch(_humanPlayer))
+                if (research.FromEpoch != _world.GetEpoch(_humanPlayer)
+                    || (research.Effect is { Kind: not ResearchEffectKind.Innovation } && _world.HasResearched(_humanPlayer, research.Id)))
                 {
                     continue;
                 }
@@ -644,7 +649,7 @@ public partial class TerrainView
                 bool running = _world.IsResearching(_humanPlayer, research.Id);
                 _hudButtons.Add(new HudButton(
                     place, research.Icon, research.Name, $"{research.Name} ({CostText(research.Cost)})",
-                    !_world.IsAdvancing(_humanPlayer) && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
+                    (research.Effect is null ? !_world.IsAdvancing(_humanPlayer) : !running) && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
                     _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f));
                 _hudActions.Add(('r', research.Id));
             }
@@ -706,7 +711,8 @@ public partial class TerrainView
         {
             if (_researchAt.TryGetValue(_world.GetTypeId(_selected[0]), out List<Research>? offered))
             {
-                _humanAdvance = offered.Find(item => item.Id == typeId) ?? _humanAdvance;
+                Research? chosen = offered.Find(item => item.Id == typeId);
+                _humanAdvance = chosen is { Effect: null } ? chosen : _humanAdvance;
             }
 
             _world.Enqueue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _selected[0] }, FixVector2.Zero, typeId));

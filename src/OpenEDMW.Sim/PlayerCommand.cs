@@ -44,7 +44,77 @@ public enum CommandType
     /// <c>TargetUnitId</c> is the granary. Each plot costs its wood again.
     /// </summary>
     Replant = 10,
+
+    /// <summary>
+    /// Give a stored innovation to a type of unit: <c>TargetUnitId</c> is the innovation's
+    /// research number and the first of <c>UnitIds</c> is a unit of the type that gets it. All
+    /// the player's units of that type have it from then on; a type takes one innovation only.
+    /// </summary>
+    GiveInnovation = 11,
 }
+
+/// <summary>What a finished research does besides moving the player to another epoch.</summary>
+public enum ResearchEffectKind
+{
+    /// <summary>Gatherers of one group work faster by a percentage.</summary>
+    GatherRate = 1,
+
+    /// <summary>Buildings that make resources by themselves make more by a percentage.</summary>
+    IncomeRate = 2,
+
+    /// <summary>The player stores an innovation to give to one type of unit later.</summary>
+    Innovation = 3,
+}
+
+/// <summary>Which gatherers a gather-rate technology speeds up.</summary>
+public enum GatherGroup
+{
+    /// <summary>Woodcutters.</summary>
+    Wood = 0,
+
+    /// <summary>Gold miners.</summary>
+    Gold = 1,
+
+    /// <summary>Stone miners.</summary>
+    Stone = 2,
+
+    /// <summary>Iron miners.</summary>
+    Iron = 3,
+
+    /// <summary>Farmers on farm plots.</summary>
+    Farm = 4,
+
+    /// <summary>Food from bushes and animals.</summary>
+    Forage = 5,
+
+    /// <summary>Fishing boats.</summary>
+    Fish = 6,
+}
+
+/// <summary>What an innovation improves in the type of unit it is given to.</summary>
+public enum InnovationKind
+{
+    /// <summary>Half as much attack again.</summary>
+    Attack = 0,
+
+    /// <summary>Half as many hit points again.</summary>
+    HitPoints = 1,
+
+    /// <summary>Half as much range again.</summary>
+    Range = 2,
+
+    /// <summary>Half as fast again.</summary>
+    Speed = 3,
+
+    /// <summary>Costs half as much to train.</summary>
+    CostReduction = 4,
+}
+
+/// <summary>The effect of a technology or innovation.</summary>
+/// <param name="Kind">What sort of effect.</param>
+/// <param name="Group">For gather rates the <see cref="GatherGroup"/>; for innovations the <see cref="InnovationKind"/>.</param>
+/// <param name="Percent">The size of a rate increase in percent.</param>
+public sealed record ResearchEffect(ResearchEffectKind Kind, int Group, int Percent);
 
 /// <summary>
 /// The farm plots that a granary plants around itself once it is finished. Plots are resource
@@ -114,7 +184,14 @@ public sealed record ResearchType(
     int Food,
     int Gold,
     int Ticks,
-    IReadOnlyDictionary<int, int>? Conversions = null);
+    IReadOnlyDictionary<int, int>? Conversions = null)
+{
+    /// <summary>
+    /// For a technology or innovation, what it does. Such researches leave the epoch alone, may
+    /// run beside an advance, and a player researches each technology once.
+    /// </summary>
+    public ResearchEffect? Effect { get; init; }
+}
 
 /// <summary>A kind of building that units can put up.</summary>
 /// <param name="TypeId">Object type from the game's object table.</param>

@@ -5,7 +5,7 @@ namespace OpenEDMW.Sim;
 /// only fixed-point maths and changes only through <see cref="PlayerCommand"/>s, so two computers
 /// given the same commands stay in exactly the same state.
 /// </summary>
-public sealed class SimWorld
+public sealed partial class SimWorld
 {
     /// <summary>Simulation steps per second.</summary>
     public const int TicksPerSecond = 20;
@@ -254,7 +254,7 @@ public sealed class SimWorld
 
             foreach (int queued in _trainQueue[unit])
             {
-                if (queued < 0)
+                if (queued < 0 && _researches.TryGetValue(-queued, out ResearchType? queuedResearch) && queuedResearch.Effect is null)
                 {
                     return true;
                 }
@@ -769,6 +769,7 @@ public sealed class SimWorld
         }
 
         Mix(_farmPlots.Count);
+        MixResearchState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -877,7 +878,7 @@ public sealed class SimWorld
                             || type.TrainedAtTypeId != _typeId[unit]
                             || _buildLeft[unit] > 0
                             || !IsTypeAvailable(command.PlayerId, type.TypeId)
-                            || !TryPay(command.PlayerId, type))
+                            || !TryPay(command.PlayerId, CostFor(command.PlayerId, type)))
                         {
                             continue;
                         }
@@ -898,7 +899,7 @@ public sealed class SimWorld
                             && _researches.TryGetValue(command.TargetUnitId, out ResearchType? research)
                             && research.FromEpoch == GetEpoch(command.PlayerId)
                             && research.AtTypeIds.Contains(_typeId[unit])
-                            && !IsAdvancing(command.PlayerId)
+                            && (research.Effect is null ? !IsAdvancing(command.PlayerId) : !HasResearched(command.PlayerId, research.Id) && !IsResearching(command.PlayerId, research.Id))
                             && TryPay(command.PlayerId, new UnitType(0, default, Fix64.Zero, 0, 0, 0, research.Wood, research.Stone, research.Food, research.Gold, 0)))
                         {
                             _trainQueue[unit].Add(-research.Id);
@@ -912,6 +913,13 @@ public sealed class SimWorld
                         && _owner[command.TargetUnitId] == command.PlayerId)
                     {
                         SendBuilders(command, command.TargetUnitId);
+                    }
+
+                    break;
+                case CommandType.GiveInnovation:
+                    if (command.UnitIds.Count > 0)
+                    {
+                        GiveInnovation(command.PlayerId, command.TargetUnitId, command.UnitIds[0]);
                     }
 
                     break;
@@ -1409,7 +1417,7 @@ public sealed class SimWorld
                 && _incomes.TryGetValue(_typeId[unit], out BuildingIncome income)
                 && (Tick + 1) % income.IntervalTicks == 0)
             {
-                AddToStockpile(_owner[unit], income.Kind, income.Amount);
+                AddToStockpile(_owner[unit], income.Kind, income.Amount * (100 + IncomeBonus(_owner[unit])) / 100);
             }
         }
     }
@@ -1528,6 +1536,12 @@ public sealed class SimWorld
             {
                 _trainProgress[unit] = 0;
                 queue.RemoveAt(0);
+                if (research.Effect is not null)
+                {
+                    FinishTechnology(_owner[unit], research);
+                    return;
+                }
+
                 SetEpoch(_owner[unit], Math.Max(GetEpoch(_owner[unit]), research.ToEpoch));
                 if (research.Conversions is { Count: > 0 })
                 {
@@ -1574,6 +1588,7 @@ public sealed class SimWorld
 
         FixVector2 position = found ? NavGrid.CellCenter(spotX, spotY) : new FixVector2(_x[unit], _y[unit]);
         int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
+        ApplyInnovation(spawned);
         if (type.CarryCapacity > 0)
         {
             MakeGatherer(spawned, type.CarryCapacity, type.TicksPerResource);
@@ -1665,10 +1680,10 @@ public sealed class SimWorld
                 {
                     _facingX[unit] = _nodeX[node] - _x[unit];
                     _facingY[unit] = _nodeY[node] - _y[unit];
-                    _gatherProgress[unit]++;
-                    if (_gatherProgress[unit] >= _ticksPerResource[unit])
+                    _gatherProgress[unit] += 100 + GatherBonus(_owner[unit], node);
+                    if (_gatherProgress[unit] >= _ticksPerResource[unit] * 100)
                     {
-                        _gatherProgress[unit] = 0;
+                        _gatherProgress[unit] -= _ticksPerResource[unit] * 100;
                         _nodeAmount[node]--;
                         _carryAmount[unit]++;
                     }

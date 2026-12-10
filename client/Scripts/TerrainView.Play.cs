@@ -189,6 +189,7 @@ public partial class TerrainView
             _tickAccumulator -= TickSeconds;
             _world.Step();
             RunComputerPlayers();
+            StepTechTest();
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
@@ -747,6 +748,10 @@ public partial class TerrainView
         }
 
         text.Append($"; {_world.FarmPlots.Count} farm plots, {farmed} with a farmer");
+        if (TechTestText() is { Length: > 0 } techText)
+        {
+            text.Append($"\n{techText}");
+        }
         return text.ToString();
     }
 
@@ -1504,6 +1509,14 @@ void fragment() {
         {
             _distance *= 1.14f;
             UpdateCamera();
+        }
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && GiveInnovationAt(button.Position))
+        {
+            return;
+        }
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && _givingInnovation >= 0)
+        {
+            _givingInnovation = -1;
         }
         else if (button.ButtonIndex == MouseButton.Left && button.Pressed)
         {

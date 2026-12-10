@@ -27,6 +27,9 @@ public enum TechKind
     /// <summary>An upgrade of a unit line.</summary>
     Upgrade = 7,
 
+    /// <summary>An innovation ("IMP-", researched at the armoury) or a classified project ("1Shot-", at the university).</summary>
+    Project = 8,
+
     /// <summary>A civilization power.</summary>
     CivilizationPower = 11,
 

@@ -145,7 +145,7 @@ public partial class TerrainView
             if (!advancing && _researchAt.TryGetValue(type, out List<Research>? researches))
             {
                 // With several ways forward (the modern nations), each computer player keeps to one by its number.
-                List<Research> open = researches.FindAll(item => item.FromEpoch == _world.GetEpoch(player));
+                List<Research> open = researches.FindAll(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null);
                 if (open.Count > 0)
                 {
                     Research pick = open[player % open.Count];
@@ -155,6 +155,20 @@ public partial class TerrainView
                         advancing = true;
                         continue;
                     }
+                }
+            }
+
+            if (_researchAt.TryGetValue(type, out List<Research>? technologies))
+            {
+                // Economy technologies, when there is enough to spare for twice their price.
+                Research? tech = technologies.Find(item => item.FromEpoch == _world.GetEpoch(player)
+                    && item.Effect is { Kind: ResearchEffectKind.GatherRate or ResearchEffectKind.IncomeRate }
+                    && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
+                    && CanPay(player, item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }));
+                if (tech is not null)
+                {
+                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, tech.Id));
+                    continue;
                 }
             }
 
@@ -231,7 +245,7 @@ public partial class TerrainView
                 }
 
                 if (_researchAt.TryGetValue(type, out List<Research>? researches)
-                    && researches.Exists(item => item.FromEpoch == _world.GetEpoch(player)))
+                    && researches.Exists(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null))
                 {
                     canAdvance = true;
                 }

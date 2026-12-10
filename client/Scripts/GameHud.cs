@@ -52,6 +52,7 @@ public sealed partial class GameHud : Control
     private Rect2 _idleArea;
     private readonly List<(string? Icon, float Health)> _selectedUnits = new();
     private readonly List<Rect2> _unitAreas = new();
+    private readonly List<(Rect2 Area, string Tip)> _storedAreas = new();
     private Rect2 _speedArea;
     private Vector2 _pointer = new(-1f, -1f);
     private bool _draggingMap;
@@ -149,6 +150,14 @@ public sealed partial class GameHud : Control
             }
         }
 
+        foreach ((Rect2 area, string tip) in _storedAreas)
+        {
+            if (area.HasPoint(atPosition))
+            {
+                return tip;
+            }
+        }
+
         if (_menuArea.HasPoint(atPosition))
         {
             return "Game menu (Escape)";
@@ -211,6 +220,15 @@ public sealed partial class GameHud : Control
             }
         }
 
+        for (int i = 0; i < _storedAreas.Count; i++)
+        {
+            if (_storedAreas[i].Area.HasPoint(button.Position))
+            {
+                Source.HudUseStored(i);
+                return;
+            }
+        }
+
         for (int i = 0; i < _unitAreas.Count; i++)
         {
             if (_unitAreas[i].HasPoint(button.Position))
@@ -258,6 +276,7 @@ public sealed partial class GameHud : Control
         _solid.Clear();
         _buttonAreas.Clear();
         _unitAreas.Clear();
+        _storedAreas.Clear();
         DrawPanels();
         DrawNumbers(source);
         DrawSelection(source);
@@ -266,6 +285,48 @@ public sealed partial class GameHud : Control
         DrawMap(source);
         DrawSideButtons(source);
         DrawClock(source);
+        DrawStored(source);
+    }
+
+    /// <summary>
+    /// Researched innovations waiting to be given out, as the game's manual places them: icons at
+    /// the top left of the screen, with how many there are. The size and spacing are mine.
+    /// </summary>
+    private void DrawStored(IHudSource source)
+    {
+        IReadOnlyList<HudButton> stored = source.HudStored;
+        float size = Mathf.Round(Unit * 0.06f);
+        for (int i = 0; i < stored.Count; i++)
+        {
+            HudButton item = stored[i];
+            var area = new Rect2(8f, 8f + (i * (size + 6f)), size, size);
+            bool chosen = item.Progress >= 0f;
+            bool hover = area.HasPoint(_pointer);
+            DrawRect(area, new Color(0.08f, 0.07f, 0.06f, 0.85f));
+            Texture2D? picture = item.Icon is null ? null : TextureOf(item.Icon);
+            if (picture is not null)
+            {
+                DrawTextureRect(picture, Fit(area.Grow(-2f), picture.GetSize()), false, hover ? new Color(1.25f, 1.25f, 1.15f) : Colors.White);
+            }
+            else
+            {
+                DrawMultilineString(_fontFor(null), new Vector2(area.Position.X + 2f, area.Position.Y + 12f), item.Name, HorizontalAlignment.Center, size - 4f, 9, 4, Colors.White);
+            }
+
+            DrawRect(area, chosen ? new Color(0.3f, 1f, 0.35f) : hover ? new Color(0.95f, 0.8f, 0.2f) : new Color(0.55f, 0.42f, 0.28f), false, chosen || hover ? 2f : 1f);
+            if (item.Queued > 1)
+            {
+                Font face = _fontFor(null);
+                int textSize = Math.Max(9, Mathf.RoundToInt(size * 0.28f));
+                string text = item.Queued.ToString(CultureInfo.InvariantCulture);
+                var at = new Vector2(area.Position.X + 3f, area.End.Y - 3f);
+                DrawString(face, at + Vector2.One, text, HorizontalAlignment.Left, -1f, textSize, Colors.Black);
+                DrawString(face, at, text, HorizontalAlignment.Left, -1f, textSize, new Color(1f, 0.9f, 0.3f));
+            }
+
+            _storedAreas.Add((area, item.Tip));
+            _solid.Add(area);
+        }
     }
 
     /// <summary>The height in pixels that one whole form height takes: the window's, or less on a screen narrower than 4:3.</summary>
