@@ -52,6 +52,18 @@ public interface IMenuFormHost
     /// <summary>The mouse wheel turned over the form, by a number of steps (down is positive). True when the form changed.</summary>
     bool Scrolled(int steps);
 
+    /// <summary>Where a slider stands and how many steps it has (0 to steps); null leaves it out.</summary>
+    int? SliderOf(UiControl control, out int steps)
+    {
+        steps = 0;
+        return null;
+    }
+
+    /// <summary>The user moved a slider to a step.</summary>
+    void Slid(UiControl control, int value)
+    {
+    }
+
     /// <summary>
     /// Where the form shows a scroll bar for rows that do not all fit, and how far it is
     /// scrolled: the first row on show, the rows on show and the rows there are. False for none.
@@ -229,7 +241,44 @@ public partial class OriginalMenu
             }
 
             case SliderKind:
+            {
+                int? value = host.SliderOf(control, out int steps);
+                if (value is null || steps < 1)
+                {
+                    return true;
+                }
+
+                var slider = new HSlider
+                {
+                    MinValue = 0,
+                    MaxValue = steps,
+                    Step = 1,
+                    Value = value.Value,
+                    TickCount = steps + 1,
+                    TicksOnBorders = true,
+                    MouseDefaultCursorShape = CursorShape.PointingHand,
+                };
+                // Gold like the game's frames, on a dark groove.
+                slider.AddThemeStyleboxOverride("slider", new StyleBoxFlat
+                {
+                    BgColor = new Color(0.08f, 0.07f, 0.05f, 0.9f),
+                    BorderColor = new Color(0.82f, 0.68f, 0.2f),
+                    BorderWidthLeft = 1, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1,
+                    ContentMarginTop = 3, ContentMarginBottom = 3,
+                });
+                slider.AddThemeStyleboxOverride("grabber_area", new StyleBoxFlat { BgColor = new Color(0.82f, 0.68f, 0.2f, 0.85f), ContentMarginTop = 3, ContentMarginBottom = 3 });
+                slider.AddThemeStyleboxOverride("grabber_area_highlight", new StyleBoxFlat { BgColor = new Color(0.93f, 0.79f, 0.03f), ContentMarginTop = 3, ContentMarginBottom = 3 });
+                slider.ValueChanged += changed =>
+                {
+                    host.Slid(control, (int)Math.Round(changed));
+                    HostedChange?.Invoke();
+                };
+                string tip = control.TooltipId > 0 ? _strings.Text(control.TooltipId) : string.Empty;
+                slider.MouseEntered += () => SetNote(tip);
+                slider.MouseExited += () => SetNote(string.Empty);
+                Place(slider, control.Rect, font);
                 return true;
+            }
 
             case (int)UiControlKind.Button when text.Length == 0:
                 return true;

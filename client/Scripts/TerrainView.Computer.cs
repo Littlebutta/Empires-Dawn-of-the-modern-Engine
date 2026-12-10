@@ -12,31 +12,102 @@ namespace OpenEDMW.Client;
 /// </summary>
 public partial class TerrainView
 {
-    /// <summary>How often each computer player thinks, in simulation ticks (two seconds).</summary>
-    private const int ComputerThinkTicks = 40;
+    /// <summary>How each computer player plays. Players get a style by their number, so every computer in a game agrees.</summary>
+    public enum ComputerStyle
+    {
+        /// <summary>A bit of everything, as before.</summary>
+        Balanced,
 
-    /// <summary>The most citizens a computer player ever keeps, whatever its needs.</summary>
-    private const int ComputerCitizenLimit = 80;
+        /// <summary>Economy first: many citizens, ages up early, attacks late with a big army.</summary>
+        Boomer,
 
-    /// <summary>How many soldiers a computer player gathers before it marches on the nearest enemy.</summary>
-    private const int ComputerArmySize = 8;
+        /// <summary>Soldiers early and often: several barracks, small cheap armies sent at once.</summary>
+        Rusher,
+
+        /// <summary>Walls itself in with towers and a fortress, defends, attacks only with a large army.</summary>
+        Turtle,
+
+        /// <summary>Horsemen: stables first, fast small groups that go for the enemy's citizens.</summary>
+        Raider,
+    }
 
     /// <summary>
-    /// What a computer player builds, in order, by words in the building's name, with how many of each it wants.
-    /// The first entry its citizens can build and it does not have enough of is started next.
+    /// The computer players' difficulty, 0 (easiest) to 4 (hardest), from the lobby slider. It changes
+    /// how often they think, how many citizens they keep and how big their armies grow; at no level do
+    /// they get free resources or see through the fog of war (Devin, 2026-12-10).
     /// </summary>
+    public int ComputerDifficulty { get; set; } = 2;
+
+    /// <summary>Style of each computer player, when set from outside; otherwise by the player's number.</summary>
+    public Dictionary<int, ComputerStyle> ComputerStyles { get; } = new();
+
+    private static readonly int[] ThinkTicksByDifficulty = { 80, 60, 40, 30, 20 };
+    private static readonly int[] CitizenLimitByDifficulty = { 24, 40, 60, 80, 100 };
+    private static readonly float[] ArmyScaleByDifficulty = { 0.6f, 0.8f, 1f, 1.2f, 1.4f };
+
+    /// <summary>How often each computer player thinks, in simulation ticks.</summary>
+    private int ComputerThinkTicks => ThinkTicksByDifficulty[Math.Clamp(ComputerDifficulty, 0, 4)];
+
+    /// <summary>The most citizens a computer player ever keeps, whatever its needs.</summary>
+    private int ComputerCitizenLimit => CitizenLimitByDifficulty[Math.Clamp(ComputerDifficulty, 0, 4)];
+
+    /// <summary>The style a computer player plays.</summary>
+    public ComputerStyle StyleOf(int player) =>
+        ComputerStyles.TryGetValue(player, out ComputerStyle style) ? style : (ComputerStyle)(((player * 3) + 1) % 5);
+
+    /// <summary>How many soldiers a computer player gathers before it marches out.</summary>
+    private int ComputerArmySize(int player)
+    {
+        int size = StyleOf(player) switch
+        {
+            ComputerStyle.Boomer => 14,
+            ComputerStyle.Rusher => 5,
+            ComputerStyle.Turtle => 16,
+            ComputerStyle.Raider => 6,
+            _ => 8,
+        };
+        return Math.Max(3, (int)MathF.Round(size * ArmyScaleByDifficulty[Math.Clamp(ComputerDifficulty, 0, 4)]));
+    }
+
+    /// <summary>What each style builds, in order, by words in the building's name, with how many of each it wants.</summary>
+    private static (string Name, int Count)[] BuildOrderOf(ComputerStyle style) => style switch
+    {
+        ComputerStyle.Boomer => BoomerBuildOrder,
+        ComputerStyle.Rusher => RusherBuildOrder,
+        ComputerStyle.Turtle => TurtleBuildOrder,
+        ComputerStyle.Raider => RaiderBuildOrder,
+        _ => ComputerBuildOrder,
+    };
+
+    /// <summary>What a balanced computer player builds. The first entry its citizens can build and it does not have enough of is started next.</summary>
     private static readonly (string Name, int Count)[] ComputerBuildOrder =
     {
-        ("House", 1),
-        ("Barracks", 1),
-        ("Granary", 1),
-        ("House", 2),
-        ("Stable", 1),
-        ("House", 3),
-        ("Archery", 1),
-        ("Siege", 1),
-        ("House", 5),
-        ("Barracks", 2),
+        ("House", 1), ("Barracks", 1), ("Granary", 1), ("House", 2), ("Stable", 1), ("House", 3),
+        ("Archery", 1), ("Siege", 1), ("House", 5), ("Barracks", 2),
+    };
+
+    private static readonly (string Name, int Count)[] BoomerBuildOrder =
+    {
+        ("House", 1), ("Granary", 1), ("House", 2), ("Barracks", 1), ("House", 3), ("Granary", 2),
+        ("Stable", 1), ("House", 4), ("Archery", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
+    };
+
+    private static readonly (string Name, int Count)[] RusherBuildOrder =
+    {
+        ("Barracks", 1), ("House", 1), ("Barracks", 2), ("Granary", 1), ("House", 2), ("Archery", 1),
+        ("House", 3), ("Barracks", 3), ("Stable", 1), ("House", 5), ("Siege", 1),
+    };
+
+    private static readonly (string Name, int Count)[] TurtleBuildOrder =
+    {
+        ("House", 1), ("Barracks", 1), ("Granary", 1), ("Tower", 1), ("House", 2), ("Tower", 2), ("Archery", 1),
+        ("Tower", 3), ("House", 3), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
+    };
+
+    private static readonly (string Name, int Count)[] RaiderBuildOrder =
+    {
+        ("House", 1), ("Stable", 1), ("Granary", 1), ("House", 2), ("Stable", 2), ("House", 3),
+        ("Barracks", 1), ("Archery", 1), ("House", 5), ("Stable", 3),
     };
 
     /// <summary>The resources a computer player gathers, with how much of each it likes to hold against the others.</summary>
@@ -105,14 +176,24 @@ public partial class TerrainView
             }
         }
 
+        ComputerStyle style = StyleOf(player);
+        bool advancing = _world.IsAdvancing(player);
+        // What the next age costs: computer players save up for it before they spend on soldiers and
+        // technologies (a rusher only once its first army is out).
+        TrainCost reserve = advancing || (style == ComputerStyle.Rusher && CountSoldiers(player) < ComputerArmySize(player))
+            ? default
+            : NextAdvanceCost(player);
+
         foreach (int id in idle)
         {
-            // The neediest resource first; when the map has none of it left in reach, the next one.
+            // The neediest resource first, counting what the next age still needs; when the map has
+            // none of it left in reach, the next one.
             var order = new List<(ResourceKind Kind, long Need)>();
             foreach ((ResourceKind kind, int weight) in ComputerWants)
             {
-                long held = _world.GetStockpile(player, kind) + (workers.GetValueOrDefault(kind) * 150L);
-                order.Add((kind, held / weight));
+                long held = _world.GetStockpile(player, kind) + (workers.GetValueOrDefault(kind) * 150L) - CostOf(reserve, kind);
+                int styleWeight = style == ComputerStyle.Turtle && kind == ResourceKind.Stone ? weight + 2 : weight;
+                order.Add((kind, held / styleWeight));
             }
 
             order.Sort((a, b) => a.Need != b.Need ? a.Need.CompareTo(b.Need) : a.Kind.CompareTo(b.Kind));
@@ -128,11 +209,10 @@ public partial class TerrainView
             }
         }
 
-        ComputerBuild(player, idle.Count > 0 ? idle : null);
-        ComputerArmy(player);
+        ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
+        bool threatened = ComputerArmy(player);
 
-        bool advancing = _world.IsAdvancing(player);
-        int wanted = WantedCitizens(player, advancing);
+        int wanted = WantedCitizens(player, advancing) + (style == ComputerStyle.Boomer ? 6 : 0);
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != player
@@ -165,7 +245,7 @@ public partial class TerrainView
                 Research? tech = technologies.Find(item => item.FromEpoch == _world.GetEpoch(player)
                     && item.Effect is { Kind: ResearchEffectKind.GatherRate or ResearchEffectKind.IncomeRate }
                     && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
-                    && CanPay(player, item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }));
+                    && CanPay(player, Add(item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve)));
                 if (tech is not null)
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, tech.Id));
@@ -190,12 +270,14 @@ public partial class TerrainView
                 continue;
             }
 
-            // A military building: train the dearest soldier it can pay for while keeping enough for the next advance.
+            // A military building: train the dearest soldier it can pay for while keeping enough for the next
+            // advance (a rusher the cheapest, for numbers). Under attack the savings are spent too.
             Production? soldier = null;
+            TrainCost keep = threatened ? default : reserve;
             foreach (Production item in makes)
             {
-                if (_world.IsTypeAvailable(player, item.TypeId) && CanPay(player, item.Cost)
-                    && (soldier is null || Total(item.Cost) > Total(soldier.Cost)))
+                if (_world.IsTypeAvailable(player, item.TypeId) && CanPay(player, Add(item.Cost, keep))
+                    && (soldier is null || (style == ComputerStyle.Rusher ? Total(item.Cost) < Total(soldier.Cost) : Total(item.Cost) > Total(soldier.Cost))))
                 {
                     soldier = item;
                 }
@@ -286,7 +368,7 @@ public partial class TerrainView
     private static int Total(TrainCost cost) => cost.Wood + cost.Stone + cost.Food + cost.Gold;
 
     /// <summary>Starts the next building of the build order when nothing of the player's is being built.</summary>
-    private void ComputerBuild(int player, List<int>? idle)
+    private void ComputerBuild(int player, List<int>? idle, TrainCost reserve)
     {
         if (_world is null)
         {
@@ -340,8 +422,10 @@ public partial class TerrainView
             return;
         }
 
-        foreach ((string name, int count) in ComputerBuildOrder)
+        int entry = 0;
+        foreach ((string name, int count) in BuildOrderOf(StyleOf(player)))
         {
+            entry++;
             Production? choice = can.Find(item => item.Name.Contains(name, StringComparison.OrdinalIgnoreCase)
                 && _world.IsTypeAvailable(player, item.TypeId)
                 && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary"));
@@ -350,7 +434,8 @@ public partial class TerrainView
                 continue;
             }
 
-            if (!CanPay(player, choice.Cost))
+            // The first few buildings go up at once; later ones wait while the next age is saved for.
+            if (!CanPay(player, entry <= 3 ? choice.Cost : Add(choice.Cost, reserve)))
             {
                 return;
             }
@@ -382,20 +467,44 @@ public partial class TerrainView
         }
     }
 
-    /// <summary>Sends the player's idle soldiers at the nearest enemy once there are enough of them.</summary>
-    private void ComputerArmy(int player)
+    /// <summary>
+    /// The player's soldiers: they defend the home ground against enemies seen near it, and once there are
+    /// enough of them they march on the nearest enemy the player knows of. Computer players see only what
+    /// their own units see; with no enemy in sight the army goes to look for one. True when enemies are
+    /// near home.
+    /// </summary>
+    private bool ComputerArmy(int player)
     {
         if (_world is null)
         {
-            return;
+            return false;
         }
 
+        ComputerStyle style = StyleOf(player);
         var idle = new List<int>();
         int army = 0;
         Vector2 centre = Vector2.Zero;
+        Vector2 home = Vector2.Zero;
+        bool homeFound = false;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (!_world.IsAlive(id) || _world.GetOwner(id) != player || _playUnits[id].Building || _world.IsGatherer(id))
+            if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+            {
+                continue;
+            }
+
+            if (_playUnits[id].Building)
+            {
+                if (!homeFound)
+                {
+                    home = _playUnits[id].Current;
+                    homeFound = true;
+                }
+
+                continue;
+            }
+
+            if (_world.IsGatherer(id))
             {
                 continue;
             }
@@ -408,9 +517,40 @@ public partial class TerrainView
             }
         }
 
-        if (army < ComputerArmySize || idle.Count == 0)
+        // Defence first: the nearest enemy the player can see close to its buildings.
+        int intruder = -1;
+        float nearest = DefenceRange * DefenceRange;
+        if (homeFound)
         {
-            return;
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (!IsKnownEnemy(player, id))
+                {
+                    continue;
+                }
+
+                float distance = _playUnits[id].Current.DistanceSquaredTo(home);
+                if (distance < nearest)
+                {
+                    nearest = distance;
+                    intruder = id;
+                }
+            }
+        }
+
+        if (intruder >= 0)
+        {
+            if (idle.Count > 0)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, intruder));
+            }
+
+            return true;
+        }
+
+        if (army < ComputerArmySize(player) || idle.Count == 0)
+        {
+            return false;
         }
 
         centre /= army;
@@ -418,13 +558,18 @@ public partial class TerrainView
         float best = float.MaxValue;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            int owner = _world.IsAlive(id) ? _world.GetOwner(id) : SimWorld.NeutralPlayer;
-            if (owner == SimWorld.NeutralPlayer || owner == player)
+            if (!IsKnownEnemy(player, id))
             {
                 continue;
             }
 
             float distance = _playUnits[id].Current.DistanceSquaredTo(centre);
+            if (style == ComputerStyle.Raider && _world.IsGatherer(id))
+            {
+                // Raiders go for citizens.
+                distance *= 0.15f;
+            }
+
             if (distance < best)
             {
                 best = distance;
@@ -436,7 +581,129 @@ public partial class TerrainView
         {
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
         }
+        else if (FindUnexplored(player, centre) is { } look)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, idle.ToArray(),
+                new FixVector2(Fix64.FromInt((int)look.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)look.Y) + Fix64.FromRatio(1, 2)), -1));
+        }
+
+        return false;
     }
+
+    /// <summary>How close to its buildings a computer player defends, in tiles.</summary>
+    private const float DefenceRange = 18f;
+
+    /// <summary>
+    /// True for an enemy unit or building the player knows of: a unit it sees now, or a building
+    /// standing on ground it has explored. Nothing else is known, as for a person.
+    /// </summary>
+    private bool IsKnownEnemy(int player, int id)
+    {
+        if (_world is null || !_world.IsAlive(id))
+        {
+            return false;
+        }
+
+        int owner = _world.GetOwner(id);
+        if (owner == SimWorld.NeutralPlayer || owner == player)
+        {
+            return false;
+        }
+
+        if (_playUnits[id].Building)
+        {
+            Vector2 at = _playUnits[id].Current;
+            return _world.IsTileExplored(player, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y));
+        }
+
+        return _world.IsUnitVisibleTo(player, id);
+    }
+
+    /// <summary>The unexplored tile nearest to a point, looked for on a coarse grid; null when the player has seen everything.</summary>
+    private Vector2? FindUnexplored(int player, Vector2 from)
+    {
+        if (_world is null)
+        {
+            return null;
+        }
+
+        Vector2? found = null;
+        float best = float.MaxValue;
+        for (int y = 2; y < _world.Grid.Height; y += 6)
+        {
+            for (int x = 2; x < _world.Grid.Width; x += 6)
+            {
+                if (_world.IsTileExplored(player, x, y) || !_world.Grid.IsWalkable(x, y))
+                {
+                    continue;
+                }
+
+                float distance = from.DistanceSquaredTo(new Vector2(x, y));
+                if (distance < best)
+                {
+                    best = distance;
+                    found = new Vector2(x, y);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Soldiers (units that do not gather) a player has.</summary>
+    private int CountSoldiers(int player)
+    {
+        if (_world is null)
+        {
+            return 0;
+        }
+
+        int soldiers = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            soldiers += _world.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && !_world.IsGatherer(id) ? 1 : 0;
+        }
+
+        return soldiers;
+    }
+
+    /// <summary>The price of the advance to the next age that the player's buildings offer now; nothing when there is none.</summary>
+    private TrainCost NextAdvanceCost(int player)
+    {
+        if (_world is null)
+        {
+            return default;
+        }
+
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != player || _world.IsUnderConstruction(id)
+                || !_researchAt.TryGetValue(_world.GetTypeId(id), out List<Research>? researches))
+            {
+                continue;
+            }
+
+            Research? advance = researches.Find(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null);
+            if (advance is not null)
+            {
+                return advance.Cost with { Milliseconds = 0 };
+            }
+        }
+
+        return default;
+    }
+
+    private static TrainCost Add(TrainCost a, TrainCost b) =>
+        new(a.Wood + b.Wood, a.Stone + b.Stone, a.Food + b.Food, a.Gold + b.Gold, a.Milliseconds);
+
+    private static int CostOf(TrainCost cost, ResourceKind kind) => kind switch
+    {
+        ResourceKind.Wood => cost.Wood,
+        ResourceKind.Stone => cost.Stone,
+        ResourceKind.Food => cost.Food,
+        ResourceKind.Gold => cost.Gold,
+        _ => 0,
+    };
 
     private bool CanPay(int player, TrainCost cost) =>
         _world is not null

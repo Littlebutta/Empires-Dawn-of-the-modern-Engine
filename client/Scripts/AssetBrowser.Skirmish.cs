@@ -167,7 +167,7 @@ public partial class AssetBrowser
             return;
         }
 
-        _lobby ??= new SkirmishLobby();
+        _lobby ??= new SkirmishLobby { Strings = id => _originalMenu?.TextOfString(id) };
         _originalMenu.RestingNote = _netLobby?.HelpText ?? string.Empty;
         if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _netLobby is not null ? _netLobby : _lobby))
         {
@@ -279,6 +279,7 @@ public partial class AssetBrowser
             case "M-SS Start Game Button":
                 if (_lobby is not null)
                 {
+                    _terrainView.ComputerDifficulty = _lobby.Difficulty;
                     StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors, _lobby.PlayerNations);
                 }
 

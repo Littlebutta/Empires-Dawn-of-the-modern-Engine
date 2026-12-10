@@ -42,6 +42,9 @@ public sealed record SceneryModel(
     /// <summary>Object type of the shot it fires; 0 for none.</summary>
     public int ProjectileId { get; init; }
 
+    /// <summary>Sounds of the unit's weapon from its unit definition (sword blows, bow and gun shots).</summary>
+    public IReadOnlyList<string> AttackSounds { get; init; } = Array.Empty<string>();
+
     /// <summary>The citizen's farming animation (unit slot 6).</summary>
     public AnimationRange Farm { get; init; }
 

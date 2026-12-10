@@ -147,6 +147,29 @@ public partial class TerrainView
         Sounds.PlayAny(sounds, loudness);
     }
 
+    /// <summary>The weapon sound of a unit's unit file (sword, bow, gun), once per attack.</summary>
+    private void PlayAttackSound(PlayUnit unit, int id)
+    {
+        if (Sounds is null || _world is null)
+        {
+            return;
+        }
+
+        int started = _world.GetLastAttackTick(id);
+        if (started < 0 || started == unit.AttackSoundTick)
+        {
+            return;
+        }
+
+        unit.AttackSoundTick = started;
+        IReadOnlyList<string> sounds = unit.Group.Model.AttackSounds;
+        float loudness = Loudness(unit.Current);
+        if (sounds.Count > 0 && loudness > 0.01f)
+        {
+            Sounds.PlayAny(sounds, loudness);
+        }
+    }
+
     private void PlayTrainedSound(int owner, SceneryModel model)
     {
         if (Sounds is null || (_humanPlayer >= 0 && owner != _humanPlayer))

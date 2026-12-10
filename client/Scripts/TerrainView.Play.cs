@@ -104,6 +104,9 @@ public partial class TerrainView
 
         public bool Gone { get; set; }
 
+        /// <summary>The attack whose weapon sound was played last (its starting tick).</summary>
+        public int AttackSoundTick { get; set; } = -1;
+
         /// <summary>True while the fog of war hides the unit from the human player.</summary>
         public bool FogHidden { get; set; }
 
@@ -758,7 +761,7 @@ public partial class TerrainView
             }
         }
 
-        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units and buildings alive, {moving} moving, {carrying} carried");
+        var text = new System.Text.StringBuilder($"Play summary: tick {_world.Tick}, {alive} of {_playUnits.Count} units and buildings alive, {moving} moving, {carrying} carried; {_trackCount} tracks, track kinds {string.Join("", _trackState.ConvertAll(state => state.Item3 < 0 ? "-" : state.Item3.ToString()))}");
         foreach (int player in players)
         {
             int wood = _world.GetStockpile(player, ResourceKind.Wood);
@@ -767,7 +770,32 @@ public partial class TerrainView
             int gold = _world.GetStockpile(player, ResourceKind.Gold);
             if (wood + stone + food + gold > 0)
             {
-                text.Append($"; player {player} wood {wood} stone {stone} food {food} gold {gold}");
+                int citizens = 0;
+                int soldiers = 0;
+                int buildings = 0;
+                for (int id = 0; id < _playUnits.Count; id++)
+                {
+                    if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+                    {
+                        continue;
+                    }
+
+                    if (_playUnits[id].Building)
+                    {
+                        buildings++;
+                    }
+                    else if (_world.IsGatherer(id))
+                    {
+                        citizens++;
+                    }
+                    else
+                    {
+                        soldiers++;
+                    }
+                }
+
+                string style = player == _humanPlayer ? "human" : StyleOf(player).ToString();
+                text.Append($"; player {player} ({style}, epoch {_world.GetEpoch(player)}, {citizens} citizens, {soldiers} soldiers, {buildings} buildings) wood {wood} stone {stone} food {food} gold {gold}");
             }
         }
 
@@ -1207,6 +1235,7 @@ public partial class TerrainView
             }
             else if (fighting && _world.GetTarget(id) >= 0)
             {
+                PlayAttackSound(unit, id);
                 if (ShowSwing(unit, id, blend))
                 {
                     PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
