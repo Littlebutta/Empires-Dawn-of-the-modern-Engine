@@ -93,6 +93,13 @@ public sealed record TechEntry(
     /// <c>/fb</c>, <c>/co6</c>). 0 for none.
     /// </summary>
     public int HelpStringId { get; init; }
+
+    /// <summary>
+    /// +212: for a Classified Project, how many uses one purchase gives when more than one
+    /// (Panic 3 in later epochs); 0 or 1 for one. My reading of the field: it is 0, 1 or 3 and
+    /// only set on projects.
+    /// </summary>
+    public int UsesPerPurchase { get; init; }
 }
 
 /// <summary>
@@ -123,6 +130,7 @@ public static class TechTreeTable
     private const int UpgradeFromOffset = 284;
     private const int UpgradeToOffset = 308;
     private const int HelpStringOffset = 240;
+    private const int UsesOffset = 212;
     private const int MaxListLength = 4096;
 
     /// <summary>Reads every entry in file order.</summary>
@@ -172,6 +180,7 @@ public static class TechTreeTable
                     Key = BinaryPrimitives.ReadInt32LittleEndian(record[KeyOffset..]),
                     UpgradeFrom = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeFromOffset..]),
                     UpgradeTo = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeToOffset..]),
+                    UsesPerPurchase = BinaryPrimitives.ReadInt32LittleEndian(record[UsesOffset..]),
                     HelpStringId = BinaryPrimitives.ReadInt32LittleEndian(record[HelpStringOffset..]),
                 });
             }

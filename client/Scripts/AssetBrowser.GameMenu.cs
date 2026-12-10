@@ -669,7 +669,8 @@ public partial class AssetBrowser
             else if (entry.Kind == TechKind.Project && ProjectName.Match(entry.Name) is { Success: true } project
                 && ProjectKinds.TryGetValue(project.Groups["what"].Value.Trim(), out ProjectKind projectKind))
             {
-                effect = new ResearchEffect(ResearchEffectKind.Project, (int)projectKind, 0);
+                // The third value is the uses one purchase gives.
+                effect = new ResearchEffect(ResearchEffectKind.Project, (int)projectKind, Math.Clamp(entry.UsesPerPurchase, 1, 9));
             }
             else if (entry.Name.StartsWith("IMP-Ballistics", StringComparison.Ordinal))
             {

@@ -62,7 +62,11 @@ public class ProjectTests
         int far = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 30), Fix64.FromInt(2), SoldierStats);
         Research(world, university, Lightning);
         Assert.Equal(1, world.GetInnovationsHeld(1, Lightning));
-        Assert.False(world.HasResearched(1, Lightning));
+
+        // Bought once, as in the original: a second purchase is refused.
+        Assert.True(world.HasResearched(1, Lightning));
+        Research(world, university, Lightning);
+        Assert.Equal(1, world.GetInnovationsHeld(1, Lightning));
 
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(30, 30), Lightning));
         world.Step();
@@ -74,6 +78,16 @@ public class ProjectTests
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 30), Lightning));
         world.Step();
         Assert.True(world.IsAlive(far));
+    }
+
+    [Fact]
+    public void Some_projects_give_several_uses_for_one_purchase()
+    {
+        SimWorld world = World(out int university);
+        const int Panic = 9100;
+        world.DefineResearch(new ResearchType(Panic, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Lightning, 3) });
+        Research(world, university, Panic);
+        Assert.Equal(3, world.GetInnovationsHeld(1, Panic));
     }
 
     [Fact]

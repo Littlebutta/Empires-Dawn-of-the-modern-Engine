@@ -113,8 +113,9 @@ public sealed partial class SimWorld
                 _incomeBonus[player] = IncomeBonus(player) + effect.Percent;
                 break;
             case ResearchEffectKind.Project:
-                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
-                _researched.Remove((player, research.Id));
+                // Each Classified Project of an epoch is bought once, as in the original; some
+                // purchases give more than one use (the third value of the effect).
+                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + Math.Max(1, effect.Percent);
                 break;
             case ResearchEffectKind.Ballistics:
                 GrantBallistics(player);

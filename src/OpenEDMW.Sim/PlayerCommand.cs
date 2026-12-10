@@ -264,7 +264,7 @@ public enum ResearchEffectKind
     /// <summary>The player stores an innovation to give to one type of unit later.</summary>
     Innovation = 3,
 
-    /// <summary>The player stores a classified project to use later; <see cref="ResearchEffect.Group"/> is its <see cref="ProjectKind"/>.</summary>
+    /// <summary>The player stores a classified project to use later; <see cref="ResearchEffect.Group"/> is its <see cref="ProjectKind"/> and <see cref="ResearchEffect.Percent"/> the uses one purchase gives (below 1 counts as 1). Each is bought once.</summary>
     Project = 5,
 
     /// <summary>The player's shots hit moving targets.</summary>
