@@ -98,6 +98,22 @@ public partial class TerrainView
         _ground.Mesh = BuildMesh(_terrain, _layerOfId, out _, out _);
     }
 
+    /// <summary>How far to move a model, in tiles, so the middle of its outline sits on its position.</summary>
+    private static Vector2 ModelCentreOffset(SceneryModel model)
+    {
+        if (model.Model.Frames.Count == 0)
+        {
+            return Vector2.Zero;
+        }
+
+        float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
+        System.Numerics.Vector3 min = model.Model.Frames[0].BoundsMin;
+        System.Numerics.Vector3 max = model.Model.Frames[0].BoundsMax;
+
+        // Model X runs along columns and model Y along rows.
+        return new Vector2(-(min.X + max.X) / 2f * scale, -(min.Y + max.Y) / 2f * scale);
+    }
+
     /// <summary>The ground plan of a model and its parts (first frame), in model units.</summary>
     private static void ModelBounds(CemModel model, System.Numerics.Vector3 offset, ref Vector2 low, ref Vector2 high)
     {

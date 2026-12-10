@@ -599,6 +599,9 @@ public partial class TerrainView
         int owner = _world!.GetOwner(id);
         if (_levelledTypes.Contains(_world.GetTypeId(id)))
         {
+            // The airport's model runs off one way along its strip: it is drawn so that the
+            // middle of hangar and strip together sits on the building's ground plan.
+            at += ModelCentreOffset(group.Model);
             LevelGroundUnder(at, group.Model.Model, group.Scale);
         }
 
@@ -1165,6 +1168,13 @@ public partial class TerrainView
         if (_ghostModel is null)
         {
             return false;
+        }
+
+        if (_levelledTypes.Contains(_placingType) && _resolveScenery?.Invoke(_placingType) is { } placed)
+        {
+            Vector2 shift = ModelCentreOffset(placed);
+            column += shift.X;
+            row += shift.Y;
         }
 
         _ghostModel.Position = ToWorld(column, row, Math.Max(GroundHeight(column, row), 0f));
