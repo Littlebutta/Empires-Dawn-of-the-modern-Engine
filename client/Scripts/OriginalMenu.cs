@@ -721,22 +721,7 @@ public partial class OriginalMenu : Control
 
         public bool HasTexture => _single is not null || _tiles.Count > 0;
 
-        /// <summary>
-        /// Darkening laid over a window's picture so its white text reads well (Devin's wish; the
-        /// original's parchment is lighter).
-        /// </summary>
-        private const float Shade = 0.45f;
-
         public override void _Draw()
-        {
-            DrawPicture();
-            if (_background.Kind == UiBackgroundKind.Image)
-            {
-                DrawRect(new Rect2(Vector2.Zero, Size), new Color(0f, 0f, 0f, Shade));
-            }
-        }
-
-        private void DrawPicture()
         {
             var whole = new Rect2(Vector2.Zero, Size);
             float sourceWidth = _background.SourceRight - _background.SourceLeft;
