@@ -52,12 +52,13 @@ public partial class TerrainView
             {
                 _selected.Clear();
                 _selected.Add(id);
+                int typeId = _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? can) && can.Count > 0 ? can[0].TypeId : _trainableTypeId;
                 for (int i = 0; i < count; i++)
                 {
-                    TrainAtSelected();
+                    _world.Enqueue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, typeId));
                 }
 
-                return $"Train test: {count} of type {_trainableTypeId} ordered at building {id} of player {player}";
+                return $"Train test: {count} of type {typeId} ordered at building {id} of player {player}";
             }
         }
 
@@ -114,6 +115,12 @@ public partial class TerrainView
             _trainableTypeId = group.Items[0].TypeId;
             _trainableName = model.Name;
             _trainableCost = TrainCostLookup?.Invoke(_trainableTypeId) ?? FallbackCost;
+            if (ProductionLookup is not null)
+            {
+                // The game's tables say who trains what, for every nation on the map.
+                continue;
+            }
+
             world.DefineUnitType(new UnitType(
                 _trainableTypeId,
                 new UnitStats(model.HitPoints, model.Attack, Fix64.FromFloatData(model.AttackRange), Fix64.FromFloatData(model.LineOfSight), AttackCooldownTicks),

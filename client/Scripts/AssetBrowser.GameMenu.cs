@@ -17,7 +17,7 @@ public partial class AssetBrowser
     private OriginalMenu? _gameMenu;
     private GameMenu? _gameMenuHost;
     private bool _pausedByPlayer;
-    private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors)? _lastSkirmish;
+    private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors, IReadOnlyList<int>? Nations)? _lastSkirmish;
 
     /// <summary>Escape opens the in-game menu during a match and closes it again.</summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
@@ -113,7 +113,7 @@ public partial class AssetBrowser
                 CloseGameMenu();
                 if (_lastSkirmish is { } last)
                 {
-                    StartSkirmish(last.Tiles, last.Players, last.Seed, last.Type, last.Colors);
+                    StartSkirmish(last.Tiles, last.Players, last.Seed, last.Type, last.Colors, last.Nations);
                 }
 
                 break;
@@ -238,6 +238,37 @@ public partial class AssetBrowser
     /// technology table that names it as its maker, with the picture and place of its button.
     /// </summary>
     private const string PlaceholderPicture = "zut_smileyface";
+
+    /// <summary>
+    /// The object types of a nation's citizen and of the town centre that trains it, from the
+    /// technology table; (-1, -1) when the table does not hold the nation or its models are missing.
+    /// </summary>
+    private (int Citizen, int TownCenter) NationTypes(Nation nation)
+    {
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind == TechKind.Object && entry.Name == nation.CitizenEntry && entry.ObjectId > 0 && entry.BuiltByObjectIds.Count > 0
+                && ResolveScenery(entry.ObjectId) is not null && ResolveScenery(entry.BuiltByObjectIds[0]) is not null)
+            {
+                return (entry.ObjectId, entry.BuiltByObjectIds[0]);
+            }
+        }
+
+        return (-1, -1);
+    }
+
+    /// <summary>The human player's nation decides the art of the in-game bar and the music.</summary>
+    private void ShowNation(Nation nation)
+    {
+        if (_hud is not null)
+        {
+            _hud.NationCode = nation.HudCode;
+            _hud.NationAge = nation.HudAge;
+            _hud.NationName = nation.Name;
+        }
+
+        _music.SetNation(nation.MusicIndex, OpenEDMW.Assets.Sounds.MusicTable.FirstEpoch);
+    }
 
     private IReadOnlyList<Production> FindProductions(int makerTypeId)
     {

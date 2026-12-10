@@ -241,7 +241,7 @@ public partial class AssetBrowser
             case "M-SS Start Game Button":
                 if (_lobby is not null)
                 {
-                    StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors);
+                    StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors, _lobby.PlayerNations);
                 }
 
                 break;
@@ -382,11 +382,19 @@ public partial class AssetBrowser
     /// Generates a map and starts a match on it: the human is player 1, the other players are
     /// run by the computer. Returns false, with a note on the menu, when the game files are missing.
     /// </summary>
-    private bool StartSkirmish(int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<Color>? colors = null)
+    private bool StartSkirmish(
+        int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<Color>? colors = null, IReadOnlyList<int>? nations = null)
     {
-        _lastSkirmish = (tiles, players, seed, type, colors);
+        _lastSkirmish = (tiles, players, seed, type, colors, nations);
         // Every skirmish player is English in the Middle Ages for now; the music follows that.
-        _music.SetNation(MusicPlayer.EnglandIndex, OpenEDMW.Assets.Sounds.MusicTable.FirstEpoch);
+        Nation human = Nation.Medieval[nations is { Count: > 0 } ? Math.Clamp(nations[0], 0, Nation.Medieval.Count - 1) : 0];
+        if (NationTypes(human).Citizen < 0)
+        {
+            // The install lacks this nation's models: the player starts as the first nation instead.
+            human = Nation.Medieval[0];
+        }
+
+        ShowNation(human);
         if (_fileSystem is null || !_fileSystem.TryGetFile("db/dbterrain.dat", out GameFile? terrainTable))
         {
             ShowSetup(true);
@@ -445,6 +453,7 @@ public partial class AssetBrowser
             [MapObjectKind.Citizen] = FindObject("Citizen (English)", "Citizen"),
         };
 
+        var nationTypes = new Dictionary<int, (int Citizen, int TownCenter)>();
         var placed = new List<ScenarioObject>();
         var missing = new SortedSet<string>();
         for (int i = 0; i < map.Objects.Count; i++)
@@ -453,6 +462,22 @@ public partial class AssetBrowser
             int typeId = item.Kind == MapObjectKind.Tree
                 ? (trees.Count > 0 ? trees[item.Variant % trees.Count] : -1)
                 : typeFor[item.Kind];
+            if (item.Kind is MapObjectKind.TownCenter or MapObjectKind.Citizen && item.Player >= 1)
+            {
+                // Each player starts with the town centre and citizens of their own nation.
+                int pick = nations is not null && item.Player <= nations.Count ? Math.Clamp(nations[item.Player - 1], 0, Nation.Medieval.Count - 1) : 0;
+                if (!nationTypes.TryGetValue(pick, out (int Citizen, int TownCenter) own))
+                {
+                    own = NationTypes(Nation.Medieval[pick]);
+                    nationTypes[pick] = own;
+                }
+
+                if (own.Citizen >= 0)
+                {
+                    typeId = item.Kind == MapObjectKind.TownCenter ? own.TownCenter : own.Citizen;
+                }
+            }
+
             if (typeId < 0)
             {
                 missing.Add(item.Kind.ToString());

@@ -48,13 +48,13 @@ public partial class TerrainView
     /// </summary>
     public string RunBuildTest(int player)
     {
-        if (_world is null || _trainableTypeId < 0 || !_makes.TryGetValue(_trainableTypeId, out List<Production>? buildings) || buildings.Count == 0)
+        if (_world is null)
         {
-            return "Build test: citizens have nothing to build";
+            return "Build test: no match is running";
         }
 
-        Production choice = buildings.Find(item => item.Name.Contains("House", StringComparison.OrdinalIgnoreCase)) ?? buildings[0];
         var builders = new List<int>();
+        List<Production>? buildings = null;
         Vector2 home = Vector2.Zero;
         for (int id = 0; id < _playUnits.Count; id++)
         {
@@ -67,12 +67,19 @@ public partial class TerrainView
             {
                 home = _playUnits[id].Current;
             }
-            else if (_world.GetTypeId(id) == _trainableTypeId)
+            else if (_makes.TryGetValue(_world.GetTypeId(id), out List<Production>? can) && can.Count > 0)
             {
+                buildings = can;
                 builders.Add(id);
             }
         }
 
+        if (buildings is null)
+        {
+            return $"Build test: the citizens of player {player} have nothing to build";
+        }
+
+        Production choice = buildings.Find(item => item.Name.Contains("House", StringComparison.OrdinalIgnoreCase)) ?? buildings[0];
         for (int ring = 5; ring < 14 && builders.Count > 0; ring++)
         {
             for (int step = 0; step < 8; step++)
@@ -139,121 +146,120 @@ public partial class TerrainView
         return was;
     }
 
-    /// <summary>Tells the simulation what citizens can build and what each building trains.</summary>
+    /// <summary>
+    /// Tells the simulation what everything on the map can make, nation by nation: each town
+    /// centre's units, each citizen's buildings, each of those buildings' units, and so on, as
+    /// far as the game's technology table leads.
+    /// </summary>
     private void DefineProductions(SimWorld world)
     {
         _makes.Clear();
         _buildingFootprints.Clear();
-        if (ProductionLookup is null || _resolveScenery is null || _trainableTypeId < 0)
+        if (ProductionLookup is null || _resolveScenery is null)
         {
             return;
         }
 
-        int citizen = _trainableTypeId;
-        var buildings = new List<Production>();
-        foreach (Production item in ProductionLookup(citizen))
+        var waiting = new Queue<(int TypeId, bool Mobile)>();
+        for (int id = 0; id < _playUnits.Count; id++)
         {
-            SceneryModel? model = _resolveScenery(item.TypeId);
-            if (model is null || model.Model.Frames.Count == 0 || (model.Speed > 0.01f && float.IsFinite(model.Speed)))
+            if (_playUnits[id].Building)
+            {
+                waiting.Enqueue((world.GetTypeId(id), false));
+            }
+        }
+
+        var seen = new HashSet<int>();
+        var unitTypes = new HashSet<int>();
+        while (waiting.Count > 0)
+        {
+            (int maker, bool makerMoves) = waiting.Dequeue();
+            if (!seen.Add(maker))
             {
                 continue;
             }
 
-            float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
-            System.Numerics.Vector3 min = model.Model.Frames[0].BoundsMin * scale;
-            System.Numerics.Vector3 max = model.Model.Frames[0].BoundsMax * scale;
-            int halfWidth = Math.Clamp((int)MathF.Round(((max.X - min.X) / 2f) - 0.5f), 0, 8);
-            int halfDepth = Math.Clamp((int)MathF.Round(((max.Y - min.Y) / 2f) - 0.5f), 0, 8);
-            bool dropSite = model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase)
-                || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
-            world.DefineBuildingType(new BuildingType(
-                item.TypeId,
-                model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints,
-                Fix64.FromFloatData(Math.Max(halfWidth, halfDepth) + 0.5f),
-                Fix64.FromFloatData(model.LineOfSight),
-                citizen,
-                item.Cost.Wood,
-                item.Cost.Stone,
-                item.Cost.Food,
-                item.Cost.Gold,
-                Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
-                halfWidth,
-                halfDepth,
-                dropSite));
-            _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
-            buildings.Add(item);
-        }
-
-        _makes[citizen] = buildings;
-
-        // What each building trains. A unit type has one home: the first building that lists it.
-        var defined = new HashSet<int> { citizen };
-        var producers = new List<int>();
-        if (_trainerTypeId >= 0)
-        {
-            producers.Add(_trainerTypeId);
-        }
-
-        foreach (Production building in buildings)
-        {
-            if (!producers.Contains(building.TypeId))
+            var items = new List<Production>();
+            foreach (Production item in ProductionLookup(maker))
             {
-                producers.Add(building.TypeId);
-            }
-        }
-
-        foreach (int producer in producers)
-        {
-            var units = new List<Production>();
-            foreach (Production item in ProductionLookup(producer))
-            {
-                if (item.TypeId == citizen)
+                SceneryModel? model = _resolveScenery(item.TypeId);
+                if (model is null || model.Model.Frames.Count == 0)
                 {
-                    if (producer == _trainerTypeId)
+                    continue;
+                }
+
+                bool moves = model.Speed > 0.01f && float.IsFinite(model.Speed);
+                if (moves == makerMoves)
+                {
+                    // Buildings train units and citizens put up buildings, never the other way round.
+                    continue;
+                }
+
+                if (moves)
+                {
+                    // A unit type has one home: the first building that lists it.
+                    if (!unitTypes.Add(item.TypeId))
                     {
-                        units.Add(item);
+                        continue;
+                    }
+
+                    bool gathers = model.FamilyId == CitizenFamily;
+                    world.DefineUnitType(new UnitType(
+                        item.TypeId,
+                        new UnitStats(model.HitPoints, model.Attack, Fix64.FromFloatData(model.AttackRange), Fix64.FromFloatData(model.LineOfSight), AttackCooldownTicks),
+                        Fix64.FromFloatData(model.Speed * SpeedScale),
+                        gathers ? CarryCapacity : 0,
+                        gathers ? TicksPerResource : 0,
+                        maker,
+                        item.Cost.Wood,
+                        item.Cost.Stone,
+                        item.Cost.Food,
+                        item.Cost.Gold,
+                        Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
+                    items.Add(item);
+                    if (gathers)
+                    {
+                        waiting.Enqueue((item.TypeId, true));
                     }
 
                     continue;
                 }
 
-                if (defined.Contains(item.TypeId))
+                if (_buildingFootprints.ContainsKey(item.TypeId))
                 {
+                    // Already another citizen's to build.
                     continue;
                 }
 
-                SceneryModel? model = _resolveScenery(item.TypeId);
-                if (model is null || model.Model.Frames.Count == 0 || !(model.Speed > 0.01f) || !float.IsFinite(model.Speed))
-                {
-                    continue;
-                }
-
-                defined.Add(item.TypeId);
-                bool gathers = model.FamilyId == CitizenFamily;
-                world.DefineUnitType(new UnitType(
+                float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
+                System.Numerics.Vector3 min = model.Model.Frames[0].BoundsMin * scale;
+                System.Numerics.Vector3 max = model.Model.Frames[0].BoundsMax * scale;
+                int halfWidth = Math.Clamp((int)MathF.Round(((max.X - min.X) / 2f) - 0.5f), 0, 8);
+                int halfDepth = Math.Clamp((int)MathF.Round(((max.Y - min.Y) / 2f) - 0.5f), 0, 8);
+                bool dropSite = model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase)
+                    || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
+                world.DefineBuildingType(new BuildingType(
                     item.TypeId,
-                    new UnitStats(model.HitPoints, model.Attack, Fix64.FromFloatData(model.AttackRange), Fix64.FromFloatData(model.LineOfSight), AttackCooldownTicks),
-                    Fix64.FromFloatData(model.Speed * SpeedScale),
-                    gathers ? CarryCapacity : 0,
-                    gathers ? TicksPerResource : 0,
-                    producer,
+                    model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints,
+                    Fix64.FromFloatData(Math.Max(halfWidth, halfDepth) + 0.5f),
+                    Fix64.FromFloatData(model.LineOfSight),
+                    maker,
                     item.Cost.Wood,
                     item.Cost.Stone,
                     item.Cost.Food,
                     item.Cost.Gold,
-                    Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
-                units.Add(item);
+                    Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
+                    halfWidth,
+                    halfDepth,
+                    dropSite));
+                _buildingFootprints[item.TypeId] = (halfWidth, halfDepth);
+                items.Add(item);
+                waiting.Enqueue((item.TypeId, false));
             }
 
-            if (producer == _trainerTypeId && !units.Exists(item => item.TypeId == citizen))
+            if (items.Count > 0)
             {
-                (string? icon, int slot) = ButtonLookup?.Invoke(citizen) ?? (null, 1);
-                units.Insert(0, new Production(citizen, DisplayName(_trainableName), icon, slot, _trainableCost));
-            }
-
-            if (units.Count > 0)
-            {
-                _makes[producer] = units;
+                _makes[maker] = items;
             }
         }
     }

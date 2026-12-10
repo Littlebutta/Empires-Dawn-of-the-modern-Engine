@@ -132,6 +132,24 @@ public partial class AssetBrowser : Control
         _fileSystem = null;
     }
 
+    /// <summary>The nations named by <c>--nations=1,0,2</c> for automated matches (places in the nation list, player 1 first), or null.</summary>
+    private IReadOnlyList<int>? TestNations()
+    {
+        string? text = GetArgument("--nations=");
+        if (text is null)
+        {
+            return null;
+        }
+
+        var nations = new List<int>();
+        foreach (string part in text.Split(','))
+        {
+            nations.Add(int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int nation) ? nation : 0);
+        }
+
+        return nations;
+    }
+
     private void BuildInterface()
     {
         var background = new ColorRect { Color = new Color(0.13f, 0.14f, 0.16f) };
@@ -1039,7 +1057,7 @@ public partial class AssetBrowser : Control
             && int.TryParse(skirmish[1], out int skirmishPlayers)
             && int.TryParse(skirmish[2], out int skirmishSeed)
             && (skirmish.Length == 3 || Enum.TryParse(skirmish[3], ignoreCase: true, out skirmishType))
-            && StartSkirmish(skirmishTiles, skirmishPlayers, skirmishSeed, skirmishType);
+            && StartSkirmish(skirmishTiles, skirmishPlayers, skirmishSeed, skirmishType, null, TestNations());
         if (select is null && screenshot is null && !skirmishRequested)
         {
             return;

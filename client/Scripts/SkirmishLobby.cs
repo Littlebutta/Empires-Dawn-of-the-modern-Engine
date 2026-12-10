@@ -54,6 +54,7 @@ public sealed class SkirmishLobby : IMenuFormHost
 
     private readonly bool[] _closed = new bool[Seats + 1];
     private readonly int[] _color = new int[Seats + 1];
+    private readonly int[] _nation = new int[Seats + 1];
     private int _size = 1;
     private int _scroll;
 
@@ -91,6 +92,24 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
 
             return players;
+        }
+    }
+
+    /// <summary>The nations of the players in the match, player 1 first, as places in <see cref="Nation.Medieval"/>.</summary>
+    public IReadOnlyList<int> PlayerNations
+    {
+        get
+        {
+            var nations = new List<int>();
+            for (int seat = 1; seat <= Seats; seat++)
+            {
+                if (!_closed[seat])
+                {
+                    nations.Add(_nation[seat]);
+                }
+            }
+
+            return nations;
         }
     }
 
@@ -218,7 +237,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
 
         return !_closed[seat]
-            && (control.Name.Contains("Civilization Label Player", StringComparison.Ordinal)
+            && (control.Name.Contains("Civilization Combo Player", StringComparison.Ordinal)
                 || control.Name.Contains("Color Button Player", StringComparison.Ordinal));
     }
 
@@ -262,6 +281,23 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
 
         int seat = SeatOf(control.Name);
+        if (control.Name.Contains("Civilization Combo Player", StringComparison.Ordinal))
+        {
+            if (seat < 1 || seat > Seats)
+            {
+                return null;
+            }
+
+            selected = _nation[seat];
+            var names = new string[Nation.Medieval.Count];
+            for (int i = 0; i < names.Length; i++)
+            {
+                names[i] = Nation.Medieval[i].Name;
+            }
+
+            return names;
+        }
+
         if (seat == 2)
         {
             // A match needs an opponent.
@@ -292,7 +328,11 @@ public sealed class SkirmishLobby : IMenuFormHost
             return;
         }
 
-        if (control.Name.Contains("Name Combo", StringComparison.Ordinal) && seat > 2)
+        if (control.Name.Contains("Civilization Combo", StringComparison.Ordinal))
+        {
+            _nation[seat] = Math.Clamp(index, 0, Nation.Medieval.Count - 1);
+        }
+        else if (control.Name.Contains("Name Combo", StringComparison.Ordinal) && seat > 2)
         {
             _closed[seat] = index == 1;
             if (!_closed[seat])
