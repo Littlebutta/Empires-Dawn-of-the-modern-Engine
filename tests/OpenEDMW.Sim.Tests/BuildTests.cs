@@ -1,0 +1,84 @@
+using OpenEDMW.Sim;
+using Xunit;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class BuildTests
+{
+    private const int Citizen = 833;
+    private const int House = 1485;
+
+    private static SimWorld World(out int builder)
+    {
+        var walkable = new bool[32 * 32];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(32, 32, walkable));
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        world.DefineBuildingType(new BuildingType(House, 400, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 25, 0, 0, 0, 40, 1, 1, false));
+        builder = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(4, 4), Fix64.FromInt(3));
+        return world;
+    }
+
+    [Fact]
+    public void BuilderPaysWalksOverAndFinishesTheBuilding()
+    {
+        SimWorld world = World(out int builder);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Step();
+
+        Assert.Equal(2, world.UnitCount);
+        Assert.Equal(75, world.GetStockpile(1, ResourceKind.Wood));
+        Assert.True(world.IsUnderConstruction(1));
+        Assert.False(world.Grid.IsWalkable(14, 10));
+        Assert.False(world.Grid.IsWalkable(15, 11));
+        Assert.True(world.Grid.IsWalkable(16, 10));
+
+        for (int i = 0; i < 400 && world.IsUnderConstruction(1); i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsUnderConstruction(1));
+        Assert.Equal(400, world.GetHitPoints(1));
+        Assert.Equal(1000, world.GetBuildProgressPermille(1));
+        world.Step();
+        Assert.Equal(-1, world.GetBuildJob(builder));
+    }
+
+    [Fact]
+    public void NothingIsBuiltOnClosedGroundOrWithoutTheMoney()
+    {
+        SimWorld world = World(out int builder);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Step();
+        // The second one would overlap the first.
+        world.Enqueue(new PlayerCommand(1, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(15, 10), House));
+        world.Step();
+        Assert.Equal(2, world.UnitCount);
+
+        // Three more are paid for, the fifth is not.
+        for (int i = 0; i < 4; i++)
+        {
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(4 + (i * 4), 24), House));
+            world.Step();
+        }
+
+        Assert.Equal(5, world.UnitCount);
+        Assert.Equal(0, world.GetStockpile(1, ResourceKind.Wood));
+    }
+
+    [Fact]
+    public void AnotherOrderTakesTheBuilderOffTheSite()
+    {
+        SimWorld world = World(out int builder);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Step();
+        Assert.Equal(1, world.GetBuildJob(builder));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { builder }, NavGrid.CellCenter(2, 2)));
+        world.Step();
+        Assert.Equal(-1, world.GetBuildJob(builder));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Assist, new[] { builder }, FixVector2.Zero, 1));
+        world.Step();
+        Assert.Equal(1, world.GetBuildJob(builder));
+    }
+}

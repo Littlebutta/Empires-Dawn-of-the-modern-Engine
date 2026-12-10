@@ -20,7 +20,7 @@ public sealed class NavGrid
 
     private readonly bool[] _walkable;
     private readonly int[]? _speed;
-    private readonly int[] _region;
+    private int[] _region;
 
     // Scratch space for FindPath, reused between calls. A cell's entries count only when its
     // stamp equals the current search number, so nothing has to be cleared.
@@ -65,6 +65,28 @@ public sealed class NavGrid
             {
                 _speed[i] = Math.Clamp(speedPermille[i], SlowestSpeed, FullSpeed);
             }
+        }
+    }
+
+    /// <summary>
+    /// Closes cells for good, for example under a new building, and works out afresh which
+    /// cells can reach each other.
+    /// </summary>
+    public void BlockCells(IEnumerable<(int X, int Y)> cells)
+    {
+        bool changed = false;
+        foreach ((int x, int y) in cells)
+        {
+            if ((uint)x < (uint)Width && (uint)y < (uint)Height && _walkable[(y * Width) + x])
+            {
+                _walkable[(y * Width) + x] = false;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            _region = LabelRegions();
         }
     }
 

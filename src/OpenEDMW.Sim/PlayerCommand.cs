@@ -23,6 +23,15 @@ public enum CommandType
     /// as they appear.
     /// </summary>
     SetRally = 6,
+
+    /// <summary>
+    /// Start a building: <c>Target</c> is where it goes, <c>TargetUnitId</c> is the building's
+    /// type id, and the units are the builders.
+    /// </summary>
+    Build = 7,
+
+    /// <summary>Help with an unfinished building: <c>TargetUnitId</c> is the building.</summary>
+    Assist = 8,
 }
 
 /// <summary>Everything the simulation needs to know to train a kind of unit.</summary>
@@ -49,6 +58,35 @@ public readonly record struct UnitType(
     int Food,
     int Gold,
     int TrainTicks);
+
+/// <summary>A kind of building that units can put up.</summary>
+/// <param name="TypeId">Object type from the game's object table.</param>
+/// <param name="HitPoints">Hit points when finished.</param>
+/// <param name="Radius">How far the body reaches from the centre, in tiles.</param>
+/// <param name="SightRange">How far it sees, in tiles.</param>
+/// <param name="BuiltByTypeId">Type of the unit that may build it.</param>
+/// <param name="Wood">Wood cost.</param>
+/// <param name="Stone">Stone cost.</param>
+/// <param name="Food">Food cost.</param>
+/// <param name="Gold">Gold cost.</param>
+/// <param name="BuildTicks">Ticks of work by one builder until it is finished.</param>
+/// <param name="HalfWidth">Half the footprint along X, in whole cells; the cells under it are closed.</param>
+/// <param name="HalfDepth">Half the footprint along Y, in whole cells.</param>
+/// <param name="DropSite">True when gatherers may bring their loads to it.</param>
+public readonly record struct BuildingType(
+    int TypeId,
+    int HitPoints,
+    Fix64 Radius,
+    Fix64 SightRange,
+    int BuiltByTypeId,
+    int Wood,
+    int Stone,
+    int Food,
+    int Gold,
+    int BuildTicks,
+    int HalfWidth,
+    int HalfDepth,
+    bool DropSite);
 
 /// <summary>The things players stockpile.</summary>
 public enum ResourceKind

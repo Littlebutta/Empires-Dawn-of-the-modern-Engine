@@ -69,7 +69,11 @@ public sealed class SimWorld
     private readonly List<FixVector2> _rally = new();
     private readonly List<int> _trainProgress = new();
     private readonly List<int> _trainedCount = new();
+    private readonly List<int> _buildLeft = new();
+    private readonly List<int> _buildTotal = new();
+    private readonly List<int> _buildJob = new();
     private readonly SortedDictionary<int, UnitType> _unitTypes = new();
+    private readonly SortedDictionary<int, BuildingType> _buildingTypes = new();
     private readonly List<(PlayerCommand Command, long Sequence)> _pending = new();
     private long _nextSequence;
 
@@ -121,6 +125,9 @@ public sealed class SimWorld
         _rally.Add(FixVector2.Zero);
         _trainProgress.Add(0);
         _trainedCount.Add(0);
+        _buildLeft.Add(0);
+        _buildTotal.Add(0);
+        _buildJob.Add(-1);
         _alive.Add(true);
         _owner.Add(owner);
         _typeId.Add(typeId);
@@ -142,6 +149,54 @@ public sealed class SimWorld
 
     /// <summary>Tells the simulation how to train a kind of unit. A later definition of the same type replaces the earlier one.</summary>
     public void DefineUnitType(UnitType type) => _unitTypes[type.TypeId] = type;
+
+    /// <summary>Tells the world about a kind of building that units can put up.</summary>
+    public void DefineBuildingType(BuildingType type) => _buildingTypes[type.TypeId] = type;
+
+    /// <summary>True while a building is not finished yet.</summary>
+    public bool IsUnderConstruction(int unitId) => _buildLeft[unitId] > 0;
+
+    /// <summary>How far a building is, from 0 to 1000; 1000 for anything finished.</summary>
+    public int GetBuildProgressPermille(int unitId) =>
+        _buildLeft[unitId] <= 0 || _buildTotal[unitId] <= 0 ? 1000 : (int)((_buildTotal[unitId] - _buildLeft[unitId]) * 1000L / _buildTotal[unitId]);
+
+    /// <summary>The unfinished building a unit is on its way to or working on, or -1.</summary>
+    public int GetBuildJob(int unitId) => _buildJob[unitId];
+
+    /// <summary>True while a unit stands at its building site and works on it.</summary>
+    public bool IsConstructing(int unitId)
+    {
+        int job = _buildJob[unitId];
+        return job >= 0 && _alive[job] && _buildLeft[job] > 0 && !IsMoving(unitId)
+            && new FixVector2(_x[job] - _x[unitId], _y[job] - _y[unitId]).Length <= BuildReach(job);
+    }
+
+    /// <summary>
+    /// Whether a building of a type may stand at a place: the ground under it is open and no
+    /// other building is in the way.
+    /// </summary>
+    public bool CanPlaceBuilding(int typeId, FixVector2 position)
+    {
+        if (!_buildingTypes.TryGetValue(typeId, out BuildingType type))
+        {
+            return false;
+        }
+
+        int cellX = position.X.FloorToInt();
+        int cellY = position.Y.FloorToInt();
+        for (int y = cellY - type.HalfDepth; y <= cellY + type.HalfDepth; y++)
+        {
+            for (int x = cellX - type.HalfWidth; x <= cellX + type.HalfWidth; x++)
+            {
+                if (!Grid.IsWalkable(x, y))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>How many units a building has waiting to be trained, counting the one in progress.</summary>
     public int GetTrainQueueLength(int unitId) => _trainQueue[unitId].Count;
@@ -308,6 +363,7 @@ public sealed class SimWorld
                 Fight(unit);
                 Gather(unit);
                 Train(unit);
+                Construct(unit);
                 MoveUnit(unit);
             }
         }
@@ -358,6 +414,9 @@ public sealed class SimWorld
             Mix(_radius[unit].Raw);
             Mix(_trainProgress[unit]);
             Mix(_trainedCount[unit]);
+            Mix(_buildLeft[unit]);
+            Mix(_buildTotal[unit]);
+            Mix(_buildJob[unit]);
             Mix(_hasRally[unit] ? 1 : 0);
             Mix(_rally[unit].X.Raw);
             Mix(_rally[unit].Y.Raw);
@@ -431,6 +490,18 @@ public sealed class SimWorld
 
         foreach ((PlayerCommand command, _) in due)
         {
+            if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather)
+            {
+                // Any other order takes a builder off its building site.
+                foreach (int unit in command.UnitIds)
+                {
+                    if (IsAlive(unit) && _owner[unit] == command.PlayerId)
+                    {
+                        _buildJob[unit] = -1;
+                    }
+                }
+            }
+
             switch (command.Type)
             {
                 case CommandType.Move:
@@ -486,12 +557,24 @@ public sealed class SimWorld
                             || _owner[unit] != command.PlayerId
                             || !_unitTypes.TryGetValue(command.TargetUnitId, out UnitType type)
                             || type.TrainedAtTypeId != _typeId[unit]
+                            || _buildLeft[unit] > 0
                             || !TryPay(command.PlayerId, type))
                         {
                             continue;
                         }
 
                         _trainQueue[unit].Add(type.TypeId);
+                    }
+
+                    break;
+                case CommandType.Build:
+                    RunBuild(command);
+                    break;
+                case CommandType.Assist:
+                    if (IsAlive(command.TargetUnitId) && _buildLeft[command.TargetUnitId] > 0
+                        && _owner[command.TargetUnitId] == command.PlayerId)
+                    {
+                        SendBuilders(command, command.TargetUnitId);
                     }
 
                     break;
@@ -781,6 +864,151 @@ public sealed class SimWorld
         }
 
         return true;
+    }
+
+    /// <summary>Starts a building where the command says, if the place is free and the player can pay.</summary>
+    private void RunBuild(PlayerCommand command)
+    {
+        if (!_buildingTypes.TryGetValue(command.TargetUnitId, out BuildingType type))
+        {
+            return;
+        }
+
+        bool hasBuilder = false;
+        foreach (int unit in command.UnitIds)
+        {
+            hasBuilder |= IsAlive(unit) && _owner[unit] == command.PlayerId && _typeId[unit] == type.BuiltByTypeId;
+        }
+
+        int cellX = command.Target.X.FloorToInt();
+        int cellY = command.Target.Y.FloorToInt();
+        FixVector2 position = NavGrid.CellCenter(cellX, cellY);
+        var price = new UnitType(type.TypeId, default, Fix64.Zero, 0, 0, 0, type.Wood, type.Stone, type.Food, type.Gold, 0);
+        if (!hasBuilder || !CanPlaceBuilding(type.TypeId, position) || !TryPay(command.PlayerId, price))
+        {
+            return;
+        }
+
+        int building = SpawnUnit(command.PlayerId, type.TypeId, position, Fix64.Zero, new UnitStats(type.HitPoints, 0, Fix64.Zero, type.SightRange, 1));
+        _radius[building] = type.Radius;
+        _buildTotal[building] = Math.Max(1, type.BuildTicks);
+        _buildLeft[building] = _buildTotal[building];
+        _hitPoints[building] = Math.Max(1, _maxHitPoints[building] / 20);
+
+        var cells = new List<(int, int)>();
+        for (int y = cellY - type.HalfDepth; y <= cellY + type.HalfDepth; y++)
+        {
+            for (int x = cellX - type.HalfWidth; x <= cellX + type.HalfWidth; x++)
+            {
+                cells.Add((x, y));
+            }
+        }
+
+        Grid.BlockCells(cells);
+
+        // Whoever stands where the walls go steps out of the way.
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (unit == building || !_alive[unit] || _speedPerTick[unit] == Fix64.Zero)
+            {
+                continue;
+            }
+
+            int x = _x[unit].FloorToInt();
+            int y = _y[unit].FloorToInt();
+            if (Math.Abs(x - cellX) <= type.HalfWidth && Math.Abs(y - cellY) <= type.HalfDepth
+                && Grid.TryFindNearestWalkable(x, y, TargetSearchRadius, out int freeX, out int freeY))
+            {
+                FixVector2 free = NavGrid.CellCenter(freeX, freeY);
+                _x[unit] = free.X;
+                _y[unit] = free.Y;
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+            }
+        }
+
+        SendBuilders(command, building);
+    }
+
+    /// <summary>Puts the command's units to work on a building.</summary>
+    private void SendBuilders(PlayerCommand command, int building)
+    {
+        if (!_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
+        {
+            return;
+        }
+
+        foreach (int unit in command.UnitIds)
+        {
+            if (IsAlive(unit) && _owner[unit] == command.PlayerId && _typeId[unit] == type.BuiltByTypeId)
+            {
+                _target[unit] = -1;
+                _gatherPhase[unit] = GatherIdle;
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+                _walkTried[unit] = false;
+                _buildJob[unit] = building;
+            }
+        }
+    }
+
+    /// <summary>How close to a building's centre a builder has to stand to work on it.</summary>
+    private Fix64 BuildReach(int building)
+    {
+        Fix64 reach = _radius[building] + MeleeReach;
+        if (_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
+        {
+            // Far enough to work from the open cell at a corner of the footprint.
+            int half = Math.Max(type.HalfWidth, type.HalfDepth) + 1;
+            reach = Fix64.Max(reach, Fix64.FromRatio((half * 3) + 1, 2));
+        }
+
+        return reach;
+    }
+
+    /// <summary>One tick of a builder: walk to the site, then add a tick of work to the building.</summary>
+    private void Construct(int unit)
+    {
+        int job = _buildJob[unit];
+        if (job < 0)
+        {
+            return;
+        }
+
+        if (!_alive[job] || _buildLeft[job] <= 0)
+        {
+            _buildJob[unit] = -1;
+            return;
+        }
+
+        if (!WalkWithin(unit, _x[job], _y[job], BuildReach(job)))
+        {
+            if (!IsMoving(unit) && _walkTried[unit])
+            {
+                // No way to the site.
+                _buildJob[unit] = -1;
+            }
+
+            return;
+        }
+
+        Fix64 dx = _x[job] - _x[unit];
+        Fix64 dy = _y[job] - _y[unit];
+        Fix64 length = new FixVector2(dx, dy).Length;
+        if (length > Fix64.Zero)
+        {
+            _facingX[unit] = dx / length;
+            _facingY[unit] = dy / length;
+        }
+
+        _buildLeft[job]--;
+        int done = _buildTotal[job] - _buildLeft[job];
+        int earned = (int)((long)_maxHitPoints[job] * done / _buildTotal[job]);
+        _hitPoints[job] = Math.Min(_maxHitPoints[job], Math.Max(_hitPoints[job], earned));
+        if (_buildLeft[job] == 0 && _buildingTypes.TryGetValue(_typeId[job], out BuildingType type) && type.DropSite)
+        {
+            AddDropSite(_owner[job], new FixVector2(_x[job], _y[job]), BuildReach(job));
+        }
     }
 
     /// <summary>One tick of a building's training queue; a finished unit appears beside the building.</summary>
