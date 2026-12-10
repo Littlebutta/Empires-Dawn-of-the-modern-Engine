@@ -67,6 +67,8 @@ public sealed class SimWorld
     private readonly List<int[]> _stockpiles = new();
     private readonly List<Fix64> _radius = new();
     private readonly List<List<int>> _trainQueue = new();
+    private readonly List<bool> _hasRally = new();
+    private readonly List<FixVector2> _rally = new();
     private readonly List<int> _trainProgress = new();
     private readonly List<int> _trainedCount = new();
     private readonly SortedDictionary<int, UnitType> _unitTypes = new();
@@ -117,6 +119,8 @@ public sealed class SimWorld
         _walkTried.Add(false);
         _radius.Add(Fix64.Zero);
         _trainQueue.Add(new List<int>());
+        _hasRally.Add(false);
+        _rally.Add(FixVector2.Zero);
         _trainProgress.Add(0);
         _trainedCount.Add(0);
         _alive.Add(true);
@@ -143,6 +147,12 @@ public sealed class SimWorld
 
     /// <summary>How many units a building has waiting to be trained, counting the one in progress.</summary>
     public int GetTrainQueueLength(int unitId) => _trainQueue[unitId].Count;
+
+    /// <summary>True when the building has a rally point for the units it trains.</summary>
+    public bool HasRallyPoint(int unitId) => _hasRally[unitId];
+
+    /// <summary>The building's rally point in tiles; meaningful when <see cref="HasRallyPoint"/> is true.</summary>
+    public FixVector2 GetRallyPoint(int unitId) => _rally[unitId];
 
     /// <summary>The object type at a place in a building's training queue; place 0 is in progress.</summary>
     public int GetTrainQueueType(int unitId, int place) => _trainQueue[unitId][place];
@@ -350,6 +360,9 @@ public sealed class SimWorld
             Mix(_radius[unit].Raw);
             Mix(_trainProgress[unit]);
             Mix(_trainedCount[unit]);
+            Mix(_hasRally[unit] ? 1 : 0);
+            Mix(_rally[unit].X.Raw);
+            Mix(_rally[unit].Y.Raw);
             Mix(_trainQueue[unit].Count);
             foreach (int queued in _trainQueue[unit])
             {
@@ -452,6 +465,18 @@ public sealed class SimWorld
                             _repathLeft[unit] = 0;
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
+                        }
+                    }
+
+                    break;
+                case CommandType.SetRally:
+                    foreach (int unit in command.UnitIds)
+                    {
+                        // Only things that stand still and belong to the player take a rally point.
+                        if (IsAlive(unit) && _owner[unit] == command.PlayerId && _speedPerTick[unit] <= Fix64.Zero)
+                        {
+                            _hasRally[unit] = true;
+                            _rally[unit] = command.Target;
                         }
                     }
 
@@ -809,6 +834,11 @@ public sealed class SimWorld
         if (type.CarryCapacity > 0)
         {
             MakeGatherer(spawned, type.CarryCapacity, type.TicksPerResource);
+        }
+
+        if (_hasRally[unit])
+        {
+            RunMove(new PlayerCommand(Tick, _owner[unit], CommandType.Move, new[] { spawned }, _rally[unit]));
         }
     }
 

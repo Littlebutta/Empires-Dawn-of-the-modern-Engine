@@ -490,3 +490,32 @@ public class ManyPlayerMapTests
         Assert.Equal(map.Starts, again.Starts);
     }
 }
+
+public class RallyPointTests
+{
+    [Fact]
+    public void TrainedUnitsWalkToTheRallyPoint()
+    {
+        var grid = new NavGrid(12, 5, Enumerable.Repeat(true, 60).ToArray());
+        var world = new SimWorld(grid);
+        int hall = world.SpawnUnit(1, 100, NavGrid.CellCenter(2, 2), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.Zero, 1));
+        world.DefineUnitType(new UnitType(7, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20), Fix64.FromInt(2), 10, 20, 100, 0, 0, 50, 0, 30));
+        world.AddToStockpile(1, ResourceKind.Food, 50);
+        FixVector2 rally = NavGrid.CellCenter(10, 2);
+
+        // Another player cannot set it; the owner can.
+        world.Enqueue(new PlayerCommand(0, 2, CommandType.SetRally, new[] { hall }, NavGrid.CellCenter(0, 0)));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.SetRally, new[] { hall }, rally));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, 7));
+        for (int tick = 0; tick < 200; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.HasRallyPoint(hall));
+        Assert.Equal(rally, world.GetRallyPoint(hall));
+        Assert.Equal(2, world.UnitCount);
+        Assert.Equal(10, world.GetPosition(1).X.FloorToInt());
+        Assert.Equal(2, world.GetPosition(1).Y.FloorToInt());
+    }
+}

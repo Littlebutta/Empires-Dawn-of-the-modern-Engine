@@ -17,6 +17,12 @@ public enum CommandType
 
     /// <summary>Have a building train one unit; the cost is paid when the order is accepted.</summary>
     Train = 5,
+
+    /// <summary>
+    /// Set where a building sends the units it trains: they walk to the target point as soon
+    /// as they appear.
+    /// </summary>
+    SetRally = 6,
 }
 
 /// <summary>Everything the simulation needs to know to train a kind of unit.</summary>

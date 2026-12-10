@@ -165,6 +165,7 @@ public partial class TerrainView
 
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         UpdateAmbience(delta);
+        UpdateRallyFlag(delta);
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
             PlayUnit followed = _playUnits[_followUnit];
@@ -413,6 +414,7 @@ public partial class TerrainView
     private void StopPlay()
     {
         Sounds?.StopAll();
+        ResetOrders();
         if (_world is null)
         {
             return;
@@ -1331,6 +1333,17 @@ public partial class TerrainView
         }
         else if (button.ButtonIndex == MouseButton.Right && button.Pressed)
         {
+            if (OnlyBuildingsSelected())
+            {
+                // A building cannot walk: a right-click sets where its new units gather.
+                if (TryPickGround(button.Position, out Vector2 rally))
+                {
+                    OrderRally(rally);
+                }
+
+                return;
+            }
+
             int enemy = PickUnit(button.Position, ownOnly: false, othersOnly: true);
             if (enemy >= 0 && OrderAttack(enemy))
             {

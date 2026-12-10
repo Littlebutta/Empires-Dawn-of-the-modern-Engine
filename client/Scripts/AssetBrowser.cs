@@ -566,6 +566,45 @@ public partial class AssetBrowser : Control
         return result;
     }
 
+    /// <summary>Loads a model by the name of its unit file, for things that are not placed objects (the rally flag).</summary>
+    private SceneryModel? ResolveProp(string unitFileName, float scale)
+    {
+        if (_fileSystem is null || !_fileSystem.TryGetFile($"units/{unitFileName}.udf", out GameFile? unitFile))
+        {
+            return null;
+        }
+
+        try
+        {
+            UnitDefinition unit = UnitDefinition.Read(_fileSystem.ReadAllBytes(unitFile));
+            if (!_fileSystem.TryGetFile($"models/{unit.ModelName}.cem", out GameFile? modelFile))
+            {
+                return null;
+            }
+
+            AnimationRange wave = default;
+            if (_graphics is not null)
+            {
+                foreach (GraphicEntry graphic in _graphics)
+                {
+                    if (string.Equals(graphic.UnitFileName, unitFileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        wave = graphic.Walk;
+                        break;
+                    }
+                }
+            }
+
+            CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
+            return new SceneryModel(model, scale, unit.TextureName, unitFileName, 0f, wave);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Unit file {unitFileName} could not be loaded: {ex.Message}");
+            return null;
+        }
+    }
+
     private Image? LoadImageByName(string name)
     {
         if (_fileSystem is null || !_fileSystem.TryGetFile($"textures/{name}.sst", out GameFile? file))
