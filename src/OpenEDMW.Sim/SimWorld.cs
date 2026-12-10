@@ -221,14 +221,18 @@ public sealed class SimWorld
     public int GetBuildProgressPermille(int unitId) =>
         _buildLeft[unitId] <= 0 || _buildTotal[unitId] <= 0 ? 1000 : (int)((_buildTotal[unitId] - _buildLeft[unitId]) * 1000L / _buildTotal[unitId]);
 
-    /// <summary>The unfinished building a unit is on its way to or working on, or -1.</summary>
+    /// <summary>True when a finished building has lost hit points that builders can restore.</summary>
+    public bool NeedsRepair(int unitId) =>
+        IsAlive(unitId) && _buildLeft[unitId] == 0 && _hitPoints[unitId] < _maxHitPoints[unitId] && _buildingTypes.ContainsKey(_typeId[unitId]);
+
+    /// <summary>The building a unit is on its way to or working on (building or repairing it), or -1.</summary>
     public int GetBuildJob(int unitId) => _buildJob[unitId];
 
     /// <summary>True while a unit stands at its building site and works on it.</summary>
     public bool IsConstructing(int unitId)
     {
         int job = _buildJob[unitId];
-        return job >= 0 && _alive[job] && _buildLeft[job] > 0 && !IsMoving(unitId)
+        return job >= 0 && _alive[job] && (_buildLeft[job] > 0 || NeedsRepair(job)) && !IsMoving(unitId)
             && new FixVector2(_x[job] - _x[unitId], _y[job] - _y[unitId]).Length <= BuildReach(job);
     }
 
@@ -659,7 +663,7 @@ public sealed class SimWorld
 
                     break;
                 case CommandType.Assist:
-                    if (IsAlive(command.TargetUnitId) && _buildLeft[command.TargetUnitId] > 0
+                    if (IsAlive(command.TargetUnitId) && (_buildLeft[command.TargetUnitId] > 0 || NeedsRepair(command.TargetUnitId))
                         && _owner[command.TargetUnitId] == command.PlayerId)
                     {
                         SendBuilders(command, command.TargetUnitId);
@@ -1063,7 +1067,7 @@ public sealed class SimWorld
             return;
         }
 
-        if (!_alive[job] || _buildLeft[job] <= 0)
+        if (!_alive[job] || (_buildLeft[job] <= 0 && !NeedsRepair(job)))
         {
             // The work here is over: a builder goes on to the nearest unfinished building of
             // its player close by, and stops when there is none.
@@ -1097,6 +1101,16 @@ public sealed class SimWorld
         {
             _facingX[unit] = dx / length;
             _facingY[unit] = dy / length;
+        }
+
+        if (_buildLeft[job] <= 0)
+        {
+            // Repair: hit points come back at the rate at which the building went up.
+            int total = _buildingTypes.TryGetValue(_typeId[job], out BuildingType repaired) ? Math.Max(1, repaired.BuildTicks) : 1;
+            int max = _maxHitPoints[job];
+            int gain = max >= total ? max / total : (Tick % Math.Max(1, total / max) == 0 ? 1 : 0);
+            _hitPoints[job] = Math.Min(max, _hitPoints[job] + gain);
+            return;
         }
 
         _buildLeft[job]--;

@@ -817,11 +817,11 @@ public partial class TerrainView
         return true;
     }
 
-    /// <summary>Sends the selected citizens to help with an unfinished building. False when none of them can.</summary>
+    /// <summary>Sends the selected citizens to help with an unfinished building or to repair a damaged one. False when none of them can.</summary>
     private bool OrderAssist(int building)
     {
         int[] builders = SelectedBuilders();
-        if (_world is null || builders.Length == 0 || !_world.IsUnderConstruction(building) || _world.GetOwner(building) != _humanPlayer)
+        if (_world is null || builders.Length == 0 || (!_world.IsUnderConstruction(building) && !_world.NeedsRepair(building)) || _world.GetOwner(building) != _humanPlayer)
         {
             return false;
         }

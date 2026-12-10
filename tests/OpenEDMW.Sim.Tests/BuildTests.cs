@@ -103,4 +103,39 @@ public class BuildTests
         world.Step();
         Assert.Equal(1, world.GetBuildJob(builder));
     }
+
+    [Fact]
+    public void BuildersRepairADamagedBuildingAndThenStop()
+    {
+        SimWorld world = World(out int builder);
+        int enemy = world.SpawnUnit(2, 1, NavGrid.CellCenter(17, 10), Fix64.FromInt(3), new UnitStats(100, 50, Fix64.Zero, Fix64.FromInt(6), 5));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Enqueue(new PlayerCommand(0, 2, CommandType.Move, new[] { enemy }, NavGrid.CellCenter(29, 29)));
+        for (int i = 0; i < 400 && (world.Tick < 2 || world.IsUnderConstruction(2)); i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.NeedsRepair(2));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { builder }, NavGrid.CellCenter(4, 4)));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Attack, new[] { enemy }, FixVector2.Zero, 2));
+        for (int i = 0; i < 400 && world.GetHitPoints(2) > 200; i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.NeedsRepair(2));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Move, new[] { enemy }, NavGrid.CellCenter(29, 29)));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Assist, new[] { builder }, FixVector2.Zero, 2));
+        world.Step();
+        Assert.Equal(2, world.GetBuildJob(builder));
+        for (int i = 0; i < 600 && world.NeedsRepair(2); i++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(400, world.GetHitPoints(2));
+        world.Step();
+        Assert.Equal(-1, world.GetBuildJob(builder));
+    }
 }
