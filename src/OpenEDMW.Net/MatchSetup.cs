@@ -1,3 +1,5 @@
+using OpenEDMW.Sim;
+
 namespace OpenEDMW.Net;
 
 /// <summary>What sits in a lobby seat.</summary>
@@ -63,6 +65,12 @@ public sealed class MatchSetup
     /// <summary>Side of the map in tiles, settled when the match starts.</summary>
     public int Tiles { get; set; }
 
+    /// <summary>The lobby's game options as the client stores them, shown to joiners as they are.</summary>
+    public byte[] Options { get; set; } = Array.Empty<byte>();
+
+    /// <summary>The rules of the match, settled by the host when it starts; null in the lobby.</summary>
+    public MatchRules? Rules { get; set; }
+
     /// <summary>The seats, first to last.</summary>
     public List<SeatInfo> Seats { get; } = new(SeatCount);
 
@@ -123,7 +131,7 @@ public sealed class MatchSetup
     /// <summary>A copy that can be changed without touching this one.</summary>
     public MatchSetup Clone()
     {
-        var copy = new MatchSetup { HostId = HostId, Seed = Seed, MapType = MapType, SizeIndex = SizeIndex, Tiles = Tiles };
+        var copy = new MatchSetup { HostId = HostId, Seed = Seed, MapType = MapType, SizeIndex = SizeIndex, Tiles = Tiles, Options = Options, Rules = Rules };
         copy.Seats.Clear();
         copy.Seats.AddRange(Seats);
         return copy;
@@ -146,6 +154,28 @@ public sealed class MatchSetup
             writer.WriteByte((byte)seat.Nation);
             writer.WriteByte((byte)seat.Color);
             writer.WriteByte((byte)seat.Team);
+        }
+
+        writer.WriteVarUInt((uint)Options.Length);
+        foreach (byte option in Options)
+        {
+            writer.WriteByte(option);
+        }
+
+        writer.WriteBool(Rules is not null);
+        if (Rules is not null)
+        {
+            writer.WriteInt32(Rules.StartEpoch);
+            writer.WriteInt32(Rules.EndEpoch);
+            writer.WriteInt32(Rules.PopulationLimit);
+            writer.WriteByte((byte)Rules.Variant);
+            writer.WriteByte((byte)((Rules.Deathmatch ? 1 : 0) | (Rules.RevealMap ? 2 : 0) | (Rules.LockTeams ? 4 : 0) | (Rules.WondersForVictory ? 8 : 0)));
+            IReadOnlyList<int> teams = Rules.Teams ?? Array.Empty<int>();
+            writer.WriteVarUInt((uint)teams.Count);
+            foreach (int team in teams)
+            {
+                writer.WriteVarInt(team);
+            }
         }
     }
 
@@ -181,6 +211,41 @@ public sealed class MatchSetup
         while (setup.Seats.Count < SeatCount)
         {
             setup.Seats.Add(new SeatInfo(SeatKind.Closed, 0, string.Empty, 0, setup.Seats.Count, 0));
+        }
+
+        uint optionCount = reader.ReadVarUInt();
+        if (optionCount > 1024)
+        {
+            throw new InvalidDataException("The lobby options are too long.");
+        }
+
+        var options = new byte[optionCount];
+        for (int i = 0; i < options.Length; i++)
+        {
+            options[i] = reader.ReadByte();
+        }
+
+        setup.Options = options;
+        if (reader.ReadBool())
+        {
+            int start = reader.ReadInt32();
+            int end = reader.ReadInt32();
+            int population = reader.ReadInt32();
+            var variant = reader.ReadByte() == (byte)GameVariant.Action ? GameVariant.Action : GameVariant.EmpireBuilder;
+            byte flags = reader.ReadByte();
+            uint teamCount = reader.ReadVarUInt();
+            if (teamCount > SeatCount)
+            {
+                throw new InvalidDataException("The rules name too many teams.");
+            }
+
+            var teams = new int[teamCount];
+            for (int i = 0; i < teams.Length; i++)
+            {
+                teams[i] = reader.ReadVarInt();
+            }
+
+            setup.Rules = new MatchRules(start, end, population, variant, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, teams);
         }
 
         return setup;

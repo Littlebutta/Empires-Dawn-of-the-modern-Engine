@@ -138,8 +138,10 @@ public partial class TerrainView
             return GameSpeeds[_gameSpeed].Rate;
         }
 
+        // The host's speed, plus a little more while this computer has fallen behind.
         int behind = Lockstep.TurnsBuffered(_world) - Lockstep.InputDelay;
-        return behind > 2 ? 1.0 + Math.Min(3.0, behind * 0.25) : 1.0;
+        double rate = GameSpeeds[_gameSpeed].Rate;
+        return behind > 2 ? rate * (1.0 + Math.Min(3.0, behind * 0.25)) : rate;
     }
 
     /// <summary>Shows who the match waits for, and what went wrong on the network.</summary>
