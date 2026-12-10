@@ -1187,6 +1187,17 @@ public partial class AssetBrowser : Control
             GD.PrintErr($"Player {focusIndex} has no units on this map");
         }
 
+        // --arrows=column,row,share: the move marker at a tile, held at a share of its play time.
+        string[] arrows = (GetArgument("--arrows=") ?? string.Empty).Split(',');
+        if (arrows.Length == 3
+            && float.TryParse(arrows[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float arrowColumn)
+            && float.TryParse(arrows[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float arrowRow)
+            && double.TryParse(arrows[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double arrowShare))
+        {
+            _terrainView.HeldArrowShare = arrowShare;
+            _terrainView.ShowMoveArrowsForCheck(arrowColumn, arrowRow);
+        }
+
         string[] playTest = (GetArgument("--play-test=") ?? string.Empty).Split(',');
         if (playTest.Length == 3
             && int.TryParse(playTest[0], out int playPlayer)

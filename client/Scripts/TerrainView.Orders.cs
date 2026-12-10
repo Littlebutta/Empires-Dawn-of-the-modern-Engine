@@ -34,6 +34,9 @@ public partial class TerrainView
     /// <summary>Size of the arrows on the ground; the effect's own size numbers are not decoded, so this is by eye.</summary>
     private const float MoveArrowScale = 0.26f;
 
+    /// <summary>Frames of the arrow model played: the dive into the ground, without the run on beneath it.</summary>
+    private const int ArrowFramesShown = 5;
+
     /// <summary>Length of the effect in seconds, as in the effect file (1000 ms).</summary>
     private const double MoveArrowSeconds = 0.8;
 
@@ -317,9 +320,10 @@ public partial class TerrainView
                 var root = new Node3D { Visible = false, Basis = new Basis(Vector3.Up, turn).Scaled(Vector3.One * MoveArrowScale) };
                 _viewport.AddChild(root);
                 var nodes = new List<MeshInstance3D>();
-                // Each arrow is set back by its own length so that the four heads meet on the
-                // spot; the effect's own offsets are not decoded.
-                var holder = new Node3D { Position = -ArrowTip(frames) };
+                // As the model plays, its arrow runs away from where it stands and dives into the
+                // ground head first. Turned about, each arrow stands off on its own side and runs
+                // in, so the four come from the four sides and dive into the ground on the spot.
+                var holder = new Node3D { Basis = new Basis(Vector3.Up, Mathf.Pi), Position = ArrowHead(frames) };
                 root.AddChild(holder);
                 for (int i = 0; i < most; i++)
                 {
@@ -349,11 +353,10 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// Where the head of an arrow model is in its first frame, on the ground plane. The frames
-    /// curl the head down into the ground and then draw the arrow backwards under it, so the
-    /// head is the end away from where the model finishes.
+    /// Where an arrow is put, before it is turned about, so that its head lands on the spot: the
+    /// head is the +X end of its first frame (the end that runs ahead and dives first).
     /// </summary>
-    private static Vector3 ArrowTip(List<List<(ArrayMesh Mesh, Transform3D Local)>> frames)
+    private static Vector3 ArrowHead(List<List<(ArrayMesh Mesh, Transform3D Local)>> frames)
     {
         static Aabb Box(List<(ArrayMesh Mesh, Transform3D Local)> parts)
         {
@@ -371,29 +374,38 @@ public partial class TerrainView
             return box;
         }
 
-        if (frames.Count < 2)
+        if (frames.Count == 0)
         {
             return Vector3.Zero;
         }
 
+        // Turned about, the head at (x, z) moves to (-x, -z); setting the arrow off by (x, z)
+        // brings it back onto the spot.
         Aabb first = Box(frames[0]);
-        Vector3 back = Box(frames[^1]).GetCenter() - first.GetCenter();
-        back.Y = 0f;
-        if (back.LengthSquared() < 1e-6f)
-        {
-            return Vector3.Zero;
-        }
+        return new Vector3(first.End.X, 0f, first.GetCenter().Z);
+    }
 
-        // The arrow slides toward its head and plunges into the ground where the head lay at first.
-        Vector3 ahead = back.Normalized();
-        float half = 0.5f * (MathF.Abs(ahead.X) * first.Size.X + MathF.Abs(ahead.Z) * first.Size.Z);
-        Vector3 middle = first.GetCenter();
-        return new Vector3(middle.X, 0f, middle.Z) + ahead * half;
+    /// <summary>Automated check: the move marker held still at a share of its play time; negative lets it play.</summary>
+    public double HeldArrowShare { get; set; } = -1.0;
+
+    /// <summary>Automated check: shows the move marker at a tile.</summary>
+    public bool ShowMoveArrowsForCheck(float column, float row)
+    {
+        // Negative: where the camera looks.
+        bool shown = ShowMoveArrows(column < 0f ? new Vector2(_target.X / GridSpacing, -_target.Z / GridSpacing) : new Vector2(column, row));
+        GD.Print($"Arrow check: {_moveArrows.Count} arrows, turns {string.Join(", ", _moveArrows.ConvertAll(arrow => Mathf.RadToDeg(arrow.Root.Basis.GetEuler().Y).ToString("0", System.Globalization.CultureInfo.InvariantCulture)))}, frames {(_moveArrows.Count > 0 ? _moveArrows[0].Frames.Count : 0)}");
+        return shown;
     }
 
     /// <summary>Steps the move marker through its frames and hides it when it has played.</summary>
     private void UpdateMoveArrows(double delta)
     {
+        if (HeldArrowShare >= 0.0 && _moveArrowTime >= 0.0)
+        {
+            _moveArrowTime = HeldArrowShare * MoveArrowSeconds;
+            delta = 0.0;
+        }
+
         if (_moveArrowTime < 0.0)
         {
             return;
@@ -409,7 +421,10 @@ public partial class TerrainView
                 continue;
             }
 
-            int frame = Math.Min(frames.Count - 1, (int)(_moveArrowTime / MoveArrowSeconds * frames.Count));
+            // The last frames only carry the tail on under the ground, away from the spot; the
+            // marker ends once the arrows have dived in.
+            int shown = Math.Min(frames.Count, ArrowFramesShown);
+            int frame = Math.Min(shown - 1, (int)(_moveArrowTime / MoveArrowSeconds * shown));
             List<(ArrayMesh Mesh, Transform3D Local)> parts = frames[frame];
             for (int i = 0; i < nodes.Count; i++)
             {
