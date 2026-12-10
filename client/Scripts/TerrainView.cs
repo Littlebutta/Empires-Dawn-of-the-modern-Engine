@@ -45,6 +45,9 @@ public sealed record SceneryModel(
     /// <summary>Sounds of the unit's weapon from its unit definition (sword blows, bow and gun shots).</summary>
     public IReadOnlyList<string> AttackSounds { get; init; } = Array.Empty<string>();
 
+    /// <summary>Sounds of the unit on the move (engine, hooves), from its unit file.</summary>
+    public IReadOnlyList<string> MoveSounds { get; init; } = Array.Empty<string>();
+
     /// <summary>The citizen's farming animation (unit slot 6).</summary>
     public AnimationRange Farm { get; init; }
 

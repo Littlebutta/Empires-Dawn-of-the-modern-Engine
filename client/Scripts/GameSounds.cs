@@ -91,6 +91,27 @@ public partial class GameSounds : Node
         return true;
     }
 
+    /// <summary>Plays one of these sounds, like <see cref="PlayAny"/>; returns how long it lasts in seconds, 0 when none was played.</summary>
+    public double PlayAnyTimed(IReadOnlyList<string> names, float gain = 1f)
+    {
+        if (names.Count == 0)
+        {
+            return 0;
+        }
+
+        int start = _random.Next(names.Count);
+        for (int i = 0; i < names.Count; i++)
+        {
+            string name = names[(start + i) % names.Count];
+            if (Find(name) is { Stream: { } stream } && Play(name, gain))
+            {
+                return Math.Max(0.2, stream.GetLength());
+            }
+        }
+
+        return 0;
+    }
+
     /// <summary>Plays the first of these sounds that the install has, picked at random among equals.</summary>
     public bool PlayAny(IReadOnlyList<string> names, float gain = 1f)
     {

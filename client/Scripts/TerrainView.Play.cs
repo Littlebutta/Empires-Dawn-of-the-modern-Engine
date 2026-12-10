@@ -99,6 +99,9 @@ public partial class TerrainView
         /// <summary>Height the unit was last drawn at.</summary>
         public float ShownHeight { get; set; }
 
+        /// <summary>When the unit's moving sound ends (seconds of the engine clock); a new one starts after it while it moves.</summary>
+        public double MoveSoundEnds { get; set; }
+
         public bool WasMoving { get; set; }
 
         /// <summary>One node per model part, used while the play test runs so each unit can animate on its own.</summary>
@@ -1261,6 +1264,7 @@ public partial class TerrainView
             TurnTurret(unit, id, moving, (float)delta);
             if (moving)
             {
+                PlayMoveSound(unit);
                 // Wheels roll with the ground covered (their radius in the models is about 0.11).
                 unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (step.Length() / Math.Max(0.01f, unit.Group.Scale) / 0.11f * (float)(delta / TickSeconds)), -Mathf.Pi, Mathf.Pi);
             }

@@ -584,6 +584,7 @@ public partial class AssetBrowser : Control
                 AnimationRange hammer = default;
                 AnimationRange farm = default;
                 IReadOnlyList<string> attackSounds = Array.Empty<string>();
+                IReadOnlyList<string> moveSounds = Array.Empty<string>();
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
                 {
@@ -597,6 +598,7 @@ public partial class AssetBrowser : Control
                     attack = unit.Attack;
                     death = unit.Death;
                     attackSounds = unit.AttackSounds.ToArray();
+                    moveSounds = unit.MoveSounds.ToArray();
                     if (item.FamilyId == CitizenFamilyId)
                     {
                         carryWalk = unit.CarryWalk;
@@ -619,6 +621,7 @@ public partial class AssetBrowser : Control
                         item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
                     {
                         AttackSounds = attackSounds,
+                        MoveSounds = moveSounds,
                         ReloadSeconds = item.ReloadSeconds,
                         ProjectileId = item.ProjectileId,
                         Farm = farm,
