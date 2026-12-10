@@ -384,7 +384,8 @@ public partial class TerrainView
             return Vector3.Zero;
         }
 
-        Vector3 ahead = -back.Normalized();
+        // The arrow slides toward its head and plunges into the ground where the head lay at first.
+        Vector3 ahead = back.Normalized();
         float half = 0.5f * (MathF.Abs(ahead.X) * first.Size.X + MathF.Abs(ahead.Z) * first.Size.Z);
         Vector3 middle = first.GetCenter();
         return new Vector3(middle.X, 0f, middle.Z) + ahead * half;
@@ -408,9 +409,7 @@ public partial class TerrainView
                 continue;
             }
 
-            // The model's frames are stored end first: played from the last one, the arrows
-            // run in to the spot and their heads dive into the ground.
-            int frame = frames.Count - 1 - Math.Min(frames.Count - 1, (int)(_moveArrowTime / MoveArrowSeconds * frames.Count));
+            int frame = Math.Min(frames.Count - 1, (int)(_moveArrowTime / MoveArrowSeconds * frames.Count));
             List<(ArrayMesh Mesh, Transform3D Local)> parts = frames[frame];
             for (int i = 0; i < nodes.Count; i++)
             {
@@ -434,6 +433,7 @@ public partial class TerrainView
     {
         _groups.Clear();
         _rallyLift.Clear();
+        ResetPointer();
         _moveArrowTime = -1.0;
         foreach ((Node3D root, _, _) in _moveArrows)
         {

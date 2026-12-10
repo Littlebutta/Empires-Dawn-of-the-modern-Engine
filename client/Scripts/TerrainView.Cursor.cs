@@ -1,0 +1,144 @@
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// The game's own mouse pointers during a match: the plain pointer, and the ones that show what
+/// a right-click would order (attack, chop, mine, pick, build, set the rally flag).
+/// </summary>
+public partial class TerrainView
+{
+    private const string PlainPointer = "cur_xpointernormal3";
+    private const double PointerCheckSeconds = 0.08;
+
+    private readonly Dictionary<string, Texture2D?> _pointers = new();
+    private string _pointerShown = string.Empty;
+    private double _pointerWait;
+
+    /// <summary>Looks at what is under the mouse a few times a second and shows the pointer for it.</summary>
+    private void UpdatePointer(double delta)
+    {
+        _pointerWait -= delta;
+        if (_pointerWait > 0.0)
+        {
+            return;
+        }
+
+        _pointerWait = PointerCheckSeconds;
+        ShowPointer(PointerWanted());
+    }
+
+    /// <summary>Gives the mouse back its ordinary look when the match ends.</summary>
+    private void ResetPointer()
+    {
+        if (_pointerShown.Length > 0)
+        {
+            Input.SetCustomMouseCursor(null);
+            _pointerShown = string.Empty;
+        }
+    }
+
+    private void ShowPointer(string name)
+    {
+        if (name == _pointerShown || _textureLoader is null)
+        {
+            return;
+        }
+
+        if (!_pointers.TryGetValue(name, out Texture2D? picture))
+        {
+            // The pointer pictures are 32 pixels square; the mouse takes them as plain images.
+            Image? image = _textureLoader(name)?.GetImage();
+            if (image is not null && image.IsCompressed())
+            {
+                image.Decompress();
+            }
+
+            image?.ClearMipmaps();
+            picture = image is null ? null : ImageTexture.CreateFromImage(image);
+            _pointers[name] = picture;
+        }
+
+        if (picture is null)
+        {
+            if (name != PlainPointer)
+            {
+                ShowPointer(PlainPointer);
+            }
+
+            return;
+        }
+
+        Input.SetCustomMouseCursor(picture, Input.CursorShape.Arrow, Vector2.Zero);
+        _pointerShown = name;
+    }
+
+    /// <summary>The pointer for what a right-click at the mouse would do with the selection.</summary>
+    private string PointerWanted()
+    {
+        if (_world is null || _humanPlayer < 0)
+        {
+            return PlainPointer;
+        }
+
+        Control? under = GetViewport().GuiGetHoveredControl();
+        if (under is null || (under != this && !IsAncestorOf(under)))
+        {
+            // Over the bar or a menu the pointer is the plain one.
+            return PlainPointer;
+        }
+
+        if (_placingType >= 0)
+        {
+            return "cur_xpointerbuild";
+        }
+
+        if (_selected.Count == 0 || !_world.IsAlive(_selected[0]) || _world.GetOwner(_selected[0]) != _humanPlayer)
+        {
+            return PlainPointer;
+        }
+
+        if (OnlyBuildingsSelected())
+        {
+            return "cur_xpointerrallyflag";
+        }
+
+        bool gatherer = false;
+        bool fighter = false;
+        foreach (int id in _selected)
+        {
+            if (!_playUnits[id].Building && _world.IsAlive(id))
+            {
+                gatherer |= _world.IsGatherer(id);
+                fighter |= _playUnits[id].Group.Model.Attack > 0;
+            }
+        }
+
+        Vector2 mouse = GetLocalMousePosition();
+        int own = PickUnit(mouse, ownOnly: true);
+        if (own >= 0 && _playUnits[own].Building && gatherer && _world.IsUnderConstruction(own))
+        {
+            return "cur_xpointerbuild";
+        }
+
+        if (fighter && PickUnit(mouse, ownOnly: false, othersOnly: true) >= 0)
+        {
+            return "cur_xpointerattack";
+        }
+
+        int node = gatherer && own < 0 ? PickNode(mouse) : -1;
+        if (node >= 0)
+        {
+            return _world.GetNodeKind(node) switch
+            {
+                ResourceKind.Wood => "cur_xpointerwood",
+                ResourceKind.Food => "cur_xpointerfruit",
+                _ => "cur_xpointermining",
+            };
+        }
+
+        return PlainPointer;
+    }
+}

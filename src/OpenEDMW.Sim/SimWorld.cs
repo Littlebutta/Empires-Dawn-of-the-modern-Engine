@@ -18,6 +18,9 @@ public sealed class SimWorld
     private const int AcquireIntervalTicks = 4;
 
     private const int ResourceKindCount = 5;
+    /// <summary>How far, in tiles, a builder looks for another unfinished building when its own is done.</summary>
+    private static readonly Fix64 NextSiteRange = Fix64.FromInt(20);
+
     private const int GatherIdle = 0;
     private const int GatherWalkToNode = 1;
     private const int GatherHarvest = 2;
@@ -1062,7 +1065,17 @@ public sealed class SimWorld
 
         if (!_alive[job] || _buildLeft[job] <= 0)
         {
-            _buildJob[unit] = -1;
+            // The work here is over: a builder goes on to the nearest unfinished building of
+            // its player close by, and stops when there is none.
+            int next = FindSiteNear(unit, job);
+            _buildJob[unit] = next;
+            if (next >= 0)
+            {
+                _walkTried[unit] = false;
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+            }
+
             return;
         }
 
@@ -1094,6 +1107,31 @@ public sealed class SimWorld
         {
             AddDropSite(_owner[job], new FixVector2(_x[job], _y[job]), BuildReach(job));
         }
+    }
+
+    /// <summary>The nearest unfinished building of the unit's player within reach of a finished job; -1 when none.</summary>
+    private int FindSiteNear(int unit, int finished)
+    {
+        Fix64 best = NextSiteRange * NextSiteRange;
+        int found = -1;
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            if (other == finished || !_alive[other] || _buildLeft[other] <= 0 || _owner[other] != _owner[unit])
+            {
+                continue;
+            }
+
+            Fix64 dx = _x[other] - _x[finished];
+            Fix64 dy = _y[other] - _y[finished];
+            Fix64 squared = (dx * dx) + (dy * dy);
+            if (squared < best)
+            {
+                best = squared;
+                found = other;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>One tick of a building's training queue; a finished unit appears beside the building.</summary>
@@ -1163,8 +1201,41 @@ public sealed class SimWorld
 
         if (_hasRally[unit])
         {
-            RunMove(new PlayerCommand(Tick, _owner[unit], CommandType.Move, new[] { spawned }, _rally[unit]));
+            int node = type.CarryCapacity > 0 ? FindNodeAt(_rally[unit]) : -1;
+            if (node >= 0)
+            {
+                // A rally point set on a resource puts new gatherers to work on it; when that
+                // one is used up they take the nearest of its kind.
+                _gatherNode[spawned] = node;
+                _walkTried[spawned] = false;
+                _gatherPhase[spawned] = GatherWalkToNode;
+            }
+            else
+            {
+                RunMove(new PlayerCommand(Tick, _owner[unit], CommandType.Move, new[] { spawned }, _rally[unit]));
+            }
         }
+    }
+
+    /// <summary>The resource node a point lies on (within its reach, used up or not), nearest first; -1 when none.</summary>
+    private int FindNodeAt(FixVector2 point)
+    {
+        int found = -1;
+        Fix64 best = Fix64.Zero;
+        for (int node = 0; node < _nodeKind.Count; node++)
+        {
+            Fix64 dx = _nodeX[node] - point.X;
+            Fix64 dy = _nodeY[node] - point.Y;
+            Fix64 squared = (dx * dx) + (dy * dy);
+            Fix64 reach = _nodeReach[node] + Fix64.One;
+            if (squared <= reach * reach && (found < 0 || squared < best))
+            {
+                best = squared;
+                found = node;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>One tick of a gathering job: walk to the node, work it, carry the load home, repeat.</summary>

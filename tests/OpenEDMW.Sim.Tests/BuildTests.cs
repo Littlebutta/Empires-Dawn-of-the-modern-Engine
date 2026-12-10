@@ -46,6 +46,28 @@ public class BuildTests
     }
 
     [Fact]
+    public void BuilderGoesOnToTheNextUnfinishedBuilding()
+    {
+        SimWorld world = World(out int builder);
+        int other = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(5, 5), Fix64.FromInt(3));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { other }, NavGrid.CellCenter(22, 10), House));
+        world.Step();
+
+        // The second builder is called away at once, so its house is left as a foundation.
+        world.Enqueue(new PlayerCommand(1, 1, CommandType.Move, new[] { other }, NavGrid.CellCenter(2, 28)));
+        for (int i = 0; i < 1200 && (world.IsUnderConstruction(2) || world.IsUnderConstruction(3)); i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsUnderConstruction(2));
+        Assert.False(world.IsUnderConstruction(3));
+        world.Step();
+        Assert.Equal(-1, world.GetBuildJob(builder));
+    }
+
+    [Fact]
     public void NothingIsBuiltOnClosedGroundOrWithoutTheMoney()
     {
         SimWorld world = World(out int builder);

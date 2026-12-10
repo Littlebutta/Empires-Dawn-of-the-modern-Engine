@@ -518,4 +518,30 @@ public class RallyPointTests
         Assert.Equal(10, world.GetPosition(1).X.FloorToInt());
         Assert.Equal(2, world.GetPosition(1).Y.FloorToInt());
     }
+
+    [Fact]
+    public void TrainedGatherersWorkTheResourceTheRallyPointIsOn()
+    {
+        var grid = new NavGrid(12, 5, Enumerable.Repeat(true, 60).ToArray());
+        var world = new SimWorld(grid);
+        int hall = world.SpawnUnit(1, 100, NavGrid.CellCenter(2, 2), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.Zero, 1));
+        world.AddDropSite(1, NavGrid.CellCenter(2, 2), Fix64.FromInt(2));
+        world.DefineUnitType(new UnitType(7, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20), Fix64.FromInt(2), 10, 20, 100, 0, 0, 50, 0, 30));
+        world.AddToStockpile(1, ResourceKind.Food, 50);
+
+        // The node the rally point is on is already used up; another of its kind is close by.
+        int empty = world.AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(9, 2), Fix64.One, 0);
+        int full = world.AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(9, 4), Fix64.One, 100);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.SetRally, new[] { hall }, world.GetNodePosition(empty)));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, 7));
+        for (int tick = 0; tick < 900; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(2, world.UnitCount);
+        Assert.True(world.IsGathering(1));
+        Assert.Equal(full, world.GetGatherNode(1));
+        Assert.True(world.GetStockpile(1, ResourceKind.Wood) > 0);
+    }
 }

@@ -258,6 +258,9 @@ public sealed partial class GameHud : Control
     /// <summary>The height in pixels that one whole form height takes: the window's, or less on a screen narrower than 4:3.</summary>
     private float Unit => Mathf.Min(Size.Y, Size.X * 3f / 4f);
 
+    /// <summary>Where the bottom bar is cut on a wide screen, as a share of the form's width.</summary>
+    private const float BarCut = 0.648f;
+
     private static Side SideOf(UiRect rect)
     {
         if (rect.Top < 0.5f)
@@ -265,7 +268,9 @@ public sealed partial class GameHud : Control
             return rect.Left >= 0.75f ? Side.Right : rect.Right <= 0.3f ? Side.Left : Side.Centre;
         }
 
-        return rect.Left >= 0.75f ? Side.Right : Side.Left;
+        // The bottom bar is cut after the stone slot: food, wood, gold, the emblem and stone stay
+        // with the unit box, the population count and the rest go with the small map.
+        return rect.Left >= 0.75f || (rect.Top >= 0.9f && rect.Left >= BarCut) ? Side.Right : Side.Left;
     }
 
     /// <summary>Where a rectangle of the form is in the window.</summary>
@@ -334,6 +339,23 @@ public sealed partial class GameHud : Control
                 barScale = scale;
             }
 
+            if (background.Rect.Top >= 0.9f && background.Rect.Left < BarCut && background.Rect.Right > BarCut)
+            {
+                // The piece that spans the cut is drawn as two halves, one with each side.
+                float share = (BarCut - background.Rect.Left) / (background.Rect.Right - background.Rect.Left);
+                float sourceWidth = (background.SourceRight - background.SourceLeft) * scale;
+                float sourceCut = sourceWidth * share;
+                var top = new Vector2(background.SourceTop * scale, (background.SourceBottom - background.SourceTop) * scale);
+                Rect2 leftHalf = Place(new UiRect(background.Rect.Left, background.Rect.Top, BarCut, background.Rect.Bottom), Side.Left);
+                Rect2 rightHalf = Place(new UiRect(BarCut, background.Rect.Top, background.Rect.Right, background.Rect.Bottom), Side.Right);
+                DrawTextureRectRegion(texture, leftHalf.Grow(0.5f), new Rect2(background.SourceLeft * scale, top.X, sourceCut, top.Y));
+                DrawTextureRectRegion(texture, rightHalf.Grow(0.5f), new Rect2((background.SourceLeft * scale) + sourceCut, top.X, sourceWidth - sourceCut, top.Y));
+                _solid.Add(leftHalf);
+                _solid.Add(rightHalf);
+                drawn++;
+                continue;
+            }
+
             Rect2 target = Place(background.Rect);
             var source = new Rect2(
                 background.SourceLeft * scale,
@@ -351,10 +373,10 @@ public sealed partial class GameHud : Control
 
         if (bar is not null)
         {
-            // On a wide screen the bottom bar ends short of the small map; a plain slice of the
-            // bar, repeated at its own size, covers the stretch between them.
-            Rect2 leftEnd = Place(new UiRect(0.78f, 0.904f, 0.794f, 1f), Side.Left);
-            Rect2 rightStart = Place(new UiRect(0.794f, 0.904f, 0.8f, 1f), Side.Right);
+            // On a wide screen a gap opens at the cut; a plain slice of the bar, repeated at its
+            // own size, covers it.
+            Rect2 leftEnd = Place(new UiRect(BarCut - 0.01f, 0.904f, BarCut, 1f), Side.Left);
+            Rect2 rightStart = Place(new UiRect(BarCut, 0.904f, BarCut + 0.01f, 1f), Side.Right);
             if (rightStart.Position.X > leftEnd.End.X + 0.5f)
             {
                 var gap = new Rect2(leftEnd.End.X - 1f, leftEnd.Position.Y, rightStart.Position.X - leftEnd.End.X + 2f, leftEnd.Size.Y);

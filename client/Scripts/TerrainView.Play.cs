@@ -197,6 +197,7 @@ public partial class TerrainView
         UpdateAmbience(delta);
         UpdateRallyFlag(delta);
         UpdateMoveArrows(delta);
+        UpdatePointer(delta);
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
             PlayUnit followed = _playUnits[_followUnit];
@@ -1709,9 +1710,9 @@ void fragment() {
             _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Gather, units, FixVector2.Zero, node));
         }
 
-        if (_orderMarker is not null)
+        Vector2 tile = ToVector(_world.GetNodePosition(node));
+        if (!ShowMoveArrows(tile) && _orderMarker is not null)
         {
-            Vector2 tile = ToVector(_world.GetNodePosition(node));
             _orderMarker.Position = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.08f);
             _orderMarker.Scale = new Vector3(1.6f, 0.2f, 1.6f);
             _orderMarker.Visible = true;
@@ -1761,9 +1762,9 @@ void fragment() {
             _world.Enqueue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Attack, units, FixVector2.Zero, targetId));
         }
 
-        if (_orderMarker is not null)
+        Vector2 tile = _playUnits[targetId].Current;
+        if (!ShowMoveArrows(tile) && _orderMarker is not null)
         {
-            Vector2 tile = _playUnits[targetId].Current;
             _orderMarker.Position = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + 0.08f);
             _orderMarker.Scale = new Vector3(1.6f, 0.2f, 1.6f);
             _orderMarker.Visible = true;

@@ -75,6 +75,8 @@ public partial class TerrainView
     private int _placingType = -1;
     private MeshInstance3D? _ghost;
     private StandardMaterial3D? _ghostMaterial;
+    private Node3D? _ghostModel;
+    private int _ghostModelType = -1;
 
     /// <summary>
     /// Lists what an object type can make (a citizen's buildings, a building's units), from the
@@ -224,6 +226,13 @@ public partial class TerrainView
         }
 
         _ghost = null;
+        if (_ghostModel is not null && IsInstanceValid(_ghostModel))
+        {
+            _ghostModel.QueueFree();
+        }
+
+        _ghostModel = null;
+        _ghostModelType = -1;
         return was;
     }
 
@@ -746,9 +755,66 @@ public partial class TerrainView
         float column = MathF.Floor(tile.X) + 0.5f;
         float row = MathF.Floor(tile.Y) + 0.5f;
         bool free = _world.CanPlaceBuilding(_placingType, new FixVector2(Fix64.FromFloatData(column), Fix64.FromFloatData(row)));
+        // The preview is the building itself, a little see-through; a red patch on the ground
+        // marks a place where it cannot stand.
+        bool modelShown = ShowGhostModel(column, row);
+        _ghost.Visible = !free || !modelShown;
         _ghostMaterial!.AlbedoColor = free ? new Color(0.2f, 1f, 0.3f, 0.35f) : new Color(1f, 0.15f, 0.1f, 0.4f);
         var size = new Vector3(((half.HalfWidth * 2) + 1) * GridSpacing, 0.25f, ((half.HalfDepth * 2) + 1) * GridSpacing);
         _ghost.Transform = new Transform3D(Basis.FromScale(size), ToWorld(column, row, GroundHeight(column, row) + 0.2f));
+    }
+
+    /// <summary>Puts a see-through copy of the building being placed on a tile. False when it has no model.</summary>
+    private bool ShowGhostModel(float column, float row)
+    {
+        if (_ghostModelType != _placingType || _ghostModel is null || !IsInstanceValid(_ghostModel))
+        {
+            if (_ghostModel is not null && IsInstanceValid(_ghostModel))
+            {
+                _ghostModel.QueueFree();
+            }
+
+            _ghostModel = null;
+            _ghostModelType = _placingType;
+            SceneryModel? model = _resolveScenery?.Invoke(_placingType);
+            if (model is null || _textureLoader is null || _objects is null)
+            {
+                return false;
+            }
+
+            Color teamColor = _humanPlayer >= 0 && _humanPlayer < _objects.Players.Count
+                ? new Color(_objects.Players[_humanPlayer].Red, _objects.Players[_humanPlayer].Green, _objects.Players[_humanPlayer].Blue)
+                : new Color(0.75f, 0.75f, 0.75f);
+            var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
+            CollectParts(model.Model, 0, model.TextureName, _textureLoader, null, teamColor, parts);
+            if (parts.Count == 0)
+            {
+                return false;
+            }
+
+            float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
+            _ghostModel = new Node3D { Scale = Vector3.One * scale };
+            foreach ((ArrayMesh mesh, Transform3D local) in parts)
+            {
+                _ghostModel.AddChild(new MeshInstance3D
+                {
+                    Mesh = mesh,
+                    Transform = local,
+                    Transparency = 0.45f,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                });
+            }
+
+            _viewport.AddChild(_ghostModel);
+        }
+
+        if (_ghostModel is null)
+        {
+            return false;
+        }
+
+        _ghostModel.Position = ToWorld(column, row, Math.Max(GroundHeight(column, row), 0f));
+        return true;
     }
 
     /// <summary>Sends the selected citizens to help with an unfinished building. False when none of them can.</summary>
