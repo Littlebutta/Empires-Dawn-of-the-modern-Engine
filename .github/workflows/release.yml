@@ -24,6 +24,11 @@ env:
   GODOT_VERSION: 4.7.2
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Godot's C# build would otherwise leave MSBuild and compiler servers running, which hold the
+  # console open and keep the export step waiting for their 15 minute idle timeout.
+  MSBUILDDISABLENODEREUSE: 1
+  DOTNET_CLI_USE_MSBUILD_SERVER: 0
+  UseSharedCompilation: false
 
 jobs:
   test:
@@ -126,7 +131,7 @@ jobs:
 
           # The 32-bit DirectMusic host for the original music, built by the compiler that ships with Windows.
           $csc = Join-Path $env:WINDIR "Microsoft.NET/Framework/v4.0.30319/csc.exe"
-          & $csc /nologo /platform:x86 /target:exe /optimize+ /out:build/game/OpenEDMW.MusicHost.exe tools/OpenEDMW.MusicHost/MusicHost.cs
+          & $csc /nologo /platform:x86 /target:exe /optimize+ /out:build\game\OpenEDMW.MusicHost.exe tools\OpenEDMW.MusicHost\MusicHost.cs
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
           New-Item -ItemType Directory -Force dist | Out-Null
