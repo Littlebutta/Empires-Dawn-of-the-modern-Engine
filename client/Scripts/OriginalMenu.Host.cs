@@ -51,6 +51,12 @@ public interface IMenuFormHost
 
     /// <summary>The mouse wheel turned over the form, by a number of steps (down is positive). True when the form changed.</summary>
     bool Scrolled(int steps);
+
+    /// <summary>
+    /// Where the form shows a scroll bar for rows that do not all fit, and how far it is
+    /// scrolled: the first row on show, the rows on show and the rows there are. False for none.
+    /// </summary>
+    bool ScrollBar(IReadOnlyList<UiControl> controls, out UiRect area, out int position, out int visible, out int total);
 }
 
 /// <summary>The controls of a hosted form: drop-downs, check boxes, colour buttons and sliders.</summary>
@@ -67,12 +73,38 @@ public partial class OriginalMenu
     private PopupMenu? _popup;
     private UiControl? _popupControl;
     private PopupPanel? _palette;
+    private ScrollStrip? _scrollStrip;
+    private bool _scrollDragging;
+    private float _scrollGrab;
 
     /// <summary>The mouse wheel scrolls a hosted form that has more rows than it shows.</summary>
     public override void _Input(InputEvent inputEvent)
     {
-        if (_host is null || !IsVisibleInTree() || (_popup?.Visible ?? false) || (_palette?.Visible ?? false)
-            || inputEvent is not InputEventMouseButton { Pressed: true } button)
+        if (_host is null || !IsVisibleInTree() || (_popup?.Visible ?? false) || (_palette?.Visible ?? false))
+        {
+            return;
+        }
+
+        if (_scrollDragging)
+        {
+            // The thumb of the scroll bar follows the pointer until the button is let go.
+            if (inputEvent is InputEventMouseButton { Pressed: false, ButtonIndex: MouseButton.Left })
+            {
+                _scrollDragging = false;
+            }
+            else if (inputEvent is InputEventMouseMotion motion && _scrollStrip is not null && IsInstanceValid(_scrollStrip))
+            {
+                int rows = _scrollStrip.StepsTo(motion.GlobalPosition.Y - _scrollGrab);
+                if (rows != 0 && _host.Scrolled(rows))
+                {
+                    HostedChange?.Invoke();
+                }
+            }
+
+            return;
+        }
+
+        if (inputEvent is not InputEventMouseButton { Pressed: true } button)
         {
             return;
         }
@@ -263,6 +295,7 @@ public partial class OriginalMenu
 
         _palette?.QueueFree();
         _palette = new PopupPanel();
+        _palette.AddThemeStyleboxOverride("panel", GameFrame());
         AddChild(_palette);
         var grid = new GridContainer { Columns = 6 };
         grid.AddThemeConstantOverride("h_separation", 6);
@@ -304,6 +337,12 @@ public partial class OriginalMenu
         {
             _popup = new PopupMenu();
             AddChild(_popup);
+            // The list wears the game's own frame and letters instead of the engine's grey box.
+            _popup.AddThemeStyleboxOverride("panel", GameFrame());
+            _popup.AddThemeStyleboxOverride("hover", new StyleBoxFlat { BgColor = new Color(0.93f, 0.79f, 0.03f, 0.22f) });
+            _popup.AddThemeColorOverride("font_color", Colors.White);
+            _popup.AddThemeColorOverride("font_hover_color", new Color(0.93f, 0.79f, 0.03f));
+            _popup.AddThemeConstantOverride("v_separation", 6);
             _popup.IndexPressed += index =>
             {
                 if (_popupControl is not null && _host is not null)
@@ -320,8 +359,150 @@ public partial class OriginalMenu
             _popup.AddItem(option);
         }
 
+        UiFont? font = _tables.FindFont(control.FontId);
+        _popup.AddThemeFontOverride("font", FontFor(font));
+        _popup.AddThemeFontSizeOverride("font_size", Math.Max(10, Mathf.RoundToInt((font?.Size ?? 10) * PointsToPixels * AreaHeight() / _designHeight)));
         _popupControl = control;
         Vector2 at = anchor.GetScreenPosition() + new Vector2(0, anchor.Size.Y);
         _popup.Popup(new Rect2I((Vector2I)at, new Vector2I((int)anchor.Size.X, 0)));
+    }
+
+    /// <summary>The game's own window frame ("EEGenericBack") as a box for pop-ups.</summary>
+    private StyleBox GameFrame()
+    {
+        Texture2D? art = _loadTexture("eegenericback");
+        if (art is null)
+        {
+            return new StyleBoxFlat { BgColor = new Color(0.1f, 0.09f, 0.07f, 0.95f), BorderColor = new Color(0.82f, 0.68f, 0.2f) };
+        }
+
+        float rim = art.GetWidth() / 8f;
+        var box = new StyleBoxTexture { Texture = art };
+        box.SetTextureMarginAll(rim);
+        box.SetContentMarginAll(10f);
+        return box;
+    }
+
+    /// <summary>Adds the scroll bar the host asks for, if any.</summary>
+    private void AddScrollBar(IReadOnlyList<UiControl> controls)
+    {
+        _scrollStrip = null;
+        if (_host is null || !_host.ScrollBar(controls, out UiRect area, out int position, out int visible, out int total) || total <= visible)
+        {
+            _scrollDragging = false;
+            return;
+        }
+
+        var strip = new ScrollStrip(position, visible, total, _loadTexture("eegenericback"), _loadTexture("eegenericbutton_gold") ?? _loadTexture("eegenericbutton"));
+        strip.Paged += steps =>
+        {
+            if (_host is not null && _host.Scrolled(steps))
+            {
+                HostedChange?.Invoke();
+            }
+        };
+        strip.Grabbed += grab =>
+        {
+            _scrollDragging = true;
+            _scrollGrab = grab;
+        };
+        Place(strip, area, null);
+        _scrollStrip = strip;
+    }
+
+    /// <summary>A slim scroll bar drawn with the game's frame art: a track and a thumb that can be dragged.</summary>
+    private sealed partial class ScrollStrip : Control
+    {
+        private readonly int _position;
+        private readonly int _visible;
+        private readonly int _total;
+        private readonly Texture2D? _trackArt;
+        private readonly Texture2D? _thumbArt;
+
+        public ScrollStrip(int position, int visible, int total, Texture2D? trackArt, Texture2D? thumbArt)
+        {
+            _position = position;
+            _visible = visible;
+            _total = Math.Max(1, total);
+            _trackArt = trackArt;
+            _thumbArt = thumbArt;
+            MouseFilter = MouseFilterEnum.Stop;
+        }
+
+        /// <summary>The track was clicked above or below the thumb: scroll by a page, as a number of rows.</summary>
+        public event Action<int>? Paged;
+
+        /// <summary>The thumb was grabbed; the value is how far below the thumb's top the pointer is, in pixels.</summary>
+        public event Action<float>? Grabbed;
+
+        private Rect2 Thumb => new(0f, Size.Y * _position / _total, Size.X, Mathf.Max(12f, Size.Y * _visible / _total));
+
+        /// <summary>How many rows to scroll so that the thumb's top comes to a height on screen.</summary>
+        public int StepsTo(float globalTop)
+        {
+            float local = globalTop - GlobalPosition.Y;
+            int wanted = Mathf.RoundToInt(local / Mathf.Max(1f, Size.Y) * _total);
+            return Math.Clamp(wanted, 0, _total - _visible) - _position;
+        }
+
+        public override void _GuiInput(InputEvent inputEvent)
+        {
+            if (inputEvent is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } button)
+            {
+                return;
+            }
+
+            AcceptEvent();
+            Rect2 thumb = Thumb;
+            if (thumb.HasPoint(button.Position))
+            {
+                Grabbed?.Invoke(button.Position.Y - thumb.Position.Y);
+            }
+            else
+            {
+                Paged?.Invoke(button.Position.Y < thumb.Position.Y ? -_visible : _visible);
+            }
+        }
+
+        public override void _Draw()
+        {
+            var whole = new Rect2(Vector2.Zero, Size);
+            DrawRect(whole, new Color(0.05f, 0.04f, 0.03f, 0.75f));
+            Slice(_trackArt, whole, 3f);
+            DrawRect(Thumb.Grow(-2f), new Color(0.45f, 0.33f, 0.1f));
+            Slice(_thumbArt, Thumb.Grow(-1f), 4f);
+        }
+
+        /// <summary>Draws a frame texture with fixed corners and edges, stretched to an area.</summary>
+        private void Slice(Texture2D? art, Rect2 target, float border)
+        {
+            if (art is null)
+            {
+                DrawRect(target, new Color(0.82f, 0.68f, 0.2f), false, 1f);
+                return;
+            }
+
+            float rim = art.GetWidth() / 8f;
+            border = Mathf.Min(border, Mathf.Min(target.Size.X, target.Size.Y) / 2f);
+            float[] sourceX = { 0f, rim, art.GetWidth() - rim, art.GetWidth() };
+            float[] sourceY = { 0f, rim, art.GetHeight() - rim, art.GetHeight() };
+            float[] targetX = { target.Position.X, target.Position.X + border, target.End.X - border, target.End.X };
+            float[] targetY = { target.Position.Y, target.Position.Y + border, target.End.Y - border, target.End.Y };
+            for (int row = 0; row < 3; row++)
+            {
+                for (int column = 0; column < 3; column++)
+                {
+                    if (row == 1 && column == 1)
+                    {
+                        continue;
+                    }
+
+                    DrawTextureRectRegion(
+                        art,
+                        new Rect2(targetX[column], targetY[row], targetX[column + 1] - targetX[column], targetY[row + 1] - targetY[row]),
+                        new Rect2(sourceX[column], sourceY[row], sourceX[column + 1] - sourceX[column], sourceY[row + 1] - sourceY[row]));
+                }
+            }
+        }
     }
 }

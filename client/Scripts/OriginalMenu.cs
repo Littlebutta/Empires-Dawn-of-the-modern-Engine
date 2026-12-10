@@ -188,6 +188,7 @@ public partial class OriginalMenu : Control
             }
         }
 
+        AddScrollBar(controls);
         Arrange();
         return true;
     }

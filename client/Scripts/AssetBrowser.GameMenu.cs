@@ -384,4 +384,14 @@ public sealed class GameMenu : IMenuFormHost
 
     /// <inheritdoc/>
     public bool Scrolled(int steps) => false;
+
+    /// <inheritdoc/>
+    public bool ScrollBar(IReadOnlyList<UiControl> controls, out UiRect area, out int position, out int visible, out int total)
+    {
+        area = default;
+        position = 0;
+        visible = 0;
+        total = 0;
+        return false;
+    }
 }

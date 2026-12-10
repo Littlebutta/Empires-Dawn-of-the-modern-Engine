@@ -129,6 +129,30 @@ public sealed class SkirmishLobby : IMenuFormHost
     }
 
     /// <inheritdoc/>
+    public bool ScrollBar(IReadOnlyList<UiControl> controls, out UiRect area, out int position, out int visible, out int total)
+    {
+        // Just right of the player rows, as tall as the eight rows on show.
+        float top = float.MaxValue;
+        float bottom = 0f;
+        float right = 0f;
+        foreach (UiControl control in controls)
+        {
+            if (SeatOf(control.Name) >= 1)
+            {
+                top = Math.Min(top, control.Rect.Top);
+                bottom = Math.Max(bottom, control.Rect.Bottom);
+                right = Math.Max(right, control.Rect.Right);
+            }
+        }
+
+        area = new UiRect(right + 0.004f, top, right + 0.018f, bottom);
+        position = _scroll;
+        visible = VisibleRows;
+        total = Seats;
+        return bottom > top;
+    }
+
+    /// <inheritdoc/>
     public IReadOnlyList<UiControl> Arrange(IReadOnlyList<UiControl> controls)
     {
         // The form's own first eight rows are the places on show; every seat that is scrolled
