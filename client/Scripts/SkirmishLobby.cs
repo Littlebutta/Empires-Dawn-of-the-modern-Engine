@@ -50,7 +50,23 @@ public sealed class SkirmishLobby : IMenuFormHost
         "M-SS Player Label", "M-SS Civilization Label", "M-SS Colors Label", "M-SS Map Type Title",
         "M-SS Map Size Title", "M-SS Map Size Combo", MapTypeButton, MapTypePicture, "M-SS Help Text Box",
         "M-SS Start Game Button", "M-SS Cancel Button",
+        "M-SS Difficulty Title", DifficultySlider, "M-SS Difficulty Label",
     };
+
+    /// <summary>The slider of the computer players' difficulty, in the form where the original has it.</summary>
+    public const string DifficultySlider = "M-SS Difficulty Slider";
+
+    /// <summary>The game's names of the difficulty levels (strings 32900 to 32904), easiest first.</summary>
+    private static readonly (int StringId, string Fallback)[] DifficultyNames =
+    {
+        (32900, "Easiest"), (32901, "Easy"), (32902, "Medium"), (32903, "Hard"), (32904, "Hardest"),
+    };
+
+    /// <summary>The computer players' difficulty, 0 (easiest) to 4 (hardest); medium to start with.</summary>
+    public int Difficulty { get; private set; } = 2;
+
+    /// <summary>Looks up a text of the game by its number, for the difficulty names.</summary>
+    public Func<int, string?>? Strings { get; set; }
 
     private readonly bool[] _closed = new bool[Seats + 1];
     private readonly int[] _color = new int[Seats + 1];
@@ -245,6 +261,12 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <inheritdoc/>
     public string? TextOf(UiControl control)
     {
+        if (control.Name == "M-SS Difficulty Label")
+        {
+            (int id, string fallback) = DifficultyNames[Difficulty];
+            return Strings?.Invoke(id) is { Length: > 0 } name ? name : fallback;
+        }
+
         if (control.Name == MapTypeButton)
         {
             return MapTypePicker.TitleOf(MapType);
@@ -312,6 +334,22 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
 
         return null;
+    }
+
+    /// <inheritdoc/>
+    public int? SliderOf(UiControl control, out int steps)
+    {
+        steps = DifficultyNames.Length - 1;
+        return control.Name == DifficultySlider ? Difficulty : null;
+    }
+
+    /// <inheritdoc/>
+    public void Slid(UiControl control, int value)
+    {
+        if (control.Name == DifficultySlider)
+        {
+            Difficulty = Math.Clamp(value, 0, DifficultyNames.Length - 1);
+        }
     }
 
     /// <inheritdoc/>

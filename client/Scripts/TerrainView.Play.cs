@@ -760,7 +760,32 @@ public partial class TerrainView
             int gold = _world.GetStockpile(player, ResourceKind.Gold);
             if (wood + stone + food + gold > 0)
             {
-                text.Append($"; player {player} wood {wood} stone {stone} food {food} gold {gold}");
+                int citizens = 0;
+                int soldiers = 0;
+                int buildings = 0;
+                for (int id = 0; id < _playUnits.Count; id++)
+                {
+                    if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+                    {
+                        continue;
+                    }
+
+                    if (_playUnits[id].Building)
+                    {
+                        buildings++;
+                    }
+                    else if (_world.IsGatherer(id))
+                    {
+                        citizens++;
+                    }
+                    else
+                    {
+                        soldiers++;
+                    }
+                }
+
+                string style = player == _humanPlayer ? "human" : StyleOf(player).ToString();
+                text.Append($"; player {player} ({style}, epoch {_world.GetEpoch(player)}, {citizens} citizens, {soldiers} soldiers, {buildings} buildings) wood {wood} stone {stone} food {food} gold {gold}");
             }
         }
 
