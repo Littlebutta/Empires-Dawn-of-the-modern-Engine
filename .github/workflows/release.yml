@@ -1,0 +1,47 @@
+# Publishes the launcher as a GitHub Release asset whenever a version tag (v1.2.3) is pushed.
+# The launcher updates itself and the game from these releases.
+#
+# Asset names must match LauncherConfig:
+#   OpenEDMW-Launcher-win-x64.zip   launcher (built here)
+#   OpenEDMW-Game-win-x64.zip       game build, with OpenEDMW.exe at the zip root (added once the Godot export exists)
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test OpenEDMW.sln -c Release
+
+      - name: Publish launcher
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          dotnet publish src/OpenEDMW.Launcher/OpenEDMW.Launcher.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none `
+            -p:Version=$version -o publish/launcher
+          Compress-Archive -Path publish/launcher/* -DestinationPath OpenEDMW-Launcher-win-x64.zip
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --title "OpenEDMW $tag" --generate-notes }
+          gh release upload $tag OpenEDMW-Launcher-win-x64.zip --clobber

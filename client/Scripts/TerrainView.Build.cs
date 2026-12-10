@@ -209,6 +209,11 @@ public partial class TerrainView
                     Fix64.FromInt((int)MathF.Floor(home.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
                 if (_world.CanPlaceBuilding(choice.TypeId, spot))
                 {
+                    // A check, not a game: the price is put in the stockpile so the building always starts.
+                    _world.AddToStockpile(player, ResourceKind.Wood, choice.Cost.Wood);
+                    _world.AddToStockpile(player, ResourceKind.Stone, choice.Cost.Stone);
+                    _world.AddToStockpile(player, ResourceKind.Food, choice.Cost.Food);
+                    _world.AddToStockpile(player, ResourceKind.Gold, choice.Cost.Gold);
                     Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
                     _selected.Clear();
                     _selected.AddRange(builders);
@@ -500,6 +505,11 @@ public partial class TerrainView
                     world.DefineAirbase(item.TypeId);
                 }
 
+                if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase))
+                {
+                    _levelledTypes.Add(item.TypeId);
+                }
+
                 // Room for people from the game's table (houses 10); a wonder can win the match.
                 world.DefineHousing(item.TypeId, model.Housing);
                 if (model.Name.Contains("Wonder", StringComparison.OrdinalIgnoreCase))
@@ -587,6 +597,11 @@ public partial class TerrainView
         }
 
         int owner = _world!.GetOwner(id);
+        if (_levelledTypes.Contains(_world.GetTypeId(id)))
+        {
+            LevelGroundUnder(at, group.Model.Model, group.Scale);
+        }
+
         group.Items.Add(new ScenarioObject(_world.GetTypeId(id), 1_000_000 + id, at.X, at.Y, GroundHeight(at.X, at.Y), 0f, true, owner));
         ResizeInstances(group);
         _playUnits.Add(new PlayUnit { Group = group, Index = group.Items.Count - 1, Previous = at, Current = at, Building = true, Trained = true });

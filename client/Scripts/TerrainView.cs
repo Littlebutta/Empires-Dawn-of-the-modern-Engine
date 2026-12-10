@@ -222,6 +222,7 @@ void fragment() {
 
         var material = new ShaderMaterial { Shader = _shader };
         material.SetShaderParameter("ground_textures", textures);
+        _layerOfId = layerOfId;
         _ground.Mesh = BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater);
         _ground.MaterialOverride = material;
 

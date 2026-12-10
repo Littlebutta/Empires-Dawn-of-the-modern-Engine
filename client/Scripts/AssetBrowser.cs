@@ -98,6 +98,11 @@ public partial class AssetBrowser : Control
         // Automated checks go straight to what they test; "--menu" keeps the menu up for them.
         bool automated = GetArgument("--select=") is not null || GetArgument("--screenshot=") is not null || GetArgument("--skirmish=") is not null;
         _menu.Visible = !automated || GetArgument("--menu-form=") is not null || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
+        if (!automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--startup-logo"))
+        {
+            // The game's logo on black in place of Godot's, while the menu gets ready underneath.
+            StartupLogo.Show(this, LoadTextureByName);
+        }
         string? form = GetArgument("--menu-form=");
         if (form is not null && _originalMenu is not null)
         {

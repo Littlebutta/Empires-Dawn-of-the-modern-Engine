@@ -65,6 +65,15 @@ public sealed class ScenarioTerrain
     /// <summary>Ground height at a grid point (0 for absent points). Water level is 0.</summary>
     public float GetHeight(int column, int row) => _heights[row * GridSize + column];
 
+    /// <summary>Changes the ground height at a grid point (an airport levelling its strip).</summary>
+    public void SetHeight(int column, int row, float height)
+    {
+        if ((uint)column < (uint)GridSize && (uint)row < (uint)GridSize)
+        {
+            _heights[row * GridSize + column] = height;
+        }
+    }
+
     /// <summary>Terrain type at a grid point: an index into <c>db/dbterrain.dat</c>.</summary>
     public byte GetTerrainId(int column, int row) => _terrainIds[row * GridSize + column];
 
