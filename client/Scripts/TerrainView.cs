@@ -625,6 +625,7 @@ void fragment() {
             AmbientLightEnergy = 0.8f,
             TonemapMode = Godot.Environment.ToneMapper.Filmic,
         };
+        SetUpFog(environment);
         _viewport.AddChild(new WorldEnvironment { Environment = environment });
 
         _sun = new DirectionalLight3D
@@ -767,6 +768,7 @@ void fragment() {
 
         _camera.Position = position;
         _camera.LookAt(_target, Vector3.Up);
+        UpdateSky();
     }
 
     private void OnViewportInput(InputEvent inputEvent)

@@ -9,7 +9,9 @@ namespace OpenEDMW.Client;
 /// <summary>
 /// The game's own window for choosing a random map ("Lobby Random Map Selection"): a grid of
 /// pictures with a name under each. The pictures are the game's, one texture per map type named
-/// after it. A map type OpenEDMW cannot generate yet is shown greyed and cannot be chosen.
+/// after it. The 13 map types are those of the game's random map scripts
+/// (<c>Data\Random Map Scripts</c>). One OpenEDMW cannot generate yet is shown greyed and
+/// cannot be chosen.
 /// </summary>
 public sealed class MapTypePicker : IMenuFormHost
 {
@@ -30,12 +32,14 @@ public sealed class MapTypePicker : IMenuFormHost
         ("Continental", "continental", SkirmishMapType.Continental, "One large continent with the sea around it."),
         ("Small Islands", "small islands", SkirmishMapType.Islands, "Each player starts on an island. Ships are not in OpenEDMW yet, so players cannot reach each other."),
         ("Large Islands", "large islands", null, string.Empty),
+        ("Team Islands", "team islands", null, string.Empty),
         ("Mediterranean", "mediterranean", null, string.Empty),
         ("Coastal", "coastal", null, string.Empty),
         ("Rivers", "rivers", null, string.Empty),
-        ("Team Islands", "team islands", null, string.Empty),
-        ("Tournament Islands", "tournament islands", null, string.Empty),
-        ("Tournament Random", "tournament random", null, string.Empty),
+        ("Caspian Sea", "caspian sea", null, string.Empty),
+        ("Channels", "channels", null, string.Empty),
+        ("Oceania", "oceania", null, string.Empty),
+        ("Peloponnese", "peloponnese", null, string.Empty),
     };
 
     /// <summary>Opens the window with a map type already picked.</summary>

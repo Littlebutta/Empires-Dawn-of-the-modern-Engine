@@ -311,6 +311,7 @@ public partial class AssetBrowser : Control
         _sounds.Mount(fileSystem);
         _sounds.Enabled = !quiet;
         _terrainView.Sounds = _sounds;
+        _terrainView.ModelLookup = LoadModelByName;
         if (!quiet)
         {
             _music.Start(install, fileSystem);
@@ -657,6 +658,25 @@ public partial class AssetBrowser : Control
         }
 
         return parts;
+    }
+
+    /// <summary>A model of the game by name, or null when the install has none or it cannot be read.</summary>
+    private CemModel? LoadModelByName(string name)
+    {
+        if (_fileSystem is null || !_fileSystem.TryGetFile($"models/{name}.cem", out GameFile? file))
+        {
+            return null;
+        }
+
+        try
+        {
+            return CemModel.Read(_fileSystem.ReadAllBytes(file));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Model {name} could not be loaded: {ex.Message}");
+            return null;
+        }
     }
 
     private Image? LoadImageByName(string name)
