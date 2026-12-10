@@ -104,6 +104,9 @@ public partial class TerrainView
 
         public bool Gone { get; set; }
 
+        /// <summary>The attack whose weapon sound was played last (its starting tick).</summary>
+        public int AttackSoundTick { get; set; } = -1;
+
         /// <summary>True while the fog of war hides the unit from the human player.</summary>
         public bool FogHidden { get; set; }
 
@@ -1197,6 +1200,7 @@ public partial class TerrainView
             }
             else if (fighting && _world.GetTarget(id) >= 0)
             {
+                PlayAttackSound(unit, id);
                 if (ShowSwing(unit, id, blend))
                 {
                     PlaceUnit(unit, position.X, position.Y, GroundHeight(position.X, position.Y), unit.Yaw);
