@@ -768,6 +768,7 @@ public sealed partial class SimWorld
         StepPowers();
         PayIncomes();
         SettleArrivedBuildings();
+        JudgeMatch();
         Tick++;
     }
 

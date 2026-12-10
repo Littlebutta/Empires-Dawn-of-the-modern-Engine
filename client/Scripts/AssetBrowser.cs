@@ -110,6 +110,10 @@ public partial class AssetBrowser : Control
                     ShowLobby();
                 }
             }
+            else if (form == RecordingList.FormName)
+            {
+                ShowReplays();
+            }
             else
             {
                 _originalMenu.ShowForm(form);
@@ -1072,10 +1076,63 @@ public partial class AssetBrowser : Control
     /// <c>--play-gather</c> sends every citizen to the nearest resource;
     /// <c>--play-follow=name text,distance</c> keeps the camera on one of its units), saves a picture of the window and quits.
     /// </summary>
+    /// <summary>
+    /// Automated checks: <c>--rules=start:8,end:8,pop:200,variant:1,deathmatch,reveal,lock,wonders,record,teams:1;1;2</c>
+    /// sets the lobby's match settings for a <c>--skirmish</c> match.
+    /// </summary>
+    private void ApplyRulesArgument()
+    {
+        string? text = GetArgument("--rules=");
+        if (text is null)
+        {
+            return;
+        }
+
+        var rules = new OpenEDMW.Sim.MatchRules();
+        foreach (string part in text.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] pair = part.Split(':');
+            int Value() => pair.Length > 1 && int.TryParse(pair[1], out int number) ? number : 0;
+            rules = pair[0] switch
+            {
+                "start" => rules with { StartEpoch = Value() },
+                "end" => rules with { EndEpoch = Value() },
+                "pop" => rules with { PopulationLimit = Value() },
+                "variant" => rules with { Variant = (OpenEDMW.Sim.GameVariant)Value() },
+                "deathmatch" => rules with { Deathmatch = true },
+                "reveal" => rules with { RevealMap = true },
+                "lock" => rules with { LockTeams = true },
+                "wonders" => rules with { WondersForVictory = true },
+                "teams" when pair.Length > 1 => rules with { Teams = Array.ConvertAll(pair[1].Split(';'), team => int.TryParse(team, out int number) ? number : 0) },
+                _ => rules,
+            };
+            if (pair[0] == "record")
+            {
+                _terrainView.RecordTo = TerrainView.NewRecordingPath();
+            }
+        }
+
+        _terrainView.Rules = rules;
+    }
+
     private async void RunAutomationIfRequested()
     {
         string? select = GetArgument("--select=");
         string? screenshot = GetArgument("--screenshot=");
+        ApplyRulesArgument();
+        _terrainView.PrintChecksums = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--checksums");
+        string? replay = GetArgument("--replay=");
+        if (replay is not null)
+        {
+            if (replay.Length == 0)
+            {
+                var list = new RecordingList(_ => null);
+                replay = list.SelectedPath ?? string.Empty;
+            }
+
+            GD.Print(PlayRecordedGame(replay) ? $"Replay check: playing {replay}" : $"Replay check: cannot play '{replay}'");
+        }
+
         string[] skirmish = (GetArgument("--skirmish=") ?? string.Empty).Split(',');
         SkirmishMapType skirmishType = SkirmishMapType.Plains;
         bool skirmishRequested = skirmish.Length is 3 or 4

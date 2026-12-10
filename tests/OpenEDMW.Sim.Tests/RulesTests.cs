@@ -85,4 +85,34 @@ public class RulesTests
         Assert.True(world.IsBeyondLastEpoch(8));
         Assert.False(world.IsBeyondLastEpoch(7));
     }
+
+    [Fact]
+    public void A_wonder_held_long_enough_wins_and_a_player_with_nothing_left_is_defeated()
+    {
+        SimWorld world = World(out int hall);
+        world.DefineWonder(Hall);
+        int other = world.SpawnUnit(2, Hall, NavGrid.CellCenter(3, 3), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SpawnUnit(3, Worker, NavGrid.CellCenter(25, 25), Fix64.Zero, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+        world.ApplyRules(new MatchRules(WondersForVictory: true), 4);
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsDefeated(4));
+        Assert.False(world.IsOver);
+        Assert.InRange(world.WonderTicksLeft(1), 1, SimWorld.WonderVictoryTicks);
+        Assert.Equal(-1, world.WonderTicksLeft(3));
+
+        for (int tick = 0; tick < SimWorld.WonderVictoryTicks; tick++)
+        {
+            world.Step();
+        }
+
+        // Players 1 and 2 both held one from the start; the first to reach the time wins.
+        Assert.True(world.IsOver);
+        Assert.Contains(1, world.Victors);
+        Assert.True(world.IsDefeated(3));
+        Assert.True(world.IsAlive(other));
+    }
 }

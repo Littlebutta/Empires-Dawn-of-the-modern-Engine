@@ -839,7 +839,11 @@ public sealed partial class GameHud : Control
 
         if (Find("SRMPopulation") is { } population)
         {
-            DrawText(population, source.HudPopulation.ToString(CultureInfo.InvariantCulture));
+            // "people/room" as the original shows it; the count alone when there is no limit.
+            int room = source.HudPopulationCapacity;
+            DrawText(population, room == int.MaxValue
+                ? source.HudPopulation.ToString(CultureInfo.InvariantCulture)
+                : string.Create(CultureInfo.InvariantCulture, $"{source.HudPopulation}/{room}"));
         }
     }
 

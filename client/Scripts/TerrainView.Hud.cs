@@ -59,6 +59,9 @@ public interface IHudSource
     /// <summary>How many units the human player has.</summary>
     int HudPopulation { get; }
 
+    /// <summary>How many the human player has room for; int.MaxValue for no limit.</summary>
+    int HudPopulationCapacity { get; }
+
     /// <summary>Seconds of game time since the match began.</summary>
     double HudSeconds { get; }
 
@@ -174,6 +177,9 @@ public partial class TerrainView : IHudSource
 
     /// <inheritdoc />
     public int HudStock(ResourceKind kind) => _world is null || _humanPlayer < 0 ? 0 : _world.GetStockpile(_humanPlayer, kind);
+
+    /// <inheritdoc />
+    public int HudPopulationCapacity => _world is null || _humanPlayer < 0 ? int.MaxValue : _world.GetPopulationCapacity(_humanPlayer);
 
     /// <inheritdoc />
     public int HudPopulation

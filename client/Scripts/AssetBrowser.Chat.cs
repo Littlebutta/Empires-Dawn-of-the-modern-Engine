@@ -23,6 +23,8 @@ public partial class AssetBrowser
         AddChild(_chat);
         _chat.Said += OnChatSaid;
         _chat.Command += OnChatCommand;
+        _terrainView.Announced += line => _chat?.Add(string.Empty, line, new Color(1f, 0.85f, 0.35f));
+        _terrainView.GameStrings = id => _originalMenu?.TextOfString(id);
     }
 
     /// <summary>Lets the chat open only over a running match with no menu in front of it.</summary>

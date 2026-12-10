@@ -225,7 +225,7 @@ public partial class TerrainView
             if (!advancing && _researchAt.TryGetValue(type, out List<Research>? researches))
             {
                 // With several ways forward (the modern nations), each computer player keeps to one by its number.
-                List<Research> open = researches.FindAll(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null
+                List<Research> open = researches.FindAll(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null && !_world.IsBeyondLastEpoch(item.FromEpoch + 1)
                     && (item.Becomes is null || PlayerNations is null || !PlayerNations.TryGetValue(player, out Nation? own) || item.Becomes.Side == own.Side));
                 if (open.Count > 0)
                 {
@@ -328,7 +328,7 @@ public partial class TerrainView
                 }
 
                 if (_researchAt.TryGetValue(type, out List<Research>? researches)
-                    && researches.Exists(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null))
+                    && researches.Exists(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null && !_world.IsBeyondLastEpoch(item.FromEpoch + 1)))
                 {
                     canAdvance = true;
                 }
@@ -422,8 +422,19 @@ public partial class TerrainView
             return;
         }
 
+        // Out of room for people: a house first, whatever the plan says (the share of the world limit aside).
+        int room = _world.GetPopulationCapacity(player);
+        bool cramped = room != int.MaxValue && _world.GetPopulation(player) >= room - 2
+            && (_world.PopulationLimitPerPlayer == 0 || room < _world.PopulationLimitPerPlayer);
+        var plan = new List<(string Name, int Count)>();
+        if (cramped)
+        {
+            plan.Add(("House", int.MaxValue));
+        }
+
+        plan.AddRange(BuildOrderOf(StyleOf(player)));
         int entry = 0;
-        foreach ((string name, int count) in BuildOrderOf(StyleOf(player)))
+        foreach ((string name, int count) in plan)
         {
             entry++;
             Production? choice = can.Find(item => item.Name.Contains(name, StringComparison.OrdinalIgnoreCase)

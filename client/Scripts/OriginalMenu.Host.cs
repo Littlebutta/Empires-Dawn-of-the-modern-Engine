@@ -64,6 +64,18 @@ public interface IMenuFormHost
     {
     }
 
+    /// <summary>The lines of a list box and which one is chosen (-1 for none); null leaves it out.</summary>
+    IReadOnlyList<string>? ItemsOf(UiControl control, out int selected)
+    {
+        selected = -1;
+        return null;
+    }
+
+    /// <summary>The user chose a line of a list box; <paramref name="twice"/> for a double click.</summary>
+    void Picked(UiControl control, int index, bool twice)
+    {
+    }
+
     /// <summary>
     /// Where the form shows a scroll bar for rows that do not all fit, and how far it is
     /// scrolled: the first row on show, the rows on show and the rows there are. False for none.
@@ -80,6 +92,7 @@ public partial class OriginalMenu
     private const int ComboKind = 36;
     private const int BitmapKind = 0;
     private const int PictureButtonKind = 1025;
+    private const int ListBoxKind = 22;
 
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
@@ -185,8 +198,9 @@ public partial class OriginalMenu
                     return true;
                 }
 
-                var box = new CheckBox { Text = text, ButtonPressed = ticked.Value, ClipText = true };
+                var box = new CheckBox { Text = text, ButtonPressed = ticked.Value, ClipText = true, MouseDefaultCursorShape = CursorShape.PointingHand };
                 box.AddThemeFontOverride("font", FontFor(font));
+                StyleCheckBox(box);
                 box.Toggled += on =>
                 {
                     host.Toggled(control, on);
@@ -200,7 +214,7 @@ public partial class OriginalMenu
             case PictureButtonKind:
             {
                 string? name = host.PictureOf(control, out bool dimmed);
-                Texture2D? texture = name is null ? null : CropToContent(_loadTexture(name));
+                Texture2D? texture = name is null ? null : PictureTexture(name);
                 if (name is null)
                 {
                     return true;
@@ -287,6 +301,46 @@ public partial class OriginalMenu
                 return true;
             }
 
+            case ListBoxKind:
+            {
+                IReadOnlyList<string>? items = host.ItemsOf(control, out int chosen);
+                if (items is null)
+                {
+                    return true;
+                }
+
+                // Gold-rimmed dark list like the game's frames, in the game's font.
+                var list = new ItemList { SelectMode = ItemList.SelectModeEnum.Single, AllowReselect = true };
+                list.AddThemeFontOverride("font", FontFor(font));
+                list.AddThemeColorOverride("font_color", Colors.White);
+                list.AddThemeColorOverride("font_selected_color", new Color(0.93f, 0.79f, 0.03f));
+                list.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+                {
+                    BgColor = new Color(0.05f, 0.045f, 0.035f, 0.88f),
+                    BorderColor = new Color(0.82f, 0.68f, 0.2f),
+                    BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+                    ContentMarginLeft = 6, ContentMarginTop = 4, ContentMarginRight = 6, ContentMarginBottom = 4,
+                });
+                foreach (string item in items)
+                {
+                    list.AddItem(item);
+                }
+
+                if (chosen >= 0 && chosen < items.Count)
+                {
+                    list.Select(chosen);
+                }
+
+                list.ItemSelected += index =>
+                {
+                    host.Picked(control, (int)index, false);
+                    HostedChange?.Invoke();
+                };
+                list.ItemActivated += index => host.Picked(control, (int)index, true);
+                Place(list, control.Rect, font);
+                return true;
+            }
+
             case (int)UiControlKind.Button when text.Length == 0:
                 return true;
 
@@ -296,6 +350,86 @@ public partial class OriginalMenu
     }
 
     private readonly Dictionary<Texture2D, Texture2D> _cropped = new();
+    private static Texture2D? _tickOff;
+    private static Texture2D? _tickOn;
+
+    /// <summary>
+    /// A check box in the menus' look: a dark panel with a gold rim like the other captions,
+    /// white text that turns gold under the pointer, and a gold box that a gold mark fills.
+    /// </summary>
+    private static void StyleCheckBox(CheckBox box)
+    {
+        var gold = new Color(0.82f, 0.68f, 0.2f);
+        StyleBoxFlat Panel(float light) => new()
+        {
+            BgColor = new Color(0.06f * light, 0.05f * light, 0.035f * light, 0.85f),
+            BorderColor = gold,
+            BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
+            ContentMarginLeft = 8, ContentMarginRight = 6,
+        };
+        box.AddThemeStyleboxOverride("normal", Panel(1f));
+        box.AddThemeStyleboxOverride("pressed", Panel(1f));
+        box.AddThemeStyleboxOverride("hover", Panel(1.8f));
+        box.AddThemeStyleboxOverride("hover_pressed", Panel(1.8f));
+        box.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        foreach (string name in new[] { "font_color", "font_pressed_color", "font_focus_color" })
+        {
+            box.AddThemeColorOverride(name, Colors.White);
+        }
+
+        box.AddThemeColorOverride("font_hover_color", new Color(0.93f, 0.79f, 0.03f));
+        box.AddThemeColorOverride("font_hover_pressed_color", new Color(0.93f, 0.79f, 0.03f));
+        box.AddThemeColorOverride("font_shadow_color", Colors.Black);
+        box.AddThemeConstantOverride("shadow_offset_x", 1);
+        box.AddThemeConstantOverride("shadow_offset_y", 1);
+        _tickOff ??= TickTexture(false);
+        _tickOn ??= TickTexture(true);
+        box.AddThemeIconOverride("unchecked", _tickOff);
+        box.AddThemeIconOverride("checked", _tickOn);
+    }
+
+    /// <summary>A 16-pixel gold box, empty or with a gold cross-hatched mark.</summary>
+    private static Texture2D TickTexture(bool on)
+    {
+        const int Size = 16;
+        var image = Image.CreateEmpty(Size, Size, false, Image.Format.Rgba8);
+        var gold = new Color(0.86f, 0.71f, 0.22f);
+        var dark = new Color(0.03f, 0.03f, 0.02f, 0.95f);
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                bool rim = x < 2 || y < 2 || x >= Size - 2 || y >= Size - 2;
+                bool mark = on && x >= 4 && y >= 4 && x < Size - 4 && y < Size - 4;
+                image.SetPixel(x, y, rim || mark ? gold : dark);
+            }
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    /// <summary>
+    /// A host's picture: a texture name, cropped to what is not see-through, or a name with a
+    /// part of it after '#' ("name#x,y,width,height" in pixels) for textures that hold several.
+    /// </summary>
+    private Texture2D? PictureTexture(string name)
+    {
+        int hash = name.IndexOf('#', StringComparison.Ordinal);
+        if (hash < 0)
+        {
+            return CropToContent(_loadTexture(name));
+        }
+
+        Texture2D? whole = _loadTexture(name[..hash]);
+        string[] parts = name[(hash + 1)..].Split(',');
+        if (whole is null || parts.Length != 4)
+        {
+            return whole;
+        }
+
+        float[] numbers = Array.ConvertAll(parts, part => float.Parse(part, System.Globalization.CultureInfo.InvariantCulture));
+        return new AtlasTexture { Atlas = whole, Region = new Rect2(numbers[0], numbers[1], numbers[2], numbers[3]) };
+    }
 
     /// <summary>
     /// The part of a picture that is not see-through. The game's map pictures sit in a corner of

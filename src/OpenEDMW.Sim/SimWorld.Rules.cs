@@ -62,6 +62,7 @@ public sealed partial class SimWorld
     public void ApplyRules(MatchRules rules, int players)
     {
         Rules = rules;
+        _playerCount = players;
         TeamsLocked = rules.LockTeams;
         PopulationLimitPerPlayer = rules.PopulationLimit > 0 ? Math.Max(1, rules.PopulationLimit / Math.Max(1, players)) : 0;
         for (int player = 1; player <= players; player++)
@@ -88,6 +89,146 @@ public sealed partial class SimWorld
                     int missing = DeathmatchStockpile - GetStockpile(player, (ResourceKind)kind);
                     AddToStockpile(player, (ResourceKind)kind, missing);
                 }
+            }
+        }
+    }
+
+    /// <summary>How long a finished wonder must stand for a wonder victory: 10 minutes (my guess; the game's tables do not say).</summary>
+    public const int WonderVictoryTicks = 10 * 60 * TicksPerSecond;
+
+    private readonly SortedSet<int> _wonderTypes = new();
+    private readonly SortedDictionary<int, int> _wonderSince = new();
+    private readonly SortedSet<int> _defeated = new();
+    private readonly SortedSet<int> _victors = new();
+    private int _playerCount;
+
+    /// <summary>Players who lost everything, in the order nobody cares about.</summary>
+    public IReadOnlyCollection<int> DefeatedPlayers => _defeated;
+
+    /// <summary>Players who won; empty while the match goes on.</summary>
+    public IReadOnlyCollection<int> Victors => _victors;
+
+    /// <summary>True once the match has a winner.</summary>
+    public bool IsOver => _victors.Count > 0;
+
+    /// <summary>True once a player has no units and no buildings left.</summary>
+    public bool IsDefeated(int player) => _defeated.Contains(player);
+
+    /// <summary>A building type is a wonder: with Wonders For Victory on, holding one finished long enough wins.</summary>
+    public void DefineWonder(int typeId) => _wonderTypes.Add(typeId);
+
+    /// <summary>
+    /// Ticks left until a player wins by their wonder; -1 when they hold no finished wonder or
+    /// the match has no wonder victory.
+    /// </summary>
+    public int WonderTicksLeft(int player) =>
+        Rules.WondersForVictory && _wonderSince.TryGetValue(player, out int since) ? Math.Max(0, since + WonderVictoryTicks - Tick) : -1;
+
+    /// <summary>
+    /// Finishes an age advance at once, as if researched: the player moves on to its epoch and,
+    /// for the advance to the World Wars, becomes the new nation. Used for a later starting age.
+    /// </summary>
+    public void GrantAdvance(int player, int researchId)
+    {
+        if (!_researches.TryGetValue(researchId, out ResearchType? research) || research.Effect is not null)
+        {
+            return;
+        }
+
+        SetEpoch(player, Math.Max(GetEpoch(player), research.ToEpoch));
+        if (research.Conversions is { Count: > 0 })
+        {
+            Convert(player, research.Conversions);
+        }
+    }
+
+    /// <summary>
+    /// Once a second: players with nothing left are defeated; the last side standing, or the
+    /// holder of a wonder that stood long enough, wins with its allies.
+    /// </summary>
+    private void JudgeMatch()
+    {
+        if (_playerCount < 2 || IsOver || Tick % TicksPerSecond != 0)
+        {
+            return;
+        }
+
+        var holding = new SortedSet<int>();
+        var standing = new SortedSet<int>();
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (!_alive[unit] || _owner[unit] < 1 || _owner[unit] > _playerCount)
+            {
+                continue;
+            }
+
+            standing.Add(_owner[unit]);
+            if (_buildLeft[unit] == 0 && _wonderTypes.Contains(_typeId[unit]))
+            {
+                holding.Add(_owner[unit]);
+            }
+        }
+
+        for (int player = 1; player <= _playerCount; player++)
+        {
+            if (!standing.Contains(player))
+            {
+                _defeated.Add(player);
+            }
+
+            if (!holding.Contains(player))
+            {
+                _wonderSince.Remove(player);
+            }
+            else if (Rules.WondersForVictory && !_wonderSince.ContainsKey(player))
+            {
+                _wonderSince[player] = Tick;
+            }
+        }
+
+        int winner = -1;
+        foreach ((int player, int since) in _wonderSince)
+        {
+            if (Tick - since >= WonderVictoryTicks)
+            {
+                winner = player;
+                break;
+            }
+        }
+
+        if (winner < 0)
+        {
+            // The last side standing: everyone left is allied with the first of them.
+            int first = -1;
+            foreach (int player in standing)
+            {
+                if (first < 0)
+                {
+                    first = player;
+                }
+                else if (!AreAllies(first, player))
+                {
+                    return;
+                }
+            }
+
+            winner = first;
+        }
+
+        if (winner < 0)
+        {
+            return;
+        }
+
+        for (int player = 1; player <= _playerCount; player++)
+        {
+            if (player == winner || (AreAllies(winner, player) && !_defeated.Contains(player)))
+            {
+                _victors.Add(player);
+            }
+            else
+            {
+                _defeated.Add(player);
             }
         }
     }
@@ -175,6 +316,14 @@ public sealed partial class SimWorld
         foreach (int player in _noHousesNeeded)
         {
             mix(player);
+        }
+
+        mix(_defeated.Count);
+        mix(_victors.Count);
+        foreach ((int player, int since) in _wonderSince)
+        {
+            mix(player);
+            mix(since);
         }
 
         mix(_housing.Count);

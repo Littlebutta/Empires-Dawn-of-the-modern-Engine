@@ -74,7 +74,17 @@ public partial class AssetBrowser
         _originalMenu = menu;
         _menu.AddChild(menu);
         menu.ControlPressed += OnOriginalMenuPressed;
-        menu.HostedChange += ShowLobby;
+        menu.HostedChange += () =>
+        {
+            if (_replays is not null)
+            {
+                ShowReplays();
+            }
+            else
+            {
+                ShowLobby();
+            }
+        };
         BuildGameMenu(install, fileSystem);
         GD.Print($"Original menu: {menu.StringCount} strings, form '{menu.Form?.Name}'.");
     }
@@ -197,8 +207,16 @@ public partial class AssetBrowser
             return;
         }
 
+        if (OnReplayScreenPressed(control))
+        {
+            return;
+        }
+
         switch (control.Name)
         {
+            case "SP Load Recorded Game Button":
+                ShowReplays();
+                break;
             case "Single Player Button":
                 _originalMenu.ShowForm("Single Player Menu");
                 break;
@@ -216,6 +234,13 @@ public partial class AssetBrowser
                 if (_net?.Transport is SteamTransport steamTransport)
                 {
                     SteamService.OpenInviteOverlay(steamTransport.Lobby);
+                }
+
+                break;
+            case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is null && _lobby is not null:
+                if (_lobby.Pressed(control))
+                {
+                    ShowLobby();
                 }
 
                 break;
@@ -280,6 +305,10 @@ public partial class AssetBrowser
                 if (_lobby is not null)
                 {
                     _terrainView.ComputerDifficulty = _lobby.Difficulty;
+                    _terrainView.Rules = _lobby.BuildRules(limit => (int)(GD.Randi() % (uint)limit));
+                    _terrainView.StartSpeed = _lobby.StartSpeed;
+                    _terrainView.RecordTo = _lobby.RecordGame ? TerrainView.NewRecordingPath() : null;
+                    _replayOrders = null;
                     StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors, _lobby.PlayerNations);
                 }
 
@@ -625,6 +654,17 @@ public partial class AssetBrowser
         _terrainView.EffectLookup = ResolveEffect;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
+        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null);
+        if (_terrainView.RecordTo is not null && lockstep is null && _replayOrders is null)
+        {
+            _terrainView.RecordTo = TerrainView.NewRecordingPath();
+            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations));
+        }
+        else
+        {
+            _terrainView.EndRecording();
+        }
+
         string summary = _terrainView.StartSkirmish(localPlayer, new Vector2(startX, startY));
         if (missing.Count > 0)
         {

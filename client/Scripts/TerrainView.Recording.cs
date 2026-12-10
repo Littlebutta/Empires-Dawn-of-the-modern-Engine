@@ -1,0 +1,165 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using Godot;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Recorded games: every order of a match on this computer is written to a file with the tick
+/// it was given on; played back, the same orders on the same map give the same match.
+/// </summary>
+public partial class TerrainView
+{
+    /// <summary>File ending of recorded games.</summary>
+    public const string RecordingExtension = ".oedrec";
+
+    /// <summary>First line of a recorded game.</summary>
+    public const string RecordingMagic = "OpenEDMW recorded game 1";
+
+    /// <summary>The line between the match settings and the orders.</summary>
+    public const string RecordingOrders = "orders";
+
+    private StreamWriter? _recorder;
+    private List<(int At, PlayerCommand Command)>? _replay;
+    private int _replayNext;
+
+    /// <summary>Where the next match is recorded; null for none.</summary>
+    public string? RecordTo { get; set; }
+
+    /// <summary>True while a recorded game plays: nobody gives orders and the computers do not think.</summary>
+    public bool Replaying => _replay is not null;
+
+    /// <summary>The folder of recorded games, made when missing.</summary>
+    public static string RecordingFolder()
+    {
+        string folder = ProjectSettings.GlobalizePath("user://recordings");
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    /// <summary>A new file name for a recording, from the date and time.</summary>
+    public static string NewRecordingPath() =>
+        Path.Combine(RecordingFolder(), "Match " + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture) + RecordingExtension);
+
+    /// <summary>
+    /// Starts writing <see cref="RecordTo"/> with the match settings; call just before the match
+    /// starts, so that the opening orders are in it too.
+    /// </summary>
+    public void BeginRecording(IEnumerable<string> settings)
+    {
+        EndRecording();
+        if (RecordTo is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _recorder = new StreamWriter(RecordTo, false) { AutoFlush = true };
+            _recorder.WriteLine(RecordingMagic);
+            foreach (string line in settings)
+            {
+                _recorder.WriteLine(line);
+            }
+
+            _recorder.WriteLine(RecordingOrders);
+        }
+        catch (IOException error)
+        {
+            GD.PrintErr($"Recording: cannot write {RecordTo}: {error.Message}");
+            _recorder = null;
+        }
+    }
+
+    /// <summary>Closes the recording, if one is being written.</summary>
+    public void EndRecording()
+    {
+        _recorder?.Dispose();
+        _recorder = null;
+    }
+
+    /// <summary>Plays the orders of a recorded game in the next match instead of letting anyone give orders; null ends that.</summary>
+    public void PlayRecording(List<(int At, PlayerCommand Command)>? orders)
+    {
+        _replay = orders;
+        _replayNext = 0;
+    }
+
+    /// <summary>Notes an order in the recording, with the tick it was given on.</summary>
+    private void RecordOrder(PlayerCommand command)
+    {
+        if (_recorder is null || _world is null)
+        {
+            return;
+        }
+
+        var line = new System.Text.StringBuilder();
+        line.Append(_world.Tick.ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(command.ExecuteTick.ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(command.PlayerId.ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(((int)command.Type).ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(command.UnitIds.Count == 0 ? "-" : string.Join(';', command.UnitIds)).Append(' ')
+            .Append(command.Target.X.Raw.ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(command.Target.Y.Raw.ToString(CultureInfo.InvariantCulture)).Append(' ')
+            .Append(command.TargetUnitId.ToString(CultureInfo.InvariantCulture));
+        _recorder.WriteLine(line.ToString());
+    }
+
+    /// <summary>Reads one order line of a recording; false for a line that is not one.</summary>
+    public static bool TryReadOrder(string line, out int at, out PlayerCommand command)
+    {
+        at = 0;
+        command = null!;
+        string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 8)
+        {
+            return false;
+        }
+
+        var units = new List<int>();
+        if (parts[4] != "-")
+        {
+            foreach (string unit in parts[4].Split(';'))
+            {
+                if (!int.TryParse(unit, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id))
+                {
+                    return false;
+                }
+
+                units.Add(id);
+            }
+        }
+
+        if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out at)
+            || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int tick)
+            || !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int player)
+            || !int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int type)
+            || !long.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out long x)
+            || !long.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out long y)
+            || !int.TryParse(parts[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out int target))
+        {
+            return false;
+        }
+
+        command = new PlayerCommand(tick, player, (CommandType)type, units, new FixVector2(Fix64.FromRaw(x), Fix64.FromRaw(y)), target);
+        return true;
+    }
+
+    /// <summary>Hands the simulation the recorded orders given before the coming tick.</summary>
+    private void FeedRecordedOrders()
+    {
+        if (_replay is null || _world is null)
+        {
+            return;
+        }
+
+        while (_replayNext < _replay.Count && _replay[_replayNext].At <= _world.Tick)
+        {
+            _world.Enqueue(_replay[_replayNext].Command);
+            _replayNext++;
+        }
+    }
+}

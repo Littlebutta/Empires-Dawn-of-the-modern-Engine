@@ -132,6 +132,12 @@ public partial class TerrainView
                 {
                     NationChanged?.Invoke(nation);
                 }
+                else if (_startNation is { } started)
+                {
+                    NationChanged?.Invoke(started);
+                }
+
+                _startNation = null;
 
                 _humanAdvance = null;
                 EpochChanged?.Invoke(epoch);
@@ -475,6 +481,13 @@ public partial class TerrainView
                     world.DefineMiningCampType(item.TypeId);
                 }
 
+                // Room for people from the game's table (houses 10); a wonder can win the match.
+                world.DefineHousing(item.TypeId, model.Housing);
+                if (model.Name.Contains("Wonder", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineWonder(item.TypeId);
+                }
+
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
                     // England's food warehouse: the game gives the amount, not how often; every 10 s is my guess.
@@ -793,6 +806,7 @@ public partial class TerrainView
             foreach (Research research in researches)
             {
                 if (research.FromEpoch != _world.GetEpoch(_humanPlayer)
+                    || (research.Effect is null && _world.IsBeyondLastEpoch(research.FromEpoch + 1))
                     || (research.Effect is { Kind: not ResearchEffectKind.Innovation } && _world.HasResearched(_humanPlayer, research.Id)))
                 {
                     continue;

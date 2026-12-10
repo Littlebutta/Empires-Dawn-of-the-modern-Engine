@@ -283,6 +283,11 @@ public partial class AssetBrowser
         _mapPicker = null;
         _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int orderTick) ? orderTick : 0;
         GD.Print($"Network match: seed {setup.Seed}, {setup.Tiles} tiles, {players.Count} players, this computer plays {match.LocalPlayer}{(match.IsHost ? " and hosts" : string.Empty)}.");
+        // The lobby's single player settings do not carry over into a network match.
+        _terrainView.Rules = new OpenEDMW.Sim.MatchRules();
+        _terrainView.StartSpeed = 2;
+        _terrainView.RecordTo = null;
+        _replayOrders = null;
         StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names);
     }
 

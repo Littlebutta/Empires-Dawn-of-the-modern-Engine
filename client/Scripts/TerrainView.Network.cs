@@ -29,7 +29,7 @@ public partial class TerrainView
     /// True where computer players think: on the host of a network match, or always on one
     /// computer. Joiners only carry out the orders the host sends.
     /// </summary>
-    private bool RunsComputers => Lockstep is null || Lockstep.IsHost;
+    private bool RunsComputers => !Replaying && (Lockstep is null || Lockstep.IsHost);
 
     /// <summary>Makes the next match a network match; null makes it a match on this computer.</summary>
     public void UseNetwork(LockstepSession? lockstep, IReadOnlySet<int>? remotePlayers)
@@ -59,6 +59,13 @@ public partial class TerrainView
     /// </summary>
     private void Issue(PlayerCommand command)
     {
+        if (Replaying)
+        {
+            // A recorded game plays its own orders only.
+            return;
+        }
+
+        RecordOrder(command);
         if (Lockstep is not null)
         {
             Lockstep.Submit(command);
@@ -102,7 +109,13 @@ public partial class TerrainView
 
         if (Lockstep is null)
         {
+            FeedRecordedOrders();
             _world.Step();
+            if (PrintChecksums && _world.Tick % 500 == 0)
+            {
+                GD.Print($"Checksum at tick {_world.Tick}: {_world.ComputeChecksum():X16}");
+            }
+
             return true;
         }
 
@@ -177,6 +190,9 @@ public partial class TerrainView
         _netLabel.Visible = text is not null;
         _netLabel.Text = text ?? string.Empty;
     }
+
+    /// <summary>For automated checks (<c>--checksums</c>): prints the game state's checksum every 500 ticks, to compare a recording with its replay.</summary>
+    public bool PrintChecksums { get; set; }
 
     /// <summary>For automated checks: the tick on which this computer's person orders all their units to the middle of the map; 0 for never.</summary>
     public int CheckOrderTick { get; set; }

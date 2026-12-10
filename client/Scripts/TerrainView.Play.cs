@@ -226,6 +226,7 @@ public partial class TerrainView
         }
 
         UpdateNetworkLabel(delta, stalled);
+        UpdateMatchEnd();
         UpdateFogView();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         DrawShots((float)(_tickAccumulator / TickSeconds));
@@ -345,6 +346,8 @@ public partial class TerrainView
                 _world.SetCivPowers(player, powers);
             }
         }
+
+        ApplyMatchRules(players);
 
         // The computers' opening move: every citizen works the nearest resource; after that they
         // look after themselves (see RunComputerPlayers).
