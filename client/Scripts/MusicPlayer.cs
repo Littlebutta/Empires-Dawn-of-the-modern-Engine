@@ -88,8 +88,14 @@ public partial class MusicPlayer : Node
             return;
         }
 
-        string hostPath = Path.GetFullPath(Path.Combine(
-            ProjectSettings.GlobalizePath("res://"), "..", "tools", "OpenEDMW.MusicHost", "bin", "OpenEDMW.MusicHost.exe"));
+        // An installed build carries the host beside the game program; a source checkout builds it under tools.
+        string hostPath = Path.Combine(Path.GetDirectoryName(OS.GetExecutablePath()) ?? ".", "OpenEDMW.MusicHost.exe");
+        if (!File.Exists(hostPath))
+        {
+            hostPath = Path.GetFullPath(Path.Combine(
+                ProjectSettings.GlobalizePath("res://"), "..", "tools", "OpenEDMW.MusicHost", "bin", "OpenEDMW.MusicHost.exe"));
+        }
+
         if (!File.Exists(hostPath))
         {
             Status = "Music: the music host is not built (run-viewer.bat builds it).";
