@@ -181,12 +181,12 @@ public partial class TerrainView
         float reach = AmbientReach + (_distance * 0.25f);
         if (_water is not null && _water.Visible && GroundHeight(centre.X, centre.Y) < _water.Position.Y - 0.3f)
         {
-            Sounds.SetAmbient("amb-ocean");
+            Sounds.SetAmbient("amb-ocean", "Ocean");
             return;
         }
 
         int trees = 0;
-        bool town = false;
+        int buildings = 0;
         foreach (PlacedGroup group in _placedGroups)
         {
             bool building = group.Model.FamilyId == BuildingFamily;
@@ -197,16 +197,26 @@ public partial class TerrainView
 
             foreach (OpenEDMW.Assets.Scenarios.ScenarioObject item in group.Items)
             {
-                if (new Vector2(item.X - centre.X, item.Y - centre.Y).LengthSquared() > reach * reach)
+                if (new Vector2(item.X - centre.X, item.Y - centre.Y).LengthSquared() <= reach * reach)
                 {
-                    continue;
+                    buildings += building ? 1 : 0;
+                    trees += building ? 0 : 1;
                 }
-
-                town |= building;
-                trees += building ? 0 : 1;
             }
         }
 
-        Sounds.SetAmbient(town ? "amb-village" : trees >= 8 ? "amb-jungle" : "amb-country");
+        // The crowd murmur of "Day Town" belongs to a real town, not to a lone town centre.
+        if (buildings >= 4)
+        {
+            Sounds.SetAmbient("amb-village", "Day Town");
+        }
+        else if (trees >= 8)
+        {
+            Sounds.SetAmbient("amb-jungle", "Forest");
+        }
+        else
+        {
+            Sounds.SetAmbient("amb-country", "Daytime");
+        }
     }
 }

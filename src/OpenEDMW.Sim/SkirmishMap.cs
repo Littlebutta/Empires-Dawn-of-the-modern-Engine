@@ -58,7 +58,7 @@ public sealed class SkirmishMap
     public const int MinPlayers = 2;
 
     /// <summary>Most players a map can be made for.</summary>
-    public const int MaxPlayers = 4;
+    public const int MaxPlayers = 20;
 
     /// <summary>Smallest map side in tiles.</summary>
     public const int MinTiles = 48;
@@ -75,6 +75,38 @@ public sealed class SkirmishMap
 
     // Start corners as thousandths of the map side, in player order.
     private static readonly (int X, int Y)[] StartSpots = { (220, 220), (780, 780), (780, 220), (220, 780) };
+
+    /// <summary>
+    /// Smallest map side, in tiles, on which this many players each get room for a town:
+    /// with more than four players the starts stand on a ring, and neighbours need space.
+    /// </summary>
+    public static int SmallestSide(int players) => players <= StartSpots.Length ? MinTiles : Math.Min(MaxTiles, players * 12);
+
+    /// <summary>
+    /// Where a player starts when there are more than four: evenly spaced round a circle, in
+    /// thousandths of the map side. Whole numbers only, so every machine gets the same map.
+    /// </summary>
+    private static (int X, int Y) RingSpot(int player, int players)
+    {
+        const int Radius = 380;
+        int degrees = (360 * player / players) + 45;
+        return (500 + (Radius * SineThousandths(degrees + 90) / 1000), 500 + (Radius * SineThousandths(degrees) / 1000));
+    }
+
+    /// <summary>Sine of an angle in degrees, times 1000, by Bhaskara's whole-number formula (off by under 2 in 1000).</summary>
+    private static int SineThousandths(int degrees)
+    {
+        degrees = ((degrees % 360) + 360) % 360;
+        int sign = 1;
+        if (degrees > 180)
+        {
+            degrees -= 180;
+            sign = -1;
+        }
+
+        int product = degrees * (180 - degrees);
+        return sign * 4000 * product / (40500 - product);
+    }
 
     private readonly int[] _heights;
     private readonly bool[] _sand;
@@ -126,8 +158,8 @@ public sealed class SkirmishMap
     /// <param name="type">The lay of the land.</param>
     public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains)
     {
-        tiles = Math.Clamp(tiles, MinTiles, MaxTiles);
         players = Math.Clamp(players, MinPlayers, MaxPlayers);
+        tiles = Math.Clamp(Math.Max(tiles, SmallestSide(players)), MinTiles, MaxTiles);
         var map = new SkirmishMap(tiles) { Type = type };
         var random = new SimRandom(seed);
         int hillSeed = random.Next(1 << 20);
@@ -135,7 +167,7 @@ public sealed class SkirmishMap
 
         for (int player = 0; player < players; player++)
         {
-            (int x, int y) = StartSpots[player];
+            (int x, int y) = players <= StartSpots.Length ? StartSpots[player] : RingSpot(player, players);
             map._starts.Add((tiles * x / 1000, tiles * y / 1000));
         }
 

@@ -26,15 +26,6 @@ public partial class AssetBrowser
         ("Large (160 x 160)", 160),
     };
 
-    private static readonly (string Name, Color Color)[] PlayerSetup =
-    {
-        ("World", new Color(0.75f, 0.75f, 0.75f)),
-        ("You", new Color(0.2f, 0.4f, 1f)),
-        ("Red", new Color(0.9f, 0.15f, 0.15f)),
-        ("Green", new Color(0.15f, 0.75f, 0.2f)),
-        ("Yellow", new Color(0.95f, 0.85f, 0.15f)),
-    };
-
     private SkirmishLobby? _lobby;
     private Control _leftPanel = null!;
     private Control _menu = null!;
@@ -173,17 +164,7 @@ public partial class AssetBrowser
             return;
         }
 
-        if (_lobby is null)
-        {
-            var colors = new List<Color>();
-            for (int player = 1; player < PlayerSetup.Length; player++)
-            {
-                colors.Add(PlayerSetup[player].Color);
-            }
-
-            _lobby = new SkirmishLobby(colors);
-        }
-
+        _lobby ??= new SkirmishLobby();
         if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _lobby))
         {
             ShowSetup(true);
@@ -218,7 +199,7 @@ public partial class AssetBrowser
             case "M-SS Start Game Button":
                 if (_lobby is not null)
                 {
-                    StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType);
+                    StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors);
                 }
 
                 break;
@@ -358,7 +339,7 @@ public partial class AssetBrowser
     /// Generates a map and starts a match on it: the human is player 1, the other players are
     /// run by the computer. Returns false, with a note on the menu, when the game files are missing.
     /// </summary>
-    private bool StartSkirmish(int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains)
+    private bool StartSkirmish(int tiles, int players, int seed, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<Color>? colors = null)
     {
         if (_fileSystem is null || !_fileSystem.TryGetFile("db/dbterrain.dat", out GameFile? terrainTable))
         {
@@ -442,7 +423,13 @@ public partial class AssetBrowser
         var playerList = new List<ScenarioPlayer>();
         for (int player = 0; player <= players; player++)
         {
-            (string name, Color color) = PlayerSetup[player];
+            // Player 0 is the world; the human is player 1 and the rest are computers.
+            string name = player == 0 ? "World" : player == 1 ? "You" : $"Computer {player}";
+            Color color = player == 0
+                ? new Color(0.75f, 0.75f, 0.75f)
+                : colors is not null && player <= colors.Count
+                    ? colors[player - 1]
+                    : SkirmishLobby.Palette[(player - 1) % SkirmishLobby.Palette.Count];
             playerList.Add(new ScenarioPlayer(name, color.R, color.G, color.B, 0));
         }
 

@@ -12,6 +12,15 @@ namespace OpenEDMW.Client;
 /// </summary>
 public interface IMenuFormHost
 {
+    /// <summary>
+    /// The controls to build, from the form's own: the host may move them or add copies, for
+    /// example more player rows than the form was drawn with.
+    /// </summary>
+    IReadOnlyList<UiControl> Arrange(IReadOnlyList<UiControl> controls);
+
+    /// <summary>The colours a colour button offers when clicked; null or empty offers none.</summary>
+    IReadOnlyList<Color>? PaletteOf(UiControl control);
+
     /// <summary>False leaves a control of the form out.</summary>
     bool Shows(UiControl control);
 
@@ -45,6 +54,7 @@ public partial class OriginalMenu
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
     private UiControl? _popupControl;
+    private PopupPanel? _palette;
 
     /// <summary>Raised after a hosted control changed, so the host can show the form again.</summary>
     public event Action? HostedChange;
@@ -117,12 +127,12 @@ public partial class OriginalMenu
                     BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
                 };
                 frame.AddThemeStyleboxOverride("panel", style);
+                frame.MouseDefaultCursorShape = CursorShape.PointingHand;
                 frame.GuiInput += inputEvent =>
                 {
                     if (inputEvent is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true })
                     {
-                        host.Chosen(control, -1);
-                        HostedChange?.Invoke();
+                        OpenPalette(control, frame);
                     }
                 };
                 Place(frame, Inset(control.Rect, 0.15f), font);
@@ -145,6 +155,52 @@ public partial class OriginalMenu
         float x = (rect.Right - rect.Left) * part;
         float y = (rect.Bottom - rect.Top) * part;
         return new UiRect(rect.Left + x, rect.Top + y, rect.Right - x, rect.Bottom - y);
+    }
+
+    /// <summary>Shows every colour the host offers for a colour button, as a grid to pick from.</summary>
+    private void OpenPalette(UiControl control, Control anchor)
+    {
+        IReadOnlyList<Color>? palette = _host?.PaletteOf(control);
+        if (palette is null || palette.Count == 0)
+        {
+            return;
+        }
+
+        _palette?.QueueFree();
+        _palette = new PopupPanel();
+        AddChild(_palette);
+        var grid = new GridContainer { Columns = 6 };
+        grid.AddThemeConstantOverride("h_separation", 6);
+        grid.AddThemeConstantOverride("v_separation", 6);
+        _palette.AddChild(grid);
+        Color current = _host?.ColorOf(control) ?? Colors.Transparent;
+        for (int i = 0; i < palette.Count; i++)
+        {
+            int index = i;
+            bool chosen = palette[i].IsEqualApprox(current);
+            var swatch = new Button { CustomMinimumSize = new Vector2(40, 40), FocusMode = FocusModeEnum.None };
+            foreach (string state in new[] { "normal", "hover", "pressed" })
+            {
+                swatch.AddThemeStyleboxOverride(state, new StyleBoxFlat
+                {
+                    BgColor = state == "hover" ? palette[i].Lightened(0.2f) : palette[i],
+                    BorderColor = chosen ? Colors.White : new Color(0.82f, 0.68f, 0.2f),
+                    BorderWidthLeft = chosen ? 4 : 2, BorderWidthTop = chosen ? 4 : 2,
+                    BorderWidthRight = chosen ? 4 : 2, BorderWidthBottom = chosen ? 4 : 2,
+                });
+            }
+
+            swatch.Pressed += () =>
+            {
+                _palette?.Hide();
+                _host?.Chosen(control, index);
+                HostedChange?.Invoke();
+            };
+            grid.AddChild(swatch);
+        }
+
+        Vector2 at = anchor.GetScreenPosition() + new Vector2(anchor.Size.X + 6, 0);
+        _palette.Popup(new Rect2I((Vector2I)at, Vector2I.Zero));
     }
 
     private void OpenChoices(UiControl control, Control anchor, IReadOnlyList<string> options)

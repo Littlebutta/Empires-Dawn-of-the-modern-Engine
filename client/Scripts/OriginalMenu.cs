@@ -103,6 +103,7 @@ public partial class OriginalMenu : Control
     {
         _host = host;
         _popup?.Hide();
+        _palette?.Hide();
         UiForm? form = _tables.FindForm(name);
         if (form is null)
         {
@@ -142,6 +143,10 @@ public partial class OriginalMenu : Control
         }
 
         IReadOnlyList<UiControl> controls = _tables.ControlsOf(form.Id);
+        if (host is not null)
+        {
+            controls = host.Arrange(controls);
+        }
         foreach (UiControl control in controls)
         {
             if (!IsStrayButton(control, controls))

@@ -26,6 +26,7 @@ public partial class GameSounds : Node
     private string _ambientName = string.Empty;
     private float _ambientVolume;
     private int _next;
+    private Dictionary<string, float>? _ambientLevels;
 
     /// <summary>How many sounds were started since the files were mounted; shown by automated runs.</summary>
     public int Played { get; private set; }
@@ -41,6 +42,7 @@ public partial class GameSounds : Node
     {
         _fileSystem = fileSystem;
         _cache.Clear();
+        _ambientLevels = null;
         Played = 0;
         StopAll();
     }
@@ -112,7 +114,7 @@ public partial class GameSounds : Node
     /// Makes this the repeating background sound, fading from the one before. An empty name
     /// fades to silence.
     /// </summary>
-    public void SetAmbient(string name)
+    public void SetAmbient(string name, string tableEntry = "")
     {
         if (string.Equals(name, _ambientName, StringComparison.OrdinalIgnoreCase))
         {
@@ -139,13 +141,42 @@ public partial class GameSounds : Node
             AddChild(_ambient);
         }
 
-        _ambientVolume = sound.Value.Definition.Volume;
+        _ambientVolume = sound.Value.Definition.Volume * AmbientLevel(tableEntry);
         _ambient.Stream = Looping(sound.Value.Stream!);
         _ambient.VolumeDb = -60f;
         if (Enabled)
         {
             _ambient.Play();
         }
+    }
+
+    /// <summary>
+    /// How loud the game plays an ambience: the first number after the ids in its record of
+    /// <c>db/dbambientsounds.dat</c> (0.2 for "Day Town", 0.3 for "Forest"). Ambiences are a
+    /// quiet bed under the other sounds; 0.3 when the table has no such entry.
+    /// </summary>
+    private float AmbientLevel(string tableEntry)
+    {
+        const int RecordSize = 152;
+        if (_ambientLevels is null)
+        {
+            _ambientLevels = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbambientsounds.dat", out GameFile? file))
+            {
+                byte[] data = _fileSystem.ReadAllBytes(file);
+                for (int offset = 4; offset + RecordSize <= data.Length; offset += RecordSize)
+                {
+                    int length = Array.IndexOf(data, (byte)0, offset, 100) - offset;
+                    if (length > 0)
+                    {
+                        string entry = System.Text.Encoding.Latin1.GetString(data, offset, length);
+                        _ambientLevels[entry] = Math.Clamp(BitConverter.ToSingle(data, offset + 112), 0f, 1f);
+                    }
+                }
+            }
+        }
+
+        return _ambientLevels.TryGetValue(tableEntry, out float level) ? level : 0.3f;
     }
 
     /// <summary>Stops every sound and the ambience.</summary>

@@ -331,9 +331,10 @@ public class SimTests
         Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.GoldMine) >= 3);
         Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.StoneMine) >= 3);
         Assert.Equal(18, map.Objects.Count(o => o.Kind == MapObjectKind.ForageBush));
-        SkirmishMap clamped = SkirmishMap.Generate(1, 10, 9);
+        SkirmishMap clamped = SkirmishMap.Generate(1, 10, 99);
         Assert.Equal(SkirmishMap.MaxPlayers, clamped.Starts.Count);
-        Assert.Equal(SkirmishMap.MinTiles, clamped.Tiles);
+        Assert.Equal(SkirmishMap.SmallestSide(SkirmishMap.MaxPlayers), clamped.Tiles);
+        Assert.Equal(SkirmishMap.MinTiles, SkirmishMap.Generate(1, 10, 4).Tiles);
     }
 
     [Theory]
@@ -463,5 +464,29 @@ public class SimTests
         }
 
         return new NavGrid(rows[0].Length, rows.Length, cells);
+    }
+}
+
+public class ManyPlayerMapTests
+{
+    [Fact]
+    public void TwentyPlayersEachGetATownWithRoomAround()
+    {
+        SkirmishMap map = SkirmishMap.Generate(7, 120, 20, SkirmishMapType.Plains);
+
+        Assert.Equal(20, map.Starts.Count);
+        Assert.True(map.Tiles >= SkirmishMap.SmallestSide(20));
+        for (int a = 0; a < map.Starts.Count; a++)
+        {
+            for (int b = a + 1; b < map.Starts.Count; b++)
+            {
+                int dx = map.Starts[a].X - map.Starts[b].X;
+                int dy = map.Starts[a].Y - map.Starts[b].Y;
+                Assert.True((dx * dx) + (dy * dy) >= 26 * 26, $"starts {a} and {b} are too close");
+            }
+        }
+
+        SkirmishMap again = SkirmishMap.Generate(7, 120, 20, SkirmishMapType.Plains);
+        Assert.Equal(map.Starts, again.Starts);
     }
 }
