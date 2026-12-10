@@ -245,7 +245,7 @@ public partial class TerrainView : IHudSource
 
             var details = new List<HudDetail>();
             SceneryModel model = unit.Group.Model;
-            if (!unit.Building)
+            if (!unit.Building && !AddHerdDetails(id, details, ref progress))
             {
                 // The original shows attack, range and speed with the pictures of its stat sheet; its speed
                 // figure is the table's speed times 20 (Franks citizen: 0.65 shows as 13).

@@ -1,0 +1,216 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// The computer playing a herd: the Ox grazes by itself and gestates animals as food comes in,
+/// cheap ones early for a rush and heavier ones later; a second Ox comes when the herd is
+/// nearly out of room. Half the grazers stay home to breed; the rest swarm the nearest enemy
+/// once enough have gathered. Like every computer player it sees only what its animals see.
+/// </summary>
+public partial class TerrainView
+{
+    /// <summary>Animals gestated in the opening, round and round: wolves and chickens for an early rush.</summary>
+    private static readonly string[] HerdOpening = { "Domestic Wolf", "Res - Chicken", "Res - Sheep", "Domestic Wolf", "Res - Squirrel", "Res - Deer" };
+
+    /// <summary>Animals gestated after the first minutes.</summary>
+    private static readonly string[] HerdLater =
+    {
+        "Domestic Wolf", "Res - Wild Pig", "Res - Elk", "Res - Sheep", "Res - Bear", "XSP - Geoffreys Horse",
+        "Res - Bighorn Sheep", "Domestic Wolf", "Res - Eagle", "Res - Deer",
+    };
+
+    /// <summary>Minutes of the opening, before heavier animals come.</summary>
+    private const int HerdOpeningMinutes = 6;
+
+    /// <summary>The most Oxen a computer herd keeps.</summary>
+    private const int HerdMostOxen = 6;
+
+    private readonly Dictionary<int, int> _herdPick = new();
+
+    private void RunHerdComputer(int player)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        var oxen = new List<int>();
+        var raiders = new List<int>();
+        var idleRaiders = new List<int>();
+        int animals = 0;
+        Vector2 home = Vector2.Zero;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+            {
+                continue;
+            }
+
+            animals++;
+            int type = _world.GetTypeId(id);
+            if (type == _oxTypeId)
+            {
+                if (oxen.Count == 0)
+                {
+                    home = _playUnits[id].Current;
+                }
+
+                oxen.Add(id);
+                continue;
+            }
+
+            // Breeders stay home: every layer, and every other grazer by number.
+            HerdAnimal? animal = _world.GetHerdAnimal(type);
+            bool breeder = animal is { Role: HerdRole.Layer } || (animal is { Role: HerdRole.Grazer } && id % 2 == 0) || animal is { Role: HerdRole.Swimmer };
+            if (breeder)
+            {
+                continue;
+            }
+
+            raiders.Add(id);
+            if (_world.GetTarget(id) < 0 && !_world.IsMoving(id))
+            {
+                idleRaiders.Add(id);
+            }
+        }
+
+        if (oxen.Count == 0)
+        {
+            return;
+        }
+
+        HerdGestate(player, oxen, animals);
+        HerdFight(player, home, raiders, idleRaiders);
+    }
+
+    /// <summary>Each Ox with nothing in its belly starts the next animal it can pay for, or another Ox when room runs short.</summary>
+    private void HerdGestate(int player, List<int> oxen, int animals)
+    {
+        int room = _world!.GetPopulationCapacity(player);
+        int carried = 0;
+        foreach (int ox in oxen)
+        {
+            carried += _world.GetTrainQueueLength(ox);
+        }
+
+        foreach (int ox in oxen)
+        {
+            if (_world.GetTrainQueueLength(ox) > 0)
+            {
+                continue;
+            }
+
+            int food = _world.GetStockpile(player, ResourceKind.Food);
+            bool needRoom = animals + carried >= room - 3 && oxen.Count < HerdMostOxen;
+            if (needRoom)
+            {
+                // Saves up for the next Ox rather than spending on small animals it has no room for.
+                if (food >= HerdRoster.Ox.Food)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { ox }, FixVector2.Zero, _oxTypeId));
+                    carried++;
+                }
+
+                return;
+            }
+
+            if (animals + carried >= room)
+            {
+                return;
+            }
+
+            bool opening = _world.Tick < HerdOpeningMinutes * 60 * SimWorld.TicksPerSecond;
+            string[] order = opening ? HerdOpening : HerdLater;
+            int pick = _herdPick.GetValueOrDefault(player);
+            for (int tries = 0; tries < order.Length; tries++)
+            {
+                string name = order[(pick + tries) % order.Length];
+                int type = ExactObjectLookup?.Invoke(name) ?? -1;
+                if (type < 0 || !_herdTypes.TryGetValue(type, out HerdRosterEntry? entry))
+                {
+                    continue;
+                }
+
+                if (food < entry.Food)
+                {
+                    // Waits for this one rather than skipping to a cheaper one, so the mix stays.
+                    return;
+                }
+
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { ox }, FixVector2.Zero, type));
+                _herdPick[player] = pick + tries + 1;
+                carried++;
+                break;
+            }
+        }
+    }
+
+    /// <summary>Defends the Oxen, then swarms the nearest known enemy when enough raiders stand ready.</summary>
+    private void HerdFight(int player, Vector2 home, List<int> raiders, List<int> idle)
+    {
+        if (idle.Count == 0)
+        {
+            return;
+        }
+
+        int intruder = -1;
+        float nearest = DefenceRange * DefenceRange;
+        Vector2 centre = Vector2.Zero;
+        foreach (int id in raiders)
+        {
+            centre += _playUnits[id].Current;
+        }
+
+        centre = raiders.Count > 0 ? centre / raiders.Count : home;
+        int target = -1;
+        float best = float.MaxValue;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!IsKnownEnemy(player, id))
+            {
+                continue;
+            }
+
+            float distance = _playUnits[id].Current.DistanceSquaredTo(home);
+            if (distance < nearest)
+            {
+                nearest = distance;
+                intruder = id;
+            }
+
+            float fromArmy = _playUnits[id].Current.DistanceSquaredTo(centre);
+            if (fromArmy < best)
+            {
+                best = fromArmy;
+                target = id;
+            }
+        }
+
+        if (intruder >= 0)
+        {
+            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, intruder));
+            return;
+        }
+
+        // A swarm: a handful early (the rush), more later.
+        int swarm = Math.Max(4, (int)MathF.Round((_world!.Tick < HerdOpeningMinutes * 60 * SimWorld.TicksPerSecond ? 6 : 14) * ArmyScaleByDifficulty[Math.Clamp(ComputerDifficulty, 0, 4)]));
+        if (raiders.Count < swarm)
+        {
+            return;
+        }
+
+        if (target >= 0)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
+        }
+        else if (FindUnexplored(player, centre) is { } look)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, idle.ToArray(),
+                new FixVector2(Fix64.FromInt((int)look.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)look.Y) + Fix64.FromRatio(1, 2)), -1));
+        }
+    }
+}

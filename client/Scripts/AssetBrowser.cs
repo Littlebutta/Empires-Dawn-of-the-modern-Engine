@@ -622,7 +622,7 @@ public partial class AssetBrowser : Control
                 if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
-                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
+                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, HerdSpeed(item), walk, idle,
                         item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
                     {
                         AttackSounds = attackSounds,

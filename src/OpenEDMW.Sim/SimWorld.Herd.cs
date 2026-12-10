@@ -169,6 +169,15 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>Takes resources out of a player's stockpile, as far as there are any; for the herd's start, which is food only.</summary>
+    public void TakeFromStockpile(int player, ResourceKind kind, int amount)
+    {
+        if ((uint)player < (uint)_stockpiles.Count && amount > 0)
+        {
+            _stockpiles[player][(int)kind] = Math.Max(0, _stockpiles[player][(int)kind] - amount);
+        }
+    }
+
     /// <summary>True for a herd nation.</summary>
     public bool IsHerdPlayer(int player) => _herdPlayers.Contains(player);
 
