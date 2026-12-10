@@ -431,6 +431,8 @@ public partial class TerrainView
         _nodeObjects.Clear();
         _nodeShown.Clear();
         _farmPlotsShown = 0;
+        _nodeFullAmount.Clear();
+        _selectedNode = -1;
         _prospectsShown = 0;
         _prospectGroup = null;
         foreach (PlacedGroup group in _placedGroups)
@@ -528,6 +530,8 @@ public partial class TerrainView
         _nodeObjects.Clear();
         _nodeShown.Clear();
         _farmPlotsShown = 0;
+        _nodeFullAmount.Clear();
+        _selectedNode = -1;
         _prospectsShown = 0;
         _prospectGroup = null;
         _world = null;
@@ -909,11 +913,19 @@ public partial class TerrainView
         _viewport.AddChild(_selectionNode);
 
         // A selected building gets a thin square outline: four bars per building.
+        // Drawn in the owner's team colour.
         var edge = new BoxMesh { Size = new Vector3(1f, 0.02f, 1f) };
-        edge.SurfaceSetMaterial(0, ringMaterial);
+        edge.SurfaceSetMaterial(0, new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = Colors.White,
+            VertexColorUseAsAlbedo = true,
+            NoDepthTest = true,
+        });
         _selectionEdges = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseColors = true,
             Mesh = edge,
             InstanceCount = 4 * MaxOutlinedBuildings,
             VisibleInstanceCount = 0,
@@ -1308,6 +1320,12 @@ public partial class TerrainView
     }
 
     private const int MaxOutlinedBuildings = 64;
+
+    /// <summary>A player's colour from the lobby; the world's grey for player 0 or unknown players.</summary>
+    private Color TeamColor(int owner) =>
+        _objects is not null && owner > 0 && owner < _objects.Players.Count
+            ? new Color(_objects.Players[owner].Red, _objects.Players[owner].Green, _objects.Players[owner].Blue)
+            : new Color(0.75f, 0.75f, 0.75f);
     private const float OutlineThickness = 0.035f;
 
     private void DrawSelection()
@@ -1340,6 +1358,11 @@ public partial class TerrainView
                 _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, high.Z))));
                 _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(low.X, 0f, midZ))));
                 _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(high.X, 0f, midZ))));
+                Color team = TeamColor(_world?.GetOwner(id) ?? 0);
+                for (int bar = edges - 4; bar < edges; bar++)
+                {
+                    _selectionEdges.SetInstanceColor(bar, team);
+                }
             }
             else if (rings < _selectionRings.InstanceCount)
             {
@@ -1347,6 +1370,14 @@ public partial class TerrainView
                 float size = RingRadius(unit) / RingMeshRadius;
                 _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), world));
             }
+        }
+
+        if (_selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
+            && _world.GetNodeAmount(_selectedNode) > 0 && rings < _selectionRings.InstanceCount)
+        {
+            Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
+            float size = Math.Clamp(_world.GetNodeReach(_selectedNode).ToFloat() * 0.6f, 0.3f, 3f) / RingMeshRadius;
+            _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.06f)));
         }
 
         _selectionRings.VisibleInstanceCount = rings;
@@ -1636,6 +1667,7 @@ void fragment() {
 
     private void SelectUnits(Rect2 box, bool addToSelection)
     {
+        _selectedNode = -1;
         if (!addToSelection)
         {
             _selected.Clear();
@@ -1648,6 +1680,11 @@ void fragment() {
             if (picked >= 0 && !_selected.Contains(picked))
             {
                 _selected.Add(picked);
+            }
+            else if (picked < 0 && _selected.Count == 0)
+            {
+                // A click on a tree, mine or bush shows what is left in it.
+                _selectedNode = PickNode(box.GetCenter());
             }
 
             return;

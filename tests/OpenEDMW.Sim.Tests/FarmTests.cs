@@ -122,4 +122,31 @@ public class FarmTests
 
         Assert.Equal(-1, world.GetGatherNode(stranger));
     }
+
+    [Fact]
+    public void PlotsGoOnAllEightSidesButNotOnBlockedGround()
+    {
+        var walkable = new bool[40 * 40];
+        Array.Fill(walkable, true);
+        walkable[(20 * 40) + 25] = false; // under the east plot
+        var world = new SimWorld(new NavGrid(40, 40, walkable));
+        world.DefineBuildingType(new BuildingType(Granary, 1000, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 0, 0, 0, 0, 20, 1, 1, false));
+        Fix64 d = Fix64.FromInt(4);
+        var offsets = new[]
+        {
+            new FixVector2(d, Fix64.Zero), new FixVector2(Fix64.Zero, d), new FixVector2(-d, Fix64.Zero), new FixVector2(Fix64.Zero, -d),
+            new FixVector2(d, d), new FixVector2(-d, d), new FixVector2(-d, -d), new FixVector2(d, -d),
+        };
+        var types = new[] { 1601, 1602, 1603, 1604, 1601, 1602, 1603, 1604 };
+        world.DefineFarms(new FarmLayout(Granary, types, offsets, Fix64.FromRatio(3, 2), 30, 50, Fix64.FromRatio(3, 2)));
+        int citizen = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(6, 6), Fix64.FromInt(3));
+        world.MakeGatherer(citizen, 10, 4);
+
+        Assert.False(world.CanPlantPlotAt(Granary, NavGrid.CellCenter(24, 20)));
+        Assert.True(world.CanPlantPlotAt(Granary, NavGrid.CellCenter(24, 24)));
+
+        BuildGranary(world, citizen);
+        Assert.Equal(7, world.FarmPlots.Count);
+        Assert.DoesNotContain(world.FarmPlots, plot => plot.Slot == 0);
+    }
 }

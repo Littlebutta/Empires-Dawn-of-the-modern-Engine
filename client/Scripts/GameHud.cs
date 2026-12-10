@@ -52,6 +52,8 @@ public sealed partial class GameHud : Control
     private Rect2 _idleArea;
     private readonly List<(string? Icon, float Health)> _selectedUnits = new();
     private readonly List<Rect2> _unitAreas = new();
+    private readonly List<(string? Icon, string Name, float Progress)> _queue = new();
+    private readonly List<(Rect2 Area, string Tip)> _queueAreas = new();
     private readonly List<(Rect2 Area, string Tip)> _storedAreas = new();
     private Rect2 _speedArea;
     private Vector2 _pointer = new(-1f, -1f);
@@ -140,17 +142,178 @@ public sealed partial class GameHud : Control
         return false;
     }
 
+    /// <summary>Separates a button's short tip from its help text in the tooltip string.</summary>
+    private const char HelpMark = '\u001f';
+
+    private static readonly System.Text.RegularExpressions.Regex HelpCode = new(
+        @"/t\[(?<texture>[^\]]*)\]|/co(?<preset>\d+)|/fb|/fn|/r(?<r>\d+)/g(?<g>\d+)/b(?<b>\d+)|\\n|\n|/[a-z]+\d*(\[\])?",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The pop-up for a button: its name and cost, then the game's own help text with its codes
+    /// read (pictures such as the bullets, bold labels, colours). The frame and colours are mine.
+    /// </summary>
+    public override GodotObject? _MakeCustomTooltip(string forText)
+    {
+        if (string.IsNullOrEmpty(forText))
+        {
+            return null;
+        }
+
+        string[] parts = forText.Split(HelpMark, 2);
+        var text = new RichTextLabel
+        {
+            BbcodeEnabled = false,
+            FitContent = true,
+            ScrollActive = false,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(parts.Length > 1 ? 360f : 0f, 0f),
+        };
+        if (parts.Length == 1)
+        {
+            text.AutowrapMode = TextServer.AutowrapMode.Off;
+        }
+
+        Font bold = _fontFor(null);
+        text.AddThemeColorOverride("default_color", new Color(0.95f, 0.92f, 0.85f));
+        text.PushColor(new Color(1f, 0.86f, 0.45f));
+        text.AddText(parts[0]);
+        text.Pop();
+        if (parts.Length > 1)
+        {
+            text.Newline();
+            AddGameText(text, parts[1], bold);
+        }
+
+        var frame = new PanelContainer();
+        frame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.07f, 0.05f, 0.92f),
+            BorderColor = new Color(0.7f, 0.58f, 0.3f),
+            BorderWidthBottom = 1,
+            BorderWidthTop = 1,
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            ContentMarginLeft = 8,
+            ContentMarginRight = 8,
+            ContentMarginTop = 6,
+            ContentMarginBottom = 6,
+        });
+        frame.AddChild(text);
+        return frame;
+    }
+
+    /// <summary>Writes the game's coded help text into a label.</summary>
+    private void AddGameText(RichTextLabel label, string coded, Font bold)
+    {
+        int at = 0;
+        int colours = 0;
+        bool inBold = false;
+        foreach (System.Text.RegularExpressions.Match code in HelpCode.Matches(coded))
+        {
+            if (code.Index > at)
+            {
+                label.AddText(coded[at..code.Index]);
+            }
+
+            at = code.Index + code.Length;
+            string value = code.Value;
+            if (code.Groups["texture"].Success)
+            {
+                string name = code.Groups["texture"].Value;
+                int slash = name.LastIndexOfAny(new[] { '\\', '/' });
+                Texture2D? picture = TextureOf((slash >= 0 ? name[(slash + 1)..] : name).ToLowerInvariant());
+                if (picture is not null)
+                {
+                    label.AddImage(picture, 12, 12);
+                    label.AddText(" ");
+                }
+            }
+            else if (code.Groups["preset"].Success)
+            {
+                for (; colours > 0; colours--)
+                {
+                    label.Pop();
+                }
+
+                if (code.Groups["preset"].Value != "0")
+                {
+                    label.PushColor(new Color(1f, 0.86f, 0.45f));
+                    colours++;
+                }
+            }
+            else if (code.Groups["r"].Success)
+            {
+                label.PushColor(new Color(
+                    int.Parse(code.Groups["r"].Value, System.Globalization.CultureInfo.InvariantCulture) / 255f,
+                    int.Parse(code.Groups["g"].Value, System.Globalization.CultureInfo.InvariantCulture) / 255f,
+                    int.Parse(code.Groups["b"].Value, System.Globalization.CultureInfo.InvariantCulture) / 255f));
+                colours++;
+            }
+            else if (value == "/fb" && !inBold)
+            {
+                for (; colours > 0; colours--)
+                {
+                    label.Pop();
+                }
+
+                label.PushColor(new Color(1f, 0.86f, 0.45f));
+                colours++;
+                inBold = true;
+            }
+            else if (value == "/fn" && inBold)
+            {
+                if (colours > 0)
+                {
+                    label.Pop();
+                    colours--;
+                }
+
+                inBold = false;
+            }
+            else if (value is "\\n" or "\n")
+            {
+                for (; colours > 0; colours--)
+                {
+                    label.Pop();
+                }
+
+                inBold = false;
+                label.Newline();
+            }
+        }
+
+        if (at < coded.Length)
+        {
+            label.AddText(coded[at..]);
+        }
+
+        for (; colours > 0; colours--)
+        {
+            label.Pop();
+        }
+    }
+
     public override string _GetTooltip(Vector2 atPosition)
     {
         foreach ((Rect2 area, int index) in _buttonAreas)
         {
             if (area.HasPoint(atPosition) && index < _buttons.Count)
             {
-                return _buttons[index].Tip;
+                HudButton button = _buttons[index];
+                return button.Help.Length > 0 ? $"{button.Tip}{HelpMark}{button.Help}" : button.Tip;
             }
         }
 
         foreach ((Rect2 area, string tip) in _storedAreas)
+        {
+            if (area.HasPoint(atPosition))
+            {
+                return tip;
+            }
+        }
+
+        foreach ((Rect2 area, string tip) in _queueAreas)
         {
             if (area.HasPoint(atPosition))
             {
@@ -229,6 +392,15 @@ public sealed partial class GameHud : Control
             }
         }
 
+        for (int i = 0; i < _queueAreas.Count; i++)
+        {
+            if (_queueAreas[i].Area.HasPoint(button.Position))
+            {
+                Source.HudCancelQueued(i);
+                return;
+            }
+        }
+
         for (int i = 0; i < _unitAreas.Count; i++)
         {
             if (_unitAreas[i].HasPoint(button.Position))
@@ -276,6 +448,7 @@ public sealed partial class GameHud : Control
         _solid.Clear();
         _buttonAreas.Clear();
         _unitAreas.Clear();
+        _queueAreas.Clear();
         _storedAreas.Clear();
         DrawPanels();
         DrawNumbers(source);
@@ -416,19 +589,9 @@ public sealed partial class GameHud : Control
                 barScale = scale;
             }
 
-            if (background.Rect.Top >= 0.9f && background.Rect.Left < BarCut && background.Rect.Right > BarCut)
+            if (background.Rect.Top >= 0.9f)
             {
-                // The piece that spans the cut is drawn as two halves, one with each side.
-                float share = (BarCut - background.Rect.Left) / (background.Rect.Right - background.Rect.Left);
-                float sourceWidth = (background.SourceRight - background.SourceLeft) * scale;
-                float sourceCut = sourceWidth * share;
-                var top = new Vector2(background.SourceTop * scale, (background.SourceBottom - background.SourceTop) * scale);
-                Rect2 leftHalf = Place(new UiRect(background.Rect.Left, background.Rect.Top, BarCut, background.Rect.Bottom), Side.Left);
-                Rect2 rightHalf = Place(new UiRect(BarCut, background.Rect.Top, background.Rect.Right, background.Rect.Bottom), Side.Right);
-                DrawTextureRectRegion(texture, leftHalf.Grow(0.5f), new Rect2(background.SourceLeft * scale, top.X, sourceCut, top.Y));
-                DrawTextureRectRegion(texture, rightHalf.Grow(0.5f), new Rect2((background.SourceLeft * scale) + sourceCut, top.X, sourceWidth - sourceCut, top.Y));
-                _solid.Add(leftHalf);
-                _solid.Add(rightHalf);
+                // The three pieces of the bottom bar are laid out anew (see DrawBottomBar).
                 drawn++;
                 continue;
             }
@@ -450,30 +613,136 @@ public sealed partial class GameHud : Control
 
         if (bar is not null)
         {
-            // On a wide screen a gap opens at the cut; a plain slice of the bar, repeated at its
-            // own size, covers it.
-            Rect2 leftEnd = Place(new UiRect(BarCut - 0.01f, 0.904f, BarCut, 1f), Side.Left);
-            Rect2 rightStart = Place(new UiRect(BarCut, 0.904f, BarCut + 0.01f, 1f), Side.Right);
-            if (rightStart.Position.X > leftEnd.End.X + 0.5f)
-            {
-                var gap = new Rect2(leftEnd.End.X - 1f, leftEnd.Position.Y, rightStart.Position.X - leftEnd.End.X + 2f, leftEnd.Size.Y);
-                const float PlainLeft = 160f;
-                const float PlainWidth = 150f;
-                float tile = PlainWidth * Unit / DesignHeight;
-                for (float x = gap.Position.X; x < gap.End.X; x += tile)
-                {
-                    float part = Mathf.Min(1f, (gap.End.X - x) / tile);
-                    DrawTextureRectRegion(
-                        bar,
-                        new Rect2(x, gap.Position.Y, (tile * part) + 0.5f, gap.Size.Y),
-                        new Rect2(PlainLeft * barScale, 397f * barScale, PlainWidth * part * barScale, 115f * barScale));
-                }
-
-                _solid.Add(gap);
-            }
+            DrawBottomBar(bar, barScale);
         }
 
         DrawnPanels = drawn;
+    }
+
+    // The bottom bar as one strip of the game's art, in its own pixels: the three pieces of the
+    // form side by side (0-512 from the sheet's rows 397-512, 512-817 from rows 167-282 at x 0-305,
+    // 817-1329 from rows 282-397). A form width is 1600 of these pixels; the strip is 115 high.
+    private const float StripPerForm = 1600f;
+    private const float StripEnd = 1329f;
+    private const float StripHeight = 115f;
+    private const float GoldEnd = 709f;
+    private const float StoneStart = 890f;
+    private const float StoneEnd = 1030f;
+    private const float StoneBoxEnd = 1025f;
+
+    /// <summary>
+    /// Where each nation's bar art has its emblem and a plain stretch, in strip pixels (measured
+    /// from the sheets). England's and the Franks' emblems stand between two dividers at full
+    /// height; China's dragons and Korea's characters lie low across the gold and stone boxes, so
+    /// there the boxes are moved as the upper band only (<c>BoxRows</c>).
+    /// </summary>
+    private readonly record struct BarArt(float EmblemStart, float EmblemEnd, float EmblemTop, float EmblemBottom, float PlainStart, float PlainEnd, float BoxRows, float LowGoldEnd, float TopStart = 0f, float TopEnd = 0f);
+
+    private BarArt ArtOfNation => NationCode switch
+    {
+        "c" => new BarArt(690f, 930f, 48f, 110f, 945f, 1025f, 48f, 688f, 714f, 760f),
+        "k" => new BarArt(678f, 914f, 50f, 112f, 945f, 1025f, 50f, 676f, 714f, 760f),
+        _ => new BarArt(724f, 880f, 0f, StripHeight, 170f, 300f, StripHeight, GoldEnd),
+    };
+
+    /// <summary>Where the stone count goes: in its box, now right after gold.</summary>
+    private float StoneShift => (GoldEnd - StoneStart) / StripPerForm;
+
+    /// <summary>
+    /// Devin's layout (2026-12-10 mockup): food, wood, gold and stone side by side at the left, the
+    /// nation's emblem in the middle of the bar, the population at the right by the small map, and
+    /// the plain part of the bar between them, without the dividers. Every piece is the game's art.
+    /// </summary>
+    private void DrawBottomBar(Texture2D sheet, float scale)
+    {
+        BarArt art = ArtOfNation;
+        Rect2 leftPlace = Place(new UiRect(0f, 0.904166f, GoldEnd / StripPerForm, 1f), Side.Left);
+        Rect2 rightPlace = Place(new UiRect(StoneEnd / StripPerForm, 0.904166f, StripEnd / StripPerForm, 1f), Side.Right);
+        float perPixel = leftPlace.Size.X / GoldEnd;
+        float top = leftPlace.Position.Y;
+        float rowScale = leftPlace.Size.Y / StripHeight;
+
+        void Strip(float from, float to, float x, float rowFrom = 0f, float rowTo = StripHeight, bool flip = false)
+        {
+            // A range of the strip may cross from one piece of the sheet to the next.
+            while (from < to)
+            {
+                (float pieceEnd, float sheetX, float sheetY) = from < 512f ? (512f, 0f, 397f)
+                    : from < 817f ? (817f, -512f, 167f)
+                    : (StripEnd, -817f, 282f);
+                float end = Mathf.Min(to, pieceEnd);
+                // A flipped piece is drawn with a negative width, mirrored, so repeats join without a seam.
+                float width = ((end - from) * perPixel) + 0.5f;
+                if (flip)
+                {
+                    DrawSetTransform(new Vector2((2f * x) + width, 0f), 0f, new Vector2(-1f, 1f));
+                }
+
+                DrawTextureRectRegion(
+                    sheet,
+                    new Rect2(x, top + (rowFrom * rowScale), width, (rowTo - rowFrom) * rowScale),
+                    new Rect2((from + sheetX) * scale, (sheetY + rowFrom) * scale, (end - from) * scale, (rowTo - rowFrom) * scale));
+                if (flip)
+                {
+                    DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
+                }
+                x += (end - from) * perPixel;
+                from = end;
+            }
+        }
+
+        float left = leftPlace.Position.X;
+        float stoneRight = left + ((GoldEnd + StoneBoxEnd - StoneStart) * perPixel);
+        float right = rightPlace.Position.X;
+
+        // The plain bar first, under everything, from the gold box to the population box.
+        float plainStart = left + (art.LowGoldEnd * perPixel) - 1f;
+        void Tile(float start, float end, float rowFrom, float rowTo)
+        {
+            float step = (end - start) * perPixel;
+            bool mirrored = false;
+            for (float x = plainStart; x < right + 1f; x += step)
+            {
+                float part = Mathf.Min(end - start, (right + 1f - x) / perPixel);
+                Strip(mirrored ? end - part : start, mirrored ? end : start + part, x, rowFrom, rowTo, mirrored);
+                mirrored = !mirrored;
+            }
+        }
+
+        if (art.TopEnd > art.TopStart && art.BoxRows < StripHeight)
+        {
+            // Bars whose boxes sit in a band of their own: that band and the rest are tiled apart.
+            Tile(art.TopStart, art.TopEnd, 0f, art.BoxRows);
+            Tile(art.PlainStart, art.PlainEnd, art.BoxRows, StripHeight);
+        }
+        else
+        {
+            Tile(art.PlainStart, art.PlainEnd, 0f, StripHeight);
+        }
+
+        if (art.BoxRows >= StripHeight)
+        {
+            Strip(0f, GoldEnd, left);
+        }
+        else
+        {
+            Strip(0f, GoldEnd, left, 0f, art.BoxRows);
+            Strip(0f, art.LowGoldEnd, left, art.BoxRows, StripHeight);
+        }
+
+        Strip(StoneStart, StoneBoxEnd, left + (GoldEnd * perPixel), 0f, art.BoxRows);
+        Strip(StoneEnd, StripEnd, right);
+
+        // The emblem in the middle of the bar; a full-height one is kept clear of the boxes.
+        float emblemWidth = (art.EmblemEnd - art.EmblemStart) * perPixel;
+        float lowest = art.EmblemTop > 0f ? left + (art.LowGoldEnd * perPixel) : stoneRight;
+        float emblemX = Mathf.Clamp(((left + rightPlace.End.X) / 2f) - (emblemWidth / 2f), lowest, Mathf.Max(lowest, right - emblemWidth));
+        if (right - lowest >= emblemWidth)
+        {
+            Strip(art.EmblemStart, art.EmblemEnd, emblemX, art.EmblemTop, art.EmblemBottom);
+        }
+
+        _solid.Add(new Rect2(left, top, rightPlace.End.X - left, leftPlace.Size.Y));
     }
 
     private UiControl? Find(string name) => _controls.TryGetValue(name, out UiControl? control) ? control : null;
@@ -515,7 +784,11 @@ public sealed partial class GameHud : Control
         {
             if (Find(name) is { } control)
             {
-                DrawText(control, source.HudStock(kind).ToString(CultureInfo.InvariantCulture));
+                // Stone's box now sits right after gold's (see DrawBottomBar).
+                UiControl shown = kind == ResourceKind.Stone
+                    ? control with { Rect = new UiRect(control.Rect.Left + StoneShift, control.Rect.Top, control.Rect.Right + StoneShift, control.Rect.Bottom) }
+                    : control;
+                DrawText(shown, source.HudStock(kind).ToString(CultureInfo.InvariantCulture));
             }
         }
 
@@ -594,6 +867,7 @@ public sealed partial class GameHud : Control
         source.HudSelectedUnits(_selectedUnits);
         if (_selectedUnits.Count < 2 || Find("SRMUnit Icon Bar") is not { } bar)
         {
+            DrawQueue(source);
             return;
         }
 
@@ -616,6 +890,38 @@ public sealed partial class GameHud : Control
             DrawRect(new Rect2(healthArea.Position, new Vector2(healthArea.Size.X * health, barHeight)), new Color(1f - health, 0.25f + (0.5f * health), 0.1f));
             DrawRect(cell, new Color(0.82f, 0.68f, 0.2f), false, 1f);
             _unitAreas.Add(cell);
+            _solid.Add(cell);
+        }
+    }
+
+    /// <summary>
+    /// What the one selected building is making, as small pictures along the bar under its picture
+    /// ("SRMUnit Icon Bar"), the one under way first with its green tint. Clicking one cancels it.
+    /// </summary>
+    private void DrawQueue(IHudSource source)
+    {
+        source.HudQueue(_queue);
+        if (_queue.Count == 0 || Find("SRMUnit Icon Bar") is not { } bar)
+        {
+            return;
+        }
+
+        Rect2 strip = Place(bar.Rect);
+        float side = strip.Size.Y;
+        int fits = Math.Max(1, (int)(strip.Size.X / side));
+        for (int i = 0; i < _queue.Count && i < fits; i++)
+        {
+            (string? icon, string name, float progress) = _queue[i];
+            var cell = new Rect2(strip.Position.X + (i * side), strip.Position.Y, side, side);
+            DrawRect(cell, new Color(0.08f, 0.07f, 0.05f, 0.85f));
+            if (icon is not null && TextureOf(icon) is { } picture)
+            {
+                DrawTextureRect(picture, cell.Grow(-1f), false);
+            }
+
+            DrawProgress(cell.Grow(-1f), progress);
+            DrawRect(cell, new Color(0.82f, 0.68f, 0.2f), false, 1f);
+            _queueAreas.Add((cell, $"{name}: click to cancel and get the price back"));
             _solid.Add(cell);
         }
     }

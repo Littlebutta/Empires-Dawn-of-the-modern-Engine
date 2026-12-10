@@ -86,6 +86,13 @@ public sealed record TechEntry(
 
     /// <summary>For an upgrade, the object type it becomes (+308); 0 for none.</summary>
     public int UpgradeTo { get; init; }
+
+    /// <summary>
+    /// String number of the entry's help text (+240), shown when the pointer rests on its button:
+    /// what it does, what it is good against. It uses the game's text codes (<c>/t[texture]</c>,
+    /// <c>/fb</c>, <c>/co6</c>). 0 for none.
+    /// </summary>
+    public int HelpStringId { get; init; }
 }
 
 /// <summary>
@@ -115,6 +122,7 @@ public static class TechTreeTable
     private const int KeyOffset = 104;
     private const int UpgradeFromOffset = 284;
     private const int UpgradeToOffset = 308;
+    private const int HelpStringOffset = 240;
     private const int MaxListLength = 4096;
 
     /// <summary>Reads every entry in file order.</summary>
@@ -164,6 +172,7 @@ public static class TechTreeTable
                     Key = BinaryPrimitives.ReadInt32LittleEndian(record[KeyOffset..]),
                     UpgradeFrom = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeFromOffset..]),
                     UpgradeTo = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeToOffset..]),
+                    HelpStringId = BinaryPrimitives.ReadInt32LittleEndian(record[HelpStringOffset..]),
                 });
             }
 

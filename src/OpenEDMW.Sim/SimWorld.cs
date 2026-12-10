@@ -448,6 +448,19 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>Every granary type that plants plots.</summary>
+    public IReadOnlyCollection<int> FarmGranaryTypes => _farmLayouts.Keys;
+
+    /// <summary>The plots a granary type plants, or null when it plants none.</summary>
+    public FarmLayout? GetFarmLayout(int granaryTypeId) => _farmLayouts.TryGetValue(granaryTypeId, out FarmLayout? layout) ? layout : null;
+
+    /// <summary>
+    /// Whether a plot of a granary type would be planted at a place now, for showing the plots
+    /// while the player places a granary.
+    /// </summary>
+    public bool CanPlantPlotAt(int granaryTypeId, FixVector2 position) =>
+        _farmLayouts.TryGetValue(granaryTypeId, out FarmLayout? layout) && CanPlantPlot(layout, position.X, position.Y);
+
     /// <summary>Every farm plot planted so far, used up or not.</summary>
     public IReadOnlyList<FarmPlot> FarmPlots => _farmPlots;
 
@@ -509,7 +522,7 @@ public sealed partial class SimWorld
 
             Fix64 x = _x[granary] + layout.Offsets[slot].X;
             Fix64 y = _y[granary] + layout.Offsets[slot].Y;
-            if (!Grid.IsWalkable(x.FloorToInt(), y.FloorToInt()))
+            if (existing < 0 && !CanPlantPlot(layout, x, y))
             {
                 continue;
             }
@@ -536,6 +549,48 @@ public sealed partial class SimWorld
             _nodeHome[node] = granary;
             _farmPlots.Add(new FarmPlot(node, granary, slot, layout.PlotTypeIds[slot]));
         }
+    }
+
+    /// <summary>
+    /// Whether a new plot fits at a place: every cell under its square is open ground (no
+    /// building, water or map edge) and it does not overlap a plot that is already there.
+    /// </summary>
+    private bool CanPlantPlot(FarmLayout layout, Fix64 x, Fix64 y)
+    {
+        // A small margin keeps plots that only touch a building or another plot allowed.
+        Fix64 margin = Fix64.FromRatio(1, 8);
+        Fix64 half = layout.PlotHalf > margin ? layout.PlotHalf - margin : Fix64.Zero;
+        int minX = (x - half).FloorToInt();
+        int maxX = (x + half).FloorToInt();
+        int minY = (y - half).FloorToInt();
+        int maxY = (y + half).FloorToInt();
+        for (int cellY = minY; cellY <= maxY; cellY++)
+        {
+            for (int cellX = minX; cellX <= maxX; cellX++)
+            {
+                if (!Grid.IsWalkable(cellX, cellY))
+                {
+                    return false;
+                }
+            }
+        }
+
+        Fix64 apart = half + half;
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (!_alive[plot.Granary])
+            {
+                continue;
+            }
+
+            FixVector2 other = GetNodePosition(plot.Node);
+            if (Fix64.Abs(other.X - x) < apart && Fix64.Abs(other.Y - y) < apart)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Adds a place where a player's gatherers hand in what they carry.</summary>
@@ -579,6 +634,9 @@ public sealed partial class SimWorld
 
     /// <summary>What a resource node yields.</summary>
     public ResourceKind GetNodeKind(int nodeId) => (ResourceKind)_nodeKind[nodeId];
+
+    /// <summary>How close a gatherer stands to work a resource, from its middle.</summary>
+    public Fix64 GetNodeReach(int nodeId) => _nodeReach[nodeId];
 
     /// <summary>Where a resource node is, in tiles.</summary>
     public FixVector2 GetNodePosition(int nodeId) => new(_nodeX[nodeId], _nodeY[nodeId]);
@@ -933,6 +991,13 @@ public sealed partial class SimWorld
                     if (command.UnitIds.Count > 0)
                     {
                         GiveInnovation(command.PlayerId, command.TargetUnitId, command.UnitIds[0]);
+                    }
+
+                    break;
+                case CommandType.CancelQueued:
+                    if (command.UnitIds.Count > 0)
+                    {
+                        CancelQueued(command.PlayerId, command.UnitIds[0], command.TargetUnitId);
                     }
 
                     break;
@@ -1331,6 +1396,46 @@ public sealed partial class SimWorld
         }
 
         return true;
+    }
+
+    /// <summary>Takes an item out of a building's queue and gives its price back.</summary>
+    private void CancelQueued(int player, int building, int place)
+    {
+        if (!IsAlive(building) || _owner[building] != player || place < 0 || place >= _trainQueue[building].Count)
+        {
+            return;
+        }
+
+        int item = _trainQueue[building][place];
+        UnitType price;
+        if (item < 0)
+        {
+            if (!_researches.TryGetValue(-item, out ResearchType? research))
+            {
+                return;
+            }
+
+            price = ResearchPrice(player, research);
+        }
+        else if (_unitTypes.TryGetValue(item, out UnitType type))
+        {
+            price = CostFor(player, type);
+        }
+        else
+        {
+            return;
+        }
+
+        _trainQueue[building].RemoveAt(place);
+        if (place == 0)
+        {
+            _trainProgress[building] = 0;
+        }
+
+        AddToStockpile(player, ResourceKind.Wood, price.Wood);
+        AddToStockpile(player, ResourceKind.Stone, price.Stone);
+        AddToStockpile(player, ResourceKind.Food, price.Food);
+        AddToStockpile(player, ResourceKind.Gold, price.Gold);
     }
 
     /// <summary>Starts a building where the command says, if the place is free and the player can pay.</summary>

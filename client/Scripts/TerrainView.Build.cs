@@ -14,7 +14,11 @@ namespace OpenEDMW.Client;
 /// <param name="Cost">What it costs and how long it takes.</param>
 /// <param name="FirstEpoch">First epoch in which it is on offer.</param>
 /// <param name="LastEpoch">Last epoch in which it is on offer.</param>
-public sealed record Production(int TypeId, string Name, string? Icon, int Slot, TrainCost Cost, int FirstEpoch = 0, int LastEpoch = int.MaxValue);
+public sealed record Production(int TypeId, string Name, string? Icon, int Slot, TrainCost Cost, int FirstEpoch = 0, int LastEpoch = int.MaxValue)
+{
+    /// <summary>The game's help text for its button, with the game's text codes; empty when none.</summary>
+    public string Help { get; init; } = string.Empty;
+}
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
 /// <param name="Id">Number of the entry in the technology table.</param>
@@ -29,11 +33,20 @@ public sealed record Research(int Id, string Name, string? Icon, int Slot, Train
     /// <summary>The nation the player becomes with this advance; null for an advance within a nation.</summary>
     public Nation? Becomes { get; init; }
 
+    /// <summary>For a nation choice: the picture and name of the one advance button they share, which opens the choice.</summary>
+    public string? ChoiceIcon { get; init; }
+
+    /// <summary>For a nation choice: the name of the shared advance button.</summary>
+    public string ChoiceName { get; init; } = string.Empty;
+
     /// <summary>For such an advance: what each type of the old nations turns into, and the new nation's town centre.</summary>
     public IReadOnlyDictionary<int, int>? Conversions { get; init; }
 
     /// <summary>The town centre type of the new nation, or -1.</summary>
     public int NewTownCenter { get; init; } = -1;
+
+    /// <summary>The game's help text for its button, with the game's text codes; empty when none.</summary>
+    public string Help { get; init; } = string.Empty;
 
     /// <summary>For a technology or innovation, what it does; null for an advance to the next epoch.</summary>
     public ResearchEffect? Effect { get; init; }
@@ -276,6 +289,7 @@ public partial class TerrainView
 
         _ghostModel = null;
         _ghostModelType = -1;
+        ClearPlotGhosts();
         return was;
     }
 
@@ -647,11 +661,24 @@ public partial class TerrainView
         var used = new HashSet<int>();
         if (building && _researchAt.TryGetValue(_world.GetTypeId(first), out List<Research>? researches))
         {
+            bool choiceShown = false;
             foreach (Research research in researches)
             {
                 if (research.FromEpoch != _world.GetEpoch(_humanPlayer)
                     || (research.Effect is { Kind: not ResearchEffectKind.Innovation } && _world.HasResearched(_humanPlayer, research.Id)))
                 {
+                    continue;
+                }
+
+                if (research.Becomes is not null)
+                {
+                    // The advance to World War I is one button; it opens the choice of nation.
+                    if (!choiceShown && NationChoices(researches).Count > 0)
+                    {
+                        choiceShown = true;
+                        AddNationChoiceButton(research, used, first);
+                    }
+
                     continue;
                 }
 
@@ -665,7 +692,10 @@ public partial class TerrainView
                 _hudButtons.Add(new HudButton(
                     place, research.Icon, research.Name, $"{research.Name} ({CostText(research.Cost)})",
                     (research.Effect is null ? !_world.IsAdvancing(_humanPlayer) : !running) && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
-                    _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f));
+                    _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
+                {
+                    Help = research.Help,
+                });
                 _hudActions.Add(('r', research.Id));
             }
         }
@@ -713,7 +743,10 @@ public partial class TerrainView
 
             _hudButtons.Add(new HudButton(
                 slot, item.Icon, item.Name, $"{(building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})", CanAfford(_humanPlayer, item.Cost), queued,
-                building && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f));
+                building && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
+            {
+                Help = item.Help,
+            });
             _hudActions.Add((building ? 't' : 'b', item.TypeId));
         }
 
@@ -744,6 +777,12 @@ public partial class TerrainView
         if (kind == 'p')
         {
             Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Replant, Array.Empty<int>(), FixVector2.Zero, typeId));
+            return;
+        }
+
+        if (kind == 'n')
+        {
+            OpenNationChoice(_selected[0]);
             return;
         }
 
@@ -886,6 +925,7 @@ public partial class TerrainView
         _ghostMaterial!.AlbedoColor = free ? new Color(0.2f, 1f, 0.3f, 0.35f) : new Color(1f, 0.15f, 0.1f, 0.4f);
         var size = new Vector3(((half.HalfWidth * 2) + 1) * GridSpacing, 0.25f, ((half.HalfDepth * 2) + 1) * GridSpacing);
         _ghost.Transform = new Transform3D(Basis.FromScale(size), ToWorld(column, row, GroundHeight(column, row) + 0.2f));
+        ShowPlotGhosts(column, row);
     }
 
     /// <summary>Puts a see-through copy of the building being placed on a tile. False when it has no model.</summary>

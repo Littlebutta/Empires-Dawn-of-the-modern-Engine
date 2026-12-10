@@ -295,6 +295,7 @@ public partial class AssetBrowser
     private void ShowNation(Nation nation)
     {
         _humanNation = nation;
+        _terrainView.HumanNation = nation;
         if (_hud is not null)
         {
             _hud.NationCode = nation.HudCode;
@@ -347,7 +348,10 @@ public partial class AssetBrowser
                 button?.Slot ?? 0,
                 new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
                 entry.Epoch,
-                entry.LastEpoch >= entry.Epoch ? entry.LastEpoch : int.MaxValue));
+                entry.LastEpoch >= entry.Epoch ? entry.LastEpoch : int.MaxValue)
+            {
+                Help = HelpOf(entry),
+            });
         }
 
         return found;
@@ -369,6 +373,8 @@ public partial class AssetBrowser
 
             var makers = new List<int>(entry.BuiltByObjectIds);
             var choices = new List<Research>();
+            GameButton? shared = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? sharedRow) ? sharedRow : null;
+            string sharedName = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } sharedText ? sharedText : $"Advance to {EpochName(entry.Epoch + 1)}";
             foreach (Nation nation in Nation.Modern)
             {
                 foreach (TechEntry choice in TechEntries())
@@ -395,6 +401,9 @@ public partial class AssetBrowser
                         makers)
                     {
                         Becomes = nation,
+                        Help = HelpOf(choice),
+                        ChoiceIcon = shared is null || shared.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal) ? null : shared.TextureName,
+                        ChoiceName = sharedName,
                         Conversions = FindConversions(nation),
                         NewTownCenter = townCenter,
                     });
@@ -417,7 +426,10 @@ public partial class AssetBrowser
                 button?.Slot ?? 0,
                 new TrainCost(entry.Wood, entry.Stone, entry.Food, entry.Gold, entry.BuildTimeMilliseconds),
                 entry.Epoch,
-                makers));
+                makers)
+            {
+                Help = HelpOf(entry),
+            });
         }
 
         found.AddRange(FindTechnologies(makerTypeId));
@@ -562,6 +574,7 @@ public partial class AssetBrowser
                 new List<int>(entry.BuiltByObjectIds))
             {
                 Effect = effect,
+                Help = HelpOf(entry),
                 Conversions = conversions,
                 Unlocks = unlocks,
             });
@@ -735,6 +748,10 @@ public partial class AssetBrowser
 
     /// <summary>The picture and the place on the bar of the button that makes an object type.</summary>
     /// <summary>The button of a technology entry found by its name, such as "ACTION - Replant Farms".</summary>
+    /// <summary>The help text of a technology entry's button, from the language file; empty when none.</summary>
+    private string HelpOf(TechEntry entry) =>
+        entry.HelpStringId > 0 && _gameMenu?.TextOfString(entry.HelpStringId) is { Length: > 0 } text ? text : string.Empty;
+
     private (string? Icon, int Slot) FindActionButton(string name)
     {
         foreach (TechEntry entry in TechEntries())
