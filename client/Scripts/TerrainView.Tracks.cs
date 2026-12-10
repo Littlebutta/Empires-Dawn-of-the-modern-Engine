@@ -12,7 +12,7 @@ public partial class TerrainView
 {
     private const int MaxTracks = 800;
     private const double TrackSeconds = 14.0;
-    private const float StepLength = 0.3f;
+    private const float StepLength = 0.22f;
     private const float TreadLength = 0.45f;
 
     private const string TrackShader = @"
@@ -30,8 +30,8 @@ void vertex() {
 }
 void fragment() {
     vec4 texel = kind < 0.5 ? texture(left_foot, UV) : kind < 1.5 ? texture(right_foot, UV) : kind < 2.5 ? texture(tire, UV) : texture(tank, UV);
-    ALBEDO = texel.rgb * 0.55;
-    ALPHA = texel.a * fade;
+    ALBEDO = texel.rgb * 0.3;
+    ALPHA = texel.a * fade * 0.6;
 }
 ";
 
@@ -156,10 +156,10 @@ void fragment() {
             if (ground > 0.01f)
             {
                 Vector3 spot = ToWorld(unit.Current.X, unit.Current.Y, ground + 0.04f);
-                Vector3 size = kind < 2 ? new Vector3(0.11f, 1f, 0.2f) : new Vector3(0.5f, 1f, stride);
+                Vector3 size = kind < 2 ? new Vector3(0.055f, 1f, 0.1f) : new Vector3(0.5f, 1f, stride);
                 if (kind < 2)
                 {
-                    spot += side * (right ? 0.06f : -0.06f);
+                    spot += side * (right ? 0.04f : -0.04f);
                 }
 
                 // The picture's top edge (the toes) points the way the unit goes.
