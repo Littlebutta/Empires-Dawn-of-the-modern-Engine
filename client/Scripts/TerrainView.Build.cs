@@ -558,6 +558,19 @@ public partial class TerrainView
                     world.DefineMissileBase(item.TypeId);
                 }
 
+                if (SiteUnitLookup?.Invoke(item.TypeId) is int becomes and > 0 && _resolveScenery(becomes) is { } weapon
+                    && weapon.Model.Frames.Count > 0 && weapon.Speed > 0.01f && float.IsFinite(weapon.Speed) && weapon.FamilyId != BuildingFamily)
+                {
+                    // China's Siege Craft: the commoner puts up a site that becomes the weapon.
+                    if (unitTypes.Add(becomes))
+                    {
+                        DefineMovingUnit(item with { TypeId = becomes, Name = weapon.Name, Cost = default }, weapon, item.TypeId, gathers: false);
+                        _typeNames.TryAdd(becomes, weapon.Name);
+                    }
+
+                    world.DefineSiteBecomes(item.TypeId, becomes);
+                }
+
                 if (model.Name.Contains("Fortress", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineFortressType(item.TypeId);
@@ -1484,7 +1497,16 @@ public partial class TerrainView
             }
 
             old.Nodes.Clear();
-            if (old.Building)
+            bool nowBuilding = old.Building;
+            if (old.Building && _resolveScenery?.Invoke(typeId) is { } newModel && newModel.Speed > 0.01f && float.IsFinite(newModel.Speed) && newModel.FamilyId != BuildingFamily)
+            {
+                // A Siege Craft site finished: the building goes and the weapon stands in its place.
+                nowBuilding = false;
+                _retired.Add((old.Group, old.Index));
+                resized.Add(old.Group);
+            }
+
+            if (nowBuilding)
             {
                 _retired.Add((old.Group, old.Index));
                 resized.Add(old.Group);

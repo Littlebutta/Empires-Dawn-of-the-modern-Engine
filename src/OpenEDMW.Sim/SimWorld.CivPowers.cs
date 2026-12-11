@@ -32,6 +32,32 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, int> _convertProgress = new();
     private readonly SortedDictionary<int, int> _buddhismUntil = new();
 
+    private readonly SortedDictionary<int, int> _siteBecomes = new();
+
+    /// <summary>
+    /// Makes a building type a construction site that turns into a unit when it is finished, as
+    /// China's commoners build their siege weapons (Siege Craft). The unit type must be defined.
+    /// </summary>
+    public void DefineSiteBecomes(int siteTypeId, int unitTypeId) => _siteBecomes[siteTypeId] = unitTypeId;
+
+    /// <summary>A finished site turns into its weapon: it frees its ground and takes the unit's values.</summary>
+    private void FinishSite(int site)
+    {
+        if (!_siteBecomes.TryGetValue(_typeId[site], out int becomes) || !_unitTypes.TryGetValue(becomes, out UnitType type))
+        {
+            return;
+        }
+
+        if (_heldCells.Remove(site, out List<(int X, int Y)>? cells))
+        {
+            Grid.OpenCells(cells);
+        }
+
+        _radius[site] = Fix64.Zero;
+        BecomeType(site, type);
+        _hasRally[site] = false;
+    }
+
     /// <summary>Marks a building type as a fortress, for Colonialism.</summary>
     public void DefineFortressType(int typeId) => _fortressTypes.Add(typeId);
 

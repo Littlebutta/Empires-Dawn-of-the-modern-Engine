@@ -177,4 +177,28 @@ public class CivPowerTests
         Assert.True(world.HasBuddhism(1));
         Assert.Equal(1, world.GetOwner(second));
     }
+
+    [Fact]
+    public void ASiegeCraftSiteTurnsIntoItsWeaponWhenFinished()
+    {
+        SimWorld world = World();
+        const int Site = 1497;
+        world.DefineBuildingType(new BuildingType(Site, 200, Fix64.One, Fix64.FromInt(4), Citizen, 50, 0, 0, 0, 20, 1, 1, false));
+        world.DefineUnitType(new UnitType(Cannon, CannonStats, Fix64.One, 0, 0, Site, 0, 0, 0, 0, 1));
+        world.DefineSiteBecomes(Site, Cannon);
+        int commoner = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), CitizenStats);
+        world.MakeGatherer(commoner, 10, 10);
+        int count = world.UnitCount;
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { commoner }, NavGrid.CellCenter(13, 10), Site));
+        Run(world, 200);
+        Assert.Equal(count + 1, world.UnitCount);
+        int weapon = count;
+        Assert.Equal(Cannon, world.GetTypeId(weapon));
+        Assert.False(world.IsUnderConstruction(weapon));
+        Assert.Equal(CannonStats.HitPoints, world.GetHitPoints(weapon));
+        Assert.True(world.Grid.IsWalkable(13, 10));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { weapon }, NavGrid.CellCenter(20, 10)));
+        Run(world, 40);
+        Assert.NotEqual(NavGrid.CellCenter(13, 10), world.GetPosition(weapon));
+    }
 }
