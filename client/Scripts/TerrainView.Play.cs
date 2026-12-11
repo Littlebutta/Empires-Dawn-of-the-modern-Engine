@@ -148,6 +148,9 @@ public partial class TerrainView
 
         public float ShownBlend { get; set; }
 
+        /// <summary>The frame pair whose materials the blend was last set on.</summary>
+        public int ShownStepKey { get; set; } = -1;
+
         public List<(ArrayMesh Mesh, Transform3D Local)> ShownParts { get; set; } = new();
 
         public double AnimationTime { get; set; }
@@ -1294,13 +1297,24 @@ public partial class TerrainView
             }
         }
 
-        float amount = next < 0 ? 0f : Math.Clamp(blend, 0f, 1f);
-        if (unit.ShownBlend != amount)
+        // The pose between the two keyframes, in steps: each step is a shared copy of the
+        // part's materials (instance uniforms would run out on a big map).
+        int steps = BlendSteps;
+        int step = next < 0 ? 0 : Math.Clamp((int)MathF.Round(Math.Clamp(blend, 0f, 1f) * steps), 0, steps);
+        float amount = (float)step / steps;
+        if (unit.ShownBlend != amount || unit.ShownStepKey != key)
         {
             unit.ShownBlend = amount;
-            foreach (MeshInstance3D node in unit.Nodes)
+            unit.ShownStepKey = key;
+            for (int i = 0; i < unit.Nodes.Count && i < unit.ShownParts.Count; i++)
             {
-                node.SetInstanceShaderParameter("frame_blend", amount);
+                MeshInstance3D node = unit.Nodes[i];
+                ArrayMesh mesh = unit.ShownParts[i].Mesh;
+                for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
+                {
+                    Material? material = mesh.SurfaceGetMaterial(surface);
+                    node.SetSurfaceOverrideMaterial(surface, material is null || step == 0 ? null : BlendVariant(material, step, steps));
+                }
             }
         }
     }

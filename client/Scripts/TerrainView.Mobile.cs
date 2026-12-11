@@ -172,6 +172,7 @@ public partial class TerrainView
         unit.ShownKey = -1;
         unit.ShownFrame = -1;
         unit.ShownBlend = 0f;
+        unit.ShownStepKey = -1;
         unit.AnimationTime = 0;
     }
 

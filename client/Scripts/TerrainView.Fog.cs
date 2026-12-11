@@ -104,11 +104,15 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         RenderingServer.GlobalShaderParameterSet("fog_swirl", _fogTexture);
     }
 
-    /// <summary>The object shader with the fog worked in.</summary>
+    /// <summary>
+    /// The object shader with the fog worked in. The blend between keyframes is a plain uniform:
+    /// a unit's pose picks one of a few copies of each material (see <see cref="BlendVariant"/>),
+    /// because instance uniforms run out after a few hundred models on the map.
+    /// </summary>
     private static string FoggedModelShader()
     {
         string code = ModelView.ModelShaderCode;
-        code = code.Replace("instance uniform float frame_blend = 0.0;", "instance uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
+        code = code.Replace("instance uniform float frame_blend = 0.0;", "uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
         code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
         code = code.Replace(
             "    ALBEDO = colour;\n    ROUGHNESS = 0.85;",
