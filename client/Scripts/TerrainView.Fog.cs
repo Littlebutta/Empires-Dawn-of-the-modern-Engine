@@ -112,7 +112,7 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
         code = code.Replace(
             "    ALBEDO = colour;\n    ROUGHNESS = 0.85;",
-            "    vec2 fog = fog_state(fog_world);\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n    ROUGHNESS = 0.85;");
+            "    vec2 fog = fog_state(fog_world);\n    if (fog.x < 0.4) {\n        discard;\n    }\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n    ROUGHNESS = 0.85;");
         return code.Replace("\r\n", "\n");
     }
 

@@ -168,6 +168,9 @@ public partial class TerrainView
         /// <summary>True while the fog of war hides the unit from the human player.</summary>
         public bool FogHidden { get; set; }
 
+        /// <summary>Ticks the unit has stood on the same spot (for checks of idle workers).</summary>
+        public int StillTicks { get; set; }
+
         /// <summary>For another player's building: the human player has seen it at least once.</summary>
         public bool Spotted { get; set; }
 
@@ -284,6 +287,7 @@ public partial class TerrainView
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
                 _playUnits[unit].Current = ToVector(_world.GetPosition(unit));
+                _playUnits[unit].StillTicks = _playUnits[unit].Current == _playUnits[unit].Previous ? _playUnits[unit].StillTicks + 1 : 0;
                 if (Globe)
                 {
                     // A unit that just stepped over a join of the globe slides on instead of across the whole map.

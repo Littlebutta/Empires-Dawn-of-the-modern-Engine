@@ -310,7 +310,24 @@ public partial class TerrainView
             }
         }
 
+        // Citizens that have stood still for a minute and a half without building anything.
+        int standing = 0;
+        int standingWithNode = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == player && _world.IsGatherer(id)
+                && _playUnits[id].StillTicks > 90 * SimWorld.TicksPerSecond && !_world.IsConstructing(id))
+            {
+                standing++;
+                if (_world.GetGatherNode(id) >= 0)
+                {
+                    standingWithNode++;
+                }
+            }
+        }
+
         return $"Buildings of player {player}: {finished} finished, {unfinished} under construction" + (unfinished > 0 ? $" ({progress}% done)" : string.Empty)
+            + $"; {standing} citizens standing ({standingWithNode} with a resource)"
             + $"; epoch {_world.GetEpoch(player)}; people {_world.GetPopulation(player)}/{(_world.GetPopulationCapacity(player) == int.MaxValue ? "no limit" : _world.GetPopulationCapacity(player).ToString())}"
             + $"; {string.Join(", ", System.Linq.Enumerable.Select(kinds, pair => $"{pair.Value} {pair.Key}"))}";
     }
