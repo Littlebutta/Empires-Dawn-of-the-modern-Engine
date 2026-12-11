@@ -54,7 +54,7 @@ public partial class TerrainView
             Research? buy = researches.Find(item => item.Effect is { Kind: ResearchEffectKind.Project } effect
                 && item.FromEpoch == _world.GetEpoch(player)
                 && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
-                && ComputerWouldUse((ProjectKind)effect.Group)
+                && ComputerWouldUse((ProjectKind)effect.Group) && (effect.Group != (int)ProjectKind.Buddhism || HasMonks(player))
                 && CanPay(player, Add(item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve)));
             if (buy is not null)
             {
@@ -75,6 +75,20 @@ public partial class TerrainView
             // One project a turn, so that two do not go to the same crowd.
             return;
         }
+    }
+
+    /// <summary>True when the player has a unit that converts enemies.</summary>
+    private bool HasMonks(int player)
+    {
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world!.IsConverter(id) && _world.GetOwner(id) == player)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Projects a computer player knows how to use; it leaves the others alone.</summary>
@@ -163,6 +177,20 @@ public partial class TerrainView
             {
                 (int building, _) = BiggestKnownCrowd(player, buildings: true, enemies: true);
                 return building >= 0 ? (_world.GetPosition(building), building) : null;
+            }
+
+            case ProjectKind.Buddhism:
+            {
+                // When its monks stand near enemies.
+                for (int id = 0; id < _playUnits.Count; id++)
+                {
+                    if (_world.IsConverter(id) && _world.GetOwner(id) == player && NearestKnownEnemy(player, _playUnits[id].Current, 8f) >= 0)
+                    {
+                        return (FixVector2.Zero, -1);
+                    }
+                }
+
+                return null;
             }
 
             case ProjectKind.Rebellion or ProjectKind.Plunder:

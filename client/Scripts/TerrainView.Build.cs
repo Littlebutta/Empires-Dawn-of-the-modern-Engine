@@ -68,6 +68,9 @@ public partial class TerrainView
     private static readonly string[] HammerSounds = { "cit-hammer 1", "cit-hammer 2" };
 
     private readonly Dictionary<int, List<Production>> _makes = new();
+
+    /// <summary>Unit types a citizen makes by hand (China's Siege Craft) rather than a building.</summary>
+    private readonly List<int> _handMade = new();
     /// <summary>The game's own name of each type that can be built or trained, as its button says ("Food Warehouse").</summary>
     private readonly Dictionary<int, string> _typeNames = new();
 
@@ -361,6 +364,52 @@ public partial class TerrainView
 
         var seen = new HashSet<int>();
         var unitTypes = new HashSet<int>();
+        var handMade = new List<(int Maker, Production Item, SceneryModel Model)>();
+        void DefineMovingUnit(Production item, SceneryModel model, int maker, bool gathers)
+        {
+            world.DefineUnitType(new UnitType(
+                item.TypeId,
+                StatsFor(model),
+                Fix64.FromFloatData(model.Speed * SpeedScale),
+                gathers ? CarryFor(model) : 0,
+                gathers ? TicksPerResource : 0,
+                maker,
+                item.Cost.Wood,
+                item.Cost.Stone,
+                item.Cost.Food,
+                item.Cost.Gold,
+                Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
+            world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
+            DefineGunHandling(world, item.TypeId, model);
+            if (gathers)
+            {
+                DefineWorkTimes(world, item.TypeId, model);
+            }
+
+            // Room on the ground from the object table (a citizen 0.3 tiles, a tank 1.75 by 1).
+            if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)
+            {
+                world.DefineUnitRadius(item.TypeId, Fix64.FromFloatData((model.FootprintX + model.FootprintY) / 4f));
+            }
+
+            if (IsMissileModel(model))
+            {
+                // Germany's V-1 and V-2: kept at the rocket base and launched at a spot.
+                world.DefineMissile(item.TypeId);
+            }
+            else if (model.Flies)
+            {
+                world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
+            }
+
+            DefineOtherMode(world, item, model, unitTypes);
+            if (model.Name.Contains("Monk", StringComparison.OrdinalIgnoreCase))
+            {
+                // Monks convert enemies instead of fighting them (the manual's Korean Monk).
+                world.DefineConverterType(item.TypeId);
+            }
+        }
+
         var standsFor = new Dictionary<int, int>();
         while (waiting.Count > 0)
         {
@@ -419,6 +468,18 @@ public partial class TerrainView
                     continue;
                 }
 
+                if (moves && makerMoves)
+                {
+                    // A unit the table has a citizen make (China's Siege Craft: commoners make siege
+                    // weapons by hand). Kept for the end, so that a building that trains it stays its home.
+                    if (model.FamilyId != CitizenFamily)
+                    {
+                        handMade.Add((maker, item, model));
+                    }
+
+                    continue;
+                }
+
                 if (moves == makerMoves)
                 {
                     // Buildings train units and citizens put up buildings, never the other way round.
@@ -434,42 +495,7 @@ public partial class TerrainView
                     }
 
                     bool gathers = model.FamilyId == CitizenFamily;
-                    world.DefineUnitType(new UnitType(
-                        item.TypeId,
-                        StatsFor(model),
-                        Fix64.FromFloatData(model.Speed * SpeedScale),
-                        gathers ? CarryFor(model) : 0,
-                        gathers ? TicksPerResource : 0,
-                        maker,
-                        item.Cost.Wood,
-                        item.Cost.Stone,
-                        item.Cost.Food,
-                        item.Cost.Gold,
-                        Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
-                    world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
-                    DefineGunHandling(world, item.TypeId, model);
-                    if (gathers)
-                    {
-                        DefineWorkTimes(world, item.TypeId, model);
-                    }
-
-                    // Room on the ground from the object table (a citizen 0.3 tiles, a tank 1.75 by 1).
-                    if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)
-                    {
-                        world.DefineUnitRadius(item.TypeId, Fix64.FromFloatData((model.FootprintX + model.FootprintY) / 4f));
-                    }
-
-                    if (IsMissileModel(model))
-                    {
-                        // Germany's V-1 and V-2: kept at the rocket base and launched at a spot.
-                        world.DefineMissile(item.TypeId);
-                    }
-                    else if (model.Flies)
-                    {
-                        world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
-                    }
-
-                    DefineOtherMode(world, item, model, unitTypes);
+                    DefineMovingUnit(item, model, maker, gathers);
 
                     items.Add(item);
                     _typeNames.TryAdd(item.TypeId, item.Name);
@@ -528,6 +554,11 @@ public partial class TerrainView
                     world.DefineMissileBase(item.TypeId);
                 }
 
+                if (model.Name.Contains("Fortress", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineFortressType(item.TypeId);
+                }
+
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineMiningCampType(item.TypeId);
@@ -566,6 +597,31 @@ public partial class TerrainView
                 _makes[maker] = items;
             }
 
+        }
+
+        _handMade.Clear();
+        foreach ((int maker, Production item, SceneryModel model) in handMade)
+        {
+            if (!unitTypes.Add(item.TypeId))
+            {
+                continue;
+            }
+
+            DefineMovingUnit(item, model, maker, gathers: false);
+            _typeNames.TryAdd(item.TypeId, item.Name);
+            _handMade.Add(item.TypeId);
+            if (!_makes.TryGetValue(maker, out List<Production>? list))
+            {
+                list = new List<Production>();
+                _makes[maker] = list;
+            }
+
+            list.Add(item);
+        }
+
+        if (_handMade.Count > 0)
+        {
+            GD.Print($"Siege Craft: citizens make {string.Join(", ", _handMade.ConvertAll(id => _typeNames.GetValueOrDefault(id, id.ToString())))}");
         }
     }
 
@@ -1019,9 +1075,11 @@ public partial class TerrainView
         }
 
         // A herd's Ox gestates its animals the way a building trains units.
-        bool trains = building || IsGestator(first);
+        bool gestates = building || IsGestator(first);
         foreach (Production item in items)
         {
+            // A commoner of China makes its siege weapons the way a building trains units.
+            bool trains = gestates || _handMade.Contains(item.TypeId);
             if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
             {
                 continue;
@@ -1043,7 +1101,7 @@ public partial class TerrainView
             }
 
             _hudButtons.Add(new HudButton(
-                slot, item.Icon, item.Name, $"{(IsGestator(first) ? "Gestate" : building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})",
+                slot, item.Icon, item.Name, $"{(IsGestator(first) ? "Gestate" : building ? "Train" : trains ? "Make" : "Build")} {item.Name} ({CostText(item.Cost)})",
                 CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
                 trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {

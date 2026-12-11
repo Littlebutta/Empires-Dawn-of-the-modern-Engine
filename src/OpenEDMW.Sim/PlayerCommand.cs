@@ -201,6 +201,24 @@ public enum CivPowers
 
     /// <summary>Franks, Garde Nationale: a guard may escape a destroyed building to fight on.</summary>
     GardeNationale = 1 << 13,
+
+    /// <summary>England, Secret Service: an agent of the Crown, sent from the town centre, lifts the fog of war over a chosen area for a while.</summary>
+    SecretService = 1 << 14,
+
+    /// <summary>England, Royal Geological Society: surveyors map all resource sites near the town centre.</summary>
+    RoyalGeologicalSociety = 1 << 15,
+
+    /// <summary>England, Bombardment: field weapons can dig in and fire in a high arc, with stronger shot over a wider area, but cannot move.</summary>
+    Bombardment = 1 << 16,
+
+    /// <summary>China, Siege Craft: commoners make siege and field weapons with their own hands.</summary>
+    SiegeCraft = 1 << 17,
+
+    /// <summary>Franks, Colonialism: units at one fortress can slip out of any other of the player's fortresses.</summary>
+    Colonialism = 1 << 18,
+
+    /// <summary>Franks, Militia: peasants can join the militia, which makes them infantrymen for good.</summary>
+    Militia = 1 << 19,
 }
 
 /// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>
@@ -214,6 +232,18 @@ public enum PowerKind
 
     /// <summary>China: rains slow every enemy unit for a while.</summary>
     Monsoon = 2,
+
+    /// <summary>England: the fog of war lifts for a while around <c>Target</c>; <c>UnitIds</c> hold the town centre that sends the agent.</summary>
+    SecretService = 3,
+
+    /// <summary>England: the chosen field weapons dig in to bombard, or limber up again when they already are.</summary>
+    Bombardment = 4,
+
+    /// <summary>Franks: the chosen units at a fortress come out of the player's fortress nearest <c>Target</c>.</summary>
+    Colonialism = 5,
+
+    /// <summary>Franks: the chosen peasants join the militia and become infantrymen.</summary>
+    Militia = 6,
 }
 
 /// <summary>What a classified project does when it is used.</summary>
@@ -296,6 +326,9 @@ public enum ProjectKind
 
     /// <summary>A thick wood grows at the chosen place (New Forest).</summary>
     NewForest = 25,
+
+    /// <summary>For a while the enemies' resistance to conversion drops to nothing, so the player's monks convert at once (Buddhism; the game's own name is "The Force").</summary>
+    Buddhism = 26,
 }
 
 /// <summary>What a finished research does besides moving the player to another epoch.</summary>
