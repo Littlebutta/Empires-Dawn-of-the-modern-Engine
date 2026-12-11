@@ -55,6 +55,8 @@ public sealed partial class GameHud : Control
     private readonly List<(string? Icon, string Name, float Progress)> _queue = new();
     private readonly List<(Rect2 Area, string Tip)> _queueAreas = new();
     private readonly List<(Rect2 Area, string Tip)> _storedAreas = new();
+    private readonly List<(string? Icon, string Name, float Health, float Fuel)> _hangar = new();
+    private readonly List<(Rect2 Area, string Tip)> _hangarAreas = new();
     private Rect2 _speedArea;
     private Vector2 _pointer = new(-1f, -1f);
     private bool _draggingMap;
@@ -328,6 +330,14 @@ public sealed partial class GameHud : Control
             }
         }
 
+        foreach ((Rect2 area, string tip) in _hangarAreas)
+        {
+            if (area.HasPoint(atPosition))
+            {
+                return tip;
+            }
+        }
+
         if (_menuArea.HasPoint(atPosition))
         {
             return "Game menu (Escape)";
@@ -418,6 +428,15 @@ public sealed partial class GameHud : Control
             }
         }
 
+        for (int i = 0; i < _hangarAreas.Count; i++)
+        {
+            if (_hangarAreas[i].Area.HasPoint(button.Position))
+            {
+                Source.HudLaunch(i);
+                return;
+            }
+        }
+
         for (int i = 0; i < _unitAreas.Count; i++)
         {
             if (_unitAreas[i].HasPoint(button.Position))
@@ -479,6 +498,7 @@ public sealed partial class GameHud : Control
         _unitAreas.Clear();
         _queueAreas.Clear();
         _storedAreas.Clear();
+        _hangarAreas.Clear();
         DrawPanels();
         DrawNumbers(source);
         DrawSelection(source);
@@ -972,7 +992,8 @@ public sealed partial class GameHud : Control
     private void DrawQueue(IHudSource source)
     {
         source.HudQueue(_queue);
-        if (_queue.Count == 0 || Find("SRMUnit Icon Bar") is not { } bar)
+        source.HudHangar(_hangar);
+        if ((_queue.Count == 0 && _hangar.Count == 0) || Find("SRMUnit Icon Bar") is not { } bar)
         {
             return;
         }
@@ -980,6 +1001,7 @@ public sealed partial class GameHud : Control
         Rect2 strip = OnScreen(Place(bar.Rect));
         float side = strip.Size.Y;
         int fits = Math.Max(1, (int)(strip.Size.X / side));
+        DrawHangar(strip, side, fits, _queue.Count > 0 ? Math.Min(_queue.Count, fits) + 1 : 0);
         for (int i = 0; i < _queue.Count && i < fits; i++)
         {
             (string? icon, string name, float progress) = _queue[i];
@@ -993,6 +1015,35 @@ public sealed partial class GameHud : Control
             DrawProgress(cell.Grow(-1f), progress);
             DrawRect(cell, new Color(0.82f, 0.68f, 0.2f), false, 1f);
             _queueAreas.Add((cell, $"{name}: click to cancel and get the price back"));
+            _solid.Add(cell);
+        }
+    }
+
+    /// <summary>
+    /// The aircraft stored in the one selected airport, a picture each after the queue (a cell
+    /// apart), with health and fuel strips; clicking one sends it down the runway.
+    /// </summary>
+    private void DrawHangar(Rect2 strip, float side, int fits, int skip)
+    {
+        for (int i = 0; i < _hangar.Count && skip + i < fits; i++)
+        {
+            (string? icon, string name, float health, float fuel) = _hangar[i];
+            var cell = new Rect2(strip.Position.X + ((skip + i) * side), strip.Position.Y, side, side);
+            DrawRect(cell, new Color(0.08f, 0.07f, 0.05f, 0.85f));
+            if (icon is not null && TextureOf(icon) is { } picture)
+            {
+                DrawTextureRect(picture, cell.Grow(-1f), false);
+            }
+
+            float barHeight = Mathf.Max(2f, side * 0.1f);
+            var healthArea = new Rect2(cell.Position.X + 1f, cell.End.Y - (2f * barHeight) - 1f, cell.Size.X - 2f, barHeight);
+            var fuelArea = new Rect2(cell.Position.X + 1f, cell.End.Y - barHeight - 1f, cell.Size.X - 2f, barHeight);
+            DrawRect(healthArea, new Color(0.1f, 0.08f, 0.06f, 0.9f));
+            DrawRect(new Rect2(healthArea.Position, new Vector2(healthArea.Size.X * health, barHeight)), new Color(1f - health, 0.25f + (0.5f * health), 0.1f));
+            DrawRect(fuelArea, new Color(0.1f, 0.08f, 0.06f, 0.9f));
+            DrawRect(new Rect2(fuelArea.Position, new Vector2(fuelArea.Size.X * fuel, barHeight)), new Color(0.2f, 0.55f, 0.95f));
+            DrawRect(cell, new Color(0.55f, 0.75f, 0.95f), false, 1f);
+            _hangarAreas.Add((cell, $"{name}: click to launch"));
             _solid.Add(cell);
         }
     }

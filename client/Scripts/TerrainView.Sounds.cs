@@ -156,9 +156,13 @@ public partial class TerrainView
     /// The sound of a unit on the move from its unit file (a tank's engine, a horse's trot),
     /// played again each time it ends while the unit keeps moving; only near units are heard.
     /// </summary>
-    private void PlayMoveSound(PlayUnit unit)
+    private void PlayMoveSound(PlayUnit unit) => PlayMoveSound(unit, unit.Group.Model.MoveSounds, 1f);
+
+    /// <summary>The game's creaking wheels, for a building on the move (its own files give it no moving sound).</summary>
+    private static readonly string[] RollingWheelSounds = { "Mov-Wood Siege 1", "Mov-Wood Siege 2", "Mov-Wood Siege 3", "Mov-Wood Siege 4" };
+
+    private void PlayMoveSound(PlayUnit unit, IReadOnlyList<string> sounds, float gain)
     {
-        IReadOnlyList<string> sounds = unit.Group.Model.MoveSounds;
         if (Sounds is null || sounds.Count == 0)
         {
             return;
@@ -170,7 +174,7 @@ public partial class TerrainView
             return;
         }
 
-        float loudness = Loudness(unit.Current) * MoveSoundGain;
+        float loudness = Loudness(unit.Current) * MoveSoundGain * gain;
         int voice = Array.FindIndex(_moveVoiceEnds, end => end <= now);
         if (loudness < 0.05f || voice < 0)
         {

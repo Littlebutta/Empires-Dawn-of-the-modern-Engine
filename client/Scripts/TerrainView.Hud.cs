@@ -148,6 +148,12 @@ public interface IHudSource
 
     /// <summary>Takes the item at a place of <see cref="HudQueue"/> out of the queue, with its price back.</summary>
     void HudCancelQueued(int place);
+
+    /// <summary>Collects the aircraft stored in the one selected airport: picture, name, health and fuel (0 to 1).</summary>
+    void HudHangar(List<(string? Icon, string Name, float Health, float Fuel)> into);
+
+    /// <summary>Sends the aircraft at a place of <see cref="HudHangar"/> down the runway.</summary>
+    void HudLaunch(int place);
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
@@ -248,7 +254,7 @@ public partial class TerrainView : IHudSource
 
             var details = new List<HudDetail>();
             SceneryModel model = unit.Group.Model;
-            if (!unit.Building)
+            if (!unit.Building && !AddHerdDetails(id, details, ref progress))
             {
                 // The original shows attack, range and speed with the pictures of its stat sheet; its speed
                 // figure is the table's speed times 20 (Franks citizen: 0.65 shows as 13).
@@ -783,6 +789,51 @@ public partial class TerrainView : IHudSource
                 into.Add((ButtonLookup?.Invoke(item).Icon, name, progress));
             }
         }
+    }
+
+    /// <summary>The one selected airport of the human player, or -1.</summary>
+    private int SelectedAirbase() =>
+        _world is not null && _selected.Count == 1 && _world.IsAlive(_selected[0]) && _world.IsAirbase(_selected[0])
+        && _world.GetOwner(_selected[0]) == _humanPlayer && !_world.IsUnderConstruction(_selected[0])
+            ? _selected[0]
+            : -1;
+
+    /// <inheritdoc />
+    public void HudHangar(List<(string? Icon, string Name, float Health, float Fuel)> into)
+    {
+        into.Clear();
+        int airbase = SelectedAirbase();
+        if (_world is null || airbase < 0)
+        {
+            return;
+        }
+
+        foreach (int plane in _world.GetStowedAircraft(airbase))
+        {
+            int type = _world.GetTypeId(plane);
+            string name = _typeNames.TryGetValue(type, out string? known) ? DisplayName(known) : "Aircraft";
+            float health = _world.GetMaxHitPoints(plane) > 0 ? _world.GetHitPoints(plane) / (float)_world.GetMaxHitPoints(plane) : 1f;
+            into.Add((ButtonLookup?.Invoke(type).Icon, name, Mathf.Clamp(health, 0f, 1f), _world.GetFuelPermille(plane) / 1000f));
+        }
+    }
+
+    /// <inheritdoc />
+    public void HudLaunch(int place)
+    {
+        int airbase = SelectedAirbase();
+        if (_world is null || airbase < 0)
+        {
+            return;
+        }
+
+        IReadOnlyList<int> stowed = _world.GetStowedAircraft(airbase);
+        if (place < 0 || place >= stowed.Count)
+        {
+            return;
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchAircraft, new[] { stowed[place] }, FixVector2.Zero));
+        PlayOrderSound();
     }
 
     /// <inheritdoc />

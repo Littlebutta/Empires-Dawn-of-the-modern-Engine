@@ -217,7 +217,13 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         }
         else
         {
-            hidden = IsFogged(id);
+            // Aircraft in a hangar are out of sight for everyone, their owner too.
+            bool stowed = _world.IsStowed(id);
+            hidden = stowed || IsFogged(id);
+            if (stowed)
+            {
+                _selected.Remove(id);
+            }
         }
 
         if (hidden != unit.FogHidden)

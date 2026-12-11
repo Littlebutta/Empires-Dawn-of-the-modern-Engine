@@ -506,6 +506,12 @@ public partial class AssetBrowser
         IReadOnlyList<string>? names = null,
         bool globe = false)
     {
+        if (nations is not null)
+        {
+            // "Random" choices become nations here, from the seed, the same on every computer.
+            nations = Nation.DrawRandom(nations, seed);
+        }
+
         _lastSkirmish = (tiles, players, seed, type, colors, nations, globe);
         localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
         _chat?.Clear();
@@ -517,7 +523,7 @@ public partial class AssetBrowser
         }
 
         Nation human = Nation.Medieval[nations is not null && nations.Count >= localPlayer ? Math.Clamp(nations[localPlayer - 1], 0, Nation.Medieval.Count - 1) : 0];
-        if (NationTypes(human).Citizen < 0)
+        if (!human.IsHerd && NationTypes(human).Citizen < 0)
         {
             // The install lacks this nation's models: the player starts as the first nation instead.
             human = Nation.Medieval[0];
@@ -602,6 +608,7 @@ public partial class AssetBrowser
         };
 
         var nationTypes = new Dictionary<int, (int Citizen, int TownCenter)>();
+        var herdStarts = new List<(int Player, float X, float Y)>();
         var placed = new List<ScenarioObject>();
         var missing = new SortedSet<string>();
         for (int i = 0; i < map.Objects.Count; i++)
@@ -617,6 +624,17 @@ public partial class AssetBrowser
             {
                 // Each player starts with the town centre and citizens of their own nation.
                 int pick = nations is not null && item.Player <= nations.Count ? Math.Clamp(nations[item.Player - 1], 0, Nation.Medieval.Count - 1) : 0;
+                if (Nation.Medieval[pick].IsHerd)
+                {
+                    // A herd starts with an Ox and a few animals where the town centre would be.
+                    if (item.Kind == MapObjectKind.TownCenter)
+                    {
+                        herdStarts.Add((item.Player, item.X.ToFloat(), item.Y.ToFloat()));
+                    }
+
+                    continue;
+                }
+
                 if (!nationTypes.TryGetValue(pick, out (int Citizen, int TownCenter) own))
                 {
                     own = NationTypes(Nation.Medieval[pick]);
@@ -664,6 +682,8 @@ public partial class AssetBrowser
             float angle = (((decor.X16 * 73856093) ^ (decor.Y16 * 19349663)) & 1023) * (Mathf.Tau / 1024f);
             placed.Add(new ScenarioObject(choices[decor.Variant % choices.Count], decorId++, x, y, GroundHeight(heights, side, x, y), angle, false, 0));
         }
+
+        PlaceHerds(placed, herdStarts, heights, side, map.Objects.Count + 5000);
 
         // England starts with a food warehouse ("Imported Foodstuffs" in the game's manual).
         int warehouse = FindObject("Food Mining Camp (ENG)");
@@ -740,6 +760,7 @@ public partial class AssetBrowser
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
         _terrainView.TrainCostLookup = FindTrainCost;
         _terrainView.ObjectIdLookup = name => FindObject(name);
+        _terrainView.ExactObjectLookup = FindExactObject;
         _terrainView.PropLookup = ResolveProp;
         _terrainView.EffectLookup = ResolveEffect;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);

@@ -623,7 +623,7 @@ public partial class AssetBrowser : Control
                 if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
-                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
+                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, HerdSpeed(item), walk, idle,
                         item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
                     {
                         AttackSounds = attackSounds,
@@ -1125,6 +1125,7 @@ public partial class AssetBrowser : Control
                 "reveal" => rules with { RevealMap = true },
                 "lock" => rules with { LockTeams = true },
                 "wonders" => rules with { WondersForVictory = true },
+                "day" => rules with { DayCycleMinutes = Value() },
                 "teams" when pair.Length > 1 => rules with { Teams = Array.ConvertAll(pair[1].Split(';'), team => int.TryParse(team, out int number) ? number : 0) },
                 _ => rules,
             };
@@ -1297,6 +1298,18 @@ public partial class AssetBrowser : Control
             && float.TryParse(moveBuilding[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveY))
         {
             GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY, moveBuilding.Length == 3 ? moveBuilding[2] : null));
+        }
+
+        if (GetArgument("--play-missile=") is { } missilePlayer)
+        {
+            GD.Print(_terrainView.RunMissileTest(int.TryParse(missilePlayer, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rocketPlayer) ? rocketPlayer : 0));
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-air"))
+        {
+            GD.Print(_terrainView.RunAirTest());
+            GetTree().CreateTimer(GetArgument("--air-report=") is { } report && double.TryParse(report, NumberStyles.Float, CultureInfo.InvariantCulture, out double after) ? after : 30.0)
+                .Timeout += () => GD.Print(_terrainView.AirTestSummary());
         }
 
         if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)

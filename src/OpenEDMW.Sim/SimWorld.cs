@@ -768,7 +768,9 @@ public sealed partial class SimWorld
         TopUpCheaters();
         RunCommands();
         StepAircraft();
+        StepQueuedOrders();
         StepStandingOrders();
+        StepHerds();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (_alive[unit])
@@ -783,6 +785,7 @@ public sealed partial class SimWorld
 
         SeparateUnits();
 
+        StepMissiles();
         LandProjectiles();
         StepStorms();
         StepPowers();
@@ -831,6 +834,9 @@ public sealed partial class SimWorld
         MixAirState(Mix);
         MixStanceState(Mix);
         MixAimState(Mix);
+        MixQueueState(Mix);
+        MixMissileState(Mix);
+        MixHerdState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -945,8 +951,25 @@ public sealed partial class SimWorld
             return byPlayer != 0 ? byPlayer : a.Sequence.CompareTo(b.Sequence);
         });
 
-        foreach ((PlayerCommand command, _) in due)
+        foreach ((PlayerCommand given, _) in due)
         {
+            // Missiles in flight take no orders.
+            PlayerCommand command = _missileTargets.Count > 0 && given.Type != CommandType.LaunchMissile
+                ? given with { UnitIds = given.UnitIds.Where(unit => !_missileTargets.ContainsKey(unit)).ToArray() }
+                : given;
+            if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather
+                or CommandType.Build or CommandType.Assist or CommandType.AttackMove or CommandType.Patrol or CommandType.Explore)
+            {
+                // An order given without Shift throws away the waiting ones.
+                foreach (int unit in command.UnitIds)
+                {
+                    if (IsAlive(unit) && _owner[unit] == command.PlayerId)
+                    {
+                        ForgetQueuedOrders(unit);
+                    }
+                }
+            }
+
             if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather)
             {
                 // Any other order takes a builder off its building site.
@@ -974,6 +997,18 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Flare:
                     FireFlare(command);
+                    break;
+                case CommandType.LaunchMissile:
+                    LaunchMissile(command);
+                    break;
+                case CommandType.QueueMove:
+                    RunQueuedMove(command);
+                    break;
+                case CommandType.QueueBuild:
+                    RunQueuedBuild(command);
+                    break;
+                case CommandType.LaunchAircraft or CommandType.LandAircraft or CommandType.KeepAircraft:
+                    RunAirOrder(command);
                     break;
                 case CommandType.AttackMove or CommandType.Patrol or CommandType.SetStance or CommandType.ChangeMode or CommandType.Explore:
                     RunStandingOrder(command);
@@ -1035,6 +1070,7 @@ public sealed partial class SimWorld
                             || type.TrainedAtTypeId != _typeId[unit]
                             || _buildLeft[unit] > 0
                             || !IsTypeAvailable(command.PlayerId, type.TypeId)
+                            || !CanGestate(unit, type.TypeId)
                             || !TryPay(command.PlayerId, CostFor(command.PlayerId, type)))
                         {
                             continue;
@@ -1071,6 +1107,10 @@ public sealed partial class SimWorld
                         && _owner[command.TargetUnitId] == command.PlayerId)
                     {
                         SendBuilders(command, command.TargetUnitId);
+                    }
+                    else if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId && HasFarmPlots(command.TargetUnitId))
+                    {
+                        SendFarmers(command, command.TargetUnitId);
                     }
 
                     break;
@@ -1170,9 +1210,10 @@ public sealed partial class SimWorld
             int startX = _x[unit].FloorToInt();
             int startY = _y[unit].FloorToInt();
             var waypoints = new List<FixVector2>();
-            if (!Grid.IsWalkable(startX, startY))
+            NavGrid grid = GridOf(unit);
+            if (!grid.IsWalkable(startX, startY))
             {
-                if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
+                if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
                 {
                     continue;
                 }
@@ -1181,11 +1222,12 @@ public sealed partial class SimWorld
             }
 
             // A target the unit cannot walk to (across water, inside walls) is replaced by the
-            // nearest spot it can reach. This is worked out once per piece of connected ground.
-            int region = Grid.GetRegion(startX, startY);
+            // nearest spot it can reach. This is worked out once per piece of connected ground
+            // (sea animals and amphibious ones have ground of their own, kept apart by the grid's hash).
+            int region = grid == Grid ? grid.GetRegion(startX, startY) : (grid.GetRegion(startX, startY) * 4) + (grid == _waterGrid ? 1 : 2);
             if (!anchors.TryGetValue(region, out (int X, int Y) anchor))
             {
-                if (!Grid.TryFindNearestInRegion(targetX, targetY, region, out int anchorX, out int anchorY))
+                if (!grid.TryFindNearestInRegion(targetX, targetY, grid.GetRegion(startX, startY), out int anchorX, out int anchorY))
                 {
                     continue;
                 }
@@ -1195,12 +1237,12 @@ public sealed partial class SimWorld
             }
 
             // Each unit of a group gets its own cell near the target, so they do not pile up.
-            if (!TryFindFreeCell(anchor.X, anchor.Y, region, taken, out int goalX, out int goalY))
+            if (!TryFindFreeCell(grid, anchor.X, anchor.Y, grid.GetRegion(startX, startY), taken, out int goalX, out int goalY))
             {
                 continue;
             }
 
-            List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+            List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY);
             if (path is null)
             {
                 continue;
@@ -1233,7 +1275,7 @@ public sealed partial class SimWorld
         }
     }
 
-    private bool TryFindFreeCell(int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY)
+    private bool TryFindFreeCell(NavGrid grid, int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY)
     {
         for (int radius = 0; radius <= TargetSearchRadius; radius++)
         {
@@ -1242,8 +1284,8 @@ public sealed partial class SimWorld
                 for (int dx = -radius; dx <= radius; dx++)
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == radius
-                        && Grid.GetRegion(x + dx, y + dy) == region
-                        && !taken.Contains((Grid.WrapX(x + dx), Grid.WrapY(y + dy))))
+                        && grid.GetRegion(x + dx, y + dy) == region
+                        && !taken.Contains((grid.WrapX(x + dx), grid.WrapY(y + dy))))
                     {
                         foundX = Grid.WrapX(x + dx);
                         foundY = Grid.WrapY(y + dy);
@@ -1266,9 +1308,9 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
-        if (_attackDamage[unit] <= 0 || (_landedAt.ContainsKey(unit) && _target[unit] < 0) || _flyingHome.Contains(unit))
+        if (_attackDamage[unit] <= 0 || _missileTargets.ContainsKey(unit) || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
-            // Aircraft on the ground look for nothing; those going home for fuel fight no more.
+            // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
             return;
         }
 
@@ -1305,7 +1347,7 @@ public sealed partial class SimWorld
         if (target < 0 && MayAcquire(unit) && _gatherPhase[unit] == GatherIdle && (Tick + unit) % AcquireIntervalTicks == 0)
         {
             target = FindEnemyInSight(unit);
-            if (target >= 0 && IsMoving(unit))
+            if (target >= 0 && IsMoving(unit) && !IsPlane(unit))
             {
                 // A marching unit stops to fight what it meets.
                 _waypoints[unit].Clear();
@@ -1349,6 +1391,12 @@ public sealed partial class SimWorld
         {
             Fix64 drift = _speedPerTick[target] * Fix64.FromInt(_windupTicks[unit] + EngageDelayTicks);
             engage = Fix64.Max(engage / Fix64.FromInt(2), engage - drift);
+        }
+
+        if (IsPlane(unit) && gap <= _attackRange[unit])
+        {
+            StrafeRun(unit, target, delta, gap);
+            return;
         }
 
         if (gap <= engage || (gap <= _attackRange[unit] && !IsMoving(target)))
@@ -1419,7 +1467,9 @@ public sealed partial class SimWorld
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
             _hitter = unit;
-            Damage(target, AttackOf(unit));
+            int blow = HerdBlow(unit, target, AttackOf(unit));
+            Damage(target, blow);
+            AfterHerdBlow(unit, target, blow);
             _hitter = -1;
             return;
         }
@@ -1485,11 +1535,12 @@ public sealed partial class SimWorld
         Fix64 reach = _attackRange[unit] * _attackRange[unit];
         bool confused = IsConfused(unit);
         bool canWalk = _speedPerTick[unit] > Fix64.Zero;
-        int region = Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        NavGrid grid = GridOf(unit);
+        int region = grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused))
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other))
             {
                 continue;
             }
@@ -1502,7 +1553,7 @@ public sealed partial class SimWorld
             Fix64 bodyReach = _attackRange[unit] + _radius[other];
             if (squared > reach
                 && squared > bodyReach * bodyReach
-                && (!canWalk || Grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
+                && (!canWalk || grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
             {
                 continue;
             }
@@ -1519,7 +1570,13 @@ public sealed partial class SimWorld
 
     private void Damage(int unit, int amount)
     {
-        amount = DamageTaken(unit, amount);
+        if (_landedAt.ContainsKey(unit))
+        {
+            // Aircraft in a hangar cannot be hurt; they die only with it.
+            return;
+        }
+
+        amount = HerdDamageTaken(unit, DamageTaken(unit, amount));
         _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
         if (_hitPoints[unit] > 0 && _hitter >= 0 && _carryCapacity[unit] > 0 && IsIdleWorker(unit))
         {
@@ -1605,7 +1662,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Starts a building where the command says, if the place is free and the player can pay.</summary>
-    private void RunBuild(PlayerCommand command)
+    private void RunBuild(PlayerCommand command, bool sendBuilders = true)
     {
         if (!_buildingTypes.TryGetValue(command.TargetUnitId, out BuildingType type))
         {
@@ -1644,7 +1701,10 @@ public sealed partial class SimWorld
 
         _heldCells[building] = Grid.BlockCells(cells);
         StepAside(building, left, top, type.CellsWide, type.CellsDeep);
-        SendBuilders(command, building);
+        if (sendBuilders)
+        {
+            SendBuilders(command, building);
+        }
     }
 
     /// <summary>Whoever stands where the walls of a building go steps out of the way.</summary>
@@ -1741,7 +1801,7 @@ public sealed partial class SimWorld
         {
             // The work here is over: a builder goes on to the nearest unfinished building of
             // its player close by, and stops when there is none.
-            int next = FindSiteNear(unit, job);
+            int next = HasQueuedOrders(unit) ? -1 : FindSiteNear(unit, job);
             _buildJob[unit] = next;
             if (next >= 0)
             {
@@ -1749,7 +1809,7 @@ public sealed partial class SimWorld
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
             }
-            else if (_alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
+            else if (!HasQueuedOrders(unit) && _alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
             {
                 // The builders of a granary go on to lay out its plots, and farm them after.
                 _waypoints[unit].Clear();
@@ -1801,6 +1861,85 @@ public sealed partial class SimWorld
     }
 
     /// <summary>The nearest plot of a granary that is still to be laid out and that no other citizen has taken up; -1 when none.</summary>
+    /// <summary>True for a finished granary that has farm plots around it.</summary>
+    public bool HasFarmPlots(int building)
+    {
+        if (building < 0 || building >= _alive.Count || _buildLeft[building] > 0)
+        {
+            return false;
+        }
+
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary == building)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Workers sent to a granary each go to work a plot of it nobody else works, nearest first.</summary>
+    private void SendFarmers(PlayerCommand command, int granary)
+    {
+        foreach (int unit in command.UnitIds)
+        {
+            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _carryCapacity[unit] <= 0)
+            {
+                continue;
+            }
+
+            int plot = FreePlotOf(granary, unit);
+            if (plot < 0)
+            {
+                continue;
+            }
+
+            _buildJob[unit] = -1;
+            _target[unit] = -1;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            _gatherNode[unit] = plot;
+            _walkTried[unit] = false;
+            if (_carryKind[unit] != _nodeKind[plot])
+            {
+                _carryAmount[unit] = 0;
+            }
+
+            _gatherPhase[unit] = GatherWalkToNode;
+        }
+    }
+
+    /// <summary>The nearest plot of a granary that no other worker is working (built or not); -1 when all are taken.</summary>
+    private int FreePlotOf(int granary, int unit)
+    {
+        int found = -1;
+        Fix64 best = Fix64.Zero;
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary != granary || _nodeAmount[plot.Node] <= 0)
+            {
+                continue;
+            }
+
+            bool taken = false;
+            for (int other = 0; other < _alive.Count && !taken; other++)
+            {
+                taken = other != unit && _alive[other] && _gatherNode[other] == plot.Node && _gatherPhase[other] != GatherIdle;
+            }
+
+            Fix64 distance = new FixVector2(_nodeX[plot.Node] - _x[unit], _nodeY[plot.Node] - _y[unit]).Length;
+            if (!taken && (found < 0 || distance < best))
+            {
+                found = plot.Node;
+                best = distance;
+            }
+        }
+
+        return found;
+    }
+
     private int UnbuiltPlotOf(int granary, int unit)
     {
         int found = -1;
@@ -1974,7 +2113,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!HasRoomForOneMore(_owner[unit]))
+        if (!HasRoomForOneMore(_owner[unit]) && !IsHerdLeaderType(type.TypeId))
         {
             // Finished, but waiting for room: a house, or a unit lost.
             _trainProgress[unit] = type.TrainTicks;
@@ -1983,6 +2122,10 @@ public sealed partial class SimWorld
 
         _trainProgress[unit] = 0;
         queue.RemoveAt(0);
+        if (StoreMissile(unit, type.TypeId))
+        {
+            return;
+        }
 
         // New units come out on the open cells around the building, a different one each time.
         int skip = _trainedCount[unit]++ % 8;
@@ -2011,6 +2154,7 @@ public sealed partial class SimWorld
         FixVector2 position = found ? NavGrid.CellCenter(spotX, spotY) : new FixVector2(_x[unit], _y[unit]);
         int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
         OnAircraftMade(spawned, unit);
+        OnHerdBorn(spawned, unit);
         ApplyInnovation(spawned);
         if (type.CarryCapacity > 0)
         {
@@ -2378,9 +2522,10 @@ public sealed partial class SimWorld
         int startX = _x[unit].FloorToInt();
         int startY = _y[unit].FloorToInt();
         var waypoints = new List<FixVector2>();
-        if (!Grid.IsWalkable(startX, startY))
+        NavGrid grid = GridOf(unit);
+        if (!grid.IsWalkable(startX, startY))
         {
-            if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
+            if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
             {
                 return false;
             }
@@ -2388,12 +2533,12 @@ public sealed partial class SimWorld
             waypoints.Add(NavGrid.CellCenter(startX, startY));
         }
 
-        if (!Grid.TryFindNearestInRegion(cellX, cellY, Grid.GetRegion(startX, startY), out int goalX, out int goalY, TargetSearchRadius))
+        if (!grid.TryFindNearestInRegion(cellX, cellY, grid.GetRegion(startX, startY), out int goalX, out int goalY, TargetSearchRadius))
         {
             return false;
         }
 
-        List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+        List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY);
         if (path is null)
         {
             return false;
@@ -2411,6 +2556,18 @@ public sealed partial class SimWorld
 
     private void MoveUnit(int unit)
     {
+        if (_landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit))
+        {
+            // In a hangar, or on a runway where the airport moves it.
+            return;
+        }
+
+        if (IsPlane(unit))
+        {
+            FlyPlane(unit);
+            return;
+        }
+
         List<FixVector2> waypoints = _waypoints[unit];
         if (_waypointIndex[unit] >= waypoints.Count)
         {
@@ -2418,7 +2575,7 @@ public sealed partial class SimWorld
         }
 
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
-        int groundSpeed = IsFlying(unit) ? NavGrid.FullSpeed : Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) || IgnoresSlope(unit) ? NavGrid.FullSpeed : GridOf(unit).GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {

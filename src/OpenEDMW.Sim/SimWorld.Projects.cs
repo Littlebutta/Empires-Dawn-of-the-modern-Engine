@@ -148,7 +148,7 @@ public sealed partial class SimWorld
     private int AttackOf(int unit) => IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit];
 
     /// <summary>A unit's step this tick, a little shorter while it rages.</summary>
-    private Fix64 StepOf(int unit) => PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit]);
+    private Fix64 StepOf(int unit) => HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit]));
 
     private void UseProject(PlayerCommand command)
     {
