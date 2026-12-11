@@ -622,7 +622,7 @@ public partial class AssetBrowser : Control
                 if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
-                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
+                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, HerdSpeed(item), walk, idle,
                         item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
                     {
                         AttackSounds = attackSounds,
@@ -1292,9 +1292,9 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY, moveBuilding.Length == 3 ? moveBuilding[2] : null));
         }
 
-        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-missile"))
+        if (GetArgument("--play-missile=") is { } missilePlayer)
         {
-            GD.Print(_terrainView.RunMissileTest());
+            GD.Print(_terrainView.RunMissileTest(int.TryParse(missilePlayer, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rocketPlayer) ? rocketPlayer : 0));
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-air"))

@@ -16,7 +16,14 @@ namespace OpenEDMW.Client;
 /// <param name="MusicIndex">The nation's row in the game's civilization table, which the music table refers to.</param>
 public sealed record Nation(string Name, string CitizenEntry, string HudCode, string HudAge, int MusicIndex)
 {
-    /// <summary>The four nations of the medieval epochs, with which every match begins.</summary>
+    /// <summary>
+    /// The animal nation: no epochs, no buildings, no gathering. It starts with an Ox and a few
+    /// animals (see <see cref="HerdRoster"/>). The game has no panel art or music of its own for
+    /// it, so England's stand in.
+    /// </summary>
+    public static Nation Herd { get; } = new("Wild Herd", string.Empty, "e", "06", 10) { Side = -1, IsHerd = true };
+
+    /// <summary>The nations a match can begin with: the four of the medieval epochs, and the herd last. (The herd is declared first so that it exists when this list is made.)</summary>
     public static IReadOnlyList<Nation> Medieval { get; } = new[]
     {
         new Nation("England", "Q Citizen (English)", "e", "06", 10) { Side = 1, Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps },
@@ -32,7 +39,11 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
             Powers = CivPowers.Bondservants | CivPowers.MartialArts | CivPowers.ZenMaster | CivPowers.PlannedCities | CivPowers.ProvincialMarkets,
             ExtraCitizens = 2,
         },
+        Herd,
     };
+
+    /// <summary>True for the animal nation.</summary>
+    public bool IsHerd { get; init; }
 
     /// <summary>
     /// The five nations of the World War epochs. A player becomes one of them with the advance

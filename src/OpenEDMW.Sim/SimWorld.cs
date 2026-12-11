@@ -767,6 +767,7 @@ public sealed partial class SimWorld
         StepAircraft();
         StepQueuedOrders();
         StepStandingOrders();
+        StepHerds();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (_alive[unit])
@@ -832,6 +833,7 @@ public sealed partial class SimWorld
         MixAimState(Mix);
         MixQueueState(Mix);
         MixMissileState(Mix);
+        MixHerdState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1065,6 +1067,7 @@ public sealed partial class SimWorld
                             || type.TrainedAtTypeId != _typeId[unit]
                             || _buildLeft[unit] > 0
                             || !IsTypeAvailable(command.PlayerId, type.TypeId)
+                            || !CanGestate(unit, type.TypeId)
                             || !TryPay(command.PlayerId, CostFor(command.PlayerId, type)))
                         {
                             continue;
@@ -1199,9 +1202,10 @@ public sealed partial class SimWorld
             int startX = _x[unit].FloorToInt();
             int startY = _y[unit].FloorToInt();
             var waypoints = new List<FixVector2>();
-            if (!Grid.IsWalkable(startX, startY))
+            NavGrid grid = GridOf(unit);
+            if (!grid.IsWalkable(startX, startY))
             {
-                if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
+                if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
                 {
                     continue;
                 }
@@ -1210,11 +1214,12 @@ public sealed partial class SimWorld
             }
 
             // A target the unit cannot walk to (across water, inside walls) is replaced by the
-            // nearest spot it can reach. This is worked out once per piece of connected ground.
-            int region = Grid.GetRegion(startX, startY);
+            // nearest spot it can reach. This is worked out once per piece of connected ground
+            // (sea animals and amphibious ones have ground of their own, kept apart by the grid's hash).
+            int region = grid == Grid ? grid.GetRegion(startX, startY) : (grid.GetRegion(startX, startY) * 4) + (grid == _waterGrid ? 1 : 2);
             if (!anchors.TryGetValue(region, out (int X, int Y) anchor))
             {
-                if (!Grid.TryFindNearestInRegion(targetX, targetY, region, out int anchorX, out int anchorY))
+                if (!grid.TryFindNearestInRegion(targetX, targetY, grid.GetRegion(startX, startY), out int anchorX, out int anchorY))
                 {
                     continue;
                 }
@@ -1224,12 +1229,12 @@ public sealed partial class SimWorld
             }
 
             // Each unit of a group gets its own cell near the target, so they do not pile up.
-            if (!TryFindFreeCell(anchor.X, anchor.Y, region, taken, out int goalX, out int goalY))
+            if (!TryFindFreeCell(grid, anchor.X, anchor.Y, grid.GetRegion(startX, startY), taken, out int goalX, out int goalY))
             {
                 continue;
             }
 
-            List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+            List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY);
             if (path is null)
             {
                 continue;
@@ -1262,7 +1267,7 @@ public sealed partial class SimWorld
         }
     }
 
-    private bool TryFindFreeCell(int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY)
+    private bool TryFindFreeCell(NavGrid grid, int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY)
     {
         for (int radius = 0; radius <= TargetSearchRadius; radius++)
         {
@@ -1271,7 +1276,7 @@ public sealed partial class SimWorld
                 for (int dx = -radius; dx <= radius; dx++)
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == radius
-                        && Grid.GetRegion(x + dx, y + dy) == region
+                        && grid.GetRegion(x + dx, y + dy) == region
                         && !taken.Contains((x + dx, y + dy)))
                     {
                         foundX = x + dx;
@@ -1454,7 +1459,9 @@ public sealed partial class SimWorld
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
             _hitter = unit;
-            Damage(target, AttackOf(unit));
+            int blow = HerdBlow(unit, target, AttackOf(unit));
+            Damage(target, blow);
+            AfterHerdBlow(unit, target, blow);
             _hitter = -1;
             return;
         }
@@ -1520,7 +1527,8 @@ public sealed partial class SimWorld
         Fix64 reach = _attackRange[unit] * _attackRange[unit];
         bool confused = IsConfused(unit);
         bool canWalk = _speedPerTick[unit] > Fix64.Zero;
-        int region = Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        NavGrid grid = GridOf(unit);
+        int region = grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
@@ -1537,7 +1545,7 @@ public sealed partial class SimWorld
             Fix64 bodyReach = _attackRange[unit] + _radius[other];
             if (squared > reach
                 && squared > bodyReach * bodyReach
-                && (!canWalk || Grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
+                && (!canWalk || grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
             {
                 continue;
             }
@@ -1560,7 +1568,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        amount = DamageTaken(unit, amount);
+        amount = HerdDamageTaken(unit, DamageTaken(unit, amount));
         _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
         if (_hitPoints[unit] > 0 && _hitter >= 0 && _carryCapacity[unit] > 0 && IsIdleWorker(unit))
         {
@@ -2095,7 +2103,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!HasRoomForOneMore(_owner[unit]))
+        if (!HasRoomForOneMore(_owner[unit]) && !IsHerdLeaderType(type.TypeId))
         {
             // Finished, but waiting for room: a house, or a unit lost.
             _trainProgress[unit] = type.TrainTicks;
@@ -2136,6 +2144,7 @@ public sealed partial class SimWorld
         FixVector2 position = found ? NavGrid.CellCenter(spotX, spotY) : new FixVector2(_x[unit], _y[unit]);
         int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
         OnAircraftMade(spawned, unit);
+        OnHerdBorn(spawned, unit);
         ApplyInnovation(spawned);
         if (type.CarryCapacity > 0)
         {
@@ -2503,9 +2512,10 @@ public sealed partial class SimWorld
         int startX = _x[unit].FloorToInt();
         int startY = _y[unit].FloorToInt();
         var waypoints = new List<FixVector2>();
-        if (!Grid.IsWalkable(startX, startY))
+        NavGrid grid = GridOf(unit);
+        if (!grid.IsWalkable(startX, startY))
         {
-            if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
+            if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
             {
                 return false;
             }
@@ -2513,12 +2523,12 @@ public sealed partial class SimWorld
             waypoints.Add(NavGrid.CellCenter(startX, startY));
         }
 
-        if (!Grid.TryFindNearestInRegion(cellX, cellY, Grid.GetRegion(startX, startY), out int goalX, out int goalY, TargetSearchRadius))
+        if (!grid.TryFindNearestInRegion(cellX, cellY, grid.GetRegion(startX, startY), out int goalX, out int goalY, TargetSearchRadius))
         {
             return false;
         }
 
-        List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+        List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY);
         if (path is null)
         {
             return false;
@@ -2555,7 +2565,7 @@ public sealed partial class SimWorld
         }
 
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
-        int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) ? NavGrid.FullSpeed : Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) || IgnoresSlope(unit) ? NavGrid.FullSpeed : GridOf(unit).GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {

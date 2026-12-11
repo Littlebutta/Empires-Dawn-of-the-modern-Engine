@@ -289,6 +289,12 @@ public sealed partial class SimWorld
         }
 
         int limit = PopulationLimitPerPlayer > 0 ? PopulationLimitPerPlayer : int.MaxValue;
+        if (_herdPlayers.Contains(player))
+        {
+            // Animals need no houses: each Ox makes room for a herd.
+            return Math.Min(HerdCapacity(player), limit);
+        }
+
         if (_housing.Count == 0 || _noHousesNeeded.Contains(player))
         {
             return limit;

@@ -146,17 +146,20 @@ public partial class TerrainView
     private readonly List<string> _missileTestLog = new();
 
     /// <summary>Starts the check. Returns a one-line summary.</summary>
-    public string RunMissileTest()
+    public string RunMissileTest(int player)
     {
         if (_world is null || _humanPlayer < 0)
         {
             return "Missile test: no match is running";
         }
 
-        UseCheat(CheatCode.Gooch);
+        _missileTestPlayer = player > 0 ? player : _humanPlayer;
+        Issue(new PlayerCommand(_world.Tick + 1, _missileTestPlayer, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)CheatCode.Gooch));
         _missileTest = true;
-        return $"Missile test: {RunBuildTest(_humanPlayer, "Missile Base")}";
+        return $"Missile test: {RunBuildTest(_missileTestPlayer, "Missile Base")}";
     }
+
+    private int _missileTestPlayer = -1;
 
     private void NoteMissileTest(string line)
     {
@@ -175,7 +178,7 @@ public partial class TerrainView
         {
             for (int id = 0; id < _playUnits.Count; id++)
             {
-                if (_world.IsAlive(id) && _world.IsMissileBase(id) && _world.GetOwner(id) == _humanPlayer && !_world.IsUnderConstruction(id))
+                if (_world.IsAlive(id) && _world.IsMissileBase(id) && _world.GetOwner(id) == _missileTestPlayer && !_world.IsUnderConstruction(id))
                 {
                     _missileTestBase = id;
                     _selected.Clear();
@@ -184,7 +187,7 @@ public partial class TerrainView
                     {
                         foreach (Production item in made)
                         {
-                            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Train, new[] { id }, FixVector2.Zero, item.TypeId));
+                            Issue(new PlayerCommand(_world.Tick + 1, _missileTestPlayer, CommandType.Train, new[] { id }, FixVector2.Zero, item.TypeId));
                         }
 
                         NoteMissileTest($"base {id} finished at tick {_world.Tick}; ordered {string.Join(", ", made.ConvertAll(item => item.Name))}");
@@ -209,7 +212,7 @@ public partial class TerrainView
             int target = -1;
             for (int id = 0; id < _playUnits.Count && target < 0; id++)
             {
-                if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) != _humanPlayer && _world.GetOwner(id) > 0)
+                if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) != _missileTestPlayer && _world.GetOwner(id) > 0)
                 {
                     target = id;
                 }
@@ -219,7 +222,7 @@ public partial class TerrainView
             NoteMissileTest($"{ready} missiles ready at tick {_world.Tick}, units {_world.UnitCount}; firing at {(target >= 0 ? $"building {target} ({_world.GetHitPoints(target)} hp)" : "open ground")} {ToVector(at)}");
             foreach (int typeId in held.Keys)
             {
-                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchMissile, new[] { _missileTestBase }, at, typeId));
+                Issue(new PlayerCommand(_world.Tick + 1, _missileTestPlayer, CommandType.LaunchMissile, new[] { _missileTestBase }, at, typeId));
             }
 
             _missileTestStage = 1;

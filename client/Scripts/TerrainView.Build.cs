@@ -898,6 +898,7 @@ public partial class TerrainView
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
+        ClearHerds();
     }
 
     /// <summary>The buttons of the bar for what is selected: a building's units or a citizen's buildings.</summary>
@@ -986,6 +987,8 @@ public partial class TerrainView
             _hudActions.Add(('p', first));
         }
 
+        // A herd's Ox gestates its animals the way a building trains units.
+        bool trains = building || IsGestator(first);
         foreach (Production item in items)
         {
             if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
@@ -1000,7 +1003,7 @@ public partial class TerrainView
             }
 
             int queued = 0;
-            if (building)
+            if (trains)
             {
                 for (int place = 0; place < _world.GetTrainQueueLength(first); place++)
                 {
@@ -1009,16 +1012,18 @@ public partial class TerrainView
             }
 
             _hudButtons.Add(new HudButton(
-                slot, item.Icon, item.Name, $"{(building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})", CanAfford(_humanPlayer, item.Cost), queued,
-                building && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
+                slot, item.Icon, item.Name, $"{(IsGestator(first) ? "Gestate" : building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})",
+                CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
+                trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
             });
-            _hudActions.Add((building ? 't' : 'b', item.TypeId));
+            _hudActions.Add((trains ? 't' : 'b', item.TypeId));
         }
 
-        if (!building)
+        if (!building && !IsGestator(first))
         {
+            // The Ox's bar is full with its animals, which the order buttons would cover.
             AddUnitActionButtons();
         }
         else

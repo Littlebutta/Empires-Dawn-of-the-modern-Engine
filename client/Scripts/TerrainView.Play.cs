@@ -287,6 +287,7 @@ public partial class TerrainView
         UpdateFogView();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
         ShowMissileBursts();
+        DrawBarrenGround();
         DrawShots((float)(_tickAccumulator / TickSeconds));
         StepFlashes((float)delta);
         UpdateAmbience(delta);
@@ -358,6 +359,10 @@ public partial class TerrainView
             {
                 _followUnit = id;
                 _distance = distance;
+
+                // Selected too, so a check's picture shows its buttons on the bar.
+                _selected.Clear();
+                _selected.Add(id);
                 return $"Following unit {id}: {_playUnits[id].Group.Model.Name}";
             }
         }
@@ -406,6 +411,7 @@ public partial class TerrainView
             }
         }
 
+        SetUpHerds(players);
         ApplyMatchRules(players);
 
         // The computers' opening move: every citizen works the nearest resource; after that they
@@ -874,6 +880,8 @@ public partial class TerrainView
                 text.Append($"; player {player} ({style}, epoch {_world.GetEpoch(player)}, {citizens} citizens, {soldiers} soldiers, {buildings} buildings) wood {wood} stone {stone} food {food} gold {gold}");
             }
         }
+
+        text.Append(HerdSummary());
 
         if (Sounds is not null)
         {

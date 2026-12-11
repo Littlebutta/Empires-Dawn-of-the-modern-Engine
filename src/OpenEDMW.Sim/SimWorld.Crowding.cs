@@ -146,7 +146,7 @@ public sealed partial class SimWorld
             Fix64 moveY = Fix64.Max(-MaxPushPerTick, Fix64.Min(MaxPushPerTick, pushY[unit]));
             Fix64 newX = _x[unit] + moveX;
             Fix64 newY = _y[unit] + moveY;
-            if (Grid.IsWalkable(newX.FloorToInt(), newY.FloorToInt()))
+            if (GridOf(unit).IsWalkable(newX.FloorToInt(), newY.FloorToInt()))
             {
                 _x[unit] = newX;
                 _y[unit] = newY;
