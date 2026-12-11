@@ -759,6 +759,7 @@ public partial class AssetBrowser
         _terrainView.ExactObjectLookup = FindExactObject;
         _terrainView.PropLookup = ResolveProp;
         _terrainView.EffectLookup = ResolveEffect;
+        _terrainView.EffectFileLookup = ReadEffectFile;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
         _terrainView.PlayRecording(lockstep is null ? _replayOrders : null);

@@ -85,6 +85,17 @@ public partial class TerrainView
             return;
         }
 
+        if (HasFireEffects(unit.Group.Model))
+        {
+            // The unit file's own firing effect plays (see StepUnitEffects); a cannon still kicks back.
+            if (StatsFor(unit.Group.Model).ProjectileType > 0)
+            {
+                unit.RecoilTime = 0.0;
+            }
+
+            return;
+        }
+
         bool big = unit.Group.HasTurret || unit.Group.Model.TextureName.StartsWith("gun_", StringComparison.OrdinalIgnoreCase);
         Vector3 muzzle = MuzzlePoint(unit, position, height);
         AddFlash("sfx_fire", muzzle, Vector3.Zero, 0.09f, big ? 0.55f : 0.25f, big ? 0.7f : 0.3f, 1f);

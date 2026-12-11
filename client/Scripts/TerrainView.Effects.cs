@@ -1,0 +1,709 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Assets.Effects;
+using OpenEDMW.Assets.Models;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Plays the game's own effects (<c>effects/*.edf</c>) as the effect files describe them: each node
+/// lives its life, places or sends out copies of its children in bursts, and draws its picture or
+/// model growing, fading and changing colour from birth to death. Effect space is the game's (x
+/// east, y north, z up) in tiles, times the scale the unit file gives. Only what is seen is kept
+/// here; nothing of it touches the simulation.
+/// </summary>
+public partial class TerrainView
+{
+    /// <summary>Copies (live nodes) kept at once; new copies past this are dropped.</summary>
+    private const int MaxEffectCopies = 6000;
+
+    /// <summary>Pictures drawn at once; copies past this live on unseen.</summary>
+    private const int MaxEffectSprites = 1400;
+
+    /// <summary>Models (chunks, gibs, props) drawn at once.</summary>
+    private const int MaxEffectModels = 160;
+
+    /// <summary>How far from the view centre, in tiles, repeating effects still start (one-off effects always do).</summary>
+    private const float EffectReach = 70f;
+
+    /// <summary>Reads an effect by its name (no folder or extension); null when the install has none. Set by the host.</summary>
+    public Func<string, EffectDefinition?>? EffectFileLookup { get; set; }
+
+    private sealed class EffectCopy
+    {
+        public required EffectNode Node { get; init; }
+
+        /// <summary>Turn of the copy in the world: its parent's times its own turn, tilt and roll.</summary>
+        public Basis Frame { get; init; }
+
+        public float Scale { get; init; }
+
+        /// <summary>Where it was born, in the world.</summary>
+        public Vector3 Origin { get; init; }
+
+        public Vector3 Velocity { get; set; }
+
+        /// <summary>How far its speed has carried it.</summary>
+        public Vector3 Drift { get; set; }
+
+        public float Age { get; set; }
+
+        public float Life { get; init; }
+
+        public float NextBurst { get; set; }
+
+        public float Seed { get; init; }
+
+        public EffectSprite? Sprite { get; set; }
+
+        public EffectModel? Model { get; set; }
+
+        /// <summary>A flat picture lies on the ground at this height instead of floating.</summary>
+        public bool Flat { get; init; }
+
+        public Vector3 Position { get; set; }
+
+        /// <summary>True once its sound (if it has one) has played.</summary>
+        public bool Sounded { get; set; }
+
+        /// <summary>The loop that started it (0 for none); a copy that lives for ever dies with its loop.</summary>
+        public int Loop { get; init; }
+    }
+
+    private sealed class EffectSprite
+    {
+        public required MeshInstance3D Node { get; init; }
+
+        public required StandardMaterial3D Material { get; init; }
+
+        public bool InUse { get; set; }
+    }
+
+    private sealed class EffectModel
+    {
+        public required Node3D Node { get; init; }
+
+        public required string Key { get; init; }
+
+        public bool InUse { get; set; }
+    }
+
+    /// <summary>An effect that starts again and again at one place until stopped.</summary>
+    private sealed class EffectLoop
+    {
+        public required string Name { get; init; }
+
+        public Vector3 At { get; set; }
+
+        public Basis Facing { get; set; }
+
+        public float Scale { get; init; }
+
+        public float Every { get; init; }
+
+        public float Next { get; set; }
+    }
+
+    private readonly List<EffectCopy> _effectCopies = new();
+    private readonly List<EffectCopy> _effectBorn = new();
+    private readonly List<EffectSprite> _effectSprites = new();
+    private readonly List<EffectModel> _effectModels = new();
+    private readonly Dictionary<string, EffectDefinition?> _effectFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<(ArrayMesh Mesh, Transform3D Local)>?> _effectModelMeshes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, EffectLoop> _effectLoops = new();
+    private readonly Random _effectRandom = new(20031021);
+    private Node3D? _effectRoot;
+    private int _nextEffectLoop = 1;
+    private float _effectClock;
+
+    /// <summary>Effects started since the match began, by name; for the automated checks.</summary>
+    private readonly Dictionary<string, int> _effectsPlayed = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The effect file by name, read once; null when the install has none.</summary>
+    private EffectDefinition? EffectFile(string name)
+    {
+        if (!_effectFiles.TryGetValue(name, out EffectDefinition? effect))
+        {
+            effect = EffectFileLookup?.Invoke(name);
+            _effectFiles[name] = effect;
+        }
+
+        return effect;
+    }
+
+    /// <summary>
+    /// Plays an effect once. <paramref name="facing"/> turns effect space into the world (its up is the
+    /// effect's z); <paramref name="scale"/> is the unit file's scale. False when there is no such effect.
+    /// </summary>
+    private bool PlayEffect(string name, Vector3 at, Basis facing, float scale)
+    {
+        EffectDefinition? effect = EffectFile(name);
+        if (effect?.Root is null || scale <= 0f)
+        {
+            return false;
+        }
+
+        _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
+        Spawn(effect.Root, at, facing.Orthonormalized(), scale, Vector3.Zero, 0);
+        return true;
+    }
+
+    /// <summary>Starts an effect that plays again each time its root has run its course; returns a handle for <see cref="StopEffectLoop"/>, 0 when there is no such effect.</summary>
+    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale)
+    {
+        EffectDefinition? effect = EffectFile(name);
+        if (effect?.Root is null)
+        {
+            return 0;
+        }
+
+        EffectNode root = effect.Root;
+        // A root that lives for ever (a building's ground decal) is placed once and stays while the
+        // loop does. A lone picture (a wake, a puff of wheel dust) is laid down every burst period;
+        // a root with children starts anew once its life (or its burst period) has passed.
+        float every = root.LifeMs <= 0 && root.ExtraLifeMs <= 0 ? float.PositiveInfinity
+            : root.Children.Count == 0 ? Math.Max(0.2f, root.PeriodMs / 1000f)
+            : Math.Max(0.25f, Math.Max(root.LifeMs, root.PeriodMs) / 1000f);
+        int handle = _nextEffectLoop++;
+        _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
+        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock };
+        return handle;
+    }
+
+    private void StopEffectLoop(int handle) => _effectLoops.Remove(handle);
+
+    /// <summary>Moves a loop with the unit it belongs to; what it already sent out stays where it was born.</summary>
+    private void MoveEffectLoop(int handle, Vector3 at, Basis facing)
+    {
+        if (_effectLoops.TryGetValue(handle, out EffectLoop? loop))
+        {
+            loop.At = at;
+            loop.Facing = facing.Orthonormalized();
+        }
+    }
+
+    /// <summary>Starts one copy of a node and, through its bursts, its children.</summary>
+    private void Spawn(EffectNode node, Vector3 parentAt, Basis parentFrame, float scale, Vector3 velocity, int loop)
+    {
+        if (_effectCopies.Count + _effectBorn.Count >= MaxEffectCopies)
+        {
+            return;
+        }
+
+        Basis frame = parentFrame * new Basis(Vector3.Up, node.Turn) * new Basis(Vector3.Right, node.Tilt) * new Basis(Vector3.Back, node.Roll);
+        Vector3 offset = parentFrame * FromEffectSpace(node.Offset) * scale;
+        float life = (node.LifeMs + (node.ExtraLifeMs * (float)_effectRandom.NextDouble())) / 1000f;
+        if (life <= 0f)
+        {
+            // A life of 0 is for ever: as long as the loop that placed it, or a while when played once.
+            life = loop > 0 ? float.PositiveInfinity : 20f;
+        }
+
+        string texture = node.TextureName;
+        var copy = new EffectCopy
+        {
+            Node = node,
+            Frame = frame,
+            Scale = scale,
+            Origin = parentAt + offset,
+            Velocity = velocity,
+            Age = -node.DelayMs / 1000f,
+            Life = Math.Max(0.001f, life),
+            Loop = loop,
+            Seed = (float)_effectRandom.NextDouble(),
+            Flat = IsFlatPicture(texture),
+        };
+        copy.Position = copy.Origin;
+        _effectBorn.Add(copy);
+    }
+
+    /// <summary>Game (x, y, z up) to Godot (x, y up, -z).</summary>
+    private static Vector3 FromEffectSpace((float X, float Y, float Z) value) => new(value.X, value.Z, -value.Y);
+
+    /// <summary>Pictures that lie on the ground: craters, blast rings, scorch marks, ripples, wakes, prints.</summary>
+    private static bool IsFlatPicture(string texture)
+    {
+        if (texture.Length == 0)
+        {
+            return false;
+        }
+
+        string name = texture.ToLowerInvariant();
+        foreach (string part in FlatPictureNames)
+        {
+            if (name.Contains(part, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly string[] FlatPictureNames =
+    {
+        "crater", "blastwave", "blast wave", "tread", "print", "blood", "ripple", "wake", "scorch", "grounding", "earthglow",
+        "cracked", "oilslick", "oil slick", "shadow", "rubble", "dirtpile", "decal", "ring", "puddle", "pool", "burnmark", "burn mark",
+    };
+
+    private readonly Dictionary<string, bool> _effectAlpha = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when a picture has an alpha channel (some see-through pixels), read once per picture.</summary>
+    private bool HasAlpha(string name, Texture2D picture)
+    {
+        if (!_effectAlpha.TryGetValue(name, out bool alpha))
+        {
+            // The game's textures all load as RGBA; one with no alpha of its own is opaque everywhere.
+            alpha = picture.GetImage() is not { } image || image.DetectAlpha() != Image.AlphaMode.None;
+            _effectAlpha[name] = alpha;
+        }
+
+        return alpha;
+    }
+
+    /// <summary>Moves every effect on: ages copies, starts their bursts, moves and draws them, restarts loops.</summary>
+    private void StepEffects(float delta)
+    {
+        _effectClock += delta;
+        StepNukeFlashes(delta);
+        foreach ((int handle, EffectLoop loop) in _effectLoops)
+        {
+            if (loop.Next <= _effectClock)
+            {
+                loop.Next = _effectClock + loop.Every;
+                EffectDefinition? effect = EffectFile(loop.Name);
+                if (effect?.Root is not null && NearView(loop.At))
+                {
+                    Spawn(effect.Root, loop.At, loop.Facing, loop.Scale, Vector3.Zero, handle);
+                }
+            }
+        }
+
+        Vector3 camera = _camera?.GlobalPosition ?? Vector3.Zero;
+        for (int i = 0; i < _effectCopies.Count; i++)
+        {
+            EffectCopy copy = _effectCopies[i];
+            if (!StepCopy(copy, delta, camera))
+            {
+                Release(copy);
+                _effectCopies[i] = _effectCopies[^1];
+                _effectCopies.RemoveAt(_effectCopies.Count - 1);
+                i--;
+            }
+        }
+
+        // Copies born this frame (by loops, by bursts above or by game events) start next to the rest;
+        // their first step happens now so that a burst at age 0 is seen at once.
+        while (_effectBorn.Count > 0)
+        {
+            var born = new List<EffectCopy>(_effectBorn);
+            _effectBorn.Clear();
+            foreach (EffectCopy copy in born)
+            {
+                if (StepCopy(copy, 0f, camera))
+                {
+                    _effectCopies.Add(copy);
+                }
+                else
+                {
+                    Release(copy);
+                }
+            }
+        }
+    }
+
+    /// <summary>One step of one copy; false when it has died.</summary>
+    private bool StepCopy(EffectCopy copy, float delta, Vector3 camera)
+    {
+        EffectNode node = copy.Node;
+        copy.Age += delta;
+        if (copy.Age < 0f)
+        {
+            return true;
+        }
+
+        if ((copy.Age >= copy.Life && copy.NextBurst > 0f) || (copy.Loop > 0 && float.IsPositiveInfinity(copy.Life) && !_effectLoops.ContainsKey(copy.Loop)))
+        {
+            return false;
+        }
+
+        if (!copy.Sounded)
+        {
+            copy.Sounded = true;
+            PlayEffectSound(node.SoundName, copy.Position);
+        }
+
+        float share = float.IsPositiveInfinity(copy.Life) ? 0f : Math.Clamp(copy.Age / copy.Life, 0f, 1f);
+
+        // Speed it was sent out with slows by its drag and is pulled down (or up) by its fall.
+        if (copy.Velocity != Vector3.Zero || node.Fall != 0f)
+        {
+            Vector3 velocity = copy.Velocity;
+            velocity += Vector3.Down * node.Fall * copy.Scale * delta;
+            if (node.Drag > 0f)
+            {
+                velocity *= MathF.Exp(-node.Drag * delta);
+            }
+
+            copy.Velocity = velocity;
+            copy.Drift += velocity * delta;
+        }
+
+        // The move is made over the node's damping time when it has one (a mushroom cloud's cap
+        // climbs in a few seconds and then hangs for a minute), otherwise over its whole life.
+        float moveShare = node.Drag > 0f ? Math.Clamp(copy.Age / node.Drag, 0f, 1f) : share;
+        Vector3 move = node.Move != (0f, 0f, 0f)
+            ? copy.Frame * FromEffectSpace(node.Move) * copy.Scale * Curve(Math.Max(1, node.MoveCurve), moveShare)
+            : Vector3.Zero;
+        copy.Position = copy.Origin + copy.Drift + move;
+
+        // Bursts of children: the first at birth, then every period while the copy lives.
+        if (node.Children.Count > 0)
+        {
+            int guard = 0;
+            while (copy.NextBurst <= copy.Age && (copy.NextBurst < copy.Life || copy.NextBurst == 0f) && guard++ < 64)
+            {
+                Burst(copy);
+                copy.NextBurst = node.PeriodMs > 0 ? copy.NextBurst + (node.PeriodMs / 1000f) : float.MaxValue;
+                if (copy.NextBurst == 0f)
+                {
+                    copy.NextBurst = float.Epsilon;
+                }
+            }
+        }
+        else if (copy.NextBurst == 0f)
+        {
+            copy.NextBurst = float.Epsilon;
+        }
+
+        if (copy.Age >= copy.Life)
+        {
+            return false;
+        }
+
+        if (node.Draws)
+        {
+            DrawEffectCopy(copy, share, camera);
+        }
+
+        return true;
+    }
+
+    /// <summary>The sound an effect node names ("Exp-Nuke", "game-fire 3"), as loud as the place is near; the same sound at most every tenth of a second.</summary>
+    private void PlayEffectSound(string sound, Vector3 at)
+    {
+        if (sound.Length == 0 || Sounds is null)
+        {
+            return;
+        }
+
+        if (_effectSoundAt.TryGetValue(sound, out float last) && _effectClock - last < 0.1f)
+        {
+            return;
+        }
+
+        _effectSoundAt[sound] = _effectClock;
+        Sounds.Play(sound, Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)));
+    }
+
+    private readonly Dictionary<string, float> _effectSoundAt = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Sends out <see cref="EffectNode.Count"/> copies of each child from where the copy is now.</summary>
+    private void Burst(EffectCopy copy)
+    {
+        EffectNode node = copy.Node;
+        for (int n = 0; n < node.Count; n++)
+        {
+            foreach (EffectNode child in node.Children)
+            {
+                // A cone turns each child a random way (all round the emitter's up, and tipped from
+                // it by up to the cone), so its own move and the speed it is sent with point that way.
+                Basis frame = copy.Frame;
+                if (node.Cone > 0f)
+                {
+                    float around = Mathf.Tau * (float)_effectRandom.NextDouble();
+                    float tilt = node.Cone * (float)_effectRandom.NextDouble();
+                    frame = frame * new Basis(Vector3.Up, around) * new Basis(Vector3.Right, tilt);
+                }
+
+                Vector3 velocity = Vector3.Zero;
+                if (node.Speed != 0f || node.Spread != 0f)
+                {
+                    // Up the emitter's own axis at its speed, scattered by its spread in every direction.
+                    var local = new Vector3(Signed() * node.Spread, node.Speed + (Signed() * node.Spread), Signed() * node.Spread);
+                    velocity = frame * local * copy.Scale;
+                }
+
+                Spawn(child, copy.Position, frame, copy.Scale, velocity, copy.Loop);
+            }
+        }
+    }
+
+    private float Signed() => ((float)_effectRandom.NextDouble() * 2f) - 1f;
+
+    /// <summary>How far a change has gone at <paramref name="share"/> of a life, by the file's curve number.</summary>
+    private static float Curve(int curve, float share) => curve switch
+    {
+        2 => 1f - ((1f - share) * (1f - share)),
+        3 => share * share,
+        5 => 1f - MathF.Pow(1f - share, 4f),
+        _ => share,
+    };
+
+    private void DrawEffectCopy(EffectCopy copy, float share, Vector3 camera)
+    {
+        EffectNode node = copy.Node;
+        float size = node.SizeCurve > 0 ? Mathf.Lerp(node.SizeStart, node.SizeEnd, Curve(node.SizeCurve, share)) : node.SizeStart;
+        size *= copy.Scale;
+        float opacity = node.OpacityCurve switch
+        {
+            0 => node.OpacityStart,
+            // Fades in to the end value, then out again.
+            4 => share < 0.5f ? Mathf.Lerp(node.OpacityStart, node.OpacityEnd, share * 2f) : Mathf.Lerp(node.OpacityEnd, 0f, (share - 0.5f) * 2f),
+            _ => Mathf.Lerp(node.OpacityStart, node.OpacityEnd, Curve(node.OpacityCurve, share)),
+        };
+        var start = new Color(node.ColorStart.R, node.ColorStart.G, node.ColorStart.B);
+        var end = new Color(node.ColorEnd.R, node.ColorEnd.G, node.ColorEnd.B);
+        Color color = start.Lerp(end, share);
+        Vector3 at = copy.Position;
+
+        if (node.ModelName.Length > 0)
+        {
+            DrawEffectModel(copy, at, size, share);
+            return;
+        }
+
+        if (size <= 0.001f || opacity <= 0.002f)
+        {
+            if (copy.Sprite is not null)
+            {
+                copy.Sprite.Node.Visible = false;
+            }
+
+            return;
+        }
+
+        if (copy.Sprite is null)
+        {
+            Texture2D? picture = _textureLoader?.Invoke(node.TextureName);
+            if (picture is null)
+            {
+                return;
+            }
+
+            copy.Sprite = TakeSprite();
+            if (copy.Sprite is null)
+            {
+                return;
+            }
+
+            StandardMaterial3D material = copy.Sprite.Material;
+            material.AlbedoTexture = picture;
+            // Pictures without an alpha channel (fire, glows, the bright smoke) are black where they are
+            // clear and are added to what is behind them; the rest are laid over by their alpha.
+            material.BlendMode = !HasAlpha(node.TextureName, picture) ? BaseMaterial3D.BlendModeEnum.Add : BaseMaterial3D.BlendModeEnum.Mix;
+            material.BillboardMode = copy.Flat ? BaseMaterial3D.BillboardModeEnum.Disabled : BaseMaterial3D.BillboardModeEnum.Enabled;
+        }
+
+        MeshInstance3D sprite = copy.Sprite.Node;
+        sprite.Visible = true;
+        copy.Sprite.Material.AlbedoColor = new Color(color.R, color.G, color.B, Math.Clamp(opacity, 0f, 1f));
+        if (copy.Flat)
+        {
+            // On the ground, turned as the effect is, a hair above the terrain so it is not cut by it.
+            float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
+            float lift = 0.03f + (copy.Seed * 0.02f);
+            float turn = copy.Frame.GetEuler().Y + (node.Spin * copy.Age);
+            sprite.Transform = new Transform3D(new Basis(Vector3.Up, turn) * new Basis(Vector3.Right, -Mathf.Pi / 2f) * Basis.FromScale(new Vector3(size, size, 1f)),
+                new Vector3(at.X, Math.Max(at.Y, ground) + lift, at.Z));
+        }
+        else
+        {
+            // Pictures that stand in the air face the camera; nearer ones are drawn over farther ones.
+            sprite.Transform = new Transform3D(Basis.FromScale(new Vector3(size, size, 1f)), at);
+            copy.Sprite.Material.RenderPriority = 0;
+        }
+    }
+
+    private void DrawEffectModel(EffectCopy copy, Vector3 at, float size, float share)
+    {
+        EffectNode node = copy.Node;
+        if (copy.Model is null)
+        {
+            copy.Model = TakeEffectModel(node.ModelName, node.TextureName);
+            if (copy.Model is null)
+            {
+                return;
+            }
+        }
+
+        // Thrown pieces tumble as they fly; placed props keep the effect's turn.
+        float tumble = copy.Velocity.LengthSquared() > 0.01f ? copy.Age * (2f + (copy.Seed * 4f)) : 0f;
+        Basis basis = copy.Frame * new Basis(new Vector3(1f, copy.Seed, 0.3f).Normalized(), tumble) * new Basis(Vector3.Up, node.Spin * copy.Age);
+        float modelScale = Math.Max(0.01f, size > 0f ? size : copy.Scale);
+        copy.Model.Node.Visible = true;
+        copy.Model.Node.Transform = new Transform3D(basis.Scaled(Vector3.One * modelScale), at);
+    }
+
+    private EffectSprite? TakeSprite()
+    {
+        foreach (EffectSprite free in _effectSprites)
+        {
+            if (!free.InUse)
+            {
+                free.InUse = true;
+                return free;
+            }
+        }
+
+        if (_effectSprites.Count >= MaxEffectSprites)
+        {
+            return null;
+        }
+
+        EnsureEffectRoot();
+        var material = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+            BillboardKeepScale = true,
+            VertexColorUseAsAlbedo = false,
+        };
+        var node = new MeshInstance3D
+        {
+            Mesh = new QuadMesh { Size = Vector2.One },
+            MaterialOverride = material,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false,
+        };
+        _effectRoot!.AddChild(node);
+        var sprite = new EffectSprite { Node = node, Material = material, InUse = true };
+        _effectSprites.Add(sprite);
+        return sprite;
+    }
+
+    private EffectModel? TakeEffectModel(string modelName, string textureName)
+    {
+        string key = modelName + "|" + textureName;
+        foreach (EffectModel free in _effectModels)
+        {
+            if (!free.InUse && free.Key == key)
+            {
+                free.InUse = true;
+                return free;
+            }
+        }
+
+        if (_effectModels.Count >= MaxEffectModels)
+        {
+            return null;
+        }
+
+        if (!_effectModelMeshes.TryGetValue(key, out List<(ArrayMesh Mesh, Transform3D Local)>? parts))
+        {
+            parts = null;
+            CemModel? model = ModelLookup?.Invoke(modelName);
+            if (model is not null && model.Frames.Count > 0 && _textureLoader is not null)
+            {
+                parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
+                string texture = textureName.Length > 0 ? textureName : modelName;
+                CollectParts(model, 0, texture, _textureLoader, _textureLoader(texture), Colors.White, parts);
+                if (parts.Count == 0)
+                {
+                    parts = null;
+                }
+            }
+
+            _effectModelMeshes[key] = parts;
+        }
+
+        if (parts is null)
+        {
+            return null;
+        }
+
+        EnsureEffectRoot();
+        var node = new Node3D { Visible = false };
+        foreach ((ArrayMesh mesh, Transform3D local) in parts)
+        {
+            node.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
+        }
+
+        _effectRoot!.AddChild(node);
+        var made = new EffectModel { Node = node, Key = key, InUse = true };
+        _effectModels.Add(made);
+        return made;
+    }
+
+    private void EnsureEffectRoot()
+    {
+        if (_effectRoot is null)
+        {
+            _effectRoot = new Node3D { Name = "Effects" };
+            _scenery.AddChild(_effectRoot);
+        }
+    }
+
+    private static void Release(EffectCopy copy)
+    {
+        if (copy.Sprite is not null)
+        {
+            copy.Sprite.Node.Visible = false;
+            copy.Sprite.InUse = false;
+            copy.Sprite = null;
+        }
+
+        if (copy.Model is not null)
+        {
+            copy.Model.Node.Visible = false;
+            copy.Model.InUse = false;
+            copy.Model = null;
+        }
+    }
+
+    /// <summary>True when a place is close enough to the view centre for repeating effects to be worth starting.</summary>
+    private bool NearView(Vector3 at)
+    {
+        float reach = EffectReach + _distance;
+        return new Vector2(at.X - _target.X, at.Z - _target.Z).LengthSquared() < reach * reach;
+    }
+
+    /// <summary>Removes every effect (a new match starts).</summary>
+    private void ClearEffects()
+    {
+        foreach (EffectCopy copy in _effectCopies)
+        {
+            Release(copy);
+        }
+
+        _effectCopies.Clear();
+        _effectBorn.Clear();
+        _effectLoops.Clear();
+        _effectsPlayed.Clear();
+    }
+
+    /// <summary>One line on the effects played so far, for the automated checks.</summary>
+    private string EffectSummary()
+    {
+        int sprites = 0;
+        foreach (EffectSprite sprite in _effectSprites)
+        {
+            if (sprite.InUse)
+            {
+                sprites++;
+            }
+        }
+
+        var names = new List<string>();
+        foreach ((string name, int count) in _effectsPlayed)
+        {
+            names.Add($"{name} x{count}");
+        }
+
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return $"Effects: {_effectCopies.Count} live copies, {sprites} pictures, {_effectLoops.Count} loops; played {string.Join(", ", names)}";
+    }
+}
