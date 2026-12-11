@@ -1790,24 +1790,7 @@ void fragment() {
             float ground = (AirHeight(id) ?? GroundHeight(position.X, position.Y)) + 0.06f;
             if (unit.Building && edges + 4 <= _selectionEdges.InstanceCount && TryGroundBox(unit, out Vector3 low, out Vector3 high))
             {
-                // A thin square that hugs the walls and turns with the building: two bars along each direction.
-                var turn = new Basis(Vector3.Up, unit.Yaw);
-                Vector3 origin = ToWorld(position.X, position.Y, ground);
-                float midX = 0.5f * (low.X + high.X);
-                float midZ = 0.5f * (low.Z + high.Z);
-                float lengthX = high.X - low.X + OutlineThickness;
-                float lengthZ = high.Z - low.Z + OutlineThickness;
-                Basis alongX = turn * Basis.Identity.Scaled(new Vector3(lengthX, 1f, OutlineThickness));
-                Basis alongZ = turn * Basis.Identity.Scaled(new Vector3(OutlineThickness, 1f, lengthZ));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, low.Z))));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, high.Z))));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(low.X, 0f, midZ))));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(high.X, 0f, midZ))));
-                Color team = TeamColor(_world?.GetOwner(id) ?? 0);
-                for (int bar = edges - 4; bar < edges; bar++)
-                {
-                    _selectionEdges.SetInstanceColor(bar, team);
-                }
+                Outline(ref edges, ToWorld(position.X, position.Y, ground), unit.Yaw, low, high, TeamColor(_world?.GetOwner(id) ?? 0));
             }
             else if (rings < _selectionRings.InstanceCount)
             {
@@ -1819,6 +1802,14 @@ void fragment() {
         }
 
         if (_selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
+            && _world.IsFarmPlot(_selectedNode) && _selectedNode < _nodeObjects.Count && edges + 4 <= _selectionEdges.InstanceCount
+            && TryGroundBox(_nodeObjects[_selectedNode].Group, out Vector3 plotLow, out Vector3 plotHigh))
+        {
+            // A farm plot is a building: a square in its owner's colour, not a ring.
+            Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
+            Outline(ref edges, ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.06f), 0f, plotLow, plotHigh, TeamColor(_world.GetNodeOwner(_selectedNode)));
+        }
+        else if (_selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
             && _world.GetNodeAmount(_selectedNode) > 0 && rings < _selectionRings.InstanceCount)
         {
             Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
@@ -1831,18 +1822,46 @@ void fragment() {
         _selectionEdges.VisibleInstanceCount = edges;
     }
 
+    /// <summary>A thin square in a colour that hugs a box on the ground and turns with it: two bars along each direction.</summary>
+    private void Outline(ref int edges, Vector3 origin, float yaw, Vector3 low, Vector3 high, Color color)
+    {
+        if (_selectionEdges is null)
+        {
+            return;
+        }
+
+        var turn = new Basis(Vector3.Up, yaw);
+        float midX = 0.5f * (low.X + high.X);
+        float midZ = 0.5f * (low.Z + high.Z);
+        float lengthX = high.X - low.X + OutlineThickness;
+        float lengthZ = high.Z - low.Z + OutlineThickness;
+        Basis alongX = turn * Basis.Identity.Scaled(new Vector3(lengthX, 1f, OutlineThickness));
+        Basis alongZ = turn * Basis.Identity.Scaled(new Vector3(OutlineThickness, 1f, lengthZ));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, low.Z))));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, high.Z))));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(low.X, 0f, midZ))));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(high.X, 0f, midZ))));
+        for (int bar = edges - 4; bar < edges; bar++)
+        {
+            _selectionEdges.SetInstanceColor(bar, color);
+        }
+    }
+
     /// <summary>
     /// The box around a building's model at its size but before it is turned, measured from
     /// its own middle. False when the model has no parts.
     /// </summary>
-    private static bool TryGroundBox(PlayUnit unit, out Vector3 low, out Vector3 high)
+    private static bool TryGroundBox(PlayUnit unit, out Vector3 low, out Vector3 high) => TryGroundBox(unit.Group, out low, out high);
+
+    /// <inheritdoc cref="TryGroundBox(PlayUnit, out Vector3, out Vector3)"/>
+    private static bool TryGroundBox(PlacedGroup group, out Vector3 low, out Vector3 high)
     {
         low = default;
         high = default;
         bool any = false;
         Aabb box = default;
-        var size = Basis.Identity.Scaled(Vector3.One * unit.Group.Scale);
-        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        var size = Basis.Identity.Scaled(Vector3.One * group.Scale);
+        foreach ((MultiMesh instances, Transform3D local) in group.Parts)
         {
             if (instances.Mesh is null)
             {
