@@ -44,6 +44,9 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
     /// </summary>
     public IReadOnlyList<UnitSound> Sounds { get; init; } = Array.Empty<UnitSound>();
 
+    /// <summary>The effects the unit plays and when (see <see cref="UnitEffect"/>); empty when the list is not found.</summary>
+    public IReadOnlyList<UnitEffect> Effects { get; init; } = Array.Empty<UnitEffect>();
+
     /// <summary>The sounds of the unit's weapon: kind 1 (firing) and kind 0 sounds that are not a citizen's work tools.</summary>
     public IEnumerable<string> AttackSounds => Sounds
         .Where(sound => sound.Kind == 1 || (sound.Kind == 0 && !sound.Name.StartsWith("cit-", StringComparison.OrdinalIgnoreCase)))
@@ -115,7 +118,86 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
         {
             Animations = ReadAnimations(data, position),
             Sounds = ReadSounds(data, position),
+            Effects = ReadEffects(data, position),
         };
+    }
+
+    /// <summary>
+    /// Finds the effect list: a count, then per entry the effect's name, the event it plays on (u32),
+    /// 8 bytes, the tag point it sits at (may be empty), u32 1, its scale (float), the animation slot it
+    /// goes with (u32, 0x7FFFFFFF for any) and one more u32. Empty when the list is not found.
+    /// </summary>
+    private static IReadOnlyList<UnitEffect> ReadEffects(ReadOnlySpan<byte> data, int headerEnd)
+    {
+        for (int start = headerEnd; start + 8 < data.Length; start++)
+        {
+            int count = BinaryPrimitives.ReadInt32LittleEndian(data[start..]);
+            if (count < 1 || count > 200)
+            {
+                continue;
+            }
+
+            var effects = new List<UnitEffect>(count);
+            int position = start + 4;
+            for (int i = 0; i < count; i++)
+            {
+                if (!TryReadText(data, position, out string? name, out int afterName) || name!.Length == 0
+                    || afterName + 12 > data.Length)
+                {
+                    break;
+                }
+
+                int kind = BinaryPrimitives.ReadInt32LittleEndian(data[afterName..]);
+                if (!TryReadText(data, afterName + 12, out string? tag, out int afterTag) || afterTag + 16 > data.Length)
+                {
+                    break;
+                }
+
+                float scale = BinaryPrimitives.ReadSingleLittleEndian(data[(afterTag + 4)..]);
+                int slot = BinaryPrimitives.ReadInt32LittleEndian(data[(afterTag + 8)..]);
+                if (!float.IsFinite(scale) || scale <= 0f || scale > 1000f || kind < 0 || kind > 1000)
+                {
+                    break;
+                }
+
+                effects.Add(new UnitEffect(name, kind, tag!, scale, slot is >= 0 and < AnimationSlotCount ? slot : -1));
+                position = afterTag + 16;
+            }
+
+            if (effects.Count == count)
+            {
+                return effects;
+            }
+        }
+
+        return Array.Empty<UnitEffect>();
+    }
+
+    /// <summary>A length-prefixed text ending in two zero bytes (length 2 is the empty text).</summary>
+    private static bool TryReadText(ReadOnlySpan<byte> data, int position, out string? text, out int end)
+    {
+        text = null;
+        end = position;
+        if (position + 4 > data.Length)
+        {
+            return false;
+        }
+
+        int length = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
+        if (length < 2 || length > 120 || position + 4 + length > data.Length)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> bytes = data.Slice(position + 4, length);
+        if (bytes[^1] != 0 || bytes[^2] != 0 || (length > 2 && !IsPrintable(bytes[..^2])))
+        {
+            return false;
+        }
+
+        text = Encoding.Latin1.GetString(bytes[..^2]);
+        end = position + 4 + length;
+        return true;
     }
 
     /// <summary>Finds the sound list: the first place after the header where a count is followed by that many well-formed entries.</summary>
@@ -271,3 +353,21 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
 /// <param name="Kind">When it plays: 0 with an animation, 1 when firing, 2 order voice, 7 death, 16 selection, 122 when made, 14 while moving.</param>
 /// <param name="Animation">For kind 0, the animation event it goes with (not mapped to slots yet).</param>
 public readonly record struct UnitSound(string Name, int Kind, int Animation);
+
+/// <summary>
+/// An effect named in a unit definition. <paramref name="Event"/> says when it plays; the values seen
+/// across the install's 770 unit files (meanings read from which effects use them): 0 with an
+/// animation (<paramref name="AnimationSlot"/>: footprints while walking, a blood pool while dying), 1
+/// firing, 3 being converted, 4 dying or landing on ground, 5 dying or landing in water, 6 always, 7
+/// dying, 8 being healed, 9 being hit, 14 moving on land, 15 moving on water, 17 siege building, 18 a
+/// tree being chopped, 19 a tree falling, 29 the ground under a building, 50 burning, 54 working
+/// (training or researching), 82 to 85 burning as a building loses its health, 90 veteran, 97
+/// garrisoned, 98 to 108 the further guns of a ship firing, 122 standing finished; the rest go with
+/// civilization powers.
+/// </summary>
+/// <param name="Name">The effect in <c>effects/</c>, without extension, any case.</param>
+/// <param name="Event">When it plays.</param>
+/// <param name="TagPoint">The model's tag point it sits at, such as "weapon_mount_01"; empty for the unit's own place.</param>
+/// <param name="Scale">How big it is drawn.</param>
+/// <param name="AnimationSlot">For event 0, the animation it goes with; -1 for any.</param>
+public readonly record struct UnitEffect(string Name, int Event, string TagPoint, float Scale, int AnimationSlot);
