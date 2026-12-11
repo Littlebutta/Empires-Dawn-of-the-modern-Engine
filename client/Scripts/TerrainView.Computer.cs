@@ -498,9 +498,13 @@ public partial class TerrainView
         foreach ((string name, int count) in plan)
         {
             entry++;
-            Production? choice = can.Find(item => item.Name.Contains(name, StringComparison.OrdinalIgnoreCase)
-                && _world.IsTypeAvailable(player, item.TypeId)
-                && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary"));
+            Production? choice = null;
+            foreach (string kind in BuildingNamesFor(name))
+            {
+                choice ??= can.Find(item => item.Name.Contains(kind, StringComparison.OrdinalIgnoreCase)
+                    && _world.IsTypeAvailable(player, item.TypeId)
+                    && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary"));
+            }
             if (choice is null || have.GetValueOrDefault(choice.TypeId) >= count)
             {
                 continue;
@@ -536,6 +540,23 @@ public partial class TerrainView
             }
 
             return;
+        }
+    }
+
+    /// <summary>
+    /// The names a kind of building in a build order goes by across the nations: China trains
+    /// its whole army at the War Camp, and England stores food at a Food Warehouse.
+    /// </summary>
+    private static IEnumerable<string> BuildingNamesFor(string kind)
+    {
+        yield return kind;
+        if (kind is "Barracks" or "Stable" or "Archery")
+        {
+            yield return "War Camp";
+        }
+        else if (kind == "Granary")
+        {
+            yield return "Warehouse";
         }
     }
 

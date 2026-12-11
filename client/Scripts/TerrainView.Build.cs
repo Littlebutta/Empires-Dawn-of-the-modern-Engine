@@ -291,10 +291,13 @@ public partial class TerrainView
         int finished = 0;
         int unfinished = 0;
         int progress = 0;
+        var kinds = new SortedDictionary<string, int>(StringComparer.Ordinal);
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == player)
             {
+                string kind = DisplayName(_playUnits[id].Group.Model.Name);
+                kinds[kind] = kinds.GetValueOrDefault(kind) + 1;
                 if (_world.IsUnderConstruction(id))
                 {
                     unfinished++;
@@ -308,7 +311,8 @@ public partial class TerrainView
         }
 
         return $"Buildings of player {player}: {finished} finished, {unfinished} under construction" + (unfinished > 0 ? $" ({progress}% done)" : string.Empty)
-            + $"; epoch {_world.GetEpoch(player)}";
+            + $"; epoch {_world.GetEpoch(player)}; people {_world.GetPopulation(player)}/{(_world.GetPopulationCapacity(player) == int.MaxValue ? "no limit" : _world.GetPopulationCapacity(player).ToString())}"
+            + $"; {string.Join(", ", System.Linq.Enumerable.Select(kinds, pair => $"{pair.Value} {pair.Key}"))}";
     }
 
     /// <summary>Stops choosing a place for a building. True when a choice was under way.</summary>
