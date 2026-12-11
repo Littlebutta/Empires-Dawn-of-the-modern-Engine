@@ -17,6 +17,7 @@ public class RulesTests
         world.DefineBuildingType(new BuildingType(Hall, 500, Fix64.FromInt(1), Fix64.FromInt(4), Worker, 0, 0, 0, 0, 10, 1, 1, true));
         world.DefineBuildingType(new BuildingType(House, 100, Fix64.FromInt(1), Fix64.FromInt(2), Worker, 0, 0, 0, 0, 10, 0, 0, false));
         world.DefineHousing(House, 10);
+        world.DefineHousing(Hall, 10);
         world.DefineUnitType(new UnitType(Worker, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20), Fix64.FromInt(2), 10, 20, 100, 0, 0, 0, 0, 2));
         hall = world.SpawnUnit(1, Hall, NavGrid.CellCenter(15, 15), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
         return world;
@@ -39,11 +40,12 @@ public class RulesTests
     public void Training_waits_for_room_and_houses_give_room_up_to_the_shared_limit()
     {
         SimWorld world = World(out int hall);
-        world.ApplyRules(new MatchRules(PopulationLimit: 60), 2);
-        Assert.Equal(30, world.PopulationLimitPerPlayer);
+        world.ApplyRules(new MatchRules(PopulationLimit: 80), 2);
+        Assert.Equal(40, world.PopulationLimitPerPlayer);
 
-        Train(world, hall, SimWorld.BasePopulationCapacity + 5);
-        Assert.Equal(SimWorld.BasePopulationCapacity, world.GetPopulation(1));
+        // The starting room and the hall's ten, as the game's town centres give.
+        Train(world, hall, SimWorld.BasePopulationCapacity + 15);
+        Assert.Equal(SimWorld.BasePopulationCapacity + 10, world.GetPopulation(1));
         Assert.Equal(5, world.GetTrainQueueLength(hall));
 
         int builder = world.UnitCount - 1;
@@ -53,11 +55,11 @@ public class RulesTests
             world.Step();
         }
 
-        // The house gives ten more, the share of the world limit stops it at thirty.
-        Assert.Equal(25, world.GetPopulation(1));
+        // The house gives ten more, the share of the world limit stops it at forty.
+        Assert.Equal(35, world.GetPopulation(1));
         Train(world, hall, 10);
-        Assert.Equal(30, world.GetPopulation(1));
-        Assert.Equal(30, world.GetPopulationCapacity(1));
+        Assert.Equal(40, world.GetPopulation(1));
+        Assert.Equal(40, world.GetPopulationCapacity(1));
     }
 
     [Fact]
@@ -78,7 +80,8 @@ public class RulesTests
         world.SetEpoch(2, 5);
         world.ApplyRules(new MatchRules(StartEpoch: 6, EndEpoch: 7, Deathmatch: true, RevealMap: true, LockTeams: true, Teams: new[] { 1, 1 }), 2);
         Assert.Equal(6, world.GetEpoch(1));
-        Assert.Equal(SimWorld.DeathmatchStockpile, world.GetStockpile(2, ResourceKind.Gold));
+        Assert.Equal(SimWorld.DeathmatchGold, world.GetStockpile(2, ResourceKind.Gold));
+        Assert.Equal(SimWorld.DeathmatchStockpile, world.GetStockpile(2, ResourceKind.Wood));
         Assert.True(world.IsTileExplored(1, 29, 29));
         Assert.True(world.AreAllies(1, 2));
         Assert.True(world.TeamsLocked);

@@ -20,6 +20,9 @@ public enum MapObjectKind
 
     /// <summary>One of a player's first citizens.</summary>
     Citizen = 5,
+
+    /// <summary>A player's scout: the domestic wolf every player starts with in the game's map scripts.</summary>
+    Scout = 6,
 }
 
 /// <summary>The lay of the land a generated map has.</summary>
@@ -114,7 +117,11 @@ public sealed partial class SkirmishMap
 
     private const int StartClearRadius = 13;
     private const int StartFlatRadius = 7;
-    private const int CitizensPerPlayer = 5;
+    /// <summary>
+    /// Citizens each player starts with: the game's map scripts ("Common Initial Units") place a
+    /// town centre, 20 citizens in four rows of five and a domestic wolf scout for everyone.
+    /// </summary>
+    public const int CitizensPerPlayer = 20;
 
     // Start corners as thousandths of the map side, in player order.
     private static readonly (int X, int Y)[] StartSpots = { (220, 220), (780, 780), (780, 220), (220, 780) };
@@ -623,16 +630,35 @@ public sealed partial class SkirmishMap
         // Everything else sits on the side that faces the middle of the map.
         int towardX = start.X < Tiles / 2 ? 1 : -1;
         int towardY = start.Y < Tiles / 2 ? 1 : -1;
+        // Four rows of five, as in the scripts: two rows on the side toward the middle of the map
+        // in one direction, two on the side toward it in the other.
         for (int i = 0; i < CitizensPerPlayer; i++)
         {
-            Add(MapObjectKind.Citizen, player, start.X + (towardX * (i - 2)), start.Y + (towardY * 5), i, half: true, force: true);
+            int row = i / 5;
+            int along = (i % 5) - 2;
+            int depth = 4 + (row % 2);
+            if (row < 2)
+            {
+                Add(MapObjectKind.Citizen, player, start.X + (towardX * along), start.Y + (towardY * depth), i, half: true, force: true);
+            }
+            else
+            {
+                Add(MapObjectKind.Citizen, player, start.X + (towardX * depth), start.Y + (towardY * along), i, half: true, force: true);
+            }
         }
 
+        Add(MapObjectKind.Scout, player, start.X + (towardX * 2), start.Y + (towardY * 7), 0, half: true, force: true);
+
+        // As the game's random map scripts place them for each player (Plains, Medium): one gold
+        // mine 7 to 9 tiles from the town centre, one stone mine 12 to 17, one forage bush 6 to 7
+        // (a bush holds 2000 food, a gold mine 3600, a stone mine 2800), and 2 or 3 lone trees 3 to 5.
         Add(MapObjectKind.GoldMine, 0, start.X + (towardX * 8), start.Y - (towardY * 2), 0, half: true, force: true);
-        Add(MapObjectKind.StoneMine, 0, start.X - (towardX * 2), start.Y + (towardY * 9), 0, half: true, force: true);
-        for (int i = 0; i < 6; i++)
+        Add(MapObjectKind.StoneMine, 0, start.X - (towardX * 3), start.Y + (towardY * 13), 0, half: true, force: true);
+        Add(MapObjectKind.ForageBush, 0, start.X - (towardX * 6), start.Y + (towardY * 3), random.Next(4), half: true, force: true);
+        int loneTrees = 2 + random.Next(2);
+        for (int i = 0; i < loneTrees; i++)
         {
-            Add(MapObjectKind.ForageBush, 0, start.X - (towardX * 6) + (i % 3), start.Y + (towardY * 3) + (i / 3), random.Next(4), half: true, force: true);
+            Add(MapObjectKind.Tree, 0, start.X - (towardX * (4 + i)), start.Y - (towardY * (2 + (i * 2))), random.Next(1024), half: true, force: true);
         }
 
         PlaceForest(start.X + (towardX * 9), start.Y + (towardY * 9), 30, 4, random);

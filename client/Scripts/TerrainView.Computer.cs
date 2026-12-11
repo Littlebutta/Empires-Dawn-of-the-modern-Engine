@@ -264,6 +264,7 @@ public partial class TerrainView
         ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
         bool threatened = ComputerArmy(player);
         ComputerProjects(player, threatened, reserve);
+        ComputerPowers(player, threatened, reserve);
 
         int wanted = WantedCitizens(player, advancing) + (style == ComputerStyle.Boomer ? 6 : 0);
         for (int id = 0; id < _playUnits.Count; id++)
@@ -352,8 +353,8 @@ public partial class TerrainView
 
     /// <summary>
     /// How many citizens a computer player wants now. It starts from enough hands to keep every resource
-    /// worked (12), then adds what its spending needs: 4 for each building that trains soldiers, 1 for
-    /// every 2 soldiers it keeps, 6 while it saves up for the next age, and 3 for each resource it is
+    /// worked (20), then adds what its spending needs: 4 for each building that trains soldiers, 1 for
+    /// every 2 soldiers it keeps, 10 while it saves up for the next age, and 3 for each resource it is
     /// nearly out of. It never wants more than there are resources left to work, nor more than 80.
     /// </summary>
     private int WantedCitizens(int player, bool advancing)
@@ -363,7 +364,9 @@ public partial class TerrainView
             return 0;
         }
 
-        int wanted = 12;
+        // With the original's slow work times (a load of 30 at about 2.5 s a unit) a town needs
+        // many hands before it can save for the next age, as the original's computer players keep.
+        int wanted = 20;
         int soldiers = 0;
         bool canAdvance = false;
         for (int id = 0; id < _playUnits.Count; id++)
@@ -402,7 +405,7 @@ public partial class TerrainView
         wanted += soldiers / 2;
         if (canAdvance || advancing)
         {
-            wanted += 6;
+            wanted += 10;
         }
 
         foreach ((ResourceKind kind, _) in ComputerWants)
@@ -497,9 +500,13 @@ public partial class TerrainView
         foreach ((string name, int count) in plan)
         {
             entry++;
-            Production? choice = can.Find(item => item.Name.Contains(name, StringComparison.OrdinalIgnoreCase)
-                && _world.IsTypeAvailable(player, item.TypeId)
-                && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary"));
+            Production? choice = null;
+            foreach (string kind in BuildingNamesFor(name))
+            {
+                choice ??= can.Find(item => item.Name.Contains(kind, StringComparison.OrdinalIgnoreCase)
+                    && _world.IsTypeAvailable(player, item.TypeId)
+                    && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary"));
+            }
             if (choice is null || have.GetValueOrDefault(choice.TypeId) >= count)
             {
                 continue;
@@ -535,6 +542,23 @@ public partial class TerrainView
             }
 
             return;
+        }
+    }
+
+    /// <summary>
+    /// The names a kind of building in a build order goes by across the nations: China trains
+    /// its whole army at the War Camp, and England stores food at a Food Warehouse.
+    /// </summary>
+    private static IEnumerable<string> BuildingNamesFor(string kind)
+    {
+        yield return kind;
+        if (kind is "Barracks" or "Stable" or "Archery")
+        {
+            yield return "War Camp";
+        }
+        else if (kind == "Granary")
+        {
+            yield return "Warehouse";
         }
     }
 

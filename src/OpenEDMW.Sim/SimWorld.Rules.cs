@@ -39,10 +39,20 @@ public sealed record MatchRules(
 /// <summary>Match settings, population and the game variants.</summary>
 public sealed partial class SimWorld
 {
-    /// <summary>What everyone's stockpiles start at in a deathmatch, of each resource.</summary>
-    public const int DeathmatchStockpile = 20000;
+    /// <summary>
+    /// What everyone's stockpiles start at in a deathmatch: the "Death Match" row of
+    /// db/dbstartingresources.dat gives 15000 of each resource but gold, which gets 2000.
+    /// </summary>
+    public const int DeathmatchStockpile = 15000;
 
-    /// <summary>People every player has room for before building houses (my guess; the tables give town centres none).</summary>
+    /// <summary>Gold in a deathmatch (the same table row).</summary>
+    public const int DeathmatchGold = 2000;
+
+    /// <summary>
+    /// People every player has room for without houses, on top of the town centre's 10 (dbobjects
+    /// +644). The game starts everyone with 20 citizens, so it must give room for them; its object
+    /// table has an "XSP - Invisible House" worth 10, most likely two per player. So 20.
+    /// </summary>
     public const int BasePopulationCapacity = 20;
 
     private readonly SortedDictionary<int, int> _housing = new();
@@ -88,7 +98,8 @@ public sealed partial class SimWorld
             {
                 for (int kind = 0; kind < ResourceKindCount; kind++)
                 {
-                    int missing = DeathmatchStockpile - GetStockpile(player, (ResourceKind)kind);
+                    int target = (ResourceKind)kind == ResourceKind.Gold ? DeathmatchGold : DeathmatchStockpile;
+                    int missing = target - GetStockpile(player, (ResourceKind)kind);
                     AddToStockpile(player, (ResourceKind)kind, missing);
                 }
             }

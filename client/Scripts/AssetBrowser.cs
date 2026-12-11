@@ -682,6 +682,8 @@ public partial class AssetBrowser : Control
                         Farm = farm,
                         YieldKind = item.YieldKind,
                         YieldAmount = item.YieldAmount,
+                        CarryCapacity = item.CarryCapacity,
+                        WorkMilliseconds = item.WorkMilliseconds,
                         FootprintX = item.FootprintX,
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
@@ -1450,7 +1452,14 @@ public partial class AssetBrowser : Control
         if (gatherTest || playTest.Length == 3 || skirmishRequested)
         {
             GD.Print(_terrainView.PlaySummary());
-            GD.Print(_terrainView.BuildSummary(1));
+            for (int player = 1; player <= SkirmishMap.MaxPlayers; player++)
+            {
+                string summary = _terrainView.BuildSummary(player);
+                if (player == 1 || !summary.Contains(": 0 finished, 0 under", StringComparison.Ordinal))
+                {
+                    GD.Print(summary);
+                }
+            }
         }
 
         if (wallTest)

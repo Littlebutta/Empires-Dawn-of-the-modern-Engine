@@ -266,6 +266,7 @@ public partial class AssetBrowser
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
         _terrainView.ActionButtonLookup = FindActionButton;
+        _terrainView.SiteUnitLookup = FindSiteUnit;
         _terrainView.ProductionLookup = FindProductions;
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.EpochChanged -= OnEpochChanged;
@@ -598,8 +599,8 @@ public partial class AssetBrowser
 
     /// <summary>
     /// The game's internal names of the University's classified projects (the shown names, such
-    /// as "Mother of Lightning", come from the language file) and what each does. "The Force"
-    /// (Buddhism) is left out: it lowers conversion resistance, and nothing converts units yet.
+    /// as "Mother of Lightning", come from the language file) and what each does. "The Force" is
+    /// Korea's Buddhism: enemies' resistance to the monks' conversion drops to nothing for a while.
     /// </summary>
     private static readonly Dictionary<string, ProjectKind> ProjectKinds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -630,6 +631,7 @@ public partial class AssetBrowser
         ["Resupply"] = ProjectKind.Resupply,
         ["Fanatacism"] = ProjectKind.Heroism,
         ["Ecology"] = ProjectKind.NewForest,
+        ["The Force"] = ProjectKind.Buddhism,
     };
 
     /// <summary>
@@ -906,15 +908,63 @@ public partial class AssetBrowser
 
     private (string? Icon, int Slot) FindActionButton(string name)
     {
+        // A name that starts with "~" is looked for anywhere in the entry names (the nation powers,
+        // whose exact entry names are not known), case aside.
+        bool loose = name.StartsWith('~');
+        string wanted = loose ? name[1..] : name;
         foreach (TechEntry entry in TechEntries())
         {
-            if (entry.Name == name && entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? button))
+            bool match = loose ? entry.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) : entry.Name == wanted;
+            if (match && entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? button))
             {
+                if (loose && _loggedLooseButtons.Add(name))
+                {
+                    GD.Print($"Power button \"{wanted}\": entry \"{entry.Name}\", picture {button.TextureName}");
+                }
+
                 return (button.TextureName, button.Slot);
             }
         }
 
         return (null, 0);
+    }
+
+    private readonly HashSet<string> _loggedLooseButtons = new();
+
+    /// <summary>
+    /// The unit a construction site of China's Siege Craft turns into ("b  CS - Fork Cart Build
+    /// (CHI)" becomes "Gun Siege06 - Fork Cart (China)"): the table lists the site as the maker of
+    /// its weapon. -1 when the object is no such site.
+    /// </summary>
+    private int FindSiteUnit(int siteObjectId)
+    {
+        TechEntry? site = null;
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.ObjectId == siteObjectId && entry.Name.Contains("CS -", StringComparison.OrdinalIgnoreCase))
+            {
+                site = entry;
+                break;
+            }
+        }
+
+        if (site is null)
+        {
+            return -1;
+        }
+
+        int found = -1;
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind == TechKind.Object && entry.ObjectId > 0 && entry.ObjectId != siteObjectId && entry.BuiltByObjectIds.Contains(siteObjectId))
+            {
+                found = entry.ObjectId;
+                GD.Print($"Siege Craft site \"{site.Name.Trim()}\" ({siteObjectId}) becomes \"{entry.Name.Trim()}\" ({found})");
+                break;
+            }
+        }
+
+        return found;
     }
 
     private (string? Icon, int Slot) FindButton(int typeId)

@@ -23,13 +23,20 @@ public partial class TerrainView
     private const string SkirmishHelp =
         "   Drag to select your units, right-click to move, attack or gather, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
 
-    // What every player starts a skirmish with. Guesses until db/dbstartingresources.dat is used.
+    // What every player starts a skirmish with: the "Normal" row of db/dbstartingresources.dat
+    // (200 in each slot; its "Death Match" rows give 15000, with 2000 gold).
     private const int StartingWood = 200;
     private const int StartingFood = 200;
-    private const int StartingStone = 100;
-    private const int StartingGold = 100;
+    private const int StartingStone = 200;
+    private const int StartingGold = 200;
 
-    private const float SpeedScale = 3f;
+    /// <summary>
+    /// Tiles per second for one unit of the object table's speed. Set by eye with Devin: the walk
+    /// cycles alone suggest about 1 (a unit's stride over one loop covers 0.8 to 0.95 of its table
+    /// speed), which looked too slow; 4 and then 3 looked too fast. The walk cycle speeds up to keep
+    /// the feet on the ground (<see cref="WalkRate"/>).
+    /// </summary>
+    private const float SpeedScale = 2.2f;
     private const float WaterLine = -0.15f;
 
     /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
@@ -37,12 +44,14 @@ public partial class TerrainView
     private const float HealthBarHeight = 0.85f;
     private const double CorpseSeconds = 12.0;
 
-    // Gathering numbers are guesses until the game's own values are decoded.
+    // Gathering numbers come from each object's dbobjects record (carry +428, work times +308..+336,
+    // amount held +416). These stand in only for objects whose record has none: the base citizen
+    // carries 10, and the amounts are those of the game's plain tree, forage bush and gold mine.
     private const int CarryCapacity = 10;
     private const int TicksPerResource = 20;
-    private const int TreeAmount = 100;
-    private const int BushAmount = 250;
-    private const int MineAmount = 2000;
+    private const int TreeAmount = 500;
+    private const int BushAmount = 2000;
+    private const int MineAmount = 3600;
     private const int ResourceFamily = 1;
     private const int BuildingFamily = 3;
     private const int TreeFamily = 34;
@@ -316,6 +325,7 @@ public partial class TerrainView
         DrawSelection();
         DrawHealthBars();
         ShowFarmPlots();
+        ShowChopping(delta);
         HideEmptyNodes();
         UpdateTrainPanel();
         if (_labelTick != _world.Tick)
@@ -584,7 +594,8 @@ public partial class TerrainView
                 int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
                 if (model.FamilyId == CitizenFamily)
                 {
-                    _world.MakeGatherer(unitId, CarryCapacity, TicksPerResource);
+                    _world.MakeGatherer(unitId, CarryFor(model), TicksPerResource);
+                    DefineWorkTimes(_world, item.TypeId, model);
                 }
 
                 Vector2 start = ToVector(position);
@@ -694,23 +705,23 @@ public partial class TerrainView
         bool dropSite = false;
         if (model.FamilyId == TreeFamily)
         {
-            (kind, amount) = (ResourceKind.Wood, TreeAmount);
+            (kind, amount) = (ResourceKind.Wood, AmountHeld(model, TreeAmount));
         }
         else if (model.FamilyId == ResourceFamily && model.Name.Contains("Stone Mine", StringComparison.OrdinalIgnoreCase))
         {
-            (kind, amount) = (ResourceKind.Stone, MineAmount);
+            (kind, amount) = (ResourceKind.Stone, AmountHeld(model, MineAmount));
         }
         else if (model.FamilyId == ResourceFamily && model.Name.Contains("Gold Mine", StringComparison.OrdinalIgnoreCase))
         {
-            (kind, amount) = (ResourceKind.Gold, MineAmount);
+            (kind, amount) = (ResourceKind.Gold, AmountHeld(model, MineAmount));
         }
         else if (model.FamilyId == ResourceFamily && model.Name.Contains("Res - Iron", StringComparison.OrdinalIgnoreCase))
         {
-            (kind, amount) = (ResourceKind.Iron, MineAmount);
+            (kind, amount) = (ResourceKind.Iron, AmountHeld(model, MineAmount));
         }
         else if (model.FamilyId == ResourceFamily && model.Name.Contains("Forage", StringComparison.OrdinalIgnoreCase))
         {
-            (kind, amount) = (ResourceKind.Food, BushAmount);
+            (kind, amount) = (ResourceKind.Food, AmountHeld(model, BushAmount));
         }
         else if (model.FamilyId == BuildingFamily && Array.Exists(DropSiteNames, name => model.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
         {
@@ -758,8 +769,43 @@ public partial class TerrainView
         {
             // New mines from Prospecting look like the map's own gold mines.
             _prospectGroup = group;
-            world.DefineProspecting(MineAmount, Fix64.FromFloatData(reach));
+            world.DefineProspecting(amount, Fix64.FromFloatData(reach));
         }
+    }
+
+    /// <summary>How much a tree, bush or mine holds: its dbobjects amount (+416), or the fallback when the record has none.</summary>
+    private static int AmountHeld(SceneryModel model, int fallback) =>
+        model.YieldKind is >= 2 and <= 6 && model.YieldAmount >= 1f && model.YieldAmount < 1_000_000f
+            ? (int)model.YieldAmount
+            : fallback;
+
+    /// <summary>How much a gatherer carries back at once: its dbobjects value (+428), or 10.</summary>
+    private static int CarryFor(SceneryModel model) =>
+        model.CarryCapacity is >= 1f and <= 1000f ? (int)model.CarryCapacity : CarryCapacity;
+
+    /// <summary>
+    /// Gives the simulation the type's work time per unit of each resource, from its dbobjects
+    /// record (slots: build, hunt, wood, gold, stone, farm, fish, forage). Iron, which the game
+    /// leaves out, uses the gold time. Nothing happens for types without the times.
+    /// </summary>
+    private static void DefineWorkTimes(SimWorld world, int typeId, SceneryModel model)
+    {
+        IReadOnlyList<float> slots = model.WorkMilliseconds;
+        if (slots.Count < 8)
+        {
+            return;
+        }
+
+        int Ms(int slot) => slots[slot] >= 1f ? (int)MathF.Round(slots[slot]) : 0;
+        var byGroup = new int[7];
+        byGroup[(int)GatherGroup.Wood] = Ms(2);
+        byGroup[(int)GatherGroup.Gold] = Ms(3);
+        byGroup[(int)GatherGroup.Stone] = Ms(4);
+        byGroup[(int)GatherGroup.Iron] = Ms(3);
+        byGroup[(int)GatherGroup.Farm] = Ms(5);
+        byGroup[(int)GatherGroup.Fish] = Ms(6);
+        byGroup[(int)GatherGroup.Forage] = Ms(7);
+        world.DefineWorkTimes(typeId, byGroup);
     }
 
     /// <summary>Takes used-up trees and mines off the map.</summary>
@@ -776,6 +822,7 @@ public partial class TerrainView
             if (_nodeShown[node] && _world.GetNodeAmount(node) <= 0)
             {
                 _nodeShown[node] = false;
+                FellTree(node);
                 (PlacedGroup group, int index) = _nodeObjects[node];
                 foreach ((MultiMesh instances, _) in group.Parts)
                 {
@@ -1977,12 +2024,13 @@ void fragment() {
         {
             HudFlareAt(flareTile);
         }
-        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || FireMissileAt(button.Position) || GiveOrderAt(button.Position)))
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (UsePowerAt(button.Position) || GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || FireMissileAt(button.Position) || GiveOrderAt(button.Position)))
         {
             return;
         }
-        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null))
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null || _aimingPower is not null))
         {
+            _aimingPower = null;
             _givingInnovation = -1;
             _movingBuilding = -1;
             _orderMode = null;

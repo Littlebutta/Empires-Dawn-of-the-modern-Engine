@@ -918,6 +918,7 @@ public sealed partial class SimWorld
         }
         MixResearchState(Mix);
         MixMobileState(Mix);
+        MixMomentumState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1082,6 +1083,15 @@ public sealed partial class SimWorld
                         }
 
                         _trainQueue[unit].Add(type.TypeId);
+                        if (_carryCapacity[unit] > 0)
+                        {
+                            // A commoner sets down its work to make the weapon.
+                            _waypoints[unit].Clear();
+                            _waypointIndex[unit] = 0;
+                            _gatherPhase[unit] = GatherIdle;
+                            _buildJob[unit] = -1;
+                            _target[unit] = -1;
+                        }
                     }
 
                     break;
@@ -1320,6 +1330,13 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
+        if (_converterTypes.Contains(_typeId[unit]))
+        {
+            // Monks preach instead of fighting.
+            ConvertStep(unit);
+            return;
+        }
+
         if (_attackDamage[unit] <= 0 || _missileTargets.ContainsKey(unit) || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
             // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
@@ -1462,7 +1479,7 @@ public sealed partial class SimWorld
         }
 
         _engageWait[unit] = EngageDelayTicks;
-        if (_speedPerTick[unit] <= Fix64.Zero || (GetStance(unit) == UnitStance.StandGround && !_toldToAttack.Contains(unit)))
+        if (_speedPerTick[unit] <= Fix64.Zero || IsBombarding(unit) || (GetStance(unit) == UnitStance.StandGround && !_toldToAttack.Contains(unit)))
         {
             // Things that cannot move give up on targets that are out of reach.
             _target[unit] = -1;
@@ -1528,7 +1545,16 @@ public sealed partial class SimWorld
         }
 
         int flight = Math.Max(1, (Fix64.Max(Fix64.Zero, gap) / _projectileSpeed[unit]).FloorToInt() + 1);
-        _projectiles.Add(new Projectile(unit, target, _projectileType[unit], new FixVector2(_x[unit], _y[unit]), Tick, Tick + flight, AttackOf(unit))
+        int shotDamage = AttackOf(unit);
+        if (IsBombarding(unit))
+        {
+            // England's Bombardment: a high arc, stronger munitions over a wider area.
+            shotDamage = shotDamage * BombardDamagePercent / 100;
+            blast = Fix64.Max(blast, BombardBlast);
+            flight += flight / 2;
+        }
+
+        _projectiles.Add(new Projectile(unit, target, _projectileType[unit], new FixVector2(_x[unit], _y[unit]), Tick, Tick + flight, shotDamage)
         {
             TargetAt = new FixVector2(_x[target], _y[target]),
             WeaponClass = weapon?.WeaponClass ?? -1,
@@ -2060,12 +2086,17 @@ public sealed partial class SimWorld
             AddDropSite(_owner[job], new FixVector2(_x[job], _y[job]), BuildReach(job), (int)ResourceKind.Food, job);
             PlantFarms(job, replant: false);
         }
+
+        if (_buildLeft[job] == 0 && _siteBecomes.Count > 0)
+        {
+            FinishSite(job);
+        }
     }
 
     /// <summary>The nearest unfinished building of the unit's player within reach of a finished job; -1 when none.</summary>
     /// <summary>True for a citizen with nothing to do: no order, no work, not walking anywhere.</summary>
     private bool IsIdleWorker(int unit) =>
-        !IsMoving(unit) && _gatherPhase[unit] == GatherIdle && _buildJob[unit] < 0 && _target[unit] < 0;
+        !IsMoving(unit) && _gatherPhase[unit] == GatherIdle && _buildJob[unit] < 0 && _target[unit] < 0 && _trainQueue[unit].Count == 0;
 
     /// <summary>The nearest unfinished building of a unit's player within reach of an idle citizen; -1 when none.</summary>
     private int FindSiteAround(int unit)
@@ -2172,6 +2203,12 @@ public sealed partial class SimWorld
 
         if (IsEmbargoed(_owner[unit]))
         {
+            return;
+        }
+
+        if (_carryCapacity[unit] > 0 && (IsMoving(unit) || _gatherPhase[unit] != GatherIdle || _buildJob[unit] >= 0))
+        {
+            // A commoner making a siege weapon by hand (China's Siege Craft) works only while it stands by it.
             return;
         }
 
@@ -2330,10 +2367,13 @@ public sealed partial class SimWorld
                 {
                     _facingX[unit] = DeltaX(_x[unit], _nodeX[node]);
                     _facingY[unit] = DeltaY(_y[unit], _nodeY[node]);
-                    _gatherProgress[unit] += (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
-                    if (_gatherProgress[unit] >= _ticksPerResource[unit] * 100)
+                    // Progress counts hundredths of a millisecond of work; one unit needs the
+                    // type's work time for this resource (citizens: 2.7 s a unit of wood).
+                    _gatherProgress[unit] += MillisecondsPerTick * (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
+                    int needed = GetWorkMilliseconds(unit, node) * 100;
+                    if (_gatherProgress[unit] >= needed)
                     {
-                        _gatherProgress[unit] -= _ticksPerResource[unit] * 100;
+                        _gatherProgress[unit] -= needed;
                         _nodeAmount[node]--;
                         _carryAmount[unit]++;
                     }
@@ -2647,6 +2687,11 @@ public sealed partial class SimWorld
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
         int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) || IgnoresSlope(unit) ? NavGrid.FullSpeed : GridOf(unit).GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
+        if (!IsFlying(unit) && !_missileTargets.ContainsKey(unit))
+        {
+            FixVector2 next = waypoints[_waypointIndex[unit]];
+            remaining = PaceStep(unit, remaining, new FixVector2(DeltaX(_x[unit], next.X), DeltaY(_y[unit], next.Y)));
+        }
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {
             FixVector2 target = waypoints[_waypointIndex[unit]];

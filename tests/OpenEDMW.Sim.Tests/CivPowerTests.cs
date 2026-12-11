@@ -1,0 +1,204 @@
+using OpenEDMW.Sim;
+using Xunit;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class CivPowerTests
+{
+    private const int Citizen = 833;
+    private const int TownCenter = 1078;
+    private const int Barracks = 1100;
+    private const int Fortress = 1101;
+    private const int Soldier = 900;
+    private const int Cannon = 901;
+    private const int Monk = 902;
+    private const int University = 1584;
+    private const int Buddhism = 4100;
+    private static readonly UnitStats SoldierStats = new(100, 10, Fix64.One, Fix64.FromInt(5), 20);
+    private static readonly UnitStats CitizenStats = new(25, 2, Fix64.One, Fix64.FromInt(4), 20);
+    private static readonly UnitStats CannonStats = new(80, 30, Fix64.FromInt(6), Fix64.FromInt(8), 40, 0, Fix64.FromRatio(1, 2), 7);
+    private static readonly UnitStats MonkStats = new(40, 0, Fix64.One, Fix64.FromInt(8), 20);
+
+    private static SimWorld World()
+    {
+        var walkable = new bool[40 * 40];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(40, 40, walkable));
+        world.DefineWeaponLookup(type => type == Cannon ? new WeaponInfo(0, 0, Fix64.FromRatio(1, 2), 50) : new WeaponInfo(0, 0));
+        world.DefineDamageTable(new int[,] { { 100 } });
+        world.DefineUnitType(new UnitType(Citizen, CitizenStats, Fix64.FromInt(2), 10, 10, TownCenter, 0, 0, 50, 0, 10));
+        world.DefineUnitType(new UnitType(Soldier, SoldierStats, Fix64.FromInt(2), 0, 0, Barracks, 0, 0, 40, 20, 50));
+        world.DefineBuildingType(new BuildingType(Barracks, 400, Fix64.One, Fix64.FromInt(4), Citizen, 100, 0, 0, 0, 40, 1, 1, false));
+        world.AddToStockpile(1, ResourceKind.Food, 1000);
+        world.AddToStockpile(1, ResourceKind.Gold, 1000);
+        world.AddToStockpile(1, ResourceKind.Wood, 1000);
+        return world;
+    }
+
+    private static void Run(SimWorld world, int ticks)
+    {
+        for (int i = 0; i < ticks; i++)
+        {
+            world.Step();
+        }
+    }
+
+    [Fact]
+    public void TheSecretServiceLiftsTheFogOverAPlaceForAWhile()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.SecretService);
+        int centre = world.SpawnUnit(1, TownCenter, NavGrid.CellCenter(4, 4), Fix64.Zero);
+        world.Step();
+        Assert.False(world.IsTileVisible(1, 30, 30));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UsePower, new[] { centre }, NavGrid.CellCenter(30, 30), (int)PowerKind.SecretService));
+        Run(world, 2);
+        Assert.True(world.IsTileVisible(1, 30, 30));
+        Assert.True(world.GetPowerRest(1, PowerKind.SecretService) > 0);
+        Run(world, SimWorld.SecretServiceTicks + 10);
+        Assert.False(world.IsTileVisible(1, 30, 30));
+        Assert.True(world.IsTileExplored(1, 30, 30));
+    }
+
+    [Fact]
+    public void TheRoyalGeologicalSocietyMapsTheResourcesNearTheTownCentre()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.RoyalGeologicalSociety);
+        world.SpawnUnit(1, TownCenter, NavGrid.CellCenter(4, 4), Fix64.Zero);
+        world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(25, 25), Fix64.FromInt(2), 1000);
+        world.SpawnUnit(2, TownCenter, NavGrid.CellCenter(35, 35), Fix64.Zero);
+        world.Step();
+        Assert.True(world.IsTileExplored(1, 25, 25));
+        Assert.False(world.IsTileVisible(1, 25, 25));
+        Assert.False(world.IsTileExplored(2, 25, 25));
+    }
+
+    [Fact]
+    public void ABombardingGunCannotMoveAndHitsHarderOverAWiderArea()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.Bombardment);
+        int gun = world.SpawnUnit(1, Cannon, NavGrid.CellCenter(10, 10), Fix64.FromInt(1), CannonStats);
+        Assert.True(world.IsFieldWeapon(gun));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.UsePower, new[] { gun }, default, (int)PowerKind.Bombardment));
+        world.Step();
+        Assert.True(world.IsBombarding(gun));
+
+        // Two enemies, one beyond the gun's normal range but within the bombardment's, one beside it.
+        int target = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(17, 10), Fix64.Zero, new UnitStats(1000, 0, Fix64.One, Fix64.FromInt(4), 20));
+        int beside = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(18, 11), Fix64.Zero, new UnitStats(1000, 0, Fix64.One, Fix64.FromInt(4), 20));
+        FixVector2 before = world.GetPosition(gun);
+        Run(world, 100);
+        Assert.Equal(before, world.GetPosition(gun));
+        Assert.True(world.GetHitPoints(target) <= 1000 - 45);
+        Assert.True(world.GetHitPoints(beside) < 1000);
+
+        // A move order makes it limber up and go.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { gun }, NavGrid.CellCenter(4, 10)));
+        Run(world, 40);
+        Assert.False(world.IsBombarding(gun));
+        Assert.NotEqual(before, world.GetPosition(gun));
+    }
+
+    [Fact]
+    public void SiegeCraftCommonersMakeAWeaponWhereTheyStand()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.SiegeCraft);
+        world.DefineUnitType(new UnitType(Cannon, CannonStats, Fix64.One, 0, 0, Citizen, 50, 0, 0, 50, 40));
+        int commoner = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), CitizenStats);
+        world.MakeGatherer(commoner, 10, 10);
+        int count = world.UnitCount;
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Train, new[] { commoner }, default, Cannon));
+        Run(world, 60);
+        Assert.Equal(count + 1, world.UnitCount);
+        Assert.Equal(Cannon, world.GetTypeId(count));
+        Assert.Equal(1, world.GetOwner(count));
+    }
+
+    [Fact]
+    public void ColonialismLetsUnitsAtOneFortressComeOutOfAnother()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.Colonialism);
+        world.DefineFortressType(Fortress);
+        world.SpawnUnit(1, Fortress, NavGrid.CellCenter(5, 5), Fix64.Zero);
+        int far = world.SpawnUnit(1, Fortress, NavGrid.CellCenter(32, 32), Fix64.Zero);
+        int soldier = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(7, 5), Fix64.FromInt(2), SoldierStats);
+        int away = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(20, 5), Fix64.FromInt(2), SoldierStats);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.UsePower, new[] { soldier, away }, NavGrid.CellCenter(31, 31), (int)PowerKind.Colonialism));
+        world.Step();
+        FixVector2 at = world.GetPosition(soldier);
+        FixVector2 fort = world.GetPosition(far);
+        Assert.True((at - fort).Length < Fix64.FromInt(4));
+        Assert.Equal(NavGrid.CellCenter(20, 5), world.GetPosition(away));
+    }
+
+    [Fact]
+    public void MilitiaTurnsPeasantsIntoInfantryForHalfTheirPrice()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.Militia);
+        int peasant = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), CitizenStats);
+        world.MakeGatherer(peasant, 10, 10);
+        long food = world.GetStockpile(1, ResourceKind.Food);
+        long gold = world.GetStockpile(1, ResourceKind.Gold);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.UsePower, new[] { peasant }, default, (int)PowerKind.Militia));
+        world.Step();
+        Assert.Equal(Soldier, world.GetTypeId(peasant));
+        Assert.False(world.IsGatherer(peasant));
+        Assert.Equal(food - 20, world.GetStockpile(1, ResourceKind.Food));
+        Assert.Equal(gold - 10, world.GetStockpile(1, ResourceKind.Gold));
+        Assert.Equal(SoldierStats.AttackDamage, world.GetAttackDamage(peasant));
+    }
+
+    [Fact]
+    public void AMonkConvertsAnEnemyAndBuddhismMakesItInstant()
+    {
+        SimWorld world = World();
+        world.DefineConverterType(Monk);
+        world.SetEpoch(1, 5);
+        world.DefineResearch(new ResearchType(Buddhism, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Buddhism, 0) });
+        int university = world.SpawnUnit(1, University, NavGrid.CellCenter(2, 2), Fix64.Zero);
+        int monk = world.SpawnUnit(1, Monk, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), MonkStats);
+        int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(13, 10), Fix64.Zero, SoldierStats);
+        Run(world, 20);
+        Assert.Equal(2, world.GetOwner(enemy));
+        Run(world, SimWorld.ConvertTicks);
+        Assert.Equal(1, world.GetOwner(enemy));
+        Assert.Equal(100, world.GetHitPoints(enemy));
+
+        int second = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(10, 13), Fix64.Zero, SoldierStats);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { university }, default, Buddhism));
+        Run(world, 12);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), default, Buddhism));
+        Run(world, 10);
+        Assert.True(world.HasBuddhism(1));
+        Assert.Equal(1, world.GetOwner(second));
+    }
+
+    [Fact]
+    public void ASiegeCraftSiteTurnsIntoItsWeaponWhenFinished()
+    {
+        SimWorld world = World();
+        const int Site = 1497;
+        world.DefineBuildingType(new BuildingType(Site, 200, Fix64.One, Fix64.FromInt(4), Citizen, 50, 0, 0, 0, 20, 1, 1, false));
+        world.DefineUnitType(new UnitType(Cannon, CannonStats, Fix64.One, 0, 0, Site, 0, 0, 0, 0, 1));
+        world.DefineSiteBecomes(Site, Cannon);
+        int commoner = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), CitizenStats);
+        world.MakeGatherer(commoner, 10, 10);
+        int count = world.UnitCount;
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { commoner }, NavGrid.CellCenter(13, 10), Site));
+        Run(world, 200);
+        Assert.Equal(count + 1, world.UnitCount);
+        int weapon = count;
+        Assert.Equal(Cannon, world.GetTypeId(weapon));
+        Assert.False(world.IsUnderConstruction(weapon));
+        Assert.Equal(CannonStats.HitPoints, world.GetHitPoints(weapon));
+        Assert.True(world.Grid.IsWalkable(13, 10));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { weapon }, NavGrid.CellCenter(20, 10)));
+        Run(world, 40);
+        Assert.NotEqual(NavGrid.CellCenter(13, 10), world.GetPosition(weapon));
+    }
+}

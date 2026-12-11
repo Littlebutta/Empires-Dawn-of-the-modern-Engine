@@ -96,8 +96,15 @@ public sealed partial class SimWorld
     {
         PowerKind.MartialArts => CivPowers.MartialArts,
         PowerKind.ZenMaster => CivPowers.ZenMaster,
+        PowerKind.SecretService => CivPowers.SecretService,
+        PowerKind.Bombardment => CivPowers.Bombardment,
+        PowerKind.Colonialism => CivPowers.Colonialism,
+        PowerKind.Militia => CivPowers.Militia,
         _ => CivPowers.Monsoon,
     };
+
+    /// <summary>Whether an ability rests after use (the others are limited by their price or are switched on and off).</summary>
+    public static bool PowerRests(PowerKind power) => power is PowerKind.MartialArts or PowerKind.ZenMaster or PowerKind.Monsoon or PowerKind.SecretService;
 
     private void UsePower(PlayerCommand command)
     {
@@ -109,6 +116,12 @@ public sealed partial class SimWorld
         }
 
         bool used = false;
+        if (UseMorePowers(command, power, out bool usedMore))
+        {
+            used = usedMore;
+        }
+        else
+        {
         switch (power)
         {
             case PowerKind.MartialArts:
@@ -151,8 +164,9 @@ public sealed partial class SimWorld
                 used = true;
                 break;
         }
+        }
 
-        if (used)
+        if (used && PowerRests(power))
         {
             _powerReadyAt[(player, (int)power)] = Tick + PowerRestTicks;
         }
@@ -221,6 +235,7 @@ public sealed partial class SimWorld
     /// <summary>The once-a-tick work of the powers that act on their own.</summary>
     private void StepPowers()
     {
+        StepMorePowers();
         if (_civPowers.Count == 0)
         {
             return;
@@ -375,6 +390,7 @@ public sealed partial class SimWorld
 
     private void MixPowerState(Action<long> mix)
     {
+        MixMorePowerState(mix);
         foreach ((int player, CivPowers powers) in _civPowers)
         {
             mix(player);
