@@ -50,39 +50,35 @@ public readonly record struct MapDecor(MapDecorKind Kind, int X16, int Y16, int 
 /// <summary>Painting: climate, ground types and small scenery, so a map looks like a world rather than a board.</summary>
 public sealed partial class SkirmishMap
 {
-    /// <summary>The original's grass table: value ranges (0 to 100) of a smooth noise and the ground each paints.</summary>
-    private static readonly (int Upper, MapGround Ground)[] GrassTable =
+    // Open ground for each climate, from the original's terrain painting tables (Common Terrain
+    // Painting.rmv), and the small patches laid over it: (ground, noise spacing, threshold of 1023).
+    private static readonly MapGround[] GrassBases = { MapGround.GrassBase2, MapGround.GrassBase, MapGround.GrassBase, MapGround.GrassDying };
+    private static readonly MapGround[] ColdBases = { MapGround.GrassDying, MapGround.GrassBase2, MapGround.GrassDying };
+    private static readonly MapGround[] DryBases = { MapGround.GrassDying, MapGround.SandGrassy, MapGround.GrassDying };
+    private static readonly MapGround[] DesertBases = { MapGround.SandRipple, MapGround.SandBase, MapGround.SandCracked };
+
+    private static readonly (MapGround Ground, int Spacing, int Above)[] GrassAccents =
     {
-        (23, MapGround.GrassBase), (24, MapGround.GrassBush), (25, MapGround.GrassLogs), (32, MapGround.GrassBase2),
-        (45, MapGround.GrassDying), (49, MapGround.GrassPatch), (52, MapGround.GrassFlowers), (55, MapGround.GrassBase),
-        (60, MapGround.GrassTall), (64, MapGround.GrassDying), (68, MapGround.GrassFern), (77, MapGround.GrassBase),
-        (80, MapGround.GrassRocks), (90, MapGround.GrassBase), (100, MapGround.GrassBase2),
+        (MapGround.GrassFlowers, 5, 800), (MapGround.GrassTall, 6, 790), (MapGround.GrassFern, 5, 830), (MapGround.GrassPatch, 4, 850),
+        (MapGround.GrassRocks, 6, 860), (MapGround.GrassBush, 4, 880), (MapGround.GrassLogs, 4, 900), (MapGround.GrassDirt, 5, 900),
     };
 
-    /// <summary>The original's desert table.</summary>
-    private static readonly (int Upper, MapGround Ground)[] DesertTable =
+    private static readonly (MapGround Ground, int Spacing, int Above)[] ColdAccents =
     {
-        (12, MapGround.SandBase), (15, MapGround.SandCactusBalls), (20, MapGround.SandCracked), (22, MapGround.SandRipple),
-        (25, MapGround.SandCactusClumps), (32, MapGround.SandCracked), (39, MapGround.SandRipple), (43, MapGround.SandCactus),
-        (51, MapGround.SandCracked), (60, MapGround.SandBase), (62, MapGround.SandBones), (73, MapGround.SandRipple),
-        (84, MapGround.SandBase), (88, MapGround.SandDust), (90, MapGround.SandWildFlowers), (95, MapGround.SandTallGrass),
-        (100, MapGround.SandRipple),
+        (MapGround.GrassRocks, 6, 800), (MapGround.GrassDirt, 5, 850), (MapGround.GrassPatch, 4, 850), (MapGround.GrassLogs, 4, 890),
+        (MapGround.GrassTall, 6, 860),
     };
 
-    /// <summary>Dry grassland between the green land and the desert.</summary>
-    private static readonly (int Upper, MapGround Ground)[] DryTable =
+    private static readonly (MapGround Ground, int Spacing, int Above)[] DryAccents =
     {
-        (18, MapGround.GrassDying), (26, MapGround.SandGrassy), (34, MapGround.GrassSand), (40, MapGround.SandTallGrass),
-        (52, MapGround.GrassDying), (58, MapGround.GrassDirt), (64, MapGround.SandGrassy), (70, MapGround.GrassTall),
-        (78, MapGround.GrassDying), (84, MapGround.SandGravel), (90, MapGround.GrassPatch), (100, MapGround.SandGrassy),
+        (MapGround.SandTallGrass, 5, 800), (MapGround.GrassTall, 6, 820), (MapGround.GrassPatch, 4, 860), (MapGround.SandRocky, 6, 870),
+        (MapGround.SandWildFlowers, 5, 900),
     };
 
-    /// <summary>Cold land.</summary>
-    private static readonly (int Upper, MapGround Ground)[] ColdTable =
+    private static readonly (MapGround Ground, int Spacing, int Above)[] DesertAccents =
     {
-        (20, MapGround.GrassDying), (30, MapGround.GrassBase2), (38, MapGround.GrassDirt), (46, MapGround.GrassDying),
-        (52, MapGround.GrassRocks), (60, MapGround.GrassPatch), (70, MapGround.GrassDying), (76, MapGround.GrassLogs),
-        (84, MapGround.GrassBase2), (90, MapGround.GrassRocks), (100, MapGround.GrassDirt),
+        (MapGround.SandDust, 7, 820), (MapGround.SandRocky, 6, 850), (MapGround.SandCactus, 4, 870), (MapGround.SandCactusBalls, 4, 880),
+        (MapGround.SandCactusClumps, 4, 885), (MapGround.SandTallGrass, 5, 880), (MapGround.SandWildFlowers, 5, 900), (MapGround.SandBones, 4, 930),
     };
 
     private byte[] _ground = Array.Empty<byte>();
@@ -123,26 +119,40 @@ public sealed partial class SkirmishMap
             {
                 int c = WrapPoint(column);
                 int r = WrapPoint(row);
+                // Climate borders wander: the field is warped and rough at several sizes, and a fine
+                // grain on top frays the border into tongues and islands rather than a line.
                 int temperature;
                 if (Wraps)
                 {
                     // A globe has a cold band along its north and south join and a hot band round
                     // its middle, with temperate land between where the players start.
-                    temperature = (Apart(r, 0) * 2048 / Tiles) + ((Noise(temperatureSeed, c, r, 30) - 512) / 3);
+                    int warp = (Fractal(temperatureSeed + 7, c, r, 32) - 512) * Tiles / 1100;
+                    temperature = (Apart(WrapPoint(r + warp), 0) * 2048 / Tiles) + ((Fractal(temperatureSeed, c, r, 30) - 512) * 3 / 4);
                 }
                 else
                 {
-                    temperature = baseTemperature + ((Noise(temperatureSeed, c, r, 40) - 512) * 7 / 10);
+                    temperature = baseTemperature + ((Fractal(temperatureSeed, c, r, 40) - 512) * 9 / 10);
                 }
 
-                int moisture = Noise(moistureSeed, c, r, 26);
+                temperature += (Noise(temperatureSeed + 13, c, r, 3) - 512) / 6;
+                int moisture = Fractal(moistureSeed, c, r, 26) + ((Noise(moistureSeed + 13, c, r, 3) - 512) / 6);
                 MapClimate climate = temperature < 250 ? MapClimate.Cold
                     : temperature > 790 && moisture < 600 ? MapClimate.Desert
                     : temperature > 640 ? MapClimate.Dry
                     : MapClimate.Temperate;
+
+                // Near a border the ground is in between: faded grass, or sand with grass in it.
+                MapGround? fringe = climate switch
+                {
+                    MapClimate.Cold => temperature > 180 ? MapGround.GrassDying : null,
+                    MapClimate.Temperate => temperature < 320 || temperature > 570 ? MapGround.GrassDying : null,
+                    MapClimate.Dry => temperature < 710 ? MapGround.GrassDying
+                        : temperature > 720 && moisture < 680 ? MapGround.SandGrassy : null,
+                    _ => temperature < 860 || moisture > 530 ? MapGround.SandGrassy : null,
+                };
                 int index = (row * PointsPerSide) + column;
                 _climate[index] = (byte)climate;
-                _ground[index] = (byte)PaintPoint(column, row, c, r, climate, paintSeed, detailSeed, seaSeed);
+                _ground[index] = (byte)PaintPoint(column, row, c, r, climate, fringe, paintSeed, detailSeed, seaSeed);
             }
         }
 
@@ -192,7 +202,7 @@ public sealed partial class SkirmishMap
         Dress(random);
     }
 
-    private MapGround PaintPoint(int column, int row, int c, int r, MapClimate climate, int paintSeed, int detailSeed, int seaSeed)
+    private MapGround PaintPoint(int column, int row, int c, int r, MapClimate climate, MapGround? fringe, int paintSeed, int detailSeed, int seaSeed)
     {
         int height = GetHeight(column, row);
         bool dry = climate is MapClimate.Dry or MapClimate.Desert;
@@ -237,41 +247,55 @@ public sealed partial class SkirmishMap
             return dry ? MapGround.SandBase : Noise(detailSeed, c, r, 5) > 560 ? MapGround.GrassBase2 : MapGround.GrassBase;
         }
 
-        if (height > 2500)
+        if (height > 1900 && Noise(detailSeed + 29, c, r, 4) > 380)
         {
-            return MapGround.SandGravel;
-        }
-
-        if (height > 1900)
-        {
+            // Stony hilltops, in patches.
             return dry ? MapGround.SandRocky : MapGround.GrassRocks;
         }
 
         if (_sand[(row * PointsPerSide) + column] && climate == MapClimate.Temperate)
         {
-            return MapGround.GrassSand;
+            return MapGround.SandGrassy;
         }
 
-        // A broad field and a finer one together, like the original's terrain chaos.
-        int value = ((Noise(paintSeed, c, r, 9) * 3) + Noise(paintSeed + 101, c, r, 4)) / 4;
-        value = Math.Clamp((value - 192) * 101 / 640, 0, 100);
-        (int Upper, MapGround Ground)[] table = climate switch
+        // Small patches first (flowers, ferns, rocks, cacti), each from a noise field of its own,
+        // so they come as blobs. Ground picked from bands of one field made thin winding
+        // ribbons that read as roads.
+        (MapGround Ground, int Spacing, int Above)[] accents = climate switch
         {
-            MapClimate.Desert => DesertTable,
-            MapClimate.Dry => DryTable,
-            MapClimate.Cold => ColdTable,
-            _ => GrassTable,
+            MapClimate.Desert => DesertAccents,
+            MapClimate.Dry => DryAccents,
+            MapClimate.Cold => ColdAccents,
+            _ => GrassAccents,
         };
-        foreach ((int upper, MapGround ground) in table)
+        for (int i = 0; i < accents.Length; i++)
         {
-            if (value <= upper)
+            if (Noise(paintSeed + ((i + 1) * 977), c, r, accents[i].Spacing) > accents[i].Above)
             {
-                return ground;
+                return accents[i].Ground;
             }
         }
 
-        return table[^1].Ground;
+        if (fringe is MapGround between)
+        {
+            return between;
+        }
+
+        // The open ground: two or three broad kinds in large soft areas.
+        MapGround[] bases = climate switch
+        {
+            MapClimate.Desert => DesertBases,
+            MapClimate.Dry => DryBases,
+            MapClimate.Cold => ColdBases,
+            _ => GrassBases,
+        };
+        int value = Fractal(paintSeed, c, r, 14);
+        return bases[Math.Clamp((value - 256) * bases.Length / 512, 0, bases.Length - 1)];
     }
+
+    /// <summary>Rougher noise: three sizes of <see cref="Noise"/> added, the largest strongest.</summary>
+    private int Fractal(int seed, int x, int y, int spacing) =>
+        ((Noise(seed, x, y, spacing) * 4) + (Noise(seed + 1, x, y, Math.Max(2, spacing / 2)) * 2) + Noise(seed + 2, x, y, Math.Max(2, spacing / 4))) / 7;
 
     /// <summary>On a globe the last row and column of paint are the first again.</summary>
     private void SealPaint()
