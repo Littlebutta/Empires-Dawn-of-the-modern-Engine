@@ -70,24 +70,39 @@ public class AirAndCrowdTests
         Assert.True(world.IsMoving(stray));
         Assert.NotEqual(before, world.GetPosition(stray));
 
-        for (int tick = 0; tick < 25 * SimWorld.TicksPerSecond; tick++)
+        // Low on fuel, the one with an airport lands there and fills up, hidden and out of harm's way.
+        for (int tick = 0; tick < 20 * SimWorld.TicksPerSecond && !world.IsStowed(homed); tick++)
         {
             world.Step();
         }
 
-        // The one with an airport landed there and is filling up; the other fell out of the sky.
         Assert.Equal(airport, world.GetLandedAt(homed));
+        Assert.False(world.IsUnitVisibleTo(2, homed));
         Assert.True(world.IsAlive(homed));
+
+        // Full again, it goes back out on its own, down the runway, to where it was.
+        int waited = 0;
+        while (world.IsStowed(homed) && waited < (SimWorld.RefuelSeconds + 2) * SimWorld.TicksPerSecond)
+        {
+            world.Step();
+            waited++;
+        }
+
+        Assert.False(world.IsStowed(homed));
+        Assert.True(world.TryGetRunwayRoll(homed, out _, out bool landing));
+        Assert.False(landing);
+        for (int tick = 0; tick < 8 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsFlying(homed));
+        Assert.True((world.GetPosition(homed) - NavGrid.CellCenter(20, 20)).Length < Fix64.FromInt(6), $"at {world.GetPosition(homed)}");
+
+        // The other had nowhere to land and fell out of the sky.
         Assert.False(world.IsAlive(stray));
 
-        for (int tick = 0; tick < SimWorld.RefuelSeconds * SimWorld.TicksPerSecond; tick++)
-        {
-            world.Step();
-        }
-
-        Assert.Equal(1000, world.GetFuelPermille(homed));
-
-        // Sent off again, it takes off and flies straight there.
+        // Sent off again, it flies there and circles over it.
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { homed }, NavGrid.CellCenter(15, 5)));
         for (int tick = 0; tick < 6 * SimWorld.TicksPerSecond; tick++)
         {
@@ -95,6 +110,91 @@ public class AirAndCrowdTests
         }
 
         Assert.True(world.IsFlying(homed));
-        Assert.True((world.GetPosition(homed) - NavGrid.CellCenter(15, 5)).Length < Fix64.FromRatio(7, 2), $"at {world.GetPosition(homed)} fuel {world.GetFuelPermille(homed)}");
+        Assert.True((world.GetPosition(homed) - NavGrid.CellCenter(15, 5)).Length < Fix64.FromInt(5), $"at {world.GetPosition(homed)} fuel {world.GetFuelPermille(homed)}");
+    }
+
+    [Fact]
+    public void Planes_turn_in_curves_instead_of_on_the_spot()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineAircraft(Plane, 300);
+        int plane = world.SpawnUnit(1, Plane, NavGrid.CellCenter(20, 20), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        world.Step();
+        FixVector2 start = world.GetPosition(plane);
+        FixVector2 heading = world.GetFacing(plane);
+
+        // Sent straight back the way it faces: it cannot reverse at once, so it swings round in an arc.
+        FixVector2 behind = start - (heading * (Fix64.FromInt(10) / heading.Length));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { plane }, behind));
+        world.Step();
+        world.Step();
+        FixVector2 moved = world.GetPosition(plane) - start;
+        Assert.True((moved.X * heading.X) + (moved.Y * heading.Y) > Fix64.Zero, "it still flew forward first");
+        for (int tick = 0; tick < 8 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+            Assert.True(world.IsMoving(plane) || world.IsFlying(plane));
+        }
+
+        Assert.True((world.GetPosition(plane) - behind).Length < Fix64.FromInt(5), $"at {world.GetPosition(plane)}, wanted {behind}");
+    }
+
+    [Fact]
+    public void Airports_land_and_launch_one_plane_at_a_time_and_stored_planes_die_with_the_hangar()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineAircraft(Plane, 300);
+        world.DefineAirbase(Airport);
+        world.DefineBuildingType(new BuildingType(Airport, 800, Fix64.FromInt(1), Fix64.FromInt(4), 7, 0, 0, 0, 0, 10, 1, 1, false));
+        int airport = world.SpawnUnit(1, Airport, NavGrid.CellCenter(10, 10), Fix64.Zero, new UnitStats(800, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        var planes = new List<int>();
+        for (int i = 0; i < 3; i++)
+        {
+            planes.Add(world.SpawnUnit(1, Plane, NavGrid.CellCenter(25 + i, 25), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1)));
+        }
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.LandAircraft, planes, FixVector2.Zero, airport));
+        int mostOnRunway = 0;
+        for (int tick = 0; tick < 30 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+            mostOnRunway = Math.Max(mostOnRunway, planes.Count(plane => world.TryGetRunwayRoll(plane, out _, out _)));
+        }
+
+        Assert.Equal(1, mostOnRunway);
+        Assert.Equal(planes, world.GetStowedAircraft(airport));
+
+        // Launched from the hangar: one after the other down the runway, then all up.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.LaunchAircraft, new[] { airport }, FixVector2.Zero));
+        mostOnRunway = 0;
+        for (int tick = 0; tick < 4 * SimWorld.TakeOffTicks; tick++)
+        {
+            world.Step();
+            mostOnRunway = Math.Max(mostOnRunway, planes.Count(plane => world.TryGetRunwayRoll(plane, out _, out _)));
+        }
+
+        Assert.Equal(1, mostOnRunway);
+        Assert.All(planes, plane => Assert.True(world.IsFlying(plane)));
+
+        // Back in, then the airport falls to a bombardment: an enemy gun cannot touch the planes
+        // inside, but they are lost with the hangar.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.LandAircraft, planes, FixVector2.Zero, airport));
+        for (int tick = 0; tick < 30 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(3, world.GetStowedAircraft(airport).Count);
+        int gun = world.SpawnUnit(2, Tank, NavGrid.CellCenter(10, 14), Fix64.Zero, new UnitStats(500, 200, Fix64.FromInt(6), Fix64.FromInt(8), 2));
+        for (int tick = 0; tick < 20 * SimWorld.TicksPerSecond && world.IsAlive(airport); tick++)
+        {
+            world.Step();
+            Assert.All(planes, plane => Assert.True(!world.IsAlive(plane) || world.GetHitPoints(plane) == 100));
+        }
+
+        Assert.False(world.IsAlive(airport));
+        world.Step();
+        Assert.All(planes, plane => Assert.False(world.IsAlive(plane)));
+        Assert.True(world.IsAlive(gun));
     }
 }

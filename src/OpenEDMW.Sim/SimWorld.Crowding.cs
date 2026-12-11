@@ -29,7 +29,7 @@ public sealed partial class SimWorld
         _typeRadius.TryGetValue(_typeId[unitId], out Fix64 radius) ? radius : DefaultUnitRadius;
 
     private bool TakesRoom(int unit) =>
-        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]) && !_packed.Contains(unit) && !IsFlying(unit);
+        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]) && !_packed.Contains(unit) && !IsAircraft(unit) && !_missileTargets.ContainsKey(unit);
 
     private bool IsWalking(int unit) => _waypointIndex[unit] < _waypoints[unit].Count;
 
@@ -54,6 +54,7 @@ public sealed partial class SimWorld
             list.Add(unit);
         }
 
+        ShoulderAsideForRollingBuildings();
         if (cells.Count == 0)
         {
             return;
@@ -82,7 +83,7 @@ public sealed partial class SimWorld
             {
                 for (int dx = -1; dx <= 1; dx++)
                 {
-                    if (!cells.TryGetValue((cellX + dx, cellY + dy), out List<int>? near))
+                    if (!cells.TryGetValue((Grid.WrapX(cellX + dx), Grid.WrapY(cellY + dy)), out List<int>? near))
                     {
                         continue;
                     }
@@ -95,8 +96,8 @@ public sealed partial class SimWorld
                         }
 
                         Fix64 reach = radiusA + GetUnitRadius(b);
-                        Fix64 offX = _x[b] - _x[a];
-                        Fix64 offY = _y[b] - _y[a];
+                        Fix64 offX = DeltaX(_x[a], _x[b]);
+                        Fix64 offY = DeltaY(_y[a], _y[b]);
                         if (Fix64.Abs(offX) >= reach || Fix64.Abs(offY) >= reach)
                         {
                             continue;
@@ -145,10 +146,73 @@ public sealed partial class SimWorld
             Fix64 moveY = Fix64.Max(-MaxPushPerTick, Fix64.Min(MaxPushPerTick, pushY[unit]));
             Fix64 newX = _x[unit] + moveX;
             Fix64 newY = _y[unit] + moveY;
-            if (Grid.IsWalkable(newX.FloorToInt(), newY.FloorToInt()))
+            if (GridOf(unit).IsWalkable(newX.FloorToInt(), newY.FloorToInt()))
             {
                 _x[unit] = newX;
                 _y[unit] = newY;
+                WrapUnit(unit);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A packed building on the move (China's town centre) is solid like a big unit: the units in
+    /// its way are shoved aside, and where one cannot give way the building is held back.
+    /// </summary>
+    private void ShoulderAsideForRollingBuildings()
+    {
+        if (_packed.Count == 0)
+        {
+            return;
+        }
+
+        Fix64 shove = MaxPushPerTick * Fix64.FromInt(3);
+        foreach (int building in _packed)
+        {
+            if (!_alive[building])
+            {
+                continue;
+            }
+
+            Fix64 radius = _radius[building];
+            for (int unit = 0; unit < _alive.Count; unit++)
+            {
+                if (unit == building || !TakesRoom(unit))
+                {
+                    continue;
+                }
+
+                Fix64 reach = radius + GetUnitRadius(unit);
+                Fix64 offX = DeltaX(_x[building], _x[unit]);
+                Fix64 offY = DeltaY(_y[building], _y[unit]);
+                if (Fix64.Abs(offX) >= reach || Fix64.Abs(offY) >= reach)
+                {
+                    continue;
+                }
+
+                Fix64 distance = new FixVector2(offX, offY).Length;
+                if (distance >= reach)
+                {
+                    continue;
+                }
+
+                FixVector2 away = distance > Fix64.FromRatio(1, 1000)
+                    ? new FixVector2(offX / distance, offY / distance)
+                    : new FixVector2(Fix64.One, Fix64.Zero);
+                Fix64 overlap = Fix64.Min(reach - distance, shove);
+                Fix64 newX = _x[unit] + (away.X * overlap);
+                Fix64 newY = _y[unit] + (away.Y * overlap);
+                if (Grid.IsWalkable(newX.FloorToInt(), newY.FloorToInt()))
+                {
+                    _x[unit] = newX;
+                    _y[unit] = newY;
+                }
+                else
+                {
+                    // Pinned against something: the building backs off instead.
+                    _x[building] -= away.X * Fix64.Min(overlap, _speedPerTick[building]);
+                    _y[building] -= away.Y * Fix64.Min(overlap, _speedPerTick[building]);
+                }
             }
         }
     }

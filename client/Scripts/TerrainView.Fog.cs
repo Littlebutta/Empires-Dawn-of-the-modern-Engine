@@ -34,13 +34,22 @@ vec2 fog_state(vec3 world) {
     vec2 uv = vec2(world.x, -world.z) / fog_area.yz;
     float swirl = fog_swirls(world);
     // A few nearby samples soften the edge of sight; the drifting swirls make it wisp in and out.
+    // On a globe (w set) the map repeats, so every sample wraps round to the other side.
     vec2 cell = 1.0 / fog_area.yz;
+    bool globe = fog_area.w > 0.5;
+    vec2 s1 = uv + (cell * vec2(0.9, 0.4));
+    vec2 s2 = uv + (cell * vec2(-0.4, 0.9));
+    vec2 s3 = uv + (cell * vec2(-0.9, -0.4));
+    vec2 s4 = uv + (cell * vec2(0.4, -0.9));
+    if (globe) {
+        uv = fract(uv); s1 = fract(s1); s2 = fract(s2); s3 = fract(s3); s4 = fract(s4);
+    }
     float f = texture(fog_map, uv).r * 0.4
-        + texture(fog_map, uv + (cell * vec2(0.9, 0.4))).r * 0.15
-        + texture(fog_map, uv + (cell * vec2(-0.4, 0.9))).r * 0.15
-        + texture(fog_map, uv + (cell * vec2(-0.9, -0.4))).r * 0.15
-        + texture(fog_map, uv + (cell * vec2(0.4, -0.9))).r * 0.15;
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+        + texture(fog_map, s1).r * 0.15
+        + texture(fog_map, s2).r * 0.15
+        + texture(fog_map, s3).r * 0.15
+        + texture(fog_map, s4).r * 0.15;
+    if (!globe && (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)) {
         f = 0.0;
     }
     float wisp = (smoothstep(0.72, 1.0, swirl) - 0.5) * 0.3;
@@ -174,7 +183,7 @@ vec3 fog_haze(vec2 fog, vec3 world) {
             _fogTexture.Update(_fogImage);
         }
 
-        RenderingServer.GlobalShaderParameterSet("fog_area", new Vector4(1f, width, height, 0f));
+        RenderingServer.GlobalShaderParameterSet("fog_area", new Vector4(1f, width, height, _world.Wraps ? 1f : 0f));
     }
 
     /// <summary>True when a unit or building is hidden from the human player by the fog.</summary>
@@ -208,7 +217,13 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         }
         else
         {
-            hidden = IsFogged(id);
+            // Aircraft in a hangar are out of sight for everyone, their owner too.
+            bool stowed = _world.IsStowed(id);
+            hidden = stowed || IsFogged(id);
+            if (stowed)
+            {
+                _selected.Remove(id);
+            }
         }
 
         if (hidden != unit.FogHidden)

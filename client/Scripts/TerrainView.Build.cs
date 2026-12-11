@@ -455,7 +455,12 @@ public partial class TerrainView
                         world.DefineUnitRadius(item.TypeId, Fix64.FromFloatData((model.FootprintX + model.FootprintY) / 4f));
                     }
 
-                    if (model.Flies)
+                    if (IsMissileModel(model))
+                    {
+                        // Germany's V-1 and V-2: kept at the rocket base and launched at a spot.
+                        world.DefineMissile(item.TypeId);
+                    }
+                    else if (model.Flies)
                     {
                         world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
                     }
@@ -514,6 +519,11 @@ public partial class TerrainView
                     world.DefineDefensiveType(item.TypeId);
                 }
 
+                if (model.Name.Contains("Missile Base", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Rocket Base", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineMissileBase(item.TypeId);
+                }
+
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineMiningCampType(item.TypeId);
@@ -521,7 +531,7 @@ public partial class TerrainView
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Carrier", StringComparison.OrdinalIgnoreCase))
                 {
-                    world.DefineAirbase(item.TypeId);
+                    DefineRunway(world, item.TypeId, model);
                 }
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase))
@@ -910,6 +920,7 @@ public partial class TerrainView
         _researchAt.Clear();
         ResetWalls();
         ResetRoads();
+        ClearHerds();
     }
 
     /// <summary>The buttons of the bar for what is selected: a building's units or a citizen's buildings.</summary>
@@ -1003,6 +1014,8 @@ public partial class TerrainView
             _hudActions.Add(('p', first));
         }
 
+        // A herd's Ox gestates its animals the way a building trains units.
+        bool trains = building || IsGestator(first);
         foreach (Production item in items)
         {
             if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
@@ -1017,7 +1030,7 @@ public partial class TerrainView
             }
 
             int queued = 0;
-            if (building)
+            if (trains)
             {
                 for (int place = 0; place < _world.GetTrainQueueLength(first); place++)
                 {
@@ -1026,17 +1039,24 @@ public partial class TerrainView
             }
 
             _hudButtons.Add(new HudButton(
-                slot, item.Icon, item.Name, $"{(building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})", CanAfford(_humanPlayer, item.Cost), queued,
-                building && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
+                slot, item.Icon, item.Name, $"{(IsGestator(first) ? "Gestate" : building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})",
+                CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
+                trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
             });
-            _hudActions.Add((building ? 't' : 'b', item.TypeId));
+            _hudActions.Add((trains ? 't' : 'b', item.TypeId));
         }
 
-        if (!building)
+        if (!building && !IsGestator(first))
         {
+            // The Ox's bar is full with its animals, which the order buttons would cover.
             AddUnitActionButtons();
+        }
+        else
+        {
+            AddAirbaseActionButtons();
+            AddMissileButtons();
         }
 
         AddPowerButtons(first, building, used);
@@ -1190,7 +1210,8 @@ public partial class TerrainView
             return true;
         }
 
-        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Build, builders, spot, _placingType));
+        // With Shift held the builders take the new site after the ones they already have.
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, button.ShiftPressed ? CommandType.QueueBuild : CommandType.Build, builders, spot, _placingType));
         PlayOrderSound();
         if (!button.ShiftPressed)
         {
@@ -1301,7 +1322,8 @@ public partial class TerrainView
     private bool OrderAssist(int building)
     {
         int[] builders = SelectedBuilders();
-        if (_world is null || builders.Length == 0 || (!_world.IsUnderConstruction(building) && !_world.NeedsRepair(building)) || _world.GetOwner(building) != _humanPlayer)
+        if (_world is null || builders.Length == 0 || (!_world.IsUnderConstruction(building) && !_world.NeedsRepair(building) && !_world.HasFarmPlots(building))
+            || _world.GetOwner(building) != _humanPlayer)
         {
             return false;
         }

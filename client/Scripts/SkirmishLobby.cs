@@ -43,6 +43,30 @@ public sealed class SkirmishLobby : IMenuFormHost
         ("Huge (240 x 240)", 240),
     };
 
+    /// <summary>
+    /// The size drop-down's labels: on a globe each size shows its larger globe side, and the
+    /// chosen one shows the side this many players need when that is bigger.
+    /// </summary>
+    public static string[] SizeChoices(int chosen, int players, bool globe)
+    {
+        string[] labels = new string[Sizes.Length];
+        for (int i = 0; i < Sizes.Length; i++)
+        {
+            int side = globe ? SkirmishMap.GlobeSide(Sizes[i].Tiles) : Sizes[i].Tiles;
+            string name = Sizes[i].Label[..Sizes[i].Label.IndexOf(' ')];
+            labels[i] = globe ? $"{name} globe ({side} x {side})" : Sizes[i].Label;
+        }
+
+        int needed = SideFor(Sizes[Math.Clamp(chosen, 0, Sizes.Length - 1)].Tiles, players, globe);
+        int plain = globe ? SkirmishMap.GlobeSide(Sizes[chosen].Tiles) : Sizes[chosen].Tiles;
+        if (needed > plain)
+        {
+            labels[chosen] = $"{needed} x {needed}{(globe ? " globe" : string.Empty)} (for {players} players)";
+        }
+
+        return labels;
+    }
+
     /// <summary>The size choices as the size drop-down shows them.</summary>
     public static IReadOnlyList<string> SizeLabels { get; } = Array.ConvertAll(Sizes, size => size.Label);
 
@@ -61,6 +85,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         "M-SS Epoch End Title", EndAgeCombo, "M-SS World Pop Limit Title", PopulationCombo, "M-SS Game Speed Title", SpeedCombo,
         "M-SS Game Variant Title", VariantButton, VariantPicture,
         LockTeamsBox, WondersBox, DeathmatchBox, RevealMapBox, RecordGameBox,
+        DayCycleTitle, DayCycleCombo,
     };
 
     /// <summary>The game type drop-down; a single player match is always a random map.</summary>
@@ -105,8 +130,17 @@ public sealed class SkirmishLobby : IMenuFormHost
         (30150, "Medieval Age"), (30151, "Gunpowder Age"), (30152, "Imperial Age"), (30153, "World War I"), (30154, "World War II"),
     };
 
-    /// <summary>The world population limits on offer; the game's lobby shows 500 to start with.</summary>
-    private static readonly int[] PopulationLimits = { 100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 3000, 4000 };
+    /// <summary>The world population limits on offer; the game's lobby shows 500 to start with. The last, 0, is "No limit".</summary>
+    private static readonly int[] PopulationLimits = { 100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 3000, 4000, 0 };
+
+    /// <summary>Minutes of one whole day and night on offer; 0 is "Off" (always day).</summary>
+    private static readonly int[] DayCycles = { 0, 5, 10, 15, 20, 30, 45, 60 };
+
+    /// <summary>The drop-down of the day and night cycle; not in the game's form, so it is added beside the map size.</summary>
+    public const string DayCycleCombo = "OpenEDMW Day Night Combo";
+
+    /// <summary>The words before <see cref="DayCycleCombo"/>.</summary>
+    public const string DayCycleTitle = "OpenEDMW Day Night Title";
 
     /// <summary>The game's speed names and the place of each in <see cref="TerrainView.GameSpeeds"/>.</summary>
     private static readonly (int StringId, string Fallback, int Speed)[] SpeedNames =
@@ -123,8 +157,20 @@ public sealed class SkirmishLobby : IMenuFormHost
     private int _population = 4;
     private int _speed = 1;
 
+    /// <summary>Place in <see cref="DayCycles"/>: a cycle about every 10 minutes to start with.</summary>
+    private int _dayCycle = 2;
+
     /// <summary>Empire Builder or Action.</summary>
     public GameVariant Variant { get; private set; } = GameVariant.EmpireBuilder;
+
+    /// <summary>
+    /// The game type: false for a Normal map, true for a Globe, which is half as big again and
+    /// wraps round on both axes, so walking or scrolling off one edge comes back in at the other.
+    /// </summary>
+    public bool Globe { get; set; }
+
+    /// <summary>The game types the Game Type drop-down offers, Normal first.</summary>
+    public static IReadOnlyList<string> GameTypes { get; } = new[] { "Normal", "Globe" };
 
     /// <summary>The game options as ticked.</summary>
     public bool LockTeams { get; private set; }
@@ -168,7 +214,8 @@ public sealed class SkirmishLobby : IMenuFormHost
             RevealMap: RevealMap,
             LockTeams: LockTeams,
             WondersForVictory: WondersForVictory,
-            Teams: teams);
+            Teams: teams,
+            DayCycleMinutes: DayCycles[_dayCycle]);
     }
 
     /// <summary>
@@ -177,8 +224,8 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// </summary>
     public byte[] SaveOptions()
     {
-        int flags = (LockTeams ? 1 : 0) | (WondersForVictory ? 2 : 0) | (Deathmatch ? 4 : 0) | (RevealMap ? 8 : 0) | (RecordGame ? 16 : 0);
-        return new[] { (byte)_startAge, (byte)_endAge, (byte)_population, (byte)_speed, (byte)Variant, (byte)flags, (byte)Difficulty };
+        int flags = (LockTeams ? 1 : 0) | (WondersForVictory ? 2 : 0) | (Deathmatch ? 4 : 0) | (RevealMap ? 8 : 0) | (RecordGame ? 16 : 0) | (Globe ? 32 : 0);
+        return new[] { (byte)_startAge, (byte)_endAge, (byte)_population, (byte)_speed, (byte)Variant, (byte)flags, (byte)Difficulty, (byte)_dayCycle };
     }
 
     /// <summary>Takes the game options written by <see cref="SaveOptions"/>; anything short or out of range is left alone.</summary>
@@ -199,7 +246,12 @@ public sealed class SkirmishLobby : IMenuFormHost
         Deathmatch = (options[5] & 4) != 0;
         RevealMap = (options[5] & 8) != 0;
         RecordGame = (options[5] & 16) != 0;
+        Globe = (options[5] & 32) != 0;
         Difficulty = Math.Clamp((int)options[6], 0, DifficultyNames.Length - 1);
+        if (options.Count >= 8)
+        {
+            _dayCycle = Math.Clamp((int)options[7], 0, DayCycles.Length - 1);
+        }
     }
 
     /// <summary>A click on a plain button of the form; true when the form should be shown again.</summary>
@@ -260,7 +312,14 @@ public sealed class SkirmishLobby : IMenuFormHost
     public SkirmishMapType MapType { get; set; } = SkirmishMapType.Continental;
 
     /// <summary>Side of the map in tiles: the chosen size, or more when this many players need it.</summary>
-    public int Tiles => Math.Max(Sizes[_size].Tiles, SkirmishMap.SmallestSide(Players));
+    public int Tiles => SideFor(Sizes[_size].Tiles, Players, Globe);
+
+    /// <summary>Side in tiles of a map of a size choice for this many players: bigger for many players, and half as big again on a globe.</summary>
+    public static int SideFor(int sizeTiles, int players, bool globe)
+    {
+        int side = Math.Max(sizeTiles, SkirmishMap.SmallestSide(players));
+        return globe ? SkirmishMap.GlobeSide(side) : side;
+    }
 
     /// <summary>The human plus every computer player whose seat is not closed.</summary>
     public int Players
@@ -376,6 +435,11 @@ public sealed class SkirmishLobby : IMenuFormHost
             if (seat < 1)
             {
                 arranged.Add(control);
+                if (control.Name is "M-SS Map Size Title" or "M-SS Map Size Combo")
+                {
+                    arranged.Add(DayCycleCopy(control));
+                }
+
                 continue;
             }
 
@@ -393,6 +457,25 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
 
         return arranged;
+    }
+
+    /// <summary>
+    /// The day and night row: a copy of a map size control (its words or its drop-down), one row
+    /// higher, in the empty part of the map panel between the map type and the map size.
+    /// </summary>
+    private static UiControl DayCycleCopy(UiControl sizeControl)
+    {
+        UiRect rect = sizeControl.Rect;
+        float rise = (rect.Bottom - rect.Top) * 1.35f;
+        bool title = sizeControl.Name == "M-SS Map Size Title";
+        return sizeControl with
+        {
+            Name = title ? DayCycleTitle : DayCycleCombo,
+            Id = sizeControl.Id + (title ? 900000 : 900001),
+            Rect = new UiRect(rect.Left, rect.Top - rise, rect.Right, rect.Bottom - rise),
+            TooltipId = 0,
+            TextId = 0,
+        };
     }
 
     /// <inheritdoc/>
@@ -428,6 +511,10 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <inheritdoc/>
     public string? TextOf(UiControl control)
     {
+        if (control.Name == DayCycleTitle)
+        {
+            return "Day/Night";
+        }
 
         if (control.Name == MapTypeButton)
         {
@@ -462,13 +549,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         if (control.Name == "M-SS Map Size Combo")
         {
             selected = _size;
-            string[] labels = Array.ConvertAll(Sizes, size => size.Label);
-            if (Tiles > Sizes[_size].Tiles)
-            {
-                labels[_size] = $"{Tiles} x {Tiles} (for {Players} players)";
-            }
-
-            return labels;
+            return SizeChoices(_size, Players, Globe);
         }
 
         if (control.Name == DifficultyLabel)
@@ -488,7 +569,8 @@ public sealed class SkirmishLobby : IMenuFormHost
         switch (control.Name)
         {
             case GameTypeCombo:
-                return new[] { Text(30245, "Random Map") };
+                selected = Globe ? 1 : 0;
+                return new[] { GameTypes[0], GameTypes[1] };
             case StartAgeCombo:
                 selected = _startAge;
                 return AgeList(0);
@@ -498,7 +580,10 @@ public sealed class SkirmishLobby : IMenuFormHost
                 return AgeList(_startAge);
             case PopulationCombo:
                 selected = _population;
-                return Array.ConvertAll(PopulationLimits, limit => limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return Array.ConvertAll(PopulationLimits, limit => limit > 0 ? limit.ToString(System.Globalization.CultureInfo.InvariantCulture) : "No limit");
+            case DayCycleCombo:
+                selected = _dayCycle;
+                return Array.ConvertAll(DayCycles, minutes => minutes > 0 ? $"Every {minutes} minutes" : "Off");
             case SpeedCombo:
                 selected = _speed;
                 return Array.ConvertAll(SpeedNames, speed => Text(speed.StringId, speed.Fallback));
@@ -528,13 +613,7 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
 
             selected = _nation[seat];
-            var names = new string[Nation.Medieval.Count];
-            for (int i = 0; i < names.Length; i++)
-            {
-                names[i] = Nation.Medieval[i].Name;
-            }
-
-            return names;
+            return Nation.ChoiceNames();
         }
 
         if (seat == 2)
@@ -585,6 +664,9 @@ public sealed class SkirmishLobby : IMenuFormHost
 
         switch (control.Name)
         {
+            case GameTypeCombo:
+                Globe = index == 1;
+                return;
             case StartAgeCombo:
                 _startAge = Math.Clamp(index, 0, AgeNames.Length - 1);
                 _endAge = Math.Max(_endAge, _startAge);
@@ -597,6 +679,9 @@ public sealed class SkirmishLobby : IMenuFormHost
                 return;
             case SpeedCombo:
                 _speed = Math.Clamp(index, 0, SpeedNames.Length - 1);
+                return;
+            case DayCycleCombo:
+                _dayCycle = Math.Clamp(index, 0, DayCycles.Length - 1);
                 return;
         }
 
@@ -612,7 +697,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
         else if (control.Name.Contains("Civilization Combo", StringComparison.Ordinal))
         {
-            _nation[seat] = Math.Clamp(index, 0, Nation.Medieval.Count - 1);
+            _nation[seat] = Nation.ClampChoice(index);
         }
         else if (control.Name.Contains("Name Combo", StringComparison.Ordinal) && seat > 2)
         {

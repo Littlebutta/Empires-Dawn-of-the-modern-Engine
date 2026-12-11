@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using OpenEDMW.Assets.Models;
+using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
 
@@ -112,6 +113,44 @@ public partial class TerrainView
 
         // Model X runs along columns and model Y along rows.
         return new Vector2(-(min.X + max.X) / 2f * scale, -(min.Y + max.Y) / 2f * scale);
+    }
+
+    /// <summary>True when the hangar sits at the low-row end of an airport model and the strip runs toward higher rows.</summary>
+    private const bool HangarAtLowEnd = true;
+
+    /// <summary>
+    /// Tells the simulation where an airport's runway lies: along the long side of the model, from
+    /// just off the hangar to near the strip's far end, in tiles from the building's centre.
+    /// </summary>
+    private static void DefineRunway(SimWorld world, int typeId, SceneryModel model)
+    {
+        if (model.Model.Frames.Count == 0)
+        {
+            world.DefineAirbase(typeId);
+            return;
+        }
+
+        float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
+        System.Numerics.Vector3 min = model.Model.Frames[0].BoundsMin * scale;
+        System.Numerics.Vector3 max = model.Model.Frames[0].BoundsMax * scale;
+        float lengthX = max.X - min.X;
+        float lengthY = max.Y - min.Y;
+        bool alongRows = lengthY >= lengthX;
+        float half = (alongRows ? lengthY : lengthX) / 2f;
+        if (half < 1.5f)
+        {
+            world.DefineAirbase(typeId);
+            return;
+        }
+
+        // The building stands at the model's middle (see ModelCentreOffset).
+        float sign = HangarAtLowEnd ? 1f : -1f;
+        float from = -sign * Math.Max(0.5f, half - 1.5f);
+        float to = sign * Math.Max(1f, half - 0.5f);
+        FixVector2 Point(float along) => alongRows
+            ? new FixVector2(Fix64.Zero, Fix64.FromFloatData(along))
+            : new FixVector2(Fix64.FromFloatData(along), Fix64.Zero);
+        world.DefineAirbase(typeId, Point(from), Point(to));
     }
 
     /// <summary>The ground plan of a model and its parts (first frame), in model units.</summary>

@@ -35,7 +35,7 @@ public partial class TerrainView
             return MovingPart.Turret;
         }
 
-        return name.Equals("wheel", StringComparison.OrdinalIgnoreCase) || name.StartsWith("wheel_", StringComparison.OrdinalIgnoreCase)
+        return name.StartsWith("wheel", StringComparison.OrdinalIgnoreCase)
             ? MovingPart.Wheel
             : MovingPart.Fixed;
     }

@@ -150,6 +150,12 @@ public partial class TerrainView
             return;
         }
 
+        if (_world.IsHerdPlayer(player))
+        {
+            RunHerdComputer(player);
+            return;
+        }
+
         // Citizens at work on each resource, so idle ones go where the fewest hands are for the need.
         var workers = new Dictionary<ResourceKind, int>();
         var workersOn = new Dictionary<ResourceKind, List<int>>();

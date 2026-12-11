@@ -845,6 +845,7 @@ void fragment() {
 
     private void UpdateCamera()
     {
+        WrapCameraTarget();
         _pitch = Math.Clamp(_pitch, 0.08f, 1.5f);
         _distance = Math.Clamp(_distance, 2f, 3000f);
         var offset = new Vector3(

@@ -205,6 +205,12 @@ public sealed partial class SimWorld
             sight = sight * Fix64.FromRatio(3, 2);
         }
 
+        if (IsNight)
+        {
+            // Everyone sees a tenth less by night.
+            sight = sight * NightSightFactor;
+        }
+
         return IsInDarkness(_owner[unit]) ? sight / Fix64.FromInt(2) : sight;
     }
 
@@ -293,8 +299,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 dx = _nodeX[node] - _x[camp];
-            Fix64 dy = _nodeY[node] - _y[camp];
+            Fix64 dx = DeltaX(_x[camp], _nodeX[node]);
+            Fix64 dy = DeltaY(_y[camp], _nodeY[node]);
             Fix64 squared = (dx * dx) + (dy * dy);
             if (squared <= best)
             {
@@ -319,6 +325,7 @@ public sealed partial class SimWorld
         ReleaseWallCells(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];
+        OnHerdKill(killer, unit);
         if (killer >= 0 && killer < _owner.Count && _carryCapacity[unit] > 0 && HasPower(_owner[killer], CivPowers.Bondservants))
         {
             int centre = TownCentreOf(_owner[killer]);

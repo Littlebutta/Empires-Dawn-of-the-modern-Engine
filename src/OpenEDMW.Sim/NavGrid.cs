@@ -46,7 +46,11 @@ public sealed class NavGrid
     /// Optional walking speed of each cell in thousandths of a unit's normal speed (see
     /// <see cref="SpeedForSlope"/>); values are clamped to <see cref="SlowestSpeed"/>..<see cref="FullSpeed"/>.
     /// </param>
-    public NavGrid(int width, int height, bool[] walkable, int[]? speedPermille = null)
+    /// <param name="wraps">
+    /// True for a globe map: the east edge joins the west edge and the north edge joins the south,
+    /// so cell coordinates past an edge stand for the cell on the far side.
+    /// </param>
+    public NavGrid(int width, int height, bool[] walkable, int[]? speedPermille = null, bool wraps = false)
     {
         if (width <= 0 || height <= 0 || walkable.Length != width * height)
         {
@@ -60,6 +64,7 @@ public sealed class NavGrid
 
         Width = width;
         Height = height;
+        Wraps = wraps;
         _walkable = (bool[])walkable.Clone();
         _cost = new int[walkable.Length];
         _cameFrom = new int[walkable.Length];
@@ -83,8 +88,10 @@ public sealed class NavGrid
     public List<(int X, int Y)> BlockCells(IEnumerable<(int X, int Y)> cells)
     {
         var closed = new List<(int X, int Y)>();
-        foreach ((int x, int y) in cells)
+        foreach ((int rawX, int rawY) in cells)
         {
+            int x = WrapX(rawX);
+            int y = WrapY(rawY);
             if ((uint)x < (uint)Width && (uint)y < (uint)Height && _walkable[(y * Width) + x])
             {
                 _walkable[(y * Width) + x] = false;
@@ -105,8 +112,10 @@ public sealed class NavGrid
     public void OpenCells(IEnumerable<(int X, int Y)> cells)
     {
         bool changed = false;
-        foreach ((int x, int y) in cells)
+        foreach ((int rawX, int rawY) in cells)
         {
+            int x = WrapX(rawX);
+            int y = WrapY(rawY);
             if ((uint)x < (uint)Width && (uint)y < (uint)Height && !_walkable[(y * Width) + x])
             {
                 _walkable[(y * Width) + x] = true;
@@ -130,6 +139,8 @@ public sealed class NavGrid
     /// </summary>
     public void SetGate(int x, int y, int owner)
     {
+        x = WrapX(x);
+        y = WrapY(y);
         if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
         {
             return;
@@ -163,8 +174,17 @@ public sealed class NavGrid
     public bool IsGateCell(int x, int y) => GetGateOwner(x, y) >= 0;
 
     /// <summary>The player whose gate is on a cell, or -1.</summary>
-    public int GetGateOwner(int x, int y) =>
-        _gateOwner is not null && (uint)x < (uint)Width && (uint)y < (uint)Height ? _gateOwner[(y * Width) + x] : -1;
+    public int GetGateOwner(int x, int y)
+    {
+        if (_gateOwner is null)
+        {
+            return -1;
+        }
+
+        x = WrapX(x);
+        y = WrapY(y);
+        return (uint)x < (uint)Width && (uint)y < (uint)Height ? _gateOwner[(y * Width) + x] : -1;
+    }
 
     /// <summary>True when units of the players in <paramref name="passMask"/> may stand on a cell: it is open, or one of their gates.</summary>
     public bool CanEnter(int x, int y, int passMask)
@@ -189,6 +209,8 @@ public sealed class NavGrid
             return GetRegion(x, y);
         }
 
+        x = WrapX(x);
+        y = WrapY(y);
         if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
         {
             return -1;
@@ -206,26 +228,82 @@ public sealed class NavGrid
     /// <summary>Number of cells along X.</summary>
     public int Width { get; }
 
+    /// <summary>
+    /// True on a globe map, where walking off one edge comes back in at the opposite one. Every
+    /// method then takes cell coordinates past an edge as the cell on the far side.
+    /// </summary>
+    public bool Wraps { get; }
+
+    /// <summary>On a globe map, the column brought into 0..<see cref="Width"/>-1; otherwise unchanged.</summary>
+    public int WrapX(int x) => Wraps ? (((x % Width) + Width) % Width) : x;
+
+    /// <summary>On a globe map, the row brought into 0..<see cref="Height"/>-1; otherwise unchanged.</summary>
+    public int WrapY(int y) => Wraps ? (((y % Height) + Height) % Height) : y;
+
+    /// <summary>The shortest step count from column <paramref name="from"/> to <paramref name="to"/>, going round the globe when that is shorter.</summary>
+    public int StepX(int from, int to)
+    {
+        int d = to - from;
+        if (Wraps)
+        {
+            d = ((d % Width) + Width) % Width;
+            if (d > Width / 2)
+            {
+                d -= Width;
+            }
+        }
+
+        return d;
+    }
+
+    /// <inheritdoc cref="StepX"/>
+    public int StepY(int from, int to)
+    {
+        int d = to - from;
+        if (Wraps)
+        {
+            d = ((d % Height) + Height) % Height;
+            if (d > Height / 2)
+            {
+                d -= Height;
+            }
+        }
+
+        return d;
+    }
+
     /// <summary>Number of cells along Y.</summary>
     public int Height { get; }
 
     /// <summary>True when the cell exists and units may stand on it.</summary>
-    public bool IsWalkable(int x, int y) =>
-        (uint)x < (uint)Width && (uint)y < (uint)Height && _walkable[(y * Width) + x];
+    public bool IsWalkable(int x, int y)
+    {
+        x = WrapX(x);
+        y = WrapY(y);
+        return (uint)x < (uint)Width && (uint)y < (uint)Height && _walkable[(y * Width) + x];
+    }
 
     /// <summary>
     /// Number of the connected piece of walkable ground a cell belongs to, or -1 for a blocked
     /// cell. Two cells can reach each other exactly when their regions are equal.
     /// </summary>
-    public int GetRegion(int x, int y) =>
-        (uint)x < (uint)Width && (uint)y < (uint)Height ? _region[(y * Width) + x] : -1;
+    public int GetRegion(int x, int y)
+    {
+        x = WrapX(x);
+        y = WrapY(y);
+        return (uint)x < (uint)Width && (uint)y < (uint)Height ? _region[(y * Width) + x] : -1;
+    }
 
     /// <summary>
     /// Walking speed on a cell in thousandths of a unit's normal speed; <see cref="FullSpeed"/> on
     /// level ground and outside the map.
     /// </summary>
-    public int GetSpeedPermille(int x, int y) =>
-        _speed is not null && (uint)x < (uint)Width && (uint)y < (uint)Height ? _speed[(y * Width) + x] : FullSpeed;
+    public int GetSpeedPermille(int x, int y)
+    {
+        x = WrapX(x);
+        y = WrapY(y);
+        return _speed is not null && (uint)x < (uint)Width && (uint)y < (uint)Height ? _speed[(y * Width) + x] : FullSpeed;
+    }
 
     /// <summary>
     /// The walking speed for a cell from the ground heights at its four corners (heights use the
@@ -259,8 +337,8 @@ public sealed class NavGrid
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == radius && IsWalkable(x + dx, y + dy))
                     {
-                        foundX = x + dx;
-                        foundY = y + dy;
+                        foundX = WrapX(x + dx);
+                        foundY = WrapY(y + dy);
                         return true;
                     }
                 }
@@ -290,8 +368,8 @@ public sealed class NavGrid
             return false;
         }
 
-        x = Math.Clamp(x, 0, Width - 1);
-        y = Math.Clamp(y, 0, Height - 1);
+        x = Wraps ? WrapX(x) : Math.Clamp(x, 0, Width - 1);
+        y = Wraps ? WrapY(y) : Math.Clamp(y, 0, Height - 1);
         int limit = Math.Min(maxRadius, Math.Max(Width, Height));
         for (int radius = 0; radius <= limit; radius++)
         {
@@ -303,8 +381,8 @@ public sealed class NavGrid
                 {
                     if (GetRegion(x + dx, y + dy, passMask) == region)
                     {
-                        foundX = x + dx;
-                        foundY = y + dy;
+                        foundX = WrapX(x + dx);
+                        foundY = WrapY(y + dy);
                         return true;
                     }
                 }
@@ -333,6 +411,10 @@ public sealed class NavGrid
             passMask = 0;
         }
 
+        startX = WrapX(startX);
+        startY = WrapY(startY);
+        goalX = WrapX(goalX);
+        goalY = WrapY(goalY);
         if (!CanEnter(startX, startY, passMask)
             || !CanEnter(goalX, goalY, passMask)
             || GetRegion(startX, startY, passMask) != GetRegion(goalX, goalY, passMask))
@@ -388,8 +470,8 @@ public sealed class NavGrid
             int cy = current / Width;
             foreach ((int dx, int dy) in Neighbours)
             {
-                int nx = cx + dx;
-                int ny = cy + dy;
+                int nx = WrapX(cx + dx);
+                int ny = WrapY(cy + dy);
                 if (!CanEnter(nx, ny, passMask))
                 {
                     continue;
@@ -456,8 +538,8 @@ public sealed class NavGrid
                 for (int side = 0; side < 4; side++)
                 {
                     (int dx, int dy) = Neighbours[side];
-                    int nx = x + dx;
-                    int ny = y + dy;
+                    int nx = WrapX(x + dx);
+                    int ny = WrapY(y + dy);
                     if (CanEnter(nx, ny, passMask) && region[(ny * Width) + nx] < 0)
                     {
                         region[(ny * Width) + nx] = next;
@@ -472,10 +554,10 @@ public sealed class NavGrid
         return region;
     }
 
-    private static int Heuristic(int x, int y, int goalX, int goalY)
+    private int Heuristic(int x, int y, int goalX, int goalY)
     {
-        int dx = Math.Abs(x - goalX);
-        int dy = Math.Abs(y - goalY);
+        int dx = Math.Abs(StepX(goalX, x));
+        int dy = Math.Abs(StepY(goalY, y));
         return (StraightCost * Math.Max(dx, dy)) + ((DiagonalCost - StraightCost) * Math.Min(dx, dy));
     }
 }

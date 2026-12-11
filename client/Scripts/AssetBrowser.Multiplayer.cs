@@ -273,7 +273,7 @@ public partial class AssetBrowser
         {
             SeatInfo seat = players[i];
             colors.Add(SkirmishLobby.Palette[Math.Clamp(seat.Color, 0, SkirmishLobby.Palette.Count - 1)]);
-            nations.Add(Math.Clamp(seat.Nation, 0, Nation.Medieval.Count - 1));
+            nations.Add(Nation.ClampChoice(seat.Nation));
             names.Add(seat.Kind == SeatKind.Computer ? $"Computer {i + 1}" : seat.Name);
             if (seat.Kind == SeatKind.Human && i + 1 != match.LocalPlayer)
             {
@@ -291,7 +291,7 @@ public partial class AssetBrowser
         _terrainView.ComputerDifficulty = options.Difficulty;
         _terrainView.RecordTo = null;
         _replayOrders = null;
-        StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names);
+        StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names, options.Globe);
     }
 
     /// <summary>Leaves the network game, if any: the connection closes and the next match is local.</summary>

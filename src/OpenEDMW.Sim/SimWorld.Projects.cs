@@ -148,7 +148,7 @@ public sealed partial class SimWorld
     private int AttackOf(int unit) => IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit];
 
     /// <summary>A unit's step this tick, a little shorter while it rages.</summary>
-    private Fix64 StepOf(int unit) => PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit]);
+    private Fix64 StepOf(int unit) => HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit]));
 
     private void UseProject(PlayerCommand command)
     {
@@ -272,7 +272,7 @@ public sealed partial class SimWorld
                 for (int node = 0; node < _nodeKind.Count; node++)
                 {
                     if ((ResourceKind)_nodeKind[node] == ResourceKind.Wood && _nodeAmount[node] > 0 && _nodeHome[node] < 0
-                        && new FixVector2(_nodeX[node] - at.X, _nodeY[node] - at.Y).Length <= StormRadius)
+                        && new FixVector2(DeltaX(at.X, _nodeX[node]), DeltaY(at.Y, _nodeY[node])).Length <= StormRadius)
                     {
                         _nodeAmount[node] = 0;
                         opened.Add((_nodeX[node].FloorToInt(), _nodeY[node].FloorToInt()));
@@ -396,12 +396,12 @@ public sealed partial class SimWorld
             {
                 int dx = x - centreX;
                 int dy = y - centreY;
-                if (((x + y) & 1) != 0 || (dx * dx) + (dy * dy) > ForestRadius * ForestRadius || !Grid.IsWalkable(x, y) || IsCellTaken(x, y))
+                if (((x + y) & 1) != 0 || (dx * dx) + (dy * dy) > ForestRadius * ForestRadius || !Grid.IsWalkable(x, y) || IsCellTaken(Grid.WrapX(x), Grid.WrapY(y)))
                 {
                     continue;
                 }
 
-                cells.Add((x, y));
+                cells.Add((Grid.WrapX(x), Grid.WrapY(y)));
             }
         }
 
@@ -444,15 +444,19 @@ public sealed partial class SimWorld
             int centreX = light.Centre.X.FloorToInt();
             int centreY = light.Centre.Y.FloorToInt();
             Fix64 squared = light.Radius * light.Radius;
-            for (int y = Math.Max(0, centreY - reach); y <= Math.Min(Grid.Height - 1, centreY + reach); y++)
+            int firstY = Wraps ? centreY - reach : Math.Max(0, centreY - reach);
+            int lastY = Wraps ? centreY + reach : Math.Min(Grid.Height - 1, centreY + reach);
+            int firstX = Wraps ? centreX - reach : Math.Max(0, centreX - reach);
+            int lastX = Wraps ? centreX + reach : Math.Min(Grid.Width - 1, centreX + reach);
+            for (int y = firstY; y <= lastY; y++)
             {
-                for (int x = Math.Max(0, centreX - reach); x <= Math.Min(Grid.Width - 1, centreX + reach); x++)
+                for (int x = firstX; x <= lastX; x++)
                 {
                     Fix64 offsetX = Fix64.FromInt(x) + half - light.Centre.X;
                     Fix64 offsetY = Fix64.FromInt(y) + half - light.Centre.Y;
                     if ((offsetX * offsetX) + (offsetY * offsetY) <= squared)
                     {
-                        map[(y * Grid.Width) + x] = FogVisible;
+                        map[(Grid.WrapY(y) * Grid.Width) + Grid.WrapX(x)] = FogVisible;
                     }
                 }
             }
@@ -479,7 +483,7 @@ public sealed partial class SimWorld
         var found = new List<int>();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
-            if (_alive[unit] && new FixVector2(_x[unit] - at.X, _y[unit] - at.Y).Length <= radius + _radius[unit])
+            if (_alive[unit] && new FixVector2(DeltaX(at.X, _x[unit]), DeltaY(at.Y, _y[unit])).Length <= radius + _radius[unit])
             {
                 found.Add(unit);
             }
@@ -728,8 +732,8 @@ public sealed partial class SimWorld
             return false;
         }
 
-        Fix64 dx = _x[shot.Target] - shot.TargetAt.X;
-        Fix64 dy = _y[shot.Target] - shot.TargetAt.Y;
+        Fix64 dx = DeltaX(shot.TargetAt.X, _x[shot.Target]);
+        Fix64 dy = DeltaY(shot.TargetAt.Y, _y[shot.Target]);
         return (dx * dx) + (dy * dy) > Fix64.One;
     }
 
