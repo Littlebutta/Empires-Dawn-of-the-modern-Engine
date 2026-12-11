@@ -533,7 +533,7 @@ public partial class AssetBrowser
         }
 
         LoadSceneryTables();
-        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams);
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams, _terrainView.Rules.Variant == GameVariant.Action);
         IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte cliff = grass;

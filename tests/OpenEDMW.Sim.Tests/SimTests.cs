@@ -302,6 +302,20 @@ public class SimTests
     }
 
     [Fact]
+    public void Action_maps_start_everyone_with_twenty_citizens_and_a_scout()
+    {
+        SkirmishMap builder = SkirmishMap.Generate(42, 96, 3);
+        SkirmishMap action = SkirmishMap.Generate(42, 96, 3, actionStart: true);
+        for (int player = 1; player <= 3; player++)
+        {
+            Assert.Equal(SkirmishMap.CitizensPerPlayer, builder.Objects.Count(o => o.Kind == MapObjectKind.Citizen && o.Player == player));
+            Assert.Equal(0, builder.Objects.Count(o => o.Kind == MapObjectKind.Scout && o.Player == player));
+            Assert.Equal(SkirmishMap.ActionCitizensPerPlayer, action.Objects.Count(o => o.Kind == MapObjectKind.Citizen && o.Player == player));
+            Assert.Equal(1, action.Objects.Count(o => o.Kind == MapObjectKind.Scout && o.Player == player));
+        }
+    }
+
+    [Fact]
     public void Skirmish_maps_are_repeatable_and_give_every_player_a_fair_start()
     {
         SkirmishMap map = SkirmishMap.Generate(42, 96, 3);
