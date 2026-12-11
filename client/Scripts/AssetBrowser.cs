@@ -79,6 +79,7 @@ public partial class AssetBrowser : Control
         BuildInterface();
         BuildMenu();
         GameSettings.Load();
+        ApplyGraphicsArguments();
         GameSettings.Changed += () => _music?.SetVolume(GameSettings.MusicFactor);
 
         // Automated checks keep their window as it is asked for on the command line.
@@ -1226,6 +1227,13 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunPlayTest(playPlayer, playColumn, playRow));
         }
 
+        string[] ships = (GetArgument("--hd-ships=") ?? string.Empty).Split(',');
+        if (ships.Length >= 2 && int.TryParse(ships[0], out int shipCount)
+            && float.TryParse(ships[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float shipView))
+        {
+            GD.Print(_terrainView.RunShipTest(shipCount, shipView));
+        }
+
         string? trainTest = GetArgument("--play-train=");
         if (trainTest is not null && int.TryParse(trainTest, NumberStyles.Integer, CultureInfo.InvariantCulture, out int trainCount))
         {
@@ -1348,8 +1356,17 @@ public partial class AssetBrowser : Control
 
         string? frameText = GetArgument("--frames=");
         int frames = int.TryParse(frameText, out int parsed) ? parsed : 20;
+        string[] blast = (GetArgument("--hd-blast=") ?? string.Empty).Split(',');
         for (int i = 0; i < frames; i++)
         {
+            if (blast.Length >= 3 && i == Math.Max(0, frames - (blast.Length > 3 && int.TryParse(blast[3], out int before) ? before : 15))
+                && float.TryParse(blast[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float blastColumn)
+                && float.TryParse(blast[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float blastRow)
+                && float.TryParse(blast[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float blastSize))
+            {
+                _terrainView.TestExplosion(blastColumn, blastRow, blastSize);
+            }
+
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         }
 

@@ -51,6 +51,23 @@ public static class GameSettings
     /// <summary>Raised after the settings were put in place, so music and sounds can follow.</summary>
     public static event Action? Changed;
 
+    /// <summary>Raised when the graphics settings change (F2 or the Video tab), so the map view can follow.</summary>
+    public static event Action? GraphicsChanged;
+
+    /// <summary>HD graphics on (F2 switches); off is the original game's look.</summary>
+    public static bool Hd { get; set; }
+
+    /// <summary>The finer HD choices from the Video tab; they only count while <see cref="Hd"/> is on.</summary>
+    public static HdOptions HdChoices { get; set; } = HdOptions.Default;
+
+    /// <summary>Switches between the original look and HD, keeps the choice and lets the view know.</summary>
+    public static void ToggleHd()
+    {
+        Hd = !Hd;
+        Save();
+        GraphicsChanged?.Invoke();
+    }
+
     /// <summary>Reads the saved settings, if any.</summary>
     public static void Load()
     {
@@ -67,6 +84,8 @@ public static class GameSettings
         Ambience = (bool)file.GetValue("audio", "ambience", Ambience);
         EdgeScrollSpeed = Math.Clamp((int)file.GetValue("interface", "edge_scroll", EdgeScrollSpeed), 0, 10);
         KeyScrollSpeed = Math.Clamp((int)file.GetValue("interface", "key_scroll", KeyScrollSpeed), 1, 10);
+        Hd = (bool)file.GetValue("video", "hd", Hd);
+        HdChoices = HdOptions.Read(file, HdChoices);
     }
 
     /// <summary>Writes the settings.</summary>
@@ -80,6 +99,8 @@ public static class GameSettings
         file.SetValue("audio", "ambience", Ambience);
         file.SetValue("interface", "edge_scroll", EdgeScrollSpeed);
         file.SetValue("interface", "key_scroll", KeyScrollSpeed);
+        file.SetValue("video", "hd", Hd);
+        HdChoices.Write(file);
         file.Save(FilePath);
     }
 
@@ -98,6 +119,7 @@ public static class GameSettings
         SetBus(SoundBus, SoundVolume);
         SetBus(AmbientBus, Ambience ? SoundVolume : 0);
         Changed?.Invoke();
+        GraphicsChanged?.Invoke();
     }
 
     /// <summary>The audio bus of the music.</summary>

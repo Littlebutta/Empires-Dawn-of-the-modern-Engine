@@ -44,6 +44,7 @@ public partial class TerrainView
     private void UpdateSky()
     {
         UpdateDayNight();
+        UpdateHd((float)GetProcessDeltaTime());
         if (_environment is not null)
         {
             // Clear around the spot in view, thick by a few view distances away.

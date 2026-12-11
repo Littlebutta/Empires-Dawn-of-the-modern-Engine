@@ -199,6 +199,7 @@ void fragment() {
 
         BuildScene();
         BuildControls();
+        SetUpHd();
         UpdateCamera();
     }
 
@@ -276,7 +277,10 @@ void fragment() {
         if (hasWater)
         {
             ShowGameWater(imageLoader);
+            PrepareHdWater();
         }
+
+        PrepareHdTerrain(terrain);
 
         _waterBox.Disabled = !hasWater;
         _water.Visible = hasWater && _waterBox.ButtonPressed;
@@ -443,8 +447,10 @@ void fragment() {
         Color teamColor,
         List<(ArrayMesh Mesh, Transform3D Local)> parts,
         int nextFrame = -1,
-        List<string>? partNames = null)
+        List<string>? partNames = null,
+        bool? floating = null)
     {
+        floating ??= IsFloatingModel(model.Name, fallbackTextureName);
         Texture2D? shared = null;
         foreach (CemMaterial material in model.Materials)
         {
@@ -491,6 +497,10 @@ void fragment() {
                 shaderMaterial.SetShaderParameter("has_texture", texture is not null);
                 shaderMaterial.SetShaderParameter("mode", mode);
                 shaderMaterial.SetShaderParameter("team_color", teamColor);
+                if (floating == true)
+                {
+                    shaderMaterial.SetShaderParameter("floats", true);
+                }
                 if (texture is not null)
                 {
                     shaderMaterial.SetShaderParameter("albedo_texture", texture);
@@ -508,7 +518,7 @@ void fragment() {
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames);
+            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames, floating);
         }
     }
 
