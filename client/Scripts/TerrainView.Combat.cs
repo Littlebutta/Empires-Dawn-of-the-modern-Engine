@@ -48,16 +48,18 @@ public partial class TerrainView
 
         Fix64 shotSpeed = Fix64.Zero;
         int shotType = 0;
-        if (model.AttackRange > 2.5f && model.ProjectileId > 0)
+        // A cannon with no shot of its own in the tables (tanks, field guns) fires a shell that flies.
+        int projectile = model.ProjectileId > 0 ? model.ProjectileId : IsCannon(model) ? ShellFor(model) : 0;
+        if (model.AttackRange > 2.5f && projectile > 0)
         {
             float tilesPerSecond = 10f;
-            if (_resolveScenery?.Invoke(model.ProjectileId) is { Speed: > 0.01f } shot && float.IsFinite(shot.Speed))
+            if (_resolveScenery?.Invoke(projectile) is { Speed: > 0.01f } shot && float.IsFinite(shot.Speed))
             {
                 tilesPerSecond = shot.Speed * ProjectileSpeedScale;
             }
 
             shotSpeed = Fix64.FromFloatData(tilesPerSecond / SimWorld.TicksPerSecond);
-            shotType = model.ProjectileId;
+            shotType = projectile;
         }
 
         return new UnitStats(
@@ -116,6 +118,7 @@ public partial class TerrainView
 
         IReadOnlyList<Projectile> shots = _world.Projectiles;
         int shown = 0;
+        _shotsNow.Clear();
         foreach (Projectile shot in shots)
         {
             List<(ArrayMesh Mesh, Transform3D Local)>? parts = ShotMeshes(shot.Type);
@@ -169,6 +172,9 @@ public partial class TerrainView
             float arc = start.DistanceTo(end) * ShotArc;
             Vector3 Along(float t) => start.Lerp(end, t) + (Vector3.Up * arc * 4f * t * (1f - t));
             Vector3 here = Along(part);
+            // Where it will come down if it misses: where the target stood when it was fired.
+            Vector2 aimed = ToVector(shot.TargetAt);
+            _shotsNow[(shot.Shooter, shot.LaunchTick)] = (end, ToWorld(aimed.X, aimed.Y, GroundHeight(aimed.X, aimed.Y)), shot.Type, shot.Target);
             Vector3 ahead = Along(Math.Min(1f, part + 0.02f)) - here;
             node.Visible = true;
             node.Position = here;
@@ -183,11 +189,29 @@ public partial class TerrainView
         {
             _shotNodes[i].Visible = false;
         }
+
+        // Shots that were in the air last frame and are gone now have landed: shells burst.
+        foreach (((int Shooter, int Launch) key, (Vector3 End, Vector3 Aimed, int Type, int Target) landed) in _shotsBefore)
+        {
+            if (!_shotsNow.ContainsKey(key) && IsBurstingShot(landed.Type))
+            {
+                Vector3 at = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing ? landed.Aimed : landed.End;
+                ShowExplosion(at, landed.Type is DirectShellType or LobbedShellType ? 1f : 0.75f);
+            }
+        }
+
+        (_shotsBefore, _shotsNow) = (_shotsNow, _shotsBefore);
     }
+
+    private Dictionary<(int Shooter, int Launch), (Vector3 End, Vector3 Aimed, int Type, int Target)> _shotsNow = new();
+    private Dictionary<(int Shooter, int Launch), (Vector3 End, Vector3 Aimed, int Type, int Target)> _shotsBefore = new();
 
     private float ShotScale(int type) => _resolveScenery?.Invoke(type) is { Scale: > 0f } model ? model.Scale : 1f;
 
     /// <summary>The meshes of a shot's model, built once per type; null when the install has no model for it.</summary>
+    /// <summary>"Cannon Ball Small", drawn for shells that have no model of their own.</summary>
+    private const int StandInShellType = 323;
+
     private List<(ArrayMesh Mesh, Transform3D Local)>? ShotMeshes(int type)
     {
         if (_shotMeshes.TryGetValue(type, out List<(ArrayMesh Mesh, Transform3D Local)>? cached))
@@ -204,6 +228,12 @@ public partial class TerrainView
             {
                 parts = null;
             }
+        }
+
+        // Shells the install has no model for fly as the game's small cannon ball, so they can be seen.
+        if (parts is null && type != StandInShellType && IsBurstingShot(type))
+        {
+            parts = ShotMeshes(StandInShellType);
         }
 
         _shotMeshes[type] = parts;
@@ -251,6 +281,8 @@ public partial class TerrainView
             theirs.Add(_world.SpawnUnit(2, secondType, far, Fix64.FromFloatData(second.Speed * SpeedScale), StatsFor(second)));
         }
 
+        DefineGunHandling(_world, firstType, first);
+        DefineGunHandling(_world, secondType, second);
         AddTrainedUnits();
         _fighters.Clear();
         _fighters.Add(mine[0]);
@@ -281,7 +313,9 @@ public partial class TerrainView
         Issue(new PlayerCommand(_world.Tick + 1, 2, CommandType.Attack, theirs.ToArray(), FixVector2.Zero, mine[0]));
         FocusOn(home.X + 11f, home.Y + 3f, 22f);
         UnitStats a = StatsFor(first);
-        return $"Fight test: {count} x '{first.Name}' (wind-up {a.AttackWindupTicks}, rest {a.AttackCooldownTicks} ticks, shot {a.ProjectileType}) "
+        AnimationRange swing = first.AttackAnimation;
+        return $"Fight test: {count} x '{first.Name}' (wind-up {a.AttackWindupTicks}, rest {a.AttackCooldownTicks} ticks, shot {a.ProjectileType}, "
+            + $"attack frames {(swing.IsValid ? $"{swing.FirstFrame}-{swing.LastFrame}" : "none")} of {first.Model.Frames.Count}) "
             + $"against {count} x '{second.Name}'";
     }
 }

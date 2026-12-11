@@ -827,6 +827,7 @@ public sealed partial class SimWorld
         MixRuleState(Mix);
         MixAirState(Mix);
         MixStanceState(Mix);
+        MixAimState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1346,6 +1347,9 @@ public sealed partial class SimWorld
         {
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
+            // A tank's turret or a gun's barrel swings onto the target before it may fire (starting
+            // from where the unit faced before it turned to the target).
+            bool aimed = AimAt(unit, delta);
             Face(unit, delta);
             if (_engageWait[unit] > 0)
             {
@@ -1354,7 +1358,7 @@ public sealed partial class SimWorld
                 return;
             }
 
-            if (_cooldownLeft[unit] == 0)
+            if (_cooldownLeft[unit] == 0 && aimed)
             {
                 _lastAttackTick[unit] = Tick;
                 if (_windupTicks[unit] == 0)
@@ -1419,6 +1423,14 @@ public sealed partial class SimWorld
         });
     }
 
+    private readonly SortedSet<int> _burstingShots = new();
+
+    /// <summary>How close to where a shell lands its target must still be to take half its damage, in tiles.</summary>
+    private static readonly Fix64 BurstReach = Fix64.FromRatio(5, 4);
+
+    /// <summary>Marks a shot type as a shell that bursts: one that misses its moving target still hurts it if it lands close by.</summary>
+    public void DefineBurstingShot(int shotType) => _burstingShots.Add(shotType);
+
     /// <summary>Shots that reach their target this tick hit it, if it still lives.</summary>
     private void LandProjectiles()
     {
@@ -1432,6 +1444,14 @@ public sealed partial class SimWorld
                 {
                     _hitter = shot.Shooter;
                     Damage(shot.Target, shot.Damage);
+                    _hitter = -1;
+                }
+                else if (_alive[shot.Target] && _burstingShots.Contains(shot.Type)
+                    && new FixVector2(_x[shot.Target] - shot.TargetAt.X, _y[shot.Target] - shot.TargetAt.Y).Length <= BurstReach + _radius[shot.Target])
+                {
+                    // A shell that lands beside its target still hurts it with its blast.
+                    _hitter = shot.Shooter;
+                    Damage(shot.Target, Math.Max(1, shot.Damage / 2));
                     _hitter = -1;
                 }
 

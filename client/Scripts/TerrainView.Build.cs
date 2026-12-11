@@ -434,6 +434,7 @@ public partial class TerrainView
                         item.Cost.Gold,
                         Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
                     world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
+                    DefineGunHandling(world, item.TypeId, model);
 
                     // Room on the ground from the object table (a citizen 0.3 tiles, a tank 1.75 by 1).
                     if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)
@@ -1290,6 +1291,7 @@ public partial class TerrainView
             // Nobody trains the other mode; it only comes from changing.
             world.DefineUnitType(new UnitType(
                 otherId, StatsFor(other), Fix64.FromFloatData(Math.Max(0f, other.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+            DefineGunHandling(world, otherId, other);
             if (other.FootprintX > 0f && other.FootprintY > 0f && other.FootprintX < 8f)
             {
                 world.DefineUnitRadius(otherId, Fix64.FromFloatData((other.FootprintX + other.FootprintY) / 4f));

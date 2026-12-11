@@ -114,6 +114,9 @@ public partial class TerrainView
         /// <summary>True once <see cref="Smoothed"/> holds a place.</summary>
         public bool SmoothedSet { get; set; }
 
+        /// <summary>Seconds since a cannon last fired, for its kick; negative when at rest.</summary>
+        public double RecoilTime { get; set; } = -1.0;
+
         public bool WasMoving { get; set; }
 
         /// <summary>One node per model part, used while the play test runs so each unit can animate on its own.</summary>
@@ -520,6 +523,7 @@ public partial class TerrainView
                 var position = new FixVector2(Fix64.FromFloatData(item.X), Fix64.FromFloatData(item.Y));
                 SceneryModel model = group.Model;
                 UnitStats stats = StatsFor(model);
+                DefineGunHandling(_world, item.TypeId, model);
                 int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
                 if (model.FamilyId == CitizenFamily)
                 {
@@ -1283,7 +1287,12 @@ public partial class TerrainView
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             Vector2 step = unit.Current - unit.Previous;
             bool heavy = IsHeavyVehicle(unit.Group) && !aircraft;
-            if (fighting || (heavy && moving))
+            if (fighting && !unit.Group.HasTurret && _world.AimsGun(id))
+            {
+                // A field gun's barrel is the gun: the whole piece turns as the simulation aims it.
+                step = ToVector(_world.GetAim(id));
+            }
+            else if (fighting || (heavy && moving))
             {
                 // A unit that stands and fights turns to face its target; a tank or gun on the move
                 // faces where it is heading, not the little shoves of a crowd.
@@ -1308,6 +1317,10 @@ public partial class TerrainView
                 {
                     // A tank keeps its hull still and swings its turret onto the target.
                     unit.TurretWanted = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                }
+                else if (fighting && _world.AimsGun(id))
+                {
+                    unit.Yaw = wanted;
                 }
                 else if (heavy)
                 {
@@ -1350,6 +1363,7 @@ public partial class TerrainView
                 PlayAttackSound(unit, id);
                 if (ShowSwing(unit, id, blend))
                 {
+                    position += RecoilOffset(unit, id, delta);
                     PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
                     ShowGunfire(unit, id, position, unit.ShownHeight);
                     continue;
@@ -1377,6 +1391,7 @@ public partial class TerrainView
                 ShowFrame(unit, IdleFrame(unit));
             }
 
+            position += RecoilOffset(unit, id, delta);
             PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
             if ((fighting || aircraft) && _world.GetTarget(id) >= 0)
             {
