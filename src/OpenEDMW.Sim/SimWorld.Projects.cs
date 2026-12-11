@@ -45,7 +45,7 @@ public sealed partial class SimWorld
     private const int ForestRadius = 3;
 
     /// <summary>A place where the fog stays lifted for a player for good.</summary>
-    private readonly record struct FogLight(int Player, FixVector2 Centre, Fix64 Radius);
+    private readonly record struct FogLight(int Player, FixVector2 Centre, Fix64 Radius, int Until = int.MaxValue);
     private int _prospectAmount = 1500;
     private Fix64 _prospectReach = Fix64.FromInt(2);
 
@@ -376,6 +376,9 @@ public sealed partial class SimWorld
 
             case ProjectKind.NewForest:
                 return PlantForest(at);
+            case ProjectKind.Buddhism:
+                _buddhismUntil[player] = Tick + EffectTicks;
+                return true;
             default:
                 return false;
         }
@@ -434,6 +437,12 @@ public sealed partial class SimWorld
         Fix64 half = Fix64.FromRatio(1, 2);
         foreach (FogLight light in _fogLights)
         {
+            if (light.Until <= Tick)
+            {
+                // A Secret Service report that has run out (StepPowers clears it away).
+                continue;
+            }
+
             if (!_fog.TryGetValue(light.Player, out byte[]? map))
             {
                 map = new byte[Grid.Width * Grid.Height];
