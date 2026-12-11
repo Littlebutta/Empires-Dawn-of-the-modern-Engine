@@ -671,7 +671,8 @@ public partial class TerrainView
     private bool NearView(Vector3 at)
     {
         float reach = EffectReach + _distance;
-        return new Vector2(at.X - _target.X, at.Z - _target.Z).LengthSquared() < reach * reach;
+        Vector3 near = NearCamera(at);
+        return new Vector2(near.X - _target.X, near.Z - _target.Z).LengthSquared() < reach * reach;
     }
 
     /// <summary>Removes every effect (a new match starts).</summary>
