@@ -26,9 +26,12 @@ public sealed class DiplomacyMenu : IMenuFormHost
     /// <summary>What one click on a tribute button adds.</summary>
     public const int TributeStep = 100;
 
-    // The form's own rows are numbered 2 to 16; row 1 is the player's own line.
+    // The form's own rows are numbered 2 to 16; row 1 is the player's own line. Only the first
+    // eight fit inside the window above its buttons, so those show the players scrolled into view.
     private const int FirstRow = 2;
-    private const int LastRow = 16;
+    private const int VisibleRows = 8;
+    private const int LastRow = FirstRow + VisibleRows - 1;
+    private int _scroll;
 
     private static readonly (string Name, ResourceKind Kind)[] Resources =
     {
@@ -58,7 +61,7 @@ public sealed class DiplomacyMenu : IMenuFormHost
         var others = new List<int>();
         foreach (int player in players)
         {
-            if (player != human && player > SimWorld.NeutralPlayer && others.Count <= LastRow - FirstRow)
+            if (player != human && player > SimWorld.NeutralPlayer)
             {
                 others.Add(player);
                 _ally[player] = world.HasDeclaredAlly(human, player) || world.GetTeam(human) > 0 && world.GetTeam(human) == world.GetTeam(player);
@@ -300,16 +303,42 @@ public sealed class DiplomacyMenu : IMenuFormHost
     }
 
     /// <inheritdoc/>
-    public bool Scrolled(int steps) => false;
+    public bool Scrolled(int steps)
+    {
+        int next = Math.Clamp(_scroll + steps, 0, Math.Max(0, _others.Count - VisibleRows));
+        if (next == _scroll)
+        {
+            return false;
+        }
+
+        _scroll = next;
+        return true;
+    }
 
     /// <inheritdoc/>
     public bool ScrollBar(IReadOnlyList<UiControl> controls, out UiRect area, out int position, out int visible, out int total)
     {
-        area = default;
-        position = 0;
-        visible = 0;
-        total = 0;
-        return false;
+        // Just right of the player rows, as tall as the rows on show.
+        float top = float.MaxValue;
+        float bottom = 0f;
+        float right = 0f;
+        foreach (UiControl control in controls)
+        {
+            int space = control.Name.LastIndexOf(' ');
+            if (space > 0 && int.TryParse(control.Name[(space + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int row)
+                && row >= FirstRow && row <= LastRow)
+            {
+                top = Math.Min(top, control.Rect.Top);
+                bottom = Math.Max(bottom, control.Rect.Bottom);
+                right = Math.Max(right, control.Rect.Right);
+            }
+        }
+
+        area = new UiRect(right + 0.002f, top, right + 0.011f, bottom);
+        position = _scroll;
+        visible = VisibleRows;
+        total = _others.Count;
+        return bottom > top;
     }
 
     /// <summary>The player on a row of the form, by the row's number text; null for a row with nobody.</summary>
@@ -320,7 +349,7 @@ public sealed class DiplomacyMenu : IMenuFormHost
             return null;
         }
 
-        int index = row - FirstRow;
+        int index = _scroll + row - FirstRow;
         return index < _others.Count ? _others[index] : null;
     }
 }

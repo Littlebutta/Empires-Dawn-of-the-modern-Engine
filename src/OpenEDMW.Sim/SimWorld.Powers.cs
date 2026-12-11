@@ -192,10 +192,23 @@ public sealed partial class SimWorld
     /// <summary>How far a unit sees: Watchmen let Frankish citizens see half as far again.</summary>
     private Fix64 SightOf(int unit)
     {
+        if (_buildLeft[unit] > 0)
+        {
+            // A building site sees only its own ground until it is finished (a surveillance post
+            // or tower gives its full view once built).
+            return Fix64.Zero;
+        }
+
         Fix64 sight = _sightRange[unit];
         if (_carryCapacity[unit] > 0 && HasPower(_owner[unit], CivPowers.Watchmen))
         {
             sight = sight * Fix64.FromRatio(3, 2);
+        }
+
+        if (IsNight)
+        {
+            // Everyone sees a tenth less by night.
+            sight = sight * NightSightFactor;
         }
 
         return IsInDarkness(_owner[unit]) ? sight / Fix64.FromInt(2) : sight;
@@ -286,8 +299,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 dx = _nodeX[node] - _x[camp];
-            Fix64 dy = _nodeY[node] - _y[camp];
+            Fix64 dx = DeltaX(_x[camp], _nodeX[node]);
+            Fix64 dy = DeltaY(_y[camp], _nodeY[node]);
             Fix64 squared = (dx * dx) + (dy * dy);
             if (squared <= best)
             {
@@ -309,8 +322,10 @@ public sealed partial class SimWorld
     /// <summary>What follows a death: Bondservants and the Garde Nationale.</summary>
     private void OnKilled(int unit)
     {
+        ReleaseWallCells(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];
+        OnHerdKill(killer, unit);
         if (killer >= 0 && killer < _owner.Count && _carryCapacity[unit] > 0 && HasPower(_owner[killer], CivPowers.Bondservants))
         {
             int centre = TownCentreOf(_owner[killer]);

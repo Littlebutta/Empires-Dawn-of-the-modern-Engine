@@ -1,5 +1,7 @@
 using System;
 using Godot;
+using OpenEDMW.Sim;
+using OpenEDMW.Assets.Models;
 
 namespace OpenEDMW.Client;
 
@@ -33,7 +35,7 @@ public partial class TerrainView
             return MovingPart.Turret;
         }
 
-        return name.Equals("wheel", StringComparison.OrdinalIgnoreCase) || name.StartsWith("wheel_", StringComparison.OrdinalIgnoreCase)
+        return name.StartsWith("wheel", StringComparison.OrdinalIgnoreCase)
             ? MovingPart.Wheel
             : MovingPart.Fixed;
     }
@@ -46,13 +48,126 @@ public partial class TerrainView
             return;
         }
 
-        if (moving || _world.GetTarget(id) < 0)
+        float rate = TurretTurnRate;
+        if (_world.AimsGun(id))
+        {
+            // The simulation turns the gun and fires only once it is on target; the turret shows its aim.
+            Vector2 aim = ToVector(_world.GetAim(id));
+            if (aim.LengthSquared() > 1e-8f)
+            {
+                unit.TurretWanted = Mathf.Wrap(MathF.Atan2(-aim.X, aim.Y) - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+            }
+
+            rate = TurretTurnRate * 3f;
+        }
+        else if (moving || _world.GetTarget(id) < 0)
         {
             unit.TurretWanted = moving ? 0f : unit.TurretWanted;
         }
 
         float gap = Mathf.Wrap(unit.TurretWanted - unit.TurretYaw, -Mathf.Pi, Mathf.Pi);
-        float most = TurretTurnRate * delta;
+        float most = rate * delta;
         unit.TurretYaw = Mathf.Wrap(unit.TurretYaw + Math.Clamp(gap, -most, most), -Mathf.Pi, Mathf.Pi);
+    }
+
+    /// <summary>How quickly a drawn vehicle catches up with its simulated place, per second.</summary>
+    private const float VehicleFollowRate = 10f;
+
+    /// <summary>How fast a vehicle's hull turns, in radians per second.</summary>
+    private const float VehicleTurnRate = 3f;
+
+    /// <summary>Tanks, guns and other wheeled or turreted units.</summary>
+    private static bool IsHeavyVehicle(PlacedGroup group) =>
+        group.HasTurret || (group.PartKinds is { } kinds && Array.IndexOf(kinds, MovingPart.Wheel) >= 0);
+
+    /// <summary>Shot type of an aimed shell for direct fire ("PROJ - Artillery Shell - High Velocity").</summary>
+    private const int DirectShellType = 289;
+
+    /// <summary>Shot type of a lobbed shell ("PROJ - Artillery Shell").</summary>
+    private const int LobbedShellType = 100;
+
+    /// <summary>How fast a tank's turret is aimed by the simulation, in radians per second (my choice).</summary>
+    private const float TurretAimRate = 1.6f;
+
+    /// <summary>How fast a field gun is swung round onto a target, in radians per second (my choice).</summary>
+    private const float GunAimRate = 0.9f;
+
+    /// <summary>How far off the target a gun may point and still fire, in radians.</summary>
+    private const float AimTolerance = 0.08f;
+
+    /// <summary>True when a model has a turret part.</summary>
+    private static bool HasTurretPart(CemModel model)
+    {
+        if (PartKindOf(model.Name) == MovingPart.Turret)
+        {
+            return true;
+        }
+
+        foreach (CemModel child in model.Children)
+        {
+            if (HasTurretPart(child))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A cannon of a tank or a gun crew (not a machine gun, a rifle or an aircraft): its shots
+    /// are shells that fly and must hit, and it has to be aimed before it fires.
+    /// </summary>
+    private static bool IsCannon(SceneryModel model)
+    {
+        if (model.Attack <= 0 || model.AttackRange <= 2.5f || model.Flies)
+        {
+            return false;
+        }
+
+        string name = model.Name;
+        if (name.Contains("Machine Gun", StringComparison.OrdinalIgnoreCase) || name.Contains("Gatling", StringComparison.OrdinalIgnoreCase)
+            || name.Contains(" MG", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string texture = model.TextureName;
+        return HasTurretPart(model.Model)
+            || texture.StartsWith("gun_", StringComparison.OrdinalIgnoreCase)
+            || texture.StartsWith("tnk_", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The shell a cannon with no shot of its own in the tables fires: lobbed for indirect guns, else straight.</summary>
+    private static int ShellFor(SceneryModel model)
+    {
+        string name = model.Name;
+        bool lobbed = name.Contains("INDIRECT", StringComparison.OrdinalIgnoreCase) || name.Contains("Howitzer", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Mortar", StringComparison.OrdinalIgnoreCase) || name.Contains("Artillery", StringComparison.OrdinalIgnoreCase);
+        return lobbed ? LobbedShellType : DirectShellType;
+    }
+
+    /// <summary>True for shot types that burst: shells and cannon balls.</summary>
+    private bool IsBurstingShot(int shotType) =>
+        shotType == DirectShellType || shotType == LobbedShellType
+        || shotType > 0 && _resolveScenery?.Invoke(shotType) is { } shot
+        && (shot.Name.Contains("Shell", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase)
+            || shot.Name.Contains("Area Effect", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Stone Ball", StringComparison.OrdinalIgnoreCase)
+            || shot.Name.Contains("Bomb", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Rocket", StringComparison.OrdinalIgnoreCase)
+            || shot.Name.Contains("Missile", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Tells the simulation that a unit type's cannon must be aimed, and that its shells burst.</summary>
+    private void DefineGunHandling(SimWorld world, int typeId, SceneryModel model)
+    {
+        int shot = StatsFor(model).ProjectileType;
+        if (IsBurstingShot(shot))
+        {
+            world.DefineBurstingShot(shot);
+        }
+
+        if (IsCannon(model))
+        {
+            world.DefineAimingGun(typeId, HasTurretPart(model.Model) ? TurretAimRate : GunAimRate, AimTolerance);
+        }
     }
 }

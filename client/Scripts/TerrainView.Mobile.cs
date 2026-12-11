@@ -88,9 +88,10 @@ public partial class TerrainView
 
         // A building with a walk animation in its unit file (China's War Camp, whose wheels turn)
         // is drawn on its own while it rolls, like a unit, and goes back among the others when it settles.
+        // Every packed building is drawn on its own while it rolls, so its wheels can turn.
         SceneryModel model = unit.Group.Model;
-        bool rolls = model.Walk.IsValid && model.Walk.LastFrame < model.Model.Frames.Count && model.Walk.FrameCount > 1;
-        if (rolls && packed)
+        bool animated = model.Walk.IsValid && model.Walk.LastFrame < model.Model.Frames.Count && model.Walk.FrameCount > 1;
+        if (packed)
         {
             if (!unit.Rolling)
             {
@@ -98,17 +99,34 @@ public partial class TerrainView
                 HideInstance(unit);
             }
 
-            if (unit.Current.DistanceSquaredTo(unit.Previous) > 1e-8f)
+            float rolled = unit.Current.DistanceTo(unit.Previous);
+            if (rolled > 1e-4f)
             {
                 unit.AnimationTime += delta;
+                // Wheels (parts named "wheel") turn with the ground covered; a wheel is about 0.3 tiles across.
+                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (rolled / 0.15f * (delta / (float)TickSeconds)), -Mathf.Pi, Mathf.Pi);
+                PlayMoveSound(unit, model.MoveSounds.Count > 0 ? model.MoveSounds : RollingWheelSounds, 0.6f);
+            }
+            else
+            {
+                StopMoveSound(unit);
             }
 
-            ShowAnimation(unit, model.Walk, unit.AnimationTime);
+            if (animated)
+            {
+                ShowAnimation(unit, model.Walk, unit.AnimationTime);
+            }
+            else
+            {
+                ShowFrame(unit, 0);
+            }
+
             PlaceUnit(unit, at.X, at.Y, Math.Max(GroundHeight(at.X, at.Y), 0f), unit.Yaw);
         }
         else if (unit.Rolling)
         {
             unit.Rolling = false;
+            StopMoveSound(unit);
             FreeRollingNodes(unit);
         }
 

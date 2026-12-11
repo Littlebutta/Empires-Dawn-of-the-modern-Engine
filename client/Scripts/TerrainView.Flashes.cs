@@ -34,6 +34,12 @@ public partial class TerrainView
         public float EndSize { get; set; }
 
         public float Alpha { get; set; }
+
+        public Color Tint { get; set; } = Colors.White;
+
+        public Color EndTint { get; set; } = Colors.White;
+
+        public float Spin { get; set; }
     }
 
     /// <summary>Where the muzzle of a model is: the part that carries it, the point in that part, and whether that part is the turret.</summary>
@@ -50,7 +56,7 @@ public partial class TerrainView
         if (!_gunfire.TryGetValue(model, out (int Windup, bool Gun) found))
         {
             var stats = StatsFor(model);
-            found = (stats.AttackWindupTicks, model.AttackRange > 2.5f && stats.ProjectileType == 0 && model.Attack > 0);
+            found = (stats.AttackWindupTicks, model.AttackRange > 2.5f && model.Attack > 0 && (stats.ProjectileType == 0 || IsCannon(model)));
             _gunfire[model] = found;
         }
 
@@ -83,6 +89,15 @@ public partial class TerrainView
         Vector3 muzzle = MuzzlePoint(unit, position, height);
         AddFlash("sfx_fire", muzzle, Vector3.Zero, 0.09f, big ? 0.55f : 0.25f, big ? 0.7f : 0.3f, 1f);
         AddFlash("sfx_smoke2", muzzle, new Vector3(0f, 0.35f, 0f), big ? 1.1f : 0.6f, big ? 0.3f : 0.12f, big ? 0.9f : 0.4f, 0.5f);
+        bool shell = StatsFor(unit.Group.Model).ProjectileType > 0;
+        if (shell)
+        {
+            // A cannon kicks back as it fires (no gun model has a firing animation of its own),
+            // and its shell flies to the target and bursts there.
+            unit.RecoilTime = 0.0;
+            AddFlash("sfx_smokewhite", muzzle, new Vector3(0f, 0.25f, 0f), 1.6f, 0.4f, 1.6f, 0.55f, Colors.White, new Color(0.7f, 0.7f, 0.7f), false, false, 0.05f);
+            return;
+        }
 
         int target = _world.GetTarget(id);
         if (target >= 0 && target < _playUnits.Count && _world.IsAlive(target))
@@ -152,7 +167,16 @@ public partial class TerrainView
         return null;
     }
 
-    private void AddFlash(string texture, Vector3 at, Vector3 drift, float life, float startSize, float endSize, float alpha)
+    private void AddFlash(string texture, Vector3 at, Vector3 drift, float life, float startSize, float endSize, float alpha) =>
+        AddFlash(texture, at, drift, life, startSize, endSize, alpha, Colors.White, Colors.White, null, false, 0f);
+
+    /// <summary>
+    /// Starts one flash, puff or ring. <paramref name="additive"/> null picks by the picture (smoke
+    /// is laid over, fire is added); <paramref name="flat"/> lays it on the ground instead of
+    /// turning it to the camera; it shows after <paramref name="delay"/> seconds.
+    /// </summary>
+    private void AddFlash(string texture, Vector3 at, Vector3 drift, float life, float startSize, float endSize, float alpha,
+        Color tint, Color endTint, bool? additive, bool flat, float delay)
     {
         Texture2D? picture = _textureLoader?.Invoke(texture);
         if (picture is null)
@@ -199,13 +223,18 @@ public partial class TerrainView
         }
 
         flash.Material.AlbedoTexture = picture;
-        flash.Material.BlendMode = texture.Contains("smoke", StringComparison.Ordinal) ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add;
-        flash.Material.AlbedoColor = new Color(1f, 1f, 1f, alpha);
+        bool add = additive ?? !texture.Contains("smoke", StringComparison.Ordinal);
+        flash.Material.BlendMode = add ? BaseMaterial3D.BlendModeEnum.Add : BaseMaterial3D.BlendModeEnum.Mix;
+        flash.Material.BillboardMode = flat ? BaseMaterial3D.BillboardModeEnum.Disabled : BaseMaterial3D.BillboardModeEnum.Enabled;
+        flash.Material.AlbedoColor = new Color(tint.R, tint.G, tint.B, delay > 0f ? 0f : alpha);
         flash.Node.Position = at;
+        flash.Node.Rotation = flat ? new Vector3(-Mathf.Pi / 2f, (at.X * 13.7f) % Mathf.Tau, 0f) : Vector3.Zero;
         flash.Node.Scale = Vector3.One * startSize;
         flash.Node.Visible = true;
         flash.Drift = drift;
-        flash.Age = 0f;
+        flash.Tint = tint;
+        flash.EndTint = endTint;
+        flash.Age = -Math.Max(0f, delay);
         flash.Life = life;
         flash.StartSize = startSize;
         flash.EndSize = endSize;
@@ -223,6 +252,11 @@ public partial class TerrainView
             }
 
             flash.Age += delta;
+            if (flash.Age < 0f)
+            {
+                continue;
+            }
+
             float share = flash.Age / Math.Max(0.01f, flash.Life);
             if (share >= 1f)
             {
@@ -231,8 +265,65 @@ public partial class TerrainView
             }
 
             flash.Node.Position += flash.Drift * delta;
-            flash.Node.Scale = Vector3.One * Mathf.Lerp(flash.StartSize, flash.EndSize, share);
-            flash.Material.AlbedoColor = new Color(1f, 1f, 1f, flash.Alpha * (1f - (share * share)));
+            // Puffs grow fast at first and slow down, as a burst does.
+            float grown = 1f - ((1f - share) * (1f - share));
+            flash.Node.Scale = Vector3.One * Mathf.Lerp(flash.StartSize, flash.EndSize, grown);
+            Color tint = flash.Tint.Lerp(flash.EndTint, share);
+            flash.Material.AlbedoColor = new Color(tint.R, tint.G, tint.B, flash.Alpha * (1f - (share * share)));
         }
+    }
+
+    /// <summary>How far a cannon kicks back as it fires, in tiles, and how long it takes to roll forward again.</summary>
+    private const float RecoilDistance = 0.18f;
+
+    private const double RecoilSeconds = 0.45;
+
+    /// <summary>The kick of a cannon that just fired, along the way its gun points; zero when it is at rest.</summary>
+    private Vector2 RecoilOffset(PlayUnit unit, int id, double delta)
+    {
+        if (unit.RecoilTime < 0.0 || _world is null)
+        {
+            return Vector2.Zero;
+        }
+
+        unit.RecoilTime += delta;
+        if (unit.RecoilTime >= RecoilSeconds)
+        {
+            unit.RecoilTime = -1.0;
+            return Vector2.Zero;
+        }
+
+        // Back at once, then forward again slowly.
+        float share = (float)(unit.RecoilTime / RecoilSeconds);
+        float kick = share < 0.12f ? share / 0.12f : 1f - ((share - 0.12f) / 0.88f);
+        Vector2 aim = ToVector(_world.GetAim(id));
+        return aim.LengthSquared() > 1e-8f && !unit.Group.HasTurret ? -aim.Normalized() * RecoilDistance * kick : Vector2.Zero;
+    }
+
+    /// <summary>
+    /// A shell or cannon ball bursting: a white-hot flash, a ball of fire that rolls up into
+    /// dark smoke, a blast ring racing over the ground, sparks and a scorched crater left behind.
+    /// The pictures are those the game's own impact effects ("Projectile Impact Grass", "Bomb
+    /// Impact") name; sizes and timings are mine, as the effect files are not decoded yet.
+    /// </summary>
+    private void ShowExplosion(Vector3 at, float size)
+    {
+        float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
+        var floor = new Vector3(at.X, ground + 0.03f, at.Z);
+        var burst = new Vector3(at.X, Math.Max(at.Y, ground + (0.25f * size)), at.Z);
+        AddFlash("sfx_xhalfglow", burst, Vector3.Zero, 0.18f, 0.4f * size, 1.6f * size, 1f, new Color(1f, 0.95f, 0.8f), new Color(1f, 0.6f, 0.2f), true, false, 0f);
+        AddFlash("sfx_xblastwave2", floor, Vector3.Zero, 0.4f, 0.3f * size, 2.6f * size, 0.8f, Colors.White, new Color(0.9f, 0.8f, 0.6f), false, true, 0f);
+        for (int i = 0; i < 3; i++)
+        {
+            float side = (i - 1) * 0.18f * size;
+            var offset = new Vector3(side, 0.05f * i * size, -side * 0.5f);
+            AddFlash("sfx_xsmoke6", burst + offset, new Vector3(side * 0.6f, 0.5f * size, 0f), 0.75f, 0.35f * size, 1.3f * size, 0.95f,
+                new Color(1f, 0.75f, 0.35f), new Color(0.6f, 0.2f, 0.05f), true, false, i * 0.05f);
+            AddFlash("sfx_xsmoke4", burst + offset, new Vector3(side * 0.4f, 0.7f * size, 0f), 2.2f, 0.5f * size, 2.0f * size, 0.75f,
+                new Color(0.35f, 0.32f, 0.3f), new Color(0.55f, 0.53f, 0.5f), false, false, 0.2f + (i * 0.08f));
+        }
+
+        AddFlash("sfx_spark3", burst, Vector3.Zero, 0.25f, 0.3f * size, 1.1f * size, 1f);
+        AddFlash("sfx_xcratergrass", floor, Vector3.Zero, 9f, 0.9f * size, 1.0f * size, 0.85f, Colors.White, Colors.White, false, true, 0.1f);
     }
 }

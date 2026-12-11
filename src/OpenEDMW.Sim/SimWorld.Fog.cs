@@ -70,6 +70,8 @@ public sealed partial class SimWorld
             return FogVisible;
         }
 
+        x = Grid.WrapX(x);
+        y = Grid.WrapY(y);
         if ((uint)x >= (uint)Grid.Width || (uint)y >= (uint)Grid.Height)
         {
             return FogUnexplored;
@@ -104,6 +106,18 @@ public sealed partial class SimWorld
     public bool IsUnitVisibleTo(int player, int unit)
     {
         if (AreAllies(_owner[unit], player))
+        {
+            return true;
+        }
+
+        if (IsStowed(unit))
+        {
+            // Aircraft in a hangar are out of sight.
+            return false;
+        }
+
+        if (_owner[unit] != NeutralPlayer
+            && (_buildingTypes.ContainsKey(_typeId[unit]) ? IsSpyingOnBuildings(player) : IsSpyingOnUnits(player)))
         {
             return true;
         }
@@ -162,7 +176,7 @@ public sealed partial class SimWorld
             int centreY = _y[unit].FloorToInt();
             for (int dy = -reach; dy <= reach; dy++)
             {
-                int y = centreY + dy;
+                int y = Grid.WrapY(centreY + dy);
                 if ((uint)y >= (uint)height)
                 {
                     continue;
@@ -170,15 +184,15 @@ public sealed partial class SimWorld
 
                 for (int dx = -reach; dx <= reach; dx++)
                 {
-                    int x = centreX + dx;
+                    int x = Grid.WrapX(centreX + dx);
                     if ((uint)x >= (uint)width)
                     {
                         continue;
                     }
 
-                    // Distance from the unit to the centre of the tile.
-                    Fix64 offsetX = Fix64.FromInt(x) + half - _x[unit];
-                    Fix64 offsetY = Fix64.FromInt(y) + half - _y[unit];
+                    // Distance from the unit to the centre of the tile (the short way round on a globe).
+                    Fix64 offsetX = Fix64.FromInt(centreX + dx) + half - _x[unit];
+                    Fix64 offsetY = Fix64.FromInt(centreY + dy) + half - _y[unit];
                     if ((offsetX * offsetX) + (offsetY * offsetY) <= sightSquared)
                     {
                         map[(y * width) + x] = FogVisible;
@@ -187,6 +201,7 @@ public sealed partial class SimWorld
             }
         }
 
+        ShineFogLights();
         ShareAllyVision();
         FogVersion++;
     }

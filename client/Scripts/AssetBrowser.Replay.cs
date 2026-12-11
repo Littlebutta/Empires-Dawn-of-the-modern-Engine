@@ -21,7 +21,7 @@ public partial class AssetBrowser
     private List<(int At, PlayerCommand Command)>? _replayOrders;
 
     /// <summary>The settings lines written at the top of a recording.</summary>
-    private IEnumerable<string> RecordingSettings(int tiles, int players, int seed, SkirmishMapType type, IReadOnlyList<Color>? colors, IReadOnlyList<int>? nations)
+    private IEnumerable<string> RecordingSettings(int tiles, int players, int seed, SkirmishMapType type, IReadOnlyList<Color>? colors, IReadOnlyList<int>? nations, bool globe)
     {
         MatchRules rules = _terrainView.Rules;
         string Join<T>(IEnumerable<T>? items, Func<T, string> show) => items is null ? string.Empty : string.Join(';', System.Linq.Enumerable.Select(items, show));
@@ -29,6 +29,7 @@ public partial class AssetBrowser
         yield return $"players={players}";
         yield return $"seed={seed}";
         yield return $"type={(int)type}";
+        yield return $"globe={(globe ? 1 : 0)}";
         yield return "colors=" + Join(colors, color => color.ToHtml(false));
         yield return "nations=" + Join(nations, nation => nation.ToString(CultureInfo.InvariantCulture));
         yield return $"difficulty={_terrainView.ComputerDifficulty}";
@@ -41,6 +42,7 @@ public partial class AssetBrowser
         yield return $"reveal={(rules.RevealMap ? 1 : 0)}";
         yield return $"lock={(rules.LockTeams ? 1 : 0)}";
         yield return $"wonders={(rules.WondersForVictory ? 1 : 0)}";
+        yield return $"daycycle={rules.DayCycleMinutes}";
         yield return "teams=" + Join(rules.Teams, team => team.ToString(CultureInfo.InvariantCulture));
         yield return "date=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
     }
@@ -148,11 +150,12 @@ public partial class AssetBrowser
             RevealMap: Number("reveal") == 1,
             LockTeams: Number("lock") == 1,
             WondersForVictory: Number("wonders") == 1,
-            Teams: Numbers("teams"));
+            Teams: Numbers("teams"),
+            DayCycleMinutes: Number("daycycle"));
         _replayOrders = orders;
         _replays = null;
         GD.Print($"Replay: {Path.GetFileName(path)}, {orders.Count} orders.");
-        return StartSkirmish(Number("tiles", 120), Number("players", 2), Number("seed", 1), (SkirmishMapType)Number("type"), colors.Count > 0 ? colors : null, Numbers("nations"));
+        return StartSkirmish(Number("tiles", 120), Number("players", 2), Number("seed", 1), (SkirmishMapType)Number("type"), colors.Count > 0 ? colors : null, Numbers("nations"), globe: Number("globe") == 1);
     }
 }
 

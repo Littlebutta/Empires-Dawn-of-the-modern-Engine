@@ -18,7 +18,7 @@ public partial class AssetBrowser
     private OriginalMenu? _gameMenu;
     private GameMenu? _gameMenuHost;
     private bool _pausedByPlayer;
-    private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors, IReadOnlyList<int>? Nations)? _lastSkirmish;
+    private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors, IReadOnlyList<int>? Nations, bool Globe)? _lastSkirmish;
 
     /// <summary>Escape opens the in-game menu during a match and closes it again.</summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
@@ -102,6 +102,8 @@ public partial class AssetBrowser
         _diplomacy = host;
         if (_gameMenu.ShowFormOverGame(DiplomacyMenu.FormName, host))
         {
+            // See-through while the mouse is away from it, so the match shows behind the long player list.
+            _gameMenu.FadeWhenMouseAway = true;
             _gameMenu.Visible = true;
             _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
         }
@@ -167,7 +169,10 @@ public partial class AssetBrowser
                 default:
                     if (diplomacy.Pressed(control))
                     {
-                        _gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy);
+                        if (_gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy) == true)
+                        {
+                            _gameMenu.FadeWhenMouseAway = true;
+                        }
                     }
 
                     break;
@@ -204,7 +209,7 @@ public partial class AssetBrowser
                 CloseGameMenu();
                 if (_lastSkirmish is { } last)
                 {
-                    StartSkirmish(last.Tiles, last.Players, last.Seed, last.Type, last.Colors, last.Nations);
+                    StartSkirmish(last.Tiles, last.Players, last.Seed, last.Type, last.Colors, last.Nations, globe: last.Globe);
                 }
 
                 break;
@@ -399,7 +404,8 @@ public partial class AssetBrowser
             // Epoch 0 marks units a building makes in every epoch, such as the Korean town
             // centre's Falcon; buildings filed that way are editor or scenario pieces.
             bool everyEpoch = entry.Epoch == 0 && entry.LastEpoch >= TerrainView.FirstEpoch && !entry.Name.StartsWith("b ", StringComparison.Ordinal);
-            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || (entry.Epoch < TerrainView.FirstEpoch && !everyEpoch) || !seen.Add(entry.ObjectId)
+            // Walls have their own kind of entry; they are built by citizens like other buildings.
+            if (entry.Kind is not (TechKind.Object or TechKind.Wall) || entry.ObjectId <= 0 || (entry.Epoch < TerrainView.FirstEpoch && !everyEpoch) || !seen.Add(entry.ObjectId)
                 || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal))
             {
                 continue;
@@ -437,6 +443,7 @@ public partial class AssetBrowser
                 entry.LastEpoch >= entry.Epoch ? entry.LastEpoch : int.MaxValue)
             {
                 Help = HelpOf(entry),
+                IsWall = entry.Kind == TechKind.Wall,
             });
         }
 
@@ -591,8 +598,8 @@ public partial class AssetBrowser
 
     /// <summary>
     /// The game's internal names of the University's classified projects (the shown names, such
-    /// as "Mother of Lightning", come from the language file) and what each does. "The Force" and
-    /// "Infiltration" are left out: there is no conversion or fog of war to work on yet.
+    /// as "Mother of Lightning", come from the language file) and what each does. "The Force"
+    /// (Buddhism) is left out: it lowers conversion resistance, and nothing converts units yet.
     /// </summary>
     private static readonly Dictionary<string, ProjectKind> ProjectKinds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -617,6 +624,12 @@ public partial class AssetBrowser
         ["Hurricane"] = ProjectKind.ChannelStorm,
         ["Battlefield Confusion"] = ProjectKind.Fireworks,
         ["Panic"] = ProjectKind.WarDrums,
+        ["Infiltration"] = ProjectKind.Infiltration,
+        ["Unit Espionage"] = ProjectKind.UnitEspionage,
+        ["Building Espionage"] = ProjectKind.BuildingEspionage,
+        ["Resupply"] = ProjectKind.Resupply,
+        ["Fanatacism"] = ProjectKind.Heroism,
+        ["Ecology"] = ProjectKind.NewForest,
     };
 
     /// <summary>

@@ -172,7 +172,7 @@ public sealed partial class SimWorld
             }
 
             FixVector2 goal = _marchTo[unit];
-            if (new FixVector2(goal.X - _x[unit], goal.Y - _y[unit]).Length <= ArriveReach)
+            if (new FixVector2(DeltaX(_x[unit], goal.X), DeltaY(_y[unit], goal.Y)).Length <= ArriveReach)
             {
                 if (_patrolBack.TryGetValue(unit, out FixVector2 back))
                 {
@@ -221,7 +221,7 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 away = new FixVector2(spot.X - _x[unit], spot.Y - _y[unit]).Length;
+            Fix64 away = new FixVector2(DeltaX(_x[unit], spot.X), DeltaY(_y[unit], spot.Y)).Length;
             if (away > GuardLeash && _target[unit] >= 0)
             {
                 // Too far from the spot: let the enemy go and come back.
@@ -242,7 +242,7 @@ public sealed partial class SimWorld
     {
         int x0 = _x[unit].FloorToInt();
         int y0 = _y[unit].FloorToInt();
-        int most = Math.Max(Grid.Width, Grid.Height);
+        int most = Wraps ? (Math.Max(Grid.Width, Grid.Height) / 2) + 1 : Math.Max(Grid.Width, Grid.Height);
         for (int radius = 1; radius < most; radius++)
         {
             for (int dy = -radius; dy <= radius; dy++)
@@ -254,8 +254,8 @@ public sealed partial class SimWorld
                         continue;
                     }
 
-                    int x = x0 + dx;
-                    int y = y0 + dy;
+                    int x = Grid.WrapX(x0 + dx);
+                    int y = Grid.WrapY(y0 + dy);
                     if (x >= 0 && y >= 0 && x < Grid.Width && y < Grid.Height && Grid.IsWalkable(x, y)
                         && !IsTileExplored(_owner[unit], x, y) && Grid.GetRegion(x, y) == Grid.GetRegion(x0, y0))
                     {
@@ -274,7 +274,7 @@ public sealed partial class SimWorld
 
     /// <summary>True when a unit may look for enemies on its own: scouts never do; marching units do even on the move.</summary>
     private bool MayAcquire(int unit) =>
-        GetStance(unit) != UnitStance.Scout && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit));
+        GetStance(unit) != UnitStance.Scout && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
 
     private void MixStanceState(Action<long> mix)
     {

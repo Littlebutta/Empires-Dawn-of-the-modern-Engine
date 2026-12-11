@@ -85,6 +85,12 @@ public sealed partial class SimWorld
     private readonly List<int> _nodeHome = new();
     private readonly SortedDictionary<int, FarmLayout> _farmLayouts = new();
     private readonly List<FarmPlot> _farmPlots = new();
+
+    /// <summary>Work a farm plot still needs before it can be harvested, in ticks of one citizen, by node.</summary>
+    private readonly SortedDictionary<int, int> _plotBuildLeft = new();
+
+    /// <summary>How long one citizen takes to lay out a farm plot. My guess; the game's plots have no build time of their own.</summary>
+    public const int PlotBuildTicks = 6 * TicksPerSecond;
     private readonly List<int> _siteKind = new();
 
     /// <summary>Per unit: the drop-off site it was told to take its load to, or -1 for the nearest.</summary>
@@ -173,6 +179,7 @@ public sealed partial class SimWorld
         _alive.Add(true);
         _owner.Add(owner);
         _typeId.Add(typeId);
+        position = WrapPoint(position);
         _x.Add(position.X);
         _y.Add(position.Y);
         _facingX.Add(Fix64.Zero);
@@ -359,7 +366,7 @@ public sealed partial class SimWorld
     {
         int job = _buildJob[unitId];
         return job >= 0 && _alive[job] && (_buildLeft[job] > 0 || NeedsRepair(job)) && !IsMoving(unitId)
-            && new FixVector2(_x[job] - _x[unitId], _y[job] - _y[unitId]).Length <= BuildReach(job);
+            && new FixVector2(DeltaX(_x[unitId], _x[job]), DeltaY(_y[unitId], _y[job])).Length <= BuildReach(job);
     }
 
     /// <summary>
@@ -458,6 +465,7 @@ public sealed partial class SimWorld
     public int AddResourceNode(ResourceKind kind, FixVector2 position, Fix64 reach, int amount)
     {
         _nodeKind.Add((int)kind);
+        position = WrapPoint(position);
         _nodeX.Add(position.X);
         _nodeY.Add(position.Y);
         _nodeReach.Add(Fix64.Max(MeleeReach, reach));
@@ -502,6 +510,10 @@ public sealed partial class SimWorld
 
     /// <summary>True when a node is a farm plot planted by a granary.</summary>
     public bool IsFarmPlot(int nodeId) => _nodeHome[nodeId] >= 0;
+
+    /// <summary>How far a farm plot is built, in thousandths; 1000 for a finished plot and for any other node.</summary>
+    public int GetPlotBuildPermille(int nodeId) =>
+        _plotBuildLeft.TryGetValue(nodeId, out int left) ? 1000 - (int)(left * 1000L / PlotBuildTicks) : 1000;
 
     /// <summary>The player whose citizens alone may work a node; -1 when anyone may.</summary>
     public int GetNodeOwner(int nodeId) => _nodeOwner[nodeId];
@@ -570,9 +582,11 @@ public sealed partial class SimWorld
                 _stockpiles[owner][(int)ResourceKind.Wood] -= layout.Wood;
             }
 
+            // A new or replanted plot is laid out by the first citizen who comes to work it.
             if (existing >= 0)
             {
                 _nodeAmount[existing] = layout.Food;
+                _plotBuildLeft[existing] = PlotBuildTicks;
                 continue;
             }
 
@@ -580,6 +594,7 @@ public sealed partial class SimWorld
             _nodeOwner[node] = owner;
             _nodeLimit[node] = 1;
             _nodeHome[node] = granary;
+            _plotBuildLeft[node] = PlotBuildTicks;
             _farmPlots.Add(new FarmPlot(node, granary, slot, layout.PlotTypeIds[slot]));
         }
     }
@@ -617,7 +632,7 @@ public sealed partial class SimWorld
             }
 
             FixVector2 other = GetNodePosition(plot.Node);
-            if (Fix64.Abs(other.X - x) < apart && Fix64.Abs(other.Y - y) < apart)
+            if (Fix64.Abs(DeltaX(x, other.X)) < apart && Fix64.Abs(DeltaY(y, other.Y)) < apart)
             {
                 return false;
             }
@@ -637,6 +652,7 @@ public sealed partial class SimWorld
         _siteKind.Add(onlyKind);
         _siteBuilding.Add(building);
         _siteOwner.Add(owner);
+        position = WrapPoint(position);
         _siteX.Add(position.X);
         _siteY.Add(position.Y);
         _siteReach.Add(Fix64.Max(MeleeReach, reach));
@@ -752,7 +768,9 @@ public sealed partial class SimWorld
         TopUpCheaters();
         RunCommands();
         StepAircraft();
+        StepQueuedOrders();
         StepStandingOrders();
+        StepHerds();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (_alive[unit])
@@ -767,10 +785,12 @@ public sealed partial class SimWorld
 
         SeparateUnits();
 
+        StepMissiles();
         LandProjectiles();
         StepStorms();
         StepPowers();
         PayIncomes();
+        StepGates();
         SettleArrivedBuildings();
         JudgeMatch();
         Tick++;
@@ -808,12 +828,17 @@ public sealed partial class SimWorld
         }
 
         MixProjectState(Mix);
+        MixWallState(Mix);
         MixPowerState(Mix);
         MixCheatState(Mix);
         MixTeamState(Mix);
         MixRuleState(Mix);
         MixAirState(Mix);
         MixStanceState(Mix);
+        MixAimState(Mix);
+        MixQueueState(Mix);
+        MixMissileState(Mix);
+        MixHerdState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -883,6 +908,12 @@ public sealed partial class SimWorld
         }
 
         Mix(_farmPlots.Count);
+        Mix(_plotBuildLeft.Count);
+        foreach ((int node, int left) in _plotBuildLeft)
+        {
+            Mix(node);
+            Mix(left);
+        }
         MixResearchState(Mix);
         MixMobileState(Mix);
 
@@ -922,8 +953,25 @@ public sealed partial class SimWorld
             return byPlayer != 0 ? byPlayer : a.Sequence.CompareTo(b.Sequence);
         });
 
-        foreach ((PlayerCommand command, _) in due)
+        foreach ((PlayerCommand given, _) in due)
         {
+            // Missiles in flight take no orders.
+            PlayerCommand command = _missileTargets.Count > 0 && given.Type != CommandType.LaunchMissile
+                ? given with { UnitIds = given.UnitIds.Where(unit => !_missileTargets.ContainsKey(unit)).ToArray() }
+                : given;
+            if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather
+                or CommandType.Build or CommandType.Assist or CommandType.AttackMove or CommandType.Patrol or CommandType.Explore)
+            {
+                // An order given without Shift throws away the waiting ones.
+                foreach (int unit in command.UnitIds)
+                {
+                    if (IsAlive(unit) && _owner[unit] == command.PlayerId)
+                    {
+                        ForgetQueuedOrders(unit);
+                    }
+                }
+            }
+
             if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather)
             {
                 // Any other order takes a builder off its building site.
@@ -951,6 +999,18 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Flare:
                     FireFlare(command);
+                    break;
+                case CommandType.LaunchMissile:
+                    LaunchMissile(command);
+                    break;
+                case CommandType.QueueMove:
+                    RunQueuedMove(command);
+                    break;
+                case CommandType.QueueBuild:
+                    RunQueuedBuild(command);
+                    break;
+                case CommandType.LaunchAircraft or CommandType.LandAircraft or CommandType.KeepAircraft:
+                    RunAirOrder(command);
                     break;
                 case CommandType.AttackMove or CommandType.Patrol or CommandType.SetStance or CommandType.ChangeMode or CommandType.Explore:
                     RunStandingOrder(command);
@@ -998,7 +1058,7 @@ public sealed partial class SimWorld
                         if (IsAlive(unit) && _owner[unit] == command.PlayerId && _speedPerTick[unit] <= Fix64.Zero)
                         {
                             _hasRally[unit] = true;
-                            _rally[unit] = command.Target;
+                            _rally[unit] = WrapPoint(command.Target);
                         }
                     }
 
@@ -1012,6 +1072,7 @@ public sealed partial class SimWorld
                             || type.TrainedAtTypeId != _typeId[unit]
                             || _buildLeft[unit] > 0
                             || !IsTypeAvailable(command.PlayerId, type.TypeId)
+                            || !CanGestate(unit, type.TypeId)
                             || !TryPay(command.PlayerId, CostFor(command.PlayerId, type)))
                         {
                             continue;
@@ -1049,6 +1110,10 @@ public sealed partial class SimWorld
                     {
                         SendBuilders(command, command.TargetUnitId);
                     }
+                    else if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId && HasFarmPlots(command.TargetUnitId))
+                    {
+                        SendFarmers(command, command.TargetUnitId);
+                    }
 
                     break;
                 case CommandType.GiveInnovation:
@@ -1060,6 +1125,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Cheat:
                     ToggleCheat(command.PlayerId, (CheatCode)command.TargetUnitId);
+                    break;
+                case CommandType.MakeGate:
+                    RunMakeGate(command);
                     break;
                 case CommandType.CancelQueued:
                     if (command.UnitIds.Count > 0)
@@ -1113,6 +1181,11 @@ public sealed partial class SimWorld
 
     private void RunMove(PlayerCommand command)
     {
+        if (Wraps)
+        {
+            command = command with { Target = WrapPoint(command.Target) };
+        }
+
         int targetX = command.Target.X.FloorToInt();
         int targetY = command.Target.Y.FloorToInt();
         var taken = new HashSet<(int, int)>();
@@ -1142,9 +1215,11 @@ public sealed partial class SimWorld
             int startX = _x[unit].FloorToInt();
             int startY = _y[unit].FloorToInt();
             var waypoints = new List<FixVector2>();
-            if (!Grid.IsWalkable(startX, startY))
+            NavGrid grid = GridOf(unit);
+            int passMask = grid == Grid ? GatePassMask(_owner[unit]) : 0;
+            if (!grid.CanEnter(startX, startY, passMask))
             {
-                if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
+                if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
                 {
                     continue;
                 }
@@ -1153,11 +1228,14 @@ public sealed partial class SimWorld
             }
 
             // A target the unit cannot walk to (across water, inside walls) is replaced by the
-            // nearest spot it can reach. This is worked out once per piece of connected ground.
-            int region = Grid.GetRegion(startX, startY);
+            // nearest spot it can reach. This is worked out once per piece of connected ground
+            // (sea animals and amphibious ones have ground of their own, kept apart by the grid's hash).
+            // Own and allied gates open for the unit; players see different ground through gates.
+            int gridRegion = grid.GetRegion(startX, startY, passMask);
+            int region = grid == Grid ? gridRegion : (gridRegion * 4) + (grid == _waterGrid ? 1 : 2);
             if (!anchors.TryGetValue(region, out (int X, int Y) anchor))
             {
-                if (!Grid.TryFindNearestInRegion(targetX, targetY, region, out int anchorX, out int anchorY))
+                if (!grid.TryFindNearestInRegion(targetX, targetY, gridRegion, passMask, out int anchorX, out int anchorY))
                 {
                     continue;
                 }
@@ -1167,12 +1245,12 @@ public sealed partial class SimWorld
             }
 
             // Each unit of a group gets its own cell near the target, so they do not pile up.
-            if (!TryFindFreeCell(anchor.X, anchor.Y, region, taken, out int goalX, out int goalY))
+            if (!TryFindFreeCell(grid, anchor.X, anchor.Y, gridRegion, taken, out int goalX, out int goalY, passMask))
             {
                 continue;
             }
 
-            List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+            List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY, passMask);
             if (path is null)
             {
                 continue;
@@ -1205,7 +1283,7 @@ public sealed partial class SimWorld
         }
     }
 
-    private bool TryFindFreeCell(int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY)
+    private bool TryFindFreeCell(NavGrid grid, int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY, int passMask = 0)
     {
         for (int radius = 0; radius <= TargetSearchRadius; radius++)
         {
@@ -1214,11 +1292,12 @@ public sealed partial class SimWorld
                 for (int dx = -radius; dx <= radius; dx++)
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == radius
-                        && Grid.GetRegion(x + dx, y + dy) == region
-                        && !taken.Contains((x + dx, y + dy)))
+                        && grid.GetRegion(x + dx, y + dy, passMask) == region
+                        && !grid.IsGateCell(x + dx, y + dy)
+                        && !taken.Contains((grid.WrapX(x + dx), grid.WrapY(y + dy))))
                     {
-                        foundX = x + dx;
-                        foundY = y + dy;
+                        foundX = Grid.WrapX(x + dx);
+                        foundY = Grid.WrapY(y + dy);
                         return true;
                     }
                 }
@@ -1238,9 +1317,9 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
-        if (_attackDamage[unit] <= 0 || (_landedAt.ContainsKey(unit) && _target[unit] < 0) || _flyingHome.Contains(unit))
+        if (_attackDamage[unit] <= 0 || _missileTargets.ContainsKey(unit) || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
-            // Aircraft on the ground look for nothing; those going home for fuel fight no more.
+            // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
             return;
         }
 
@@ -1277,7 +1356,7 @@ public sealed partial class SimWorld
         if (target < 0 && MayAcquire(unit) && _gatherPhase[unit] == GatherIdle && (Tick + unit) % AcquireIntervalTicks == 0)
         {
             target = FindEnemyInSight(unit);
-            if (target >= 0 && IsMoving(unit))
+            if (target >= 0 && IsMoving(unit) && !IsPlane(unit))
             {
                 // A marching unit stops to fight what it meets.
                 _waypoints[unit].Clear();
@@ -1294,7 +1373,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        var delta = new FixVector2(_x[target] - _x[unit], _y[target] - _y[unit]);
+        var delta = new FixVector2(DeltaX(_x[unit], _x[target]), DeltaY(_y[unit], _y[target]));
         Fix64 gap = delta.Length - _radius[target];
         if (_swingLeft[unit] > 0)
         {
@@ -1323,10 +1402,19 @@ public sealed partial class SimWorld
             engage = Fix64.Max(engage / Fix64.FromInt(2), engage - drift);
         }
 
+        if (IsPlane(unit) && gap <= _attackRange[unit])
+        {
+            StrafeRun(unit, target, delta, gap);
+            return;
+        }
+
         if (gap <= engage || (gap <= _attackRange[unit] && !IsMoving(target)))
         {
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
+            // A tank's turret or a gun's barrel swings onto the target before it may fire (starting
+            // from where the unit faced before it turned to the target).
+            bool aimed = AimAt(unit, delta);
             Face(unit, delta);
             if (_engageWait[unit] > 0)
             {
@@ -1335,7 +1423,7 @@ public sealed partial class SimWorld
                 return;
             }
 
-            if (_cooldownLeft[unit] == 0)
+            if (_cooldownLeft[unit] == 0 && aimed)
             {
                 _lastAttackTick[unit] = Tick;
                 if (_windupTicks[unit] == 0)
@@ -1388,7 +1476,9 @@ public sealed partial class SimWorld
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
             _hitter = unit;
-            Damage(target, AttackOf(unit));
+            int blow = HerdBlow(unit, target, AttackOf(unit));
+            Damage(target, blow);
+            AfterHerdBlow(unit, target, blow);
             _hitter = -1;
             return;
         }
@@ -1399,6 +1489,14 @@ public sealed partial class SimWorld
             TargetAt = new FixVector2(_x[target], _y[target]),
         });
     }
+
+    private readonly SortedSet<int> _burstingShots = new();
+
+    /// <summary>How close to where a shell lands its target must still be to take half its damage, in tiles.</summary>
+    private static readonly Fix64 BurstReach = Fix64.FromRatio(5, 4);
+
+    /// <summary>Marks a shot type as a shell that bursts: one that misses its moving target still hurts it if it lands close by.</summary>
+    public void DefineBurstingShot(int shotType) => _burstingShots.Add(shotType);
 
     /// <summary>Shots that reach their target this tick hit it, if it still lives.</summary>
     private void LandProjectiles()
@@ -1413,6 +1511,14 @@ public sealed partial class SimWorld
                 {
                     _hitter = shot.Shooter;
                     Damage(shot.Target, shot.Damage);
+                    _hitter = -1;
+                }
+                else if (_alive[shot.Target] && _burstingShots.Contains(shot.Type)
+                    && new FixVector2(DeltaX(shot.TargetAt.X, _x[shot.Target]), DeltaY(shot.TargetAt.Y, _y[shot.Target])).Length <= BurstReach + _radius[shot.Target])
+                {
+                    // A shell that lands beside its target still hurts it with its blast.
+                    _hitter = shot.Shooter;
+                    Damage(shot.Target, Math.Max(1, shot.Damage / 2));
                     _hitter = -1;
                 }
 
@@ -1438,24 +1544,25 @@ public sealed partial class SimWorld
         Fix64 reach = _attackRange[unit] * _attackRange[unit];
         bool confused = IsConfused(unit);
         bool canWalk = _speedPerTick[unit] > Fix64.Zero;
-        int region = Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        NavGrid grid = GridOf(unit);
+        int region = grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused))
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other))
             {
                 continue;
             }
 
-            Fix64 dx = _x[other] - _x[unit];
-            Fix64 dy = _y[other] - _y[unit];
+            Fix64 dx = DeltaX(_x[unit], _x[other]);
+            Fix64 dy = DeltaY(_y[unit], _y[other]);
             Fix64 squared = (dx * dx) + (dy * dy);
 
             // Skip enemies that can be seen but neither hit from here nor walked to.
             Fix64 bodyReach = _attackRange[unit] + _radius[other];
             if (squared > reach
                 && squared > bodyReach * bodyReach
-                && (!canWalk || Grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
+                && (!canWalk || grid.GetRegion(_x[other].FloorToInt(), _y[other].FloorToInt()) != region))
             {
                 continue;
             }
@@ -1472,7 +1579,13 @@ public sealed partial class SimWorld
 
     private void Damage(int unit, int amount)
     {
-        amount = DamageTaken(unit, amount);
+        if (_landedAt.ContainsKey(unit))
+        {
+            // Aircraft in a hangar cannot be hurt; they die only with it.
+            return;
+        }
+
+        amount = HerdDamageTaken(unit, DamageTaken(unit, amount));
         _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
         if (_hitPoints[unit] > 0 && _hitter >= 0 && _carryCapacity[unit] > 0 && IsIdleWorker(unit))
         {
@@ -1558,7 +1671,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Starts a building where the command says, if the place is free and the player can pay.</summary>
-    private void RunBuild(PlayerCommand command)
+    private void RunBuild(PlayerCommand command, bool sendBuilders = true)
     {
         if (!_buildingTypes.TryGetValue(command.TargetUnitId, out BuildingType type))
         {
@@ -1579,7 +1692,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        int building = SpawnUnit(command.PlayerId, type.TypeId, position, Fix64.Zero, new UnitStats(type.HitPoints, 0, Fix64.Zero, type.SightRange, 1));
+        int building = SpawnUnit(command.PlayerId, type.TypeId, WrapPoint(position), Fix64.Zero, new UnitStats(type.HitPoints, 0, Fix64.Zero, type.SightRange, 1));
         _radius[building] = type.Radius;
         _buildTotal[building] = Math.Max(1, type.BuildTicks);
         _buildLeft[building] = _buildTotal[building];
@@ -1597,7 +1710,10 @@ public sealed partial class SimWorld
 
         _heldCells[building] = Grid.BlockCells(cells);
         StepAside(building, left, top, type.CellsWide, type.CellsDeep);
-        SendBuilders(command, building);
+        if (sendBuilders)
+        {
+            SendBuilders(command, building);
+        }
     }
 
     /// <summary>Whoever stands where the walls of a building go steps out of the way.</summary>
@@ -1612,7 +1728,9 @@ public sealed partial class SimWorld
 
             int x = _x[unit].FloorToInt();
             int y = _y[unit].FloorToInt();
-            if (x >= left && x < left + wide && y >= top && y < top + deep
+            int intoX = Grid.StepX(left, x);
+            int intoY = Grid.StepY(top, y);
+            if (intoX >= 0 && intoX < wide && intoY >= 0 && intoY < deep
                 && Grid.TryFindNearestWalkable(x, y, TargetSearchRadius, out int freeX, out int freeY))
             {
                 FixVector2 free = NavGrid.CellCenter(freeX, freeY);
@@ -1692,13 +1810,27 @@ public sealed partial class SimWorld
         {
             // The work here is over: a builder goes on to the nearest unfinished building of
             // its player close by, and stops when there is none.
-            int next = FindSiteNear(unit, job);
+            int next = HasQueuedOrders(unit) ? -1 : FindSiteNear(unit, job);
             _buildJob[unit] = next;
             if (next >= 0)
             {
                 _walkTried[unit] = false;
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
+            }
+            else if (!HasQueuedOrders(unit) && _alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
+            {
+                // The builders of a granary go on to lay out its plots, and farm them after.
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+                _gatherNode[unit] = plot;
+                _walkTried[unit] = false;
+                if (_carryKind[unit] != _nodeKind[plot])
+                {
+                    _carryAmount[unit] = 0;
+                }
+
+                _gatherPhase[unit] = GatherWalkToNode;
             }
 
             return;
@@ -1715,8 +1847,8 @@ public sealed partial class SimWorld
             return;
         }
 
-        Fix64 dx = _x[job] - _x[unit];
-        Fix64 dy = _y[job] - _y[unit];
+        Fix64 dx = DeltaX(_x[unit], _x[job]);
+        Fix64 dy = DeltaY(_y[unit], _y[job]);
         Fix64 length = new FixVector2(dx, dy).Length;
         if (length > Fix64.Zero)
         {
@@ -1735,6 +1867,114 @@ public sealed partial class SimWorld
         }
 
         AdvanceBuild(job);
+    }
+
+    /// <summary>The nearest plot of a granary that is still to be laid out and that no other citizen has taken up; -1 when none.</summary>
+    /// <summary>True for a finished granary that has farm plots around it.</summary>
+    public bool HasFarmPlots(int building)
+    {
+        if (building < 0 || building >= _alive.Count || _buildLeft[building] > 0)
+        {
+            return false;
+        }
+
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary == building)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Workers sent to a granary each go to work a plot of it nobody else works, nearest first.</summary>
+    private void SendFarmers(PlayerCommand command, int granary)
+    {
+        foreach (int unit in command.UnitIds)
+        {
+            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _carryCapacity[unit] <= 0)
+            {
+                continue;
+            }
+
+            int plot = FreePlotOf(granary, unit);
+            if (plot < 0)
+            {
+                continue;
+            }
+
+            _buildJob[unit] = -1;
+            _target[unit] = -1;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            _gatherNode[unit] = plot;
+            _walkTried[unit] = false;
+            if (_carryKind[unit] != _nodeKind[plot])
+            {
+                _carryAmount[unit] = 0;
+            }
+
+            _gatherPhase[unit] = GatherWalkToNode;
+        }
+    }
+
+    /// <summary>The nearest plot of a granary that no other worker is working (built or not); -1 when all are taken.</summary>
+    private int FreePlotOf(int granary, int unit)
+    {
+        int found = -1;
+        Fix64 best = Fix64.Zero;
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary != granary || _nodeAmount[plot.Node] <= 0)
+            {
+                continue;
+            }
+
+            bool taken = false;
+            for (int other = 0; other < _alive.Count && !taken; other++)
+            {
+                taken = other != unit && _alive[other] && _gatherNode[other] == plot.Node && _gatherPhase[other] != GatherIdle;
+            }
+
+            Fix64 distance = new FixVector2(_nodeX[plot.Node] - _x[unit], _nodeY[plot.Node] - _y[unit]).Length;
+            if (!taken && (found < 0 || distance < best))
+            {
+                found = plot.Node;
+                best = distance;
+            }
+        }
+
+        return found;
+    }
+
+    private int UnbuiltPlotOf(int granary, int unit)
+    {
+        int found = -1;
+        Fix64 best = Fix64.Zero;
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary != granary || !_plotBuildLeft.ContainsKey(plot.Node) || HasValidClaim(plot.Node, unit))
+            {
+                continue;
+            }
+
+            bool taken = false;
+            for (int other = 0; other < _alive.Count && !taken; other++)
+            {
+                taken = other != unit && _alive[other] && _gatherNode[other] == plot.Node && _gatherPhase[other] != GatherIdle;
+            }
+
+            Fix64 distance = new FixVector2(DeltaX(_x[unit], _nodeX[plot.Node]), DeltaY(_y[unit], _nodeY[plot.Node])).Length;
+            if (!taken && (found < 0 || distance < best))
+            {
+                found = plot.Node;
+                best = distance;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>One tick of work on a building; it opens for use when the last one is done.</summary>
@@ -1779,8 +2019,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 dx = _x[other] - _x[unit];
-            Fix64 dy = _y[other] - _y[unit];
+            Fix64 dx = DeltaX(_x[unit], _x[other]);
+            Fix64 dy = DeltaY(_y[unit], _y[other]);
             Fix64 squared = (dx * dx) + (dy * dy);
             if (squared < best)
             {
@@ -1795,7 +2035,7 @@ public sealed partial class SimWorld
     /// <summary>An idle citizen that is hit runs a few tiles straight away from whoever hit it.</summary>
     private void RunFrom(int unit, int attacker)
     {
-        var away = new FixVector2(_x[unit] - _x[attacker], _y[unit] - _y[attacker]);
+        var away = new FixVector2(DeltaX(_x[attacker], _x[unit]), DeltaY(_y[attacker], _y[unit]));
         Fix64 length = away.Length;
         if (length <= Fix64.FromRatio(1, 100))
         {
@@ -1806,7 +2046,7 @@ public sealed partial class SimWorld
         FixVector2 goal = new(
             _x[unit] + (away.X * FleeDistance / length),
             _y[unit] + (away.Y * FleeDistance / length));
-        goal = new FixVector2(
+        goal = Wraps ? WrapPoint(goal) : new FixVector2(
             Fix64.Max(Fix64.Zero, Fix64.Min(Fix64.FromInt(Grid.Width - 1), goal.X)),
             Fix64.Max(Fix64.Zero, Fix64.Min(Fix64.FromInt(Grid.Height - 1), goal.Y)));
         RunMove(new PlayerCommand(Tick, _owner[unit], CommandType.Move, new[] { unit }, goal, -1));
@@ -1823,8 +2063,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 dx = _x[other] - _x[finished];
-            Fix64 dy = _y[other] - _y[finished];
+            Fix64 dx = DeltaX(_x[finished], _x[other]);
+            Fix64 dy = DeltaY(_y[finished], _y[other]);
             Fix64 squared = (dx * dx) + (dy * dy);
             if (squared < best)
             {
@@ -1882,7 +2122,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!HasRoomForOneMore(_owner[unit]))
+        if (!HasRoomForOneMore(_owner[unit]) && !IsHerdLeaderType(type.TypeId))
         {
             // Finished, but waiting for room: a house, or a unit lost.
             _trainProgress[unit] = type.TrainTicks;
@@ -1891,6 +2131,10 @@ public sealed partial class SimWorld
 
         _trainProgress[unit] = 0;
         queue.RemoveAt(0);
+        if (StoreMissile(unit, type.TypeId))
+        {
+            return;
+        }
 
         // New units come out on the open cells around the building, a different one each time.
         int skip = _trainedCount[unit]++ % 8;
@@ -1919,6 +2163,7 @@ public sealed partial class SimWorld
         FixVector2 position = found ? NavGrid.CellCenter(spotX, spotY) : new FixVector2(_x[unit], _y[unit]);
         int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
         OnAircraftMade(spawned, unit);
+        OnHerdBorn(spawned, unit);
         ApplyInnovation(spawned);
         if (type.CarryCapacity > 0)
         {
@@ -1950,8 +2195,8 @@ public sealed partial class SimWorld
         Fix64 best = Fix64.Zero;
         for (int node = 0; node < _nodeKind.Count; node++)
         {
-            Fix64 dx = _nodeX[node] - point.X;
-            Fix64 dy = _nodeY[node] - point.Y;
+            Fix64 dx = DeltaX(point.X, _nodeX[node]);
+            Fix64 dy = DeltaY(point.Y, _nodeY[node]);
             Fix64 squared = (dx * dx) + (dy * dy);
             Fix64 reach = _nodeReach[node] + Fix64.One;
             if (squared <= reach * reach && (found < 0 || squared < best))
@@ -2007,10 +2252,24 @@ public sealed partial class SimWorld
             case GatherHarvest:
             {
                 int node = _gatherNode[unit];
-                if (_nodeAmount[node] > 0 && _carryAmount[unit] < _carryCapacity[unit])
+                if (_nodeAmount[node] > 0 && _plotBuildLeft.TryGetValue(node, out int plotLeft))
                 {
-                    _facingX[unit] = _nodeX[node] - _x[unit];
-                    _facingY[unit] = _nodeY[node] - _y[unit];
+                    // An unbuilt farm plot is laid out first; nothing grows on it until then.
+                    _facingX[unit] = DeltaX(_x[unit], _nodeX[node]);
+                    _facingY[unit] = DeltaY(_y[unit], _nodeY[node]);
+                    if (plotLeft <= 1)
+                    {
+                        _plotBuildLeft.Remove(node);
+                    }
+                    else
+                    {
+                        _plotBuildLeft[node] = plotLeft - 1;
+                    }
+                }
+                else if (_nodeAmount[node] > 0 && _carryAmount[unit] < _carryCapacity[unit])
+                {
+                    _facingX[unit] = DeltaX(_x[unit], _nodeX[node]);
+                    _facingY[unit] = DeltaY(_y[unit], _nodeY[node]);
                     _gatherProgress[unit] += (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
                     if (_gatherProgress[unit] >= _ticksPerResource[unit] * 100)
                     {
@@ -2084,11 +2343,11 @@ public sealed partial class SimWorld
         (int dx, int dy) = WorkSpotDirections[unit % WorkSpotDirections.Length];
         Fix64 spotX = x + (distance * Fix64.FromRatio(dx, 1000));
         Fix64 spotY = y + (distance * Fix64.FromRatio(dy, 1000));
-        int cellX = spotX.FloorToInt();
-        int cellY = spotY.FloorToInt();
+        int cellX = Grid.WrapX(spotX.FloorToInt());
+        int cellY = Grid.WrapY(spotY.FloorToInt());
         FixVector2 centre = NavGrid.CellCenter(cellX, cellY);
         bool spotUsable = Grid.IsWalkable(cellX, cellY)
-            && new FixVector2(centre.X - x, centre.Y - y).Length <= reach
+            && new FixVector2(DeltaX(x, centre.X), DeltaY(y, centre.Y)).Length <= reach
             && Grid.GetRegion(cellX, cellY) == Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         if (!spotUsable)
         {
@@ -2108,7 +2367,7 @@ public sealed partial class SimWorld
         if (_walkTried[unit])
         {
             // The walk ended somewhere else: good enough when the point is within reach.
-            if (new FixVector2(x - _x[unit], y - _y[unit]).Length <= reach)
+            if (new FixVector2(DeltaX(_x[unit], x), DeltaY(_y[unit], y)).Length <= reach)
             {
                 return true;
             }
@@ -2133,7 +2392,7 @@ public sealed partial class SimWorld
     /// </summary>
     private bool WalkWithin(int unit, Fix64 x, Fix64 y, Fix64 reach)
     {
-        if (new FixVector2(x - _x[unit], y - _y[unit]).Length <= reach)
+        if (new FixVector2(DeltaX(_x[unit], x), DeltaY(_y[unit], y)).Length <= reach)
         {
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
@@ -2168,8 +2427,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 dx = _nodeX[node] - _nodeX[exhausted];
-            Fix64 dy = _nodeY[node] - _nodeY[exhausted];
+            Fix64 dx = DeltaX(_nodeX[exhausted], _nodeX[node]);
+            Fix64 dy = DeltaY(_nodeY[exhausted], _nodeY[node]);
             Fix64 squared = (dx * dx) + (dy * dy);
             if (squared < best)
             {
@@ -2247,8 +2506,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 dx = _siteX[site] - _x[unit];
-            Fix64 dy = _siteY[site] - _y[unit];
+            Fix64 dx = DeltaX(_x[unit], _siteX[site]);
+            Fix64 dy = DeltaY(_y[unit], _siteY[site]);
             Fix64 squared = (dx * dx) + (dy * dy);
             if (found < 0 || squared < best)
             {
@@ -2272,9 +2531,11 @@ public sealed partial class SimWorld
         int startX = _x[unit].FloorToInt();
         int startY = _y[unit].FloorToInt();
         var waypoints = new List<FixVector2>();
-        if (!Grid.IsWalkable(startX, startY))
+        NavGrid grid = GridOf(unit);
+        int passMask = grid == Grid ? GatePassMask(_owner[unit]) : 0;
+        if (!grid.CanEnter(startX, startY, passMask))
         {
-            if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
+            if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
             {
                 return false;
             }
@@ -2282,12 +2543,12 @@ public sealed partial class SimWorld
             waypoints.Add(NavGrid.CellCenter(startX, startY));
         }
 
-        if (!Grid.TryFindNearestInRegion(cellX, cellY, Grid.GetRegion(startX, startY), out int goalX, out int goalY, TargetSearchRadius))
+        if (!grid.TryFindNearestInRegion(cellX, cellY, grid.GetRegion(startX, startY, passMask), passMask, out int goalX, out int goalY, TargetSearchRadius))
         {
             return false;
         }
 
-        List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+        List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY, passMask);
         if (path is null)
         {
             return false;
@@ -2305,6 +2566,18 @@ public sealed partial class SimWorld
 
     private void MoveUnit(int unit)
     {
+        if (_landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit))
+        {
+            // In a hangar, or on a runway where the airport moves it.
+            return;
+        }
+
+        if (IsPlane(unit))
+        {
+            FlyPlane(unit);
+            return;
+        }
+
         List<FixVector2> waypoints = _waypoints[unit];
         if (_waypointIndex[unit] >= waypoints.Count)
         {
@@ -2312,12 +2585,12 @@ public sealed partial class SimWorld
         }
 
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
-        int groundSpeed = IsFlying(unit) ? NavGrid.FullSpeed : Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) || IgnoresSlope(unit) ? NavGrid.FullSpeed : GridOf(unit).GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {
             FixVector2 target = waypoints[_waypointIndex[unit]];
-            var delta = new FixVector2(target.X - _x[unit], target.Y - _y[unit]);
+            var delta = new FixVector2(DeltaX(_x[unit], target.X), DeltaY(_y[unit], target.Y));
             Fix64 distance = delta.Length;
             if (distance > Fix64.Zero)
             {
@@ -2337,6 +2610,7 @@ public sealed partial class SimWorld
                 Fix64 share = remaining / distance;
                 _x[unit] += delta.X * share;
                 _y[unit] += delta.Y * share;
+                WrapUnit(unit);
                 remaining = Fix64.Zero;
             }
         }

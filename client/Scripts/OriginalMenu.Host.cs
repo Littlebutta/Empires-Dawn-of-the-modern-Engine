@@ -103,6 +103,46 @@ public partial class OriginalMenu
     private bool _scrollDragging;
     private float _scrollGrab;
 
+    /// <summary>
+    /// When set, a form shown over the game is see-through while the mouse is away from it, so the
+    /// match can be watched, and solid again as soon as the mouse comes over it.
+    /// </summary>
+    public bool FadeWhenMouseAway { get; set; }
+
+    private const float AwayAlpha = 0.35f;
+
+    public override void _Process(double delta)
+    {
+        if (!FadeWhenMouseAway || !IsVisibleInTree())
+        {
+            if (_area.Modulate.A < 1f)
+            {
+                _area.Modulate = Colors.White;
+            }
+
+            return;
+        }
+
+        Rect2? window = null;
+        foreach (Node child in _area.GetChildren())
+        {
+            if (child is Control { Visible: true } control)
+            {
+                Rect2 rect = control.GetGlobalRect();
+                window = window is { } so_far ? so_far.Merge(rect) : rect;
+            }
+        }
+
+        bool inside = window is { } area && area.HasPoint(GetGlobalMousePosition())
+            || (_popup?.Visible ?? false) || (_palette?.Visible ?? false) || _scrollDragging;
+        float wanted = inside ? 1f : AwayAlpha;
+        float alpha = Mathf.MoveToward(_area.Modulate.A, wanted, (float)delta * 4f);
+        if (!Mathf.IsEqualApprox(alpha, _area.Modulate.A))
+        {
+            _area.Modulate = new Color(1f, 1f, 1f, alpha);
+        }
+    }
+
     /// <summary>The mouse wheel scrolls a hosted form that has more rows than it shows.</summary>
     public override void _Input(InputEvent inputEvent)
     {

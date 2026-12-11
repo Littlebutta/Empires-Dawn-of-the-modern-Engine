@@ -117,6 +117,7 @@ public partial class OriginalMenu : Control
     private bool ShowForm(string name, IMenuFormHost? host, bool overlay, bool overGame = false)
     {
         _host = host;
+        FadeWhenMouseAway = false;
         _popup?.Hide();
         _palette?.Hide();
         UiForm? form = _tables.FindForm(name);
@@ -198,8 +199,42 @@ public partial class OriginalMenu : Control
     {
         if (_help is not null)
         {
-            _help.Text = text.Length > 0 ? text : RestingNote;
+            _help.Text = PlainText(text.Length > 0 ? text : RestingNote);
+            FitHelp();
         }
+    }
+
+    /// <summary>
+    /// A game string as plain text: its line breaks made real, its little pictures (bullets)
+    /// turned into bullet marks, and its font and colour codes taken out.
+    /// </summary>
+    public static string PlainText(string text)
+    {
+        text = text.Replace("\\n", "\n");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"/t\[[^\]]*\]", "\u2022 ");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"/(fb|fd|fi|fu|co\d+|r\d+|g\d+|b\d+|hk\d+|hotkey)", string.Empty);
+        return text.Trim();
+    }
+
+    /// <summary>The size the help box's text was laid out at; it shrinks from there to fit long help.</summary>
+    private int _helpFontSize;
+
+    /// <summary>Shrinks the help box's text until it fits the box, and grows it back for short notes.</summary>
+    private void FitHelp()
+    {
+        if (_help is null || _help.Size.X <= 1f || _help.Size.Y <= 1f)
+        {
+            return;
+        }
+
+        Font font = _help.GetThemeFont("font");
+        int size = _helpFontSize > 0 ? _helpFontSize : _help.GetThemeFontSize("font_size");
+        while (size > 8 && font.GetMultilineStringSize(_help.Text, HorizontalAlignment.Left, _help.Size.X, size).Y > _help.Size.Y)
+        {
+            size--;
+        }
+
+        _help.AddThemeFontSizeOverride("font_size", size);
     }
 
     /// <summary>
@@ -515,6 +550,12 @@ public partial class OriginalMenu : Control
                     break;
                 case Label or LineEdit:
                     placed.Control.AddThemeFontSizeOverride("font_size", fontSize);
+                    if (placed.Control == _help)
+                    {
+                        _helpFontSize = fontSize;
+                        FitHelp();
+                    }
+
                     break;
                 default:
                     placed.Control.QueueRedraw();

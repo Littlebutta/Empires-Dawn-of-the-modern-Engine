@@ -107,6 +107,28 @@ public partial class TerrainView
         }
     }
 
+    /// <summary>
+    /// The one selected airport's actions: send every stored plane out, and lock or unlock the
+    /// hangar (locked, planes that come home for fuel stay in; unlocked, they go back out when full).
+    /// </summary>
+    private void AddAirbaseActionButtons()
+    {
+        int airbase = SelectedAirbase();
+        if (_world is null || airbase < 0)
+        {
+            return;
+        }
+
+        if (_world.GetStowedAircraft(airbase).Count > 0)
+        {
+            AddActionButton(1, 'L', airbase, "ACTION - Unload Transport", "Launch all aircraft", 0, -1f);
+        }
+
+        bool keeps = _world.KeepsAircraft(airbase);
+        AddActionButton(2, 'K', keeps ? 0 : 1, keeps ? "ACTION - Unlock" : "ACTION - Lock",
+            keeps ? "Send refuelled aircraft back out" : "Keep refuelled aircraft in the hangar", 0, -1f);
+    }
+
     private void AddActionButton(int place, char kind, int value, string actionName, string label, int helpId, float progress)
     {
         (string? icon, _) = ActionButtonLookup?.Invoke(actionName) ?? (null, 0);
@@ -213,6 +235,16 @@ public partial class TerrainView
                 _behaviourOpen = false;
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.SetStance, fighters, FixVector2.Zero, value));
                 PlayOrderSound();
+                return true;
+            case 'M':
+                return PressMissileButton(value);
+            case 'L':
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchAircraft, new[] { value }, FixVector2.Zero));
+                PlayOrderSound();
+                return true;
+            case 'K' when SelectedAirbase() is var airbase and >= 0:
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.KeepAircraft, new[] { airbase }, FixVector2.Zero, value));
+                Sounds?.Play("game-select building");
                 return true;
             default:
                 return false;

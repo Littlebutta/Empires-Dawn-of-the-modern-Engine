@@ -18,6 +18,9 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
 {
     /// <summary>The game's help text for its button, with the game's text codes; empty when none.</summary>
     public string Help { get; init; } = string.Empty;
+
+    /// <summary>True for a wall section (the technology table's wall entries), which is put down as a line.</summary>
+    public bool IsWall { get; init; }
 }
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
@@ -324,6 +327,7 @@ public partial class TerrainView
         _ghostModel = null;
         _ghostModelType = -1;
         ClearPlotGhosts();
+        ClearWallGhost();
         return was;
     }
 
@@ -337,6 +341,8 @@ public partial class TerrainView
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
+        _wallSets.Clear();
+        _wallSetOfGate.Clear();
         _shownEpoch = -1;
         _humanAdvance = null;
         if (ProductionLookup is null || _resolveScenery is null)
@@ -406,6 +412,13 @@ public partial class TerrainView
                 }
 
                 bool moves = model.Speed > 0.01f && float.IsFinite(model.Speed) && model.FamilyId != BuildingFamily;
+                if (!makerMoves && !moves && _wallSets.ContainsKey(maker))
+                {
+                    // What a wall section makes is the gate it can become.
+                    DefineGate(world, maker, item, model);
+                    continue;
+                }
+
                 if (moves == makerMoves)
                 {
                     // Buildings train units and citizens put up buildings, never the other way round.
@@ -434,6 +447,7 @@ public partial class TerrainView
                         item.Cost.Gold,
                         Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
                     world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
+                    DefineGunHandling(world, item.TypeId, model);
 
                     // Room on the ground from the object table (a citizen 0.3 tiles, a tank 1.75 by 1).
                     if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)
@@ -441,7 +455,12 @@ public partial class TerrainView
                         world.DefineUnitRadius(item.TypeId, Fix64.FromFloatData((model.FootprintX + model.FootprintY) / 4f));
                     }
 
-                    if (model.Flies)
+                    if (IsMissileModel(model))
+                    {
+                        // Germany's V-1 and V-2: kept at the rocket base and launched at a spot.
+                        world.DefineMissile(item.TypeId);
+                    }
+                    else if (model.Flies)
                     {
                         world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
                     }
@@ -464,7 +483,7 @@ public partial class TerrainView
                     continue;
                 }
 
-                (int wide, int deep) = FootprintCells(model);
+                (int wide, int deep) = item.IsWall ? (1, 1) : FootprintCells(model);
                 bool dropSite = model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase)
                     || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
                 world.DefineBuildingType(new BuildingType(
@@ -487,12 +506,22 @@ public partial class TerrainView
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
+                if (item.IsWall)
+                {
+                    DefineWall(world, item, model);
+                }
+
                 DefineFarmsFor(world, item, model);
                 DefineMobileBuildingType(world, item.TypeId, model);
                 if (model.Name.Contains("Wall", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Tower", StringComparison.OrdinalIgnoreCase)
                     || model.Name.Contains("Gate", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineDefensiveType(item.TypeId);
+                }
+
+                if (model.Name.Contains("Missile Base", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Rocket Base", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineMissileBase(item.TypeId);
                 }
 
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
@@ -502,7 +531,7 @@ public partial class TerrainView
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Carrier", StringComparison.OrdinalIgnoreCase))
                 {
-                    world.DefineAirbase(item.TypeId);
+                    DefineRunway(world, item.TypeId, model);
                 }
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase))
@@ -544,7 +573,8 @@ public partial class TerrainView
     {
         foreach (PlacedGroup group in _placedGroups)
         {
-            if (group.Items.Count > 0 && group.Items[0].IsUnit && group.Items[0].TypeId == typeId && group.Items[0].PlayerIndex == owner)
+            if (group.Items.Count > 0 && group.Items[0].IsUnit && group.Items[0].TypeId == typeId && group.Items[0].PlayerIndex == owner
+                && !_wallPieceGroups.Contains(group))
             {
                 return group;
             }
@@ -599,6 +629,9 @@ public partial class TerrainView
         int owner = _world!.GetOwner(id);
         if (_levelledTypes.Contains(_world.GetTypeId(id)))
         {
+            // The airport's model runs off one way along its strip: it is drawn so that the
+            // middle of hangar and strip together sits on the building's ground plan.
+            at += ModelCentreOffset(group.Model);
             LevelGroundUnder(at, group.Model.Model, group.Scale);
         }
 
@@ -657,6 +690,12 @@ public partial class TerrainView
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
+            if (unit.Building && !unit.Gone && (unit.FogHidden || unit.FogFrozen || (!_world.IsAlive(id) && RememberedInFog(unit))))
+            {
+                // Out of sight a building stays as the player last saw it.
+                continue;
+            }
+
             if (!unit.Building || !unit.Trained || unit.Gone || !_world.IsAlive(id))
             {
                 if (_scaffolds.ContainsKey(id))
@@ -680,7 +719,8 @@ public partial class TerrainView
             // While it is being built the game shows a wooden scaffold of the building's size; the
             // finished building takes its place. Without a scaffold model the building comes up out
             // of the ground instead.
-            ShowScaffold(id, unit, item, progress < 1000);
+            // Walls and gates rise without a scaffold.
+            ShowScaffold(id, unit, item, progress < 1000 && !IsWallOrGateType(_world.GetTypeId(id)));
             // The building rises out of the ground inside its scaffold as the work goes on.
             float sunk = height * 0.98f * (1f - (progress / 1000f));
             var shown = new Transform3D(placement.Basis, placement.Origin - new Vector3(0f, sunk, 0f));
@@ -765,9 +805,80 @@ public partial class TerrainView
             body.AddChild(new MeshInstance3D { Mesh = mesh, Transform = local });
         }
 
+        if (DirtPatch(node, buildLow, buildHigh) is { } dirt)
+        {
+            node.AddChild(dirt);
+        }
+
         _scenery.AddChild(node);
         _scaffolds[id] = node;
         return true;
+    }
+
+    private StandardMaterial3D? _dirtMaterial;
+
+    /// <summary>
+    /// The bare, trodden earth under a building site: the game's own "sfx_xtowergrounding_square"
+    /// ground patch, a little wider than the building and laid over the ground's bumps. It goes
+    /// with the scaffold when the building is finished.
+    /// </summary>
+    private MeshInstance3D? DirtPatch(Node3D site, System.Numerics.Vector3 buildLow, System.Numerics.Vector3 buildHigh)
+    {
+        if (_dirtMaterial is null)
+        {
+            if (_textureLoader?.Invoke("sfx_xtowergrounding_square") is not { } dirt)
+            {
+                return null;
+            }
+
+            _dirtMaterial = new StandardMaterial3D
+            {
+                AlbedoTexture = dirt,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                Roughness = 1f,
+                RenderPriority = -1,
+            };
+        }
+
+        const float Spread = 1.5f;
+        const int Steps = 8;
+        const float Lift = 0.04f;
+        float halfX = MathF.Max(0.6f, (buildHigh.X - buildLow.X) * Spread / 2f);
+        float halfZ = MathF.Max(0.6f, (buildHigh.Y - buildLow.Y) * Spread / 2f);
+        var middle = new Vector3((buildLow.X + buildHigh.X) / 2f, 0f, -(buildLow.Y + buildHigh.Y) / 2f);
+        var tool = new SurfaceTool();
+        tool.Begin(Mesh.PrimitiveType.Triangles);
+        var basis = new Basis(Vector3.Up, site.Rotation.Y);
+        Vector3 Corner(int i, int j)
+        {
+            var local = middle + new Vector3((-1f + (2f * i / Steps)) * halfX, 0f, (-1f + (2f * j / Steps)) * halfZ);
+            Vector3 world = site.Position + (basis * local);
+            // Map columns run along X and rows along -Z.
+            local.Y = GroundHeight(world.X, -world.Z) - site.Position.Y + Lift;
+            return local;
+        }
+
+        for (int j = 0; j < Steps; j++)
+        {
+            for (int i = 0; i < Steps; i++)
+            {
+                (int I, int J)[] corners = { (i, j), (i + 1, j), (i + 1, j + 1), (i, j), (i + 1, j + 1), (i, j + 1) };
+                foreach ((int ci, int cj) in corners)
+                {
+                    tool.SetNormal(Vector3.Up);
+                    tool.SetUV(new Vector2((float)ci / Steps, (float)cj / Steps));
+                    tool.AddVertex(Corner(ci, cj));
+                }
+            }
+        }
+
+        return new MeshInstance3D
+        {
+            Mesh = tool.Commit(),
+            MaterialOverride = _dirtMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
     }
 
     // dbobjects "Scaffolding 1x1/2x2/3x3" and "Scaffolding - Dock".
@@ -807,6 +918,9 @@ public partial class TerrainView
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
+        ResetWalls();
+        ResetRoads();
+        ClearHerds();
     }
 
     /// <summary>The buttons of the bar for what is selected: a building's units or a citizen's buildings.</summary>
@@ -886,6 +1000,11 @@ public partial class TerrainView
             _hudActions.Add(('v', first));
         }
 
+        if (building)
+        {
+            AddGateButton(first, used);
+        }
+
         if (building && IsOwnGranarySelected())
         {
             (string? icon, int slot) = ActionButtonLookup?.Invoke(ReplantActionName) ?? (null, 0);
@@ -895,6 +1014,8 @@ public partial class TerrainView
             _hudActions.Add(('p', first));
         }
 
+        // A herd's Ox gestates its animals the way a building trains units.
+        bool trains = building || IsGestator(first);
         foreach (Production item in items)
         {
             if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
@@ -909,7 +1030,7 @@ public partial class TerrainView
             }
 
             int queued = 0;
-            if (building)
+            if (trains)
             {
                 for (int place = 0; place < _world.GetTrainQueueLength(first); place++)
                 {
@@ -918,17 +1039,24 @@ public partial class TerrainView
             }
 
             _hudButtons.Add(new HudButton(
-                slot, item.Icon, item.Name, $"{(building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})", CanAfford(_humanPlayer, item.Cost), queued,
-                building && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
+                slot, item.Icon, item.Name, $"{(IsGestator(first) ? "Gestate" : building ? "Train" : "Build")} {item.Name} ({CostText(item.Cost)})",
+                CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
+                trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
             });
-            _hudActions.Add((building ? 't' : 'b', item.TypeId));
+            _hudActions.Add((trains ? 't' : 'b', item.TypeId));
         }
 
-        if (!building)
+        if (!building && !IsGestator(first))
         {
+            // The Ox's bar is full with its animals, which the order buttons would cover.
             AddUnitActionButtons();
+        }
+        else
+        {
+            AddAirbaseActionButtons();
+            AddMissileButtons();
         }
 
         AddPowerButtons(first, building, used);
@@ -957,6 +1085,12 @@ public partial class TerrainView
         if (kind == 'w')
         {
             UsePowerButton((PowerKind)typeId);
+            return;
+        }
+
+        if (kind == 'g')
+        {
+            MakeGates(typeId);
             return;
         }
 
@@ -1031,6 +1165,11 @@ public partial class TerrainView
             return false;
         }
 
+        if (_wallSets.ContainsKey(_placingType))
+        {
+            return WallPlacingInput(inputEvent);
+        }
+
         if (inputEvent is InputEventMouseMotion motion)
         {
             if ((motion.ButtonMask & MouseButtonMask.Middle) != 0)
@@ -1071,7 +1210,8 @@ public partial class TerrainView
             return true;
         }
 
-        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Build, builders, spot, _placingType));
+        // With Shift held the builders take the new site after the ones they already have.
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, button.ShiftPressed ? CommandType.QueueBuild : CommandType.Build, builders, spot, _placingType));
         PlayOrderSound();
         if (!button.ShiftPressed)
         {
@@ -1167,6 +1307,13 @@ public partial class TerrainView
             return false;
         }
 
+        if (_levelledTypes.Contains(_placingType) && _resolveScenery?.Invoke(_placingType) is { } placed)
+        {
+            Vector2 shift = ModelCentreOffset(placed);
+            column += shift.X;
+            row += shift.Y;
+        }
+
         _ghostModel.Position = ToWorld(column, row, Math.Max(GroundHeight(column, row), 0f));
         return true;
     }
@@ -1175,7 +1322,8 @@ public partial class TerrainView
     private bool OrderAssist(int building)
     {
         int[] builders = SelectedBuilders();
-        if (_world is null || builders.Length == 0 || (!_world.IsUnderConstruction(building) && !_world.NeedsRepair(building)) || _world.GetOwner(building) != _humanPlayer)
+        if (_world is null || builders.Length == 0 || (!_world.IsUnderConstruction(building) && !_world.NeedsRepair(building) && !_world.HasFarmPlots(building))
+            || _world.GetOwner(building) != _humanPlayer)
         {
             return false;
         }
@@ -1203,6 +1351,7 @@ public partial class TerrainView
             // Nobody trains the other mode; it only comes from changing.
             world.DefineUnitType(new UnitType(
                 otherId, StatsFor(other), Fix64.FromFloatData(Math.Max(0f, other.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+            DefineGunHandling(world, otherId, other);
             if (other.FootprintX > 0f && other.FootprintY > 0f && other.FootprintX < 8f)
             {
                 world.DefineUnitRadius(otherId, Fix64.FromFloatData((other.FootprintX + other.FootprintY) / 4f));

@@ -39,6 +39,9 @@ public sealed record SceneryModel(
     /// <summary>Seconds from one attack to the next, from the object table; 0 when the table gives none.</summary>
     public float ReloadSeconds { get; init; }
 
+    /// <summary>The name of the model file (no folder or extension), such as "wall_06_connector"; empty when unknown.</summary>
+    public string ModelFile { get; init; } = string.Empty;
+
     /// <summary>Object type of the shot it fires; 0 for none.</summary>
     public int ProjectileId { get; init; }
 
@@ -124,7 +127,7 @@ void fragment() {
     private readonly Shader _shader = FoggedShader(TerrainShaderCode);
     private readonly Shader _objectShader = FoggedShader(FoggedModelShader());
 
-    private SubViewportContainer _container = null!;
+    private MapViewContainer _container = null!;
     private SubViewport _viewport = null!;
     private Camera3D _camera = null!;
     private DirectionalLight3D _sun = null!;
@@ -153,7 +156,7 @@ void fragment() {
 
     public override void _Ready()
     {
-        _container = new SubViewportContainer
+        _container = new MapViewContainer
         {
             Stretch = true,
             SizeFlagsVertical = SizeFlags.ExpandFill,
@@ -161,6 +164,7 @@ void fragment() {
             MouseFilter = MouseFilterEnum.Stop,
         };
         _container.GuiInput += OnViewportInput;
+        _container.TipAt = at => MapTip(_container.Position + at);
         AddChild(_container);
 
         _viewport = new SubViewport
@@ -841,6 +845,7 @@ void fragment() {
 
     private void UpdateCamera()
     {
+        WrapCameraTarget();
         _pitch = Math.Clamp(_pitch, 0.08f, 1.5f);
         _distance = Math.Clamp(_distance, 2f, 3000f);
         var offset = new Vector3(

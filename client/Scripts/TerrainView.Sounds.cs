@@ -58,7 +58,7 @@ public partial class TerrainView
     private float Loudness(Vector2 tile)
     {
         float reach = 10f + (_distance * 0.9f);
-        float away = new Vector2(tile.X - _target.X, tile.Y + _target.Z).Length();
+        float away = TileStep(new Vector2(_target.X, -_target.Z), tile).Length();
         float near = Math.Clamp(1f - (away / reach), 0f, 1f);
 
         // From high above everything is fainter.
@@ -156,9 +156,13 @@ public partial class TerrainView
     /// The sound of a unit on the move from its unit file (a tank's engine, a horse's trot),
     /// played again each time it ends while the unit keeps moving; only near units are heard.
     /// </summary>
-    private void PlayMoveSound(PlayUnit unit)
+    private void PlayMoveSound(PlayUnit unit) => PlayMoveSound(unit, unit.Group.Model.MoveSounds, 1f);
+
+    /// <summary>The game's creaking wheels, for a building on the move (its own files give it no moving sound).</summary>
+    private static readonly string[] RollingWheelSounds = { "Mov-Wood Siege 1", "Mov-Wood Siege 2", "Mov-Wood Siege 3", "Mov-Wood Siege 4" };
+
+    private void PlayMoveSound(PlayUnit unit, IReadOnlyList<string> sounds, float gain)
     {
-        IReadOnlyList<string> sounds = unit.Group.Model.MoveSounds;
         if (Sounds is null || sounds.Count == 0)
         {
             return;
@@ -170,7 +174,7 @@ public partial class TerrainView
             return;
         }
 
-        float loudness = Loudness(unit.Current) * 0.6f;
+        float loudness = Loudness(unit.Current) * MoveSoundGain * gain;
         int voice = Array.FindIndex(_moveVoiceEnds, end => end <= now);
         if (loudness < 0.05f || voice < 0)
         {
@@ -181,7 +185,39 @@ public partial class TerrainView
 
         double length = Sounds.PlayAnyTimed(sounds, loudness);
         unit.MoveSoundEnds = now + (length > 0 ? length : 5.0);
+        unit.MoveVoice = length > 0 ? Sounds.LastVoice : null;
+        unit.MoveStream = unit.MoveVoice?.Stream;
         _moveVoiceEnds[voice] = length > 0 ? unit.MoveSoundEnds : now;
+    }
+
+    /// <summary>How loud moving sounds are against the other sounds (Devin: they were far too loud at 0.6).</summary>
+    private const float MoveSoundGain = 0.18f;
+
+    /// <summary>Cuts a unit's moving sound off when it stops, and frees its voice.</summary>
+    private void StopMoveSound(PlayUnit unit)
+    {
+        if (unit.MoveVoice is not { } voice)
+        {
+            return;
+        }
+
+        if (IsInstanceValid(voice) && voice.Playing && voice.Stream == unit.MoveStream)
+        {
+            voice.Stop();
+        }
+
+        double now = Time.GetTicksMsec() / 1000.0;
+        for (int i = 0; i < _moveVoiceEnds.Length; i++)
+        {
+            if (Math.Abs(_moveVoiceEnds[i] - unit.MoveSoundEnds) < 1e-6)
+            {
+                _moveVoiceEnds[i] = now;
+                break;
+            }
+        }
+
+        unit.MoveVoice = null;
+        unit.MoveSoundEnds = 0;
     }
 
     /// <summary>The weapon sound of a unit's unit file (sword, bow, gun), once per attack.</summary>
@@ -259,7 +295,7 @@ public partial class TerrainView
 
             foreach (OpenEDMW.Assets.Scenarios.ScenarioObject item in group.Items)
             {
-                if (new Vector2(item.X - centre.X, item.Y - centre.Y).LengthSquared() <= reach * reach)
+                if (TileStep(centre, new Vector2(item.X, item.Y)).LengthSquared() <= reach * reach)
                 {
                     buildings += building ? 1 : 0;
                     trees += building ? 0 : 1;

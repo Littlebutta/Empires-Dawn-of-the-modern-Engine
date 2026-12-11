@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
@@ -33,13 +34,22 @@ vec2 fog_state(vec3 world) {
     vec2 uv = vec2(world.x, -world.z) / fog_area.yz;
     float swirl = fog_swirls(world);
     // A few nearby samples soften the edge of sight; the drifting swirls make it wisp in and out.
+    // On a globe (w set) the map repeats, so every sample wraps round to the other side.
     vec2 cell = 1.0 / fog_area.yz;
+    bool globe = fog_area.w > 0.5;
+    vec2 s1 = uv + (cell * vec2(0.9, 0.4));
+    vec2 s2 = uv + (cell * vec2(-0.4, 0.9));
+    vec2 s3 = uv + (cell * vec2(-0.9, -0.4));
+    vec2 s4 = uv + (cell * vec2(0.4, -0.9));
+    if (globe) {
+        uv = fract(uv); s1 = fract(s1); s2 = fract(s2); s3 = fract(s3); s4 = fract(s4);
+    }
     float f = texture(fog_map, uv).r * 0.4
-        + texture(fog_map, uv + (cell * vec2(0.9, 0.4))).r * 0.15
-        + texture(fog_map, uv + (cell * vec2(-0.4, 0.9))).r * 0.15
-        + texture(fog_map, uv + (cell * vec2(-0.9, -0.4))).r * 0.15
-        + texture(fog_map, uv + (cell * vec2(0.4, -0.9))).r * 0.15;
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+        + texture(fog_map, s1).r * 0.15
+        + texture(fog_map, s2).r * 0.15
+        + texture(fog_map, s3).r * 0.15
+        + texture(fog_map, s4).r * 0.15;
+    if (!globe && (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0)) {
         f = 0.0;
     }
     float wisp = (smoothstep(0.72, 1.0, swirl) - 0.5) * 0.3;
@@ -173,7 +183,7 @@ vec3 fog_haze(vec2 fog, vec3 world) {
             _fogTexture.Update(_fogImage);
         }
 
-        RenderingServer.GlobalShaderParameterSet("fog_area", new Vector4(1f, width, height, 0f));
+        RenderingServer.GlobalShaderParameterSet("fog_area", new Vector4(1f, width, height, _world.Wraps ? 1f : 0f));
     }
 
     /// <summary>True when a unit or building is hidden from the human player by the fog.</summary>
@@ -182,8 +192,9 @@ vec3 fog_haze(vec2 fog, vec3 world) {
 
     /// <summary>
     /// Hides or shows a unit's model as it leaves or comes into the human player's sight.
-    /// Buildings stay where they were once explored; only ones on unexplored ground are hidden.
-    /// True when the unit is hidden.
+    /// Another player's building is hidden until the player has seen it; after that it stays
+    /// on the map as it was last seen (not built further, not moved, not knocked down) until
+    /// the player sees it again. True when the unit is hidden.
     /// </summary>
     private bool HideInFog(PlayUnit unit, int id)
     {
@@ -195,13 +206,24 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         bool hidden;
         if (unit.Building)
         {
-            Vector2 at = unit.Current;
-            hidden = _humanPlayer > 0 && ShowFog && _world.GetOwner(id) != _humanPlayer
-                && !_world.IsTileExplored(_humanPlayer, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y));
+            bool fogged = IsFogged(id);
+            if (!fogged)
+            {
+                unit.Spotted = true;
+            }
+
+            hidden = fogged && !unit.Spotted;
+            unit.FogFrozen = fogged && unit.Spotted;
         }
         else
         {
-            hidden = IsFogged(id);
+            // Aircraft in a hangar are out of sight for everyone, their owner too.
+            bool stowed = _world.IsStowed(id);
+            hidden = stowed || IsFogged(id);
+            if (stowed)
+            {
+                _selected.Remove(id);
+            }
         }
 
         if (hidden != unit.FogHidden)
@@ -212,11 +234,64 @@ vec3 fog_haze(vec2 fog, vec3 world) {
                 node.Visible = !hidden;
             }
 
+            if (unit.Building)
+            {
+                ShowBuildingInFog(unit, id, !hidden);
+            }
+
             // Make sure a unit that comes into sight is put where it stands now.
             unit.WasMoving = true;
         }
 
         return hidden;
+    }
+
+    /// <summary>
+    /// True while a building that is gone should still be drawn: the player saw it standing and
+    /// has not seen its ground since.
+    /// </summary>
+    private bool RememberedInFog(PlayUnit unit)
+    {
+        if (_world is null || !unit.Spotted || unit.FogHidden || _humanPlayer <= 0 || !ShowFog)
+        {
+            return false;
+        }
+
+        Vector2 at = unit.Current;
+        return !_world.IsTileVisible(_humanPlayer, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y));
+    }
+
+    /// <summary>Takes a building's model and scaffold off the map, or puts them back where its map entry says.</summary>
+    private void ShowBuildingInFog(PlayUnit unit, int id, bool shown)
+    {
+        if (_scaffolds.TryGetValue(id, out Node3D? scaffold) && IsInstanceValid(scaffold))
+        {
+            scaffold.Visible = shown;
+        }
+
+        if (unit.Index >= unit.Group.Items.Count)
+        {
+            return;
+        }
+
+        if (!shown)
+        {
+            HideInstance(unit);
+            return;
+        }
+
+        ScenarioObject item = unit.Group.Items[unit.Index];
+        Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
+        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        {
+            if (unit.Index < instances.InstanceCount)
+            {
+                instances.SetInstanceTransform(unit.Index, placement * local);
+            }
+        }
+
+        // A building under construction is sunk to its progress again on the next update.
+        unit.BuildShown = -1;
     }
 
     /// <summary>
@@ -241,15 +316,28 @@ vec3 fog_haze(vec2 fog, vec3 world) {
 
         int hidden = 0;
         int others = 0;
+        int hiddenBuildings = 0;
+        int otherBuildings = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_world.IsAlive(id) && _world.GetOwner(id) != _humanPlayer && _world.GetOwner(id) > 0 && !_playUnits[id].Building)
+            if (!_world.IsAlive(id) || _world.GetOwner(id) == _humanPlayer || _world.GetOwner(id) <= 0)
+            {
+                continue;
+            }
+
+            if (_playUnits[id].Building)
+            {
+                otherBuildings++;
+                hiddenBuildings += _playUnits[id].FogHidden ? 1 : 0;
+            }
+            else
             {
                 others++;
                 hidden += _playUnits[id].FogHidden ? 1 : 0;
             }
         }
 
-        return $"Fog test: {map.Length} tiles, {explored} explored, {seen} seen now; {hidden} of {others} other players' units hidden";
+        return $"Fog test: {map.Length} tiles, {explored} explored, {seen} seen now; {hidden} of {others} other players' units "
+            + $"and {hiddenBuildings} of {otherBuildings} of their buildings hidden";
     }
 }

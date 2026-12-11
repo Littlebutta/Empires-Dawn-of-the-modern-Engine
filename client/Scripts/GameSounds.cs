@@ -51,10 +51,14 @@ public partial class GameSounds : Node
     /// <summary>True when the install has a sound of this name.</summary>
     public bool Has(string name) => Find(name) is not null;
 
+    /// <summary>The voice the last sound went to; null when it was not heard (sound off or too quiet).</summary>
+    public AudioStreamPlayer? LastVoice { get; private set; }
+
     /// <summary>
     /// Plays a sound once. <paramref name="gain"/> scales the loudness the game gives it, for
     /// example for distance. Returns false when the install has no such sound.
     /// </summary>
+
     public bool Play(string name, float gain = 1f)
     {
         (SoundDefinition Definition, AudioStream? Stream)? sound = Find(name);
@@ -64,6 +68,7 @@ public partial class GameSounds : Node
         }
 
         Played++;
+        LastVoice = null;
         float volume = sound.Value.Definition.Volume * gain;
         if (!Enabled || volume <= 0.003f)
         {
@@ -88,6 +93,7 @@ public partial class GameSounds : Node
         player.Stream = sound.Value.Stream;
         player.VolumeDb = Mathf.LinearToDb(Math.Clamp(volume, 0f, 1f));
         player.Play();
+        LastVoice = player;
         return true;
     }
 

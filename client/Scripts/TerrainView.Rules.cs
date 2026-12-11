@@ -45,7 +45,7 @@ public partial class TerrainView
             }
 
             count = Math.Max(count, player);
-            if (Rules.StartEpoch > FirstEpoch)
+            if (Rules.StartEpoch > FirstEpoch && !_world.IsHerdPlayer(player))
             {
                 AdvanceToStartingAge(player, Rules.StartEpoch);
             }

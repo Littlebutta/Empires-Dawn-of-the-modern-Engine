@@ -55,6 +55,8 @@ public sealed partial class GameHud : Control
     private readonly List<(string? Icon, string Name, float Progress)> _queue = new();
     private readonly List<(Rect2 Area, string Tip)> _queueAreas = new();
     private readonly List<(Rect2 Area, string Tip)> _storedAreas = new();
+    private readonly List<(string? Icon, string Name, float Health, float Fuel)> _hangar = new();
+    private readonly List<(Rect2 Area, string Tip)> _hangarAreas = new();
     private Rect2 _speedArea;
     private Vector2 _pointer = new(-1f, -1f);
     private bool _draggingMap;
@@ -328,6 +330,14 @@ public sealed partial class GameHud : Control
             }
         }
 
+        foreach ((Rect2 area, string tip) in _hangarAreas)
+        {
+            if (area.HasPoint(atPosition))
+            {
+                return tip;
+            }
+        }
+
         if (_menuArea.HasPoint(atPosition))
         {
             return "Game menu (Escape)";
@@ -418,6 +428,15 @@ public sealed partial class GameHud : Control
             }
         }
 
+        for (int i = 0; i < _hangarAreas.Count; i++)
+        {
+            if (_hangarAreas[i].Area.HasPoint(button.Position))
+            {
+                Source.HudLaunch(i);
+                return;
+            }
+        }
+
         for (int i = 0; i < _unitAreas.Count; i++)
         {
             if (_unitAreas[i].HasPoint(button.Position))
@@ -479,6 +498,7 @@ public sealed partial class GameHud : Control
         _unitAreas.Clear();
         _queueAreas.Clear();
         _storedAreas.Clear();
+        _hangarAreas.Clear();
         DrawPanels();
         DrawNumbers(source);
         DrawSelection(source);
@@ -972,7 +992,8 @@ public sealed partial class GameHud : Control
     private void DrawQueue(IHudSource source)
     {
         source.HudQueue(_queue);
-        if (_queue.Count == 0 || Find("SRMUnit Icon Bar") is not { } bar)
+        source.HudHangar(_hangar);
+        if ((_queue.Count == 0 && _hangar.Count == 0) || Find("SRMUnit Icon Bar") is not { } bar)
         {
             return;
         }
@@ -980,6 +1001,7 @@ public sealed partial class GameHud : Control
         Rect2 strip = OnScreen(Place(bar.Rect));
         float side = strip.Size.Y;
         int fits = Math.Max(1, (int)(strip.Size.X / side));
+        DrawHangar(strip, side, fits, _queue.Count > 0 ? Math.Min(_queue.Count, fits) + 1 : 0);
         for (int i = 0; i < _queue.Count && i < fits; i++)
         {
             (string? icon, string name, float progress) = _queue[i];
@@ -993,6 +1015,35 @@ public sealed partial class GameHud : Control
             DrawProgress(cell.Grow(-1f), progress);
             DrawRect(cell, new Color(0.82f, 0.68f, 0.2f), false, 1f);
             _queueAreas.Add((cell, $"{name}: click to cancel and get the price back"));
+            _solid.Add(cell);
+        }
+    }
+
+    /// <summary>
+    /// The aircraft stored in the one selected airport, a picture each after the queue (a cell
+    /// apart), with health and fuel strips; clicking one sends it down the runway.
+    /// </summary>
+    private void DrawHangar(Rect2 strip, float side, int fits, int skip)
+    {
+        for (int i = 0; i < _hangar.Count && skip + i < fits; i++)
+        {
+            (string? icon, string name, float health, float fuel) = _hangar[i];
+            var cell = new Rect2(strip.Position.X + ((skip + i) * side), strip.Position.Y, side, side);
+            DrawRect(cell, new Color(0.08f, 0.07f, 0.05f, 0.85f));
+            if (icon is not null && TextureOf(icon) is { } picture)
+            {
+                DrawTextureRect(picture, cell.Grow(-1f), false);
+            }
+
+            float barHeight = Mathf.Max(2f, side * 0.1f);
+            var healthArea = new Rect2(cell.Position.X + 1f, cell.End.Y - (2f * barHeight) - 1f, cell.Size.X - 2f, barHeight);
+            var fuelArea = new Rect2(cell.Position.X + 1f, cell.End.Y - barHeight - 1f, cell.Size.X - 2f, barHeight);
+            DrawRect(healthArea, new Color(0.1f, 0.08f, 0.06f, 0.9f));
+            DrawRect(new Rect2(healthArea.Position, new Vector2(healthArea.Size.X * health, barHeight)), new Color(1f - health, 0.25f + (0.5f * health), 0.1f));
+            DrawRect(fuelArea, new Color(0.1f, 0.08f, 0.06f, 0.9f));
+            DrawRect(new Rect2(fuelArea.Position, new Vector2(fuelArea.Size.X * fuel, barHeight)), new Color(0.2f, 0.55f, 0.95f));
+            DrawRect(cell, new Color(0.55f, 0.75f, 0.95f), false, 1f);
+            _hangarAreas.Add((cell, $"{name}: click to launch"));
             _solid.Add(cell);
         }
     }
@@ -1085,8 +1136,18 @@ public sealed partial class GameHud : Control
     {
         float half = source.HudMapTiles / 2f;
         float yaw = source.HudCameraYaw;
-        float x = tile.X - half;
-        float y = tile.Y - half;
+        Vector2 centre = MapCentre(source);
+        if (source.HudWraps)
+        {
+            // On a globe the small map is centred on the camera; every tile shows at its nearest copy.
+            float tiles = source.HudMapTiles;
+            tile = new Vector2(
+                tile.X + (tiles * Mathf.Round((centre.X - tile.X) / tiles)),
+                tile.Y + (tiles * Mathf.Round((centre.Y - tile.Y) / tiles)));
+        }
+
+        float x = tile.X - centre.X;
+        float y = tile.Y - centre.Y;
         var turned = new Vector2((x * Mathf.Cos(yaw)) + (y * Mathf.Sin(yaw)), (x * Mathf.Sin(yaw)) - (y * Mathf.Cos(yaw)));
         return _mapArea.GetCenter() + (turned * MapScale(source));
     }
@@ -1099,7 +1160,50 @@ public sealed partial class GameHud : Control
         Vector2 turned = (point - _mapArea.GetCenter()) / Mathf.Max(0.0001f, MapScale(source));
         float x = (turned.X * Mathf.Cos(yaw)) + (turned.Y * Mathf.Sin(yaw));
         float y = (turned.X * Mathf.Sin(yaw)) - (turned.Y * Mathf.Cos(yaw));
-        return new Vector2(x + half, y + half);
+        Vector2 centre = MapCentre(source);
+        if (!source.HudWraps)
+        {
+            return new Vector2(x + half, y + half);
+        }
+
+        float tiles = source.HudMapTiles;
+        return new Vector2(Mathf.PosMod(x + centre.X, tiles), Mathf.PosMod(y + centre.Y, tiles));
+    }
+
+    /// <summary>The tile at the middle of the small map: the map's middle, or on a globe the camera's tile.</summary>
+    private static Vector2 MapCentre(IHudSource source) =>
+        source.HudWraps ? source.HudCameraTile : new Vector2(source.HudMapTiles / 2f, source.HudMapTiles / 2f);
+
+    /// <summary>
+    /// Draws a map-sized picture (one texel row per tile, row 0 at the bottom) so that the tile at
+    /// <paramref name="centre"/> is in the middle, wrapping round: up to four pieces, each from
+    /// inside the picture. Drawn in the small map's turned frame, where the map spans -tiles/2..tiles/2.
+    /// </summary>
+    private void DrawWrappedPicture(Texture2D picture, float tiles, Vector2 centre)
+    {
+        float half = tiles / 2f;
+        Vector2 size = picture.GetSize();
+        float startU = Mathf.PosMod(centre.X - half, tiles);
+        float startV = Mathf.PosMod((tiles - centre.Y) - half, tiles);
+        Span<(float From, float Length, float At)> across = stackalloc (float, float, float)[2];
+        Span<(float From, float Length, float At)> down = stackalloc (float, float, float)[2];
+        across[0] = (startU, tiles - startU, -half);
+        across[1] = (0f, startU, -half + (tiles - startU));
+        down[0] = (startV, tiles - startV, -half);
+        down[1] = (0f, startV, -half + (tiles - startV));
+        foreach ((float fromU, float lengthU, float atX) in across)
+        {
+            foreach ((float fromV, float lengthV, float atY) in down)
+            {
+                if (lengthU <= 0.001f || lengthV <= 0.001f)
+                {
+                    continue;
+                }
+
+                var source = new Rect2(fromU / tiles * size.X, fromV / tiles * size.Y, lengthU / tiles * size.X, lengthV / tiles * size.Y);
+                DrawTextureRectRegion(picture, new Rect2(atX, atY, lengthU, lengthV), source);
+            }
+        }
     }
 
     private void DrawMap(IHudSource source)
@@ -1119,10 +1223,22 @@ public sealed partial class GameHud : Control
         if (picture is not null)
         {
             DrawSetTransform(_mapArea.GetCenter(), source.HudCameraYaw, new Vector2(scale, scale));
-            DrawTextureRect(picture, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
-            if (source.HudFogPicture is { } fog)
+            if (source.HudWraps)
             {
-                DrawTextureRect(fog, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+                Vector2 centre = MapCentre(source);
+                DrawWrappedPicture(picture, tiles, centre);
+                if (source.HudFogPicture is { } wrappedFog)
+                {
+                    DrawWrappedPicture(wrappedFog, tiles, centre);
+                }
+            }
+            else
+            {
+                DrawTextureRect(picture, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+                if (source.HudFogPicture is { } fog)
+                {
+                    DrawTextureRect(fog, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+                }
             }
 
             DrawSetTransform(Vector2.Zero, 0f, Vector2.One);

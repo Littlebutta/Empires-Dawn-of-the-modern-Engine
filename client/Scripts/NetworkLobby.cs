@@ -75,7 +75,7 @@ public sealed class NetworkLobby : IMenuFormHost
     public SkirmishMapType MapType => (SkirmishMapType)Math.Clamp(_session.Setup.MapType, 0, Enum.GetValues<SkirmishMapType>().Length - 1);
 
     /// <summary>Side of the map in tiles: the chosen size, or more when this many players need it.</summary>
-    public int Tiles => Math.Max(SkirmishLobby.SizeTiles(_session.Setup.SizeIndex), SkirmishMap.SmallestSide(Math.Max(2, PlayingSeats())));
+    public int Tiles => SkirmishLobby.SideFor(SkirmishLobby.SizeTiles(_session.Setup.SizeIndex), Math.Max(2, PlayingSeats()), Options.Globe);
 
     private bool IsHost => _session.IsHost;
 
@@ -282,7 +282,7 @@ public sealed class NetworkLobby : IMenuFormHost
 
         if (control.Name.Contains("Civilization Label Player", StringComparison.Ordinal))
         {
-            return Nation.Medieval[Math.Clamp(info.Nation, 0, Nation.Medieval.Count - 1)].Name;
+            return Nation.ChoiceNames()[Nation.ClampChoice(info.Nation)];
         }
 
         return null;
@@ -295,13 +295,14 @@ public sealed class NetworkLobby : IMenuFormHost
         if (control.Name == "M-SS Map Size Combo")
         {
             int size = Math.Clamp(_session.Setup.SizeIndex, 0, SkirmishLobby.SizeLabels.Count - 1);
+            string[] labels = SkirmishLobby.SizeChoices(size, Math.Max(2, PlayingSeats()), Options.Globe);
             if (!IsHost)
             {
-                return new[] { SkirmishLobby.SizeLabels[size] };
+                return new[] { labels[size] };
             }
 
             selected = size;
-            return SkirmishLobby.SizeLabels;
+            return labels;
         }
 
         int seat = SkirmishLobby.SeatOf(control.Name);
@@ -348,14 +349,8 @@ public sealed class NetworkLobby : IMenuFormHost
 
         if (control.Name.Contains("Civilization Combo Player", StringComparison.Ordinal))
         {
-            selected = Math.Clamp(info.Nation, 0, Nation.Medieval.Count - 1);
-            var names = new string[Nation.Medieval.Count];
-            for (int i = 0; i < names.Length; i++)
-            {
-                names[i] = Nation.Medieval[i].Name;
-            }
-
-            return names;
+            selected = Nation.ClampChoice(info.Nation);
+            return Nation.ChoiceNames();
         }
 
         if (control.Name.Contains("Name Combo Player", StringComparison.Ordinal) && IsHost)
@@ -409,7 +404,7 @@ public sealed class NetworkLobby : IMenuFormHost
         }
         else if (control.Name.Contains("Civilization Combo", StringComparison.Ordinal) && MayEdit(seat - 1))
         {
-            _session.ChangeSeat(seat - 1, Math.Clamp(index, 0, Nation.Medieval.Count - 1), info.Color, info.Team);
+            _session.ChangeSeat(seat - 1, Nation.ClampChoice(index), info.Color, info.Team);
         }
         else if (control.Name.Contains("Color Button", StringComparison.Ordinal) && MayEdit(seat - 1) && index < SkirmishLobby.Palette.Count)
         {

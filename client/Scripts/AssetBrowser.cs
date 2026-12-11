@@ -502,6 +502,7 @@ public partial class AssetBrowser : Control
         }
 
         ShowOnly(_terrainView);
+        _terrainView.Globe = false;
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
 
         LoadSceneryTables();
@@ -622,7 +623,7 @@ public partial class AssetBrowser : Control
                 if (modelPath.Length > 0 && _fileSystem.TryGetFile(modelPath, out GameFile? modelFile))
                 {
                     CemModel model = CemModel.Read(_fileSystem.ReadAllBytes(modelFile));
-                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, item.Speed, walk, idle,
+                    result = new SceneryModel(model, item.ModelScale, textureName, item.Name, HerdSpeed(item), walk, idle,
                         item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
                     {
                         AttackSounds = attackSounds,
@@ -638,6 +639,7 @@ public partial class AssetBrowser : Control
                         Flies = item.Flies,
                         FuelSeconds = item.FuelSeconds,
                         ModeChangeId = item.ModeChangeId,
+                        ModelFile = System.IO.Path.GetFileNameWithoutExtension(modelPath),
                     };
                 }
             }
@@ -1124,6 +1126,7 @@ public partial class AssetBrowser : Control
                 "reveal" => rules with { RevealMap = true },
                 "lock" => rules with { LockTeams = true },
                 "wonders" => rules with { WondersForVictory = true },
+                "day" => rules with { DayCycleMinutes = Value() },
                 "teams" when pair.Length > 1 => rules with { Teams = Array.ConvertAll(pair[1].Split(';'), team => int.TryParse(team, out int number) ? number : 0) },
                 _ => rules,
             };
@@ -1161,7 +1164,14 @@ public partial class AssetBrowser : Control
             && int.TryParse(skirmish[1], out int skirmishPlayers)
             && int.TryParse(skirmish[2], out int skirmishSeed)
             && (skirmish.Length == 3 || Enum.TryParse(skirmish[3], ignoreCase: true, out skirmishType))
-            && StartSkirmish(skirmishTiles, skirmishPlayers, skirmishSeed, skirmishType, null, TestNations());
+            && StartSkirmish(
+                (GetArgument("--globe") is not null) ? SkirmishMap.GlobeSide(skirmishTiles) : skirmishTiles,
+                skirmishPlayers,
+                skirmishSeed,
+                skirmishType,
+                null,
+                TestNations(),
+                globe: (GetArgument("--globe") is not null));
         if (select is null && screenshot is null && !skirmishRequested)
         {
             return;
@@ -1238,6 +1248,14 @@ public partial class AssetBrowser : Control
             OpenDiplomacy();
         }
 
+        if (GetArgument("--mouse-at=")?.Split(',') is [string mouseX, string mouseY]
+            && float.TryParse(mouseX, System.Globalization.CultureInfo.InvariantCulture, out float warpX)
+            && float.TryParse(mouseY, System.Globalization.CultureInfo.InvariantCulture, out float warpY))
+        {
+            // For checks of what follows the mouse.
+            Input.WarpMouse(new Vector2(warpX, warpY));
+        }
+
         if (double.TryParse(GetArgument("--play-rate="), System.Globalization.CultureInfo.InvariantCulture, out double rate) && rate > 0)
         {
             _terrainView.CheckRate = rate;
@@ -1269,6 +1287,12 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunBuildTest(1, GetArgument("--play-build=")));
         }
 
+        bool wallTest = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-wall");
+        if (wallTest)
+        {
+            GD.Print(_terrainView.RunWallTest(1, float.TryParse(GetArgument("--wall-view="), NumberStyles.Float, CultureInfo.InvariantCulture, out float wallView) ? wallView : 22f, GetArgument("--wall-focus=")));
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-research"))
         {
             string[] start = (GetArgument("--play-epoch=") ?? string.Empty).Split(',');
@@ -1281,6 +1305,18 @@ public partial class AssetBrowser : Control
             && float.TryParse(moveBuilding[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float moveY))
         {
             GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY, moveBuilding.Length == 3 ? moveBuilding[2] : null));
+        }
+
+        if (GetArgument("--play-missile=") is { } missilePlayer)
+        {
+            GD.Print(_terrainView.RunMissileTest(int.TryParse(missilePlayer, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rocketPlayer) ? rocketPlayer : 0));
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-air"))
+        {
+            GD.Print(_terrainView.RunAirTest());
+            GetTree().CreateTimer(GetArgument("--air-report=") is { } report && double.TryParse(report, NumberStyles.Float, CultureInfo.InvariantCulture, out double after) ? after : 30.0)
+                .Timeout += () => GD.Print(_terrainView.AirTestSummary());
         }
 
         if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)
@@ -1321,6 +1357,18 @@ public partial class AssetBrowser : Control
         {
             GD.Print(_terrainView.PlaySummary());
             GD.Print(_terrainView.BuildSummary(1));
+        }
+
+        if (wallTest)
+        {
+            GD.Print(_terrainView.WallSummary());
+        }
+
+        if (GetArgument("--tip-at=")?.Split(',') is [string tipX, string tipY]
+            && float.TryParse(tipX, System.Globalization.CultureInfo.InvariantCulture, out float atX)
+            && float.TryParse(tipY, System.Globalization.CultureInfo.InvariantCulture, out float atY))
+        {
+            GD.Print($"Tip at {atX},{atY}: '{_terrainView.TipAt(new Vector2(atX, atY))}'");
         }
 
         if (screenshot is not null)

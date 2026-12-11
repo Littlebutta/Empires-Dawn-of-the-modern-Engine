@@ -43,6 +43,33 @@ public enum SkirmishMapType
     /// forest it has.
     /// </summary>
     TrueRandom = 4,
+
+    /// <summary>Few big islands, each shared by two neighbours, and one in the middle for nobody.</summary>
+    LargeIslands = 5,
+
+    /// <summary>One island for each team, its players side by side.</summary>
+    TeamIslands = 6,
+
+    /// <summary>Land all round an inland sea in the middle, with a few islands in it.</summary>
+    Mediterranean = 7,
+
+    /// <summary>Land with the open sea along one side and a few islands off the coast.</summary>
+    Coastal = 8,
+
+    /// <summary>Land cut by winding rivers that can be waded at fords.</summary>
+    Rivers = 9,
+
+    /// <summary>Dry, hilly land round a great lake in the middle.</summary>
+    CaspianSea = 10,
+
+    /// <summary>Each player's land is cut off from the next by a channel, with a few fords and an island where they meet.</summary>
+    Channels = 11,
+
+    /// <summary>Small islands scattered over a wide ocean.</summary>
+    Oceania = 12,
+
+    /// <summary>Land round a ring-shaped gulf, with a peninsula in the middle joined to it by a narrow neck.</summary>
+    Peloponnese = 13,
 }
 
 /// <summary>One thing placed on a generated map.</summary>
@@ -59,7 +86,7 @@ public readonly record struct MapObject(MapObjectKind Kind, int Player, Fix64 X,
 /// player count always give exactly the same map on every computer, because only whole numbers
 /// are used.
 /// </summary>
-public sealed class SkirmishMap
+public sealed partial class SkirmishMap
 {
     /// <summary>Fewest players a map can be made for.</summary>
     public const int MinPlayers = 2;
@@ -72,6 +99,15 @@ public sealed class SkirmishMap
 
     /// <summary>Largest map side in tiles.</summary>
     public const int MaxTiles = 240;
+
+    /// <summary>Largest side of a globe map in tiles: globes are half as wide again as the size picked.</summary>
+    public const int MaxGlobeTiles = 360;
+
+    /// <summary>
+    /// The side of a globe map made from a normal map side: half as big again, rounded up to a
+    /// multiple of 8 so the ground texture and the noise repeat exactly where the edges join.
+    /// </summary>
+    public static int GlobeSide(int tiles) => Math.Min(MaxGlobeTiles, (((tiles * 3 / 2) + 7) / 8) * 8);
 
     /// <summary>Heights are stored in 1/1024 of a tile.</summary>
     public const int HeightScale = 1024;
@@ -134,6 +170,13 @@ public sealed class SkirmishMap
     /// <summary>The lay of the land.</summary>
     public SkirmishMapType Type { get; private set; }
 
+    /// <summary>
+    /// True for a globe map: the east edge joins the west and the north joins the south, and the
+    /// ground runs on across the joins without a seam. Grid point <see cref="Tiles"/> along either
+    /// side is the same point as 0.
+    /// </summary>
+    public bool Wraps { get; private set; }
+
     /// <summary>Map side in tiles.</summary>
     public int Tiles { get; }
 
@@ -163,11 +206,21 @@ public sealed class SkirmishMap
     /// <param name="tiles">Map side in tiles; clamped to <see cref="MinTiles"/>..<see cref="MaxTiles"/>.</param>
     /// <param name="players">Number of players; clamped to <see cref="MinPlayers"/>..<see cref="MaxPlayers"/>.</param>
     /// <param name="type">The lay of the land.</param>
-    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains)
+    /// <param name="globe">
+    /// True for a globe map that wraps round on both axes. <paramref name="tiles"/> is then used as
+    /// given (see <see cref="GlobeSide"/>), rounded up to a multiple of 8.
+    /// </param>
+    /// <param name="teams">
+    /// Team of each player, player 1 first (0 plays alone); Team Islands puts every team on one
+    /// island. Other map types ignore it.
+    /// </param>
+    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false, IReadOnlyList<int>? teams = null)
     {
         players = Math.Clamp(players, MinPlayers, MaxPlayers);
-        tiles = Math.Clamp(Math.Max(tiles, SmallestSide(players)), MinTiles, MaxTiles);
-        var map = new SkirmishMap(tiles) { Type = type };
+        tiles = globe
+            ? Math.Clamp(((Math.Max(tiles, SmallestSide(players)) + 7) / 8) * 8, MinTiles, MaxGlobeTiles)
+            : Math.Clamp(Math.Max(tiles, SmallestSide(players)), MinTiles, MaxTiles);
+        var map = new SkirmishMap(tiles) { Type = type, Wraps = globe };
         var random = new SimRandom(seed);
         int hillSeed = random.Next(1 << 20);
         int sandSeed = random.Next(1 << 20);
@@ -178,9 +231,19 @@ public sealed class SkirmishMap
             map._starts.Add((tiles * x / 1000, tiles * y / 1000));
         }
 
+        if (type == SkirmishMapType.TeamIslands && teams is not null)
+        {
+            map.SeatTeamsTogether(teams);
+        }
+
         map.ShapeGround(hillSeed, sandSeed);
+        map.SealSeams();
         int forestShare = 100;
-        if (type == SkirmishMapType.TrueRandom)
+        if (type >= SkirmishMapType.LargeIslands)
+        {
+            forestShare = map.ShapeOriginalType(type, new SimRandom(seed ^ 0x1B873593), teams);
+        }
+        else if (type == SkirmishMapType.TrueRandom)
         {
             forestShare = map.ShapeTrueRandom(new SimRandom(seed ^ 0x2545F491));
         }
@@ -211,6 +274,7 @@ public sealed class SkirmishMap
         }
 
         map.ScatterResources(random, forestShare);
+        map.Paint(new SimRandom(seed ^ 0x68E31DA4));
         return map;
     }
 
@@ -233,11 +297,17 @@ public sealed class SkirmishMap
         foreach ((int startX, int startY) in _starts)
         {
             int level = GetHeight(startX, startY);
-            for (int row = Math.Max(0, startY - StartClearRadius); row <= Math.Min(Tiles, startY + StartClearRadius); row++)
+            int firstRow = Wraps ? startY - StartClearRadius : Math.Max(0, startY - StartClearRadius);
+            int lastRow = Wraps ? startY + StartClearRadius : Math.Min(Tiles, startY + StartClearRadius);
+            int firstColumn = Wraps ? startX - StartClearRadius : Math.Max(0, startX - StartClearRadius);
+            int lastColumn = Wraps ? startX + StartClearRadius : Math.Min(Tiles, startX + StartClearRadius);
+            for (int rawRow = firstRow; rawRow <= lastRow; rawRow++)
             {
-                for (int column = Math.Max(0, startX - StartClearRadius); column <= Math.Min(Tiles, startX + StartClearRadius); column++)
+                for (int rawColumn = firstColumn; rawColumn <= lastColumn; rawColumn++)
                 {
-                    int distance = Math.Max(Math.Abs(column - startX), Math.Abs(row - startY));
+                    int row = WrapPoint(rawRow);
+                    int column = WrapPoint(rawColumn);
+                    int distance = Math.Max(Math.Abs(rawColumn - startX), Math.Abs(rawRow - startY));
                     int index = (row * PointsPerSide) + column;
                     if (distance <= StartFlatRadius)
                     {
@@ -262,7 +332,7 @@ public sealed class SkirmishMap
         int nearest = int.MaxValue;
         foreach ((int startX, int startY) in _starts)
         {
-            nearest = Math.Min(nearest, Math.Max(Math.Abs(column - startX), Math.Abs(row - startY)));
+            nearest = Math.Min(nearest, Math.Max(Apart(column, startX), Apart(row, startY)));
         }
 
         return nearest;
@@ -349,8 +419,8 @@ public sealed class SkirmishMap
                 int landness = int.MinValue;
                 foreach ((int x, int y, int radius) in islands)
                 {
-                    long dx = column - x;
-                    long dy = row - y;
+                    long dx = Apart(column, x);
+                    long dy = Apart(row, y);
                     int distance = (int)IntegerSqrt(((dx * dx) + (dy * dy)) << 20);
                     landness = Math.Max(landness, (radius * 1024) - distance);
                 }
@@ -449,18 +519,53 @@ public sealed class SkirmishMap
     private void MarkCliffs()
     {
         const int Steepest = 720;
+        SealSeams();
         for (int row = 0; row < PointsPerSide; row++)
         {
             for (int column = 0; column < PointsPerSide; column++)
             {
                 int here = GetHeight(column, row);
                 int steep = 0;
-                if (column > 0) steep = Math.Max(steep, Math.Abs(here - GetHeight(column - 1, row)));
-                if (column < Tiles) steep = Math.Max(steep, Math.Abs(here - GetHeight(column + 1, row)));
-                if (row > 0) steep = Math.Max(steep, Math.Abs(here - GetHeight(column, row - 1)));
-                if (row < Tiles) steep = Math.Max(steep, Math.Abs(here - GetHeight(column, row + 1)));
+                if (column > 0 || Wraps) steep = Math.Max(steep, Math.Abs(here - GetHeight(WrapPoint(column - 1), row)));
+                if (column < Tiles || Wraps) steep = Math.Max(steep, Math.Abs(here - GetHeight(WrapPoint(column + 1), row)));
+                if (row > 0 || Wraps) steep = Math.Max(steep, Math.Abs(here - GetHeight(column, WrapPoint(row - 1))));
+                if (row < Tiles || Wraps) steep = Math.Max(steep, Math.Abs(here - GetHeight(column, WrapPoint(row + 1))));
                 _cliff[(row * PointsPerSide) + column] = steep > Steepest && here > 0;
             }
+        }
+    }
+
+    /// <summary>On a globe map, a grid coordinate brought into 0..Tiles-1; otherwise unchanged.</summary>
+    private int WrapPoint(int value) => Wraps ? (((value % Tiles) + Tiles) % Tiles) : value;
+
+    /// <summary>How far apart two grid coordinates are, the short way round on a globe.</summary>
+    private int Apart(int a, int b)
+    {
+        int d = Math.Abs(a - b);
+        return Wraps ? Math.Min(d % Tiles, Tiles - (d % Tiles)) : d;
+    }
+
+    /// <summary>On a globe map, makes the last row and column of grid points equal the first, so the edges meet exactly.</summary>
+    private void SealSeams()
+    {
+        if (!Wraps)
+        {
+            return;
+        }
+
+        for (int i = 0; i < PointsPerSide; i++)
+        {
+            int from = WrapPoint(i);
+            _heights[(i * PointsPerSide) + Tiles] = _heights[(from * PointsPerSide) + 0];
+            _sand[(i * PointsPerSide) + Tiles] = _sand[(from * PointsPerSide) + 0];
+            _cliff[(i * PointsPerSide) + Tiles] = _cliff[(from * PointsPerSide) + 0];
+        }
+
+        for (int column = 0; column < PointsPerSide; column++)
+        {
+            _heights[(Tiles * PointsPerSide) + column] = _heights[column];
+            _sand[(Tiles * PointsPerSide) + column] = _sand[column];
+            _cliff[(Tiles * PointsPerSide) + column] = _cliff[column];
         }
     }
 
@@ -574,7 +679,7 @@ public sealed class SkirmishMap
     {
         foreach ((int startX, int startY) in _starts)
         {
-            if (Math.Max(Math.Abs(x - startX), Math.Abs(y - startY)) <= StartClearRadius + 4)
+            if (Math.Max(Apart(x, startX), Apart(y, startY)) <= StartClearRadius + 4)
             {
                 return false;
             }
@@ -589,7 +694,12 @@ public sealed class SkirmishMap
     /// </summary>
     private void Add(MapObjectKind kind, int player, int x, int y, int variant, bool half, bool force = false)
     {
-        if (x < 2 || y < 2 || x > Tiles - 3 || y > Tiles - 3)
+        if (Wraps)
+        {
+            x = WrapPoint(x) % Tiles;
+            y = WrapPoint(y) % Tiles;
+        }
+        else if (x < 2 || y < 2 || x > Tiles - 3 || y > Tiles - 3)
         {
             return;
         }
@@ -608,8 +718,36 @@ public sealed class SkirmishMap
         _objects.Add(new MapObject(kind, player, Fix64.FromInt(x) + offset, Fix64.FromInt(y) + offset, variant));
     }
 
+    /// <summary>
+    /// Smooth noise from 0 to 1023. On a globe map the lattice repeats exactly once across the map,
+    /// so the noise runs on across the joined edges without a seam.
+    /// </summary>
+    private int Noise(int seed, int x, int y, int spacing) =>
+        Wraps ? WrappedNoise(seed, x, y, spacing) : PlainNoise(seed, x, y, spacing);
+
+    /// <summary>Noise whose lattice has a whole number of cells across the map and wraps round.</summary>
+    private int WrappedNoise(int seed, int x, int y, int spacing)
+    {
+        int cells = Math.Max(1, (Tiles + (spacing / 2)) / spacing);
+        long posX = (long)WrapPoint(x) * cells * 1024 / Tiles;
+        long posY = (long)WrapPoint(y) * cells * 1024 / Tiles;
+        int cellX = (int)(posX >> 10);
+        int cellY = (int)(posY >> 10);
+        int fx = (int)(posX & 1023);
+        int fy = (int)(posY & 1023);
+        fx = fx * fx / 1024 * (3072 - (2 * fx)) / 1024;
+        fy = fy * fy / 1024 * (3072 - (2 * fy)) / 1024;
+        int x0 = cellX % cells;
+        int x1 = (cellX + 1) % cells;
+        int y0 = cellY % cells;
+        int y1 = (cellY + 1) % cells;
+        int top = (Lattice(seed, x0, y0) * (1024 - fx)) + (Lattice(seed, x1, y0) * fx);
+        int bottom = (Lattice(seed, x0, y1) * (1024 - fx)) + (Lattice(seed, x1, y1) * fx);
+        return (int)((((long)top * (1024 - fy)) + ((long)bottom * fy)) >> 20);
+    }
+
     /// <summary>Smooth noise from 0 to 1023: random values on a coarse lattice, blended in between.</summary>
-    private static int Noise(int seed, int x, int y, int spacing)
+    private static int PlainNoise(int seed, int x, int y, int spacing)
     {
         int cellX = x / spacing;
         int cellY = y / spacing;

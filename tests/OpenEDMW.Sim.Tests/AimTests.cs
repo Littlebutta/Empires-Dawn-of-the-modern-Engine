@@ -1,0 +1,70 @@
+using OpenEDMW.Sim;
+using Xunit;
+
+namespace OpenEDMW.Sim.Tests;
+
+public class AimTests
+{
+    private const int Tank = 40;
+    private const int Rifleman = 41;
+    private const int Shell = 289;
+
+    private static readonly UnitStats TankGun = new(500, 50, Fix64.FromInt(6), Fix64.FromInt(8), 40, 0, Fix64.FromRatio(1, 2), Shell);
+    private static readonly UnitStats Rifle = new(100, 5, Fix64.FromInt(3), Fix64.FromInt(8), 20);
+
+    private static SimWorld OpenWorld()
+    {
+        var walkable = new bool[40 * 40];
+        Array.Fill(walkable, true);
+        return new SimWorld(new NavGrid(40, 40, walkable));
+    }
+
+    [Fact]
+    public void A_tank_fires_only_once_its_turret_has_swung_onto_the_target()
+    {
+        // The tank faces +Y as it starts; the target stands off to its -X side, a quarter turn away.
+        SimWorld world = OpenWorld();
+        world.DefineAimingGun(Tank, radiansPerSecond: 1f, toleranceRadians: 0.05f);
+        int aiming = world.SpawnUnit(1, Tank, NavGrid.CellCenter(20, 10), Fix64.Zero, TankGun);
+        int target = world.SpawnUnit(2, Rifleman, NavGrid.CellCenter(16, 10), Fix64.Zero, Rifle);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { aiming }, default, target));
+
+        int firstShot = -1;
+        for (int tick = 0; tick < 10 * SimWorld.TicksPerSecond && firstShot < 0; tick++)
+        {
+            world.Step();
+            if (world.GetLastAttackTick(aiming) >= 0)
+            {
+                firstShot = world.Tick;
+            }
+        }
+
+        // A quarter turn at one radian a second takes about a second and a half.
+        Assert.True(firstShot >= 28 && firstShot <= 40, $"fired at tick {firstShot}");
+        FixVector2 aim = world.GetAim(aiming);
+        Assert.True(aim.X < Fix64.FromRatio(-9, 10), $"aim {aim.X.ToFloat()},{aim.Y.ToFloat()}");
+    }
+
+    [Fact]
+    public void A_shell_that_misses_a_moving_target_still_hurts_it_when_it_lands_close()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineBurstingShot(Shell);
+        var slowShell = TankGun with { ProjectileSpeedPerTick = Fix64.FromRatio(1, 20) };
+        int tank = world.SpawnUnit(1, Tank, NavGrid.CellCenter(10, 10), Fix64.Zero, slowShell);
+        int runner = world.SpawnUnit(2, Rifleman, NavGrid.CellCenter(15, 10), Fix64.FromRatio(1, 1), Rifle);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { tank }, default, runner));
+        world.Step();
+        world.Step();
+        Assert.Single(world.Projectiles);
+
+        // The runner steps a little aside while the shell is in the air: missed, but in the blast.
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Move, new[] { runner }, NavGrid.CellCenter(15, 12)));
+        for (int tick = 0; tick < 200 && world.Projectiles.Count > 0; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.GetHitPoints(runner) < 100);
+    }
+}

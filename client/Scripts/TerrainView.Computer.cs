@@ -83,31 +83,31 @@ public partial class TerrainView
     private static readonly (string Name, int Count)[] ComputerBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("House", 2), ("Stable", 1), ("House", 3),
-        ("Archery", 1), ("Siege", 1), ("House", 5), ("Barracks", 2),
+        ("Archery", 1), ("Siege", 1), ("University", 1), ("House", 5), ("Barracks", 2),
     };
 
     private static readonly (string Name, int Count)[] BoomerBuildOrder =
     {
         ("House", 1), ("Granary", 1), ("House", 2), ("Barracks", 1), ("House", 3), ("Granary", 2),
-        ("Stable", 1), ("House", 4), ("Archery", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
+        ("Stable", 1), ("House", 4), ("University", 1), ("Archery", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
     };
 
     private static readonly (string Name, int Count)[] RusherBuildOrder =
     {
         ("Barracks", 1), ("House", 1), ("Barracks", 2), ("Granary", 1), ("House", 2), ("Archery", 1),
-        ("House", 3), ("Barracks", 3), ("Stable", 1), ("House", 5), ("Siege", 1),
+        ("House", 3), ("Barracks", 3), ("Stable", 1), ("House", 5), ("Siege", 1), ("University", 1),
     };
 
     private static readonly (string Name, int Count)[] TurtleBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("Tower", 1), ("House", 2), ("Tower", 2), ("Archery", 1),
-        ("Tower", 3), ("House", 3), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
+        ("Tower", 3), ("House", 3), ("University", 1), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
     };
 
     private static readonly (string Name, int Count)[] RaiderBuildOrder =
     {
         ("House", 1), ("Stable", 1), ("Granary", 1), ("House", 2), ("Stable", 2), ("House", 3),
-        ("Barracks", 1), ("Archery", 1), ("House", 5), ("Stable", 3),
+        ("Barracks", 1), ("Archery", 1), ("University", 1), ("House", 5), ("Stable", 3),
     };
 
     /// <summary>The resources a computer player gathers, with how much of each it likes to hold against the others.</summary>
@@ -150,8 +150,15 @@ public partial class TerrainView
             return;
         }
 
+        if (_world.IsHerdPlayer(player))
+        {
+            RunHerdComputer(player);
+            return;
+        }
+
         // Citizens at work on each resource, so idle ones go where the fewest hands are for the need.
         var workers = new Dictionary<ResourceKind, int>();
+        var workersOn = new Dictionary<ResourceKind, List<int>>();
         var idle = new List<int>();
         var citizenTypes = new HashSet<int>();
         int citizens = 0;
@@ -169,6 +176,13 @@ public partial class TerrainView
             {
                 ResourceKind kind = _world.GetNodeKind(node);
                 workers[kind] = workers.GetValueOrDefault(kind) + 1;
+                if (!workersOn.TryGetValue(kind, out List<int>? list))
+                {
+                    list = new List<int>();
+                    workersOn[kind] = list;
+                }
+
+                list.Add(id);
             }
             else if (!_world.IsMoving(id) && !_world.IsConstructing(id))
             {
@@ -184,19 +198,57 @@ public partial class TerrainView
             ? default
             : NextAdvanceCost(player);
 
-        foreach (int id in idle)
+        bool growing = citizens < WantedCitizens(player, advancing);
+        List<(ResourceKind Kind, long Need)> Needs()
         {
-            // The neediest resource first, counting what the next age still needs; when the map has
-            // none of it left in reach, the next one.
+            // The neediest resource first, counting what the next age still needs. Food comes first
+            // while the town still grows (citizens are paid in food); a big unused heap of anything
+            // is not wanted more of.
             var order = new List<(ResourceKind Kind, long Need)>();
             foreach ((ResourceKind kind, int weight) in ComputerWants)
             {
-                long held = _world.GetStockpile(player, kind) + (workers.GetValueOrDefault(kind) * 150L) - CostOf(reserve, kind);
+                long stock = _world.GetStockpile(player, kind);
+                long held = stock + (workers.GetValueOrDefault(kind) * 150L) - CostOf(reserve, kind);
                 int styleWeight = style == ComputerStyle.Turtle && kind == ResourceKind.Stone ? weight + 2 : weight;
-                order.Add((kind, held / styleWeight));
+                if (growing && kind == ResourceKind.Food)
+                {
+                    styleWeight *= 2;
+                }
+
+                long need = held / styleWeight;
+                if (CostOf(reserve, kind) == 0 && stock > SpareHeap)
+                {
+                    need += stock;
+                }
+
+                order.Add((kind, need));
             }
 
             order.Sort((a, b) => a.Need != b.Need ? a.Need.CompareTo(b.Need) : a.Kind.CompareTo(b.Kind));
+            return order;
+        }
+
+        // Every turn one citizen moves from the least needed resource to the neediest, when the
+        // difference is large, so that a town does not keep mining stone it has no use for.
+        List<(ResourceKind Kind, long Need)> needs = Needs();
+        (ResourceKind neediest, long lowest) = needs[0];
+        (ResourceKind richest, long highest) = needs[^1];
+        if (idle.Count == 0 && highest - lowest > RebalanceGap && workersOn.TryGetValue(richest, out List<int>? movable) && movable.Count > 1)
+        {
+            int mover = movable[^1];
+            int node = NearestNodeOfKind(mover, neediest);
+            if (node >= 0 && _world.GetCarriedAmount(mover) == 0)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Gather, new[] { mover }, FixVector2.Zero, node));
+                workers[richest]--;
+                workers[neediest] = workers.GetValueOrDefault(neediest) + 1;
+            }
+        }
+
+        foreach (int id in idle)
+        {
+            // When the map has none of the neediest resource left in reach, the next one.
+            List<(ResourceKind Kind, long Need)> order = Needs();
             foreach ((ResourceKind kind, _) in order)
             {
                 int node = NearestNodeOfKind(id, kind);
@@ -211,6 +263,7 @@ public partial class TerrainView
 
         ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
         bool threatened = ComputerArmy(player);
+        ComputerProjects(player, threatened, reserve);
 
         int wanted = WantedCitizens(player, advancing) + (style == ComputerStyle.Boomer ? 6 : 0);
         for (int id = 0; id < _playUnits.Count; id++)
@@ -271,9 +324,16 @@ public partial class TerrainView
             }
 
             // A military building: train the dearest soldier it can pay for while keeping enough for the next
-            // advance (a rusher the cheapest, for numbers). Under attack the savings are spent too.
+            // advance (a rusher the cheapest, for numbers). Under attack the savings are spent too. While the
+            // town is short of citizens, a citizen's price is kept back first, except by a rusher whose first
+            // army is not out yet.
             Production? soldier = null;
             TrainCost keep = threatened ? default : reserve;
+            if (!threatened && citizens < wanted && !(style == ComputerStyle.Rusher && CountSoldiers(player) < ComputerArmySize(player) / 2))
+            {
+                keep = Add(keep, CitizenPrice(player));
+            }
+
             foreach (Production item in makes)
             {
                 if (_world.IsTypeAvailable(player, item.TypeId) && CanPay(player, Add(item.Cost, keep))
@@ -600,6 +660,28 @@ public partial class TerrainView
 
         return false;
     }
+
+    /// <summary>What one citizen costs the player at its town centre now; nothing when it cannot make one.</summary>
+    private TrainCost CitizenPrice(int player)
+    {
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Building && _world!.IsAlive(id) && _world.GetOwner(id) == player && !_world.IsUnderConstruction(id)
+                && _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? makes)
+                && makes.Find(item => IsCitizenType(item.TypeId) && _world.IsTypeAvailable(player, item.TypeId)) is { } citizen)
+            {
+                return citizen.Cost with { Milliseconds = 0 };
+            }
+        }
+
+        return default;
+    }
+
+    /// <summary>A stock this big of a resource the next age does not ask for counts as plenty.</summary>
+    private const long SpareHeap = 300;
+
+    /// <summary>How much further behind the neediest resource must be before a citizen is moved to it.</summary>
+    private const long RebalanceGap = 150;
 
     /// <summary>How close to its buildings a computer player defends, in tiles.</summary>
     private const float DefenceRange = 18f;

@@ -108,6 +108,34 @@ public enum CommandType
     /// <summary>The units walk off to the nearest ground their player has not seen, again and again.</summary>
     Explore = 23,
 
+    /// <summary>The aircraft stored in an airport's hangar roll out and take off, one at a time down the runway.</summary>
+    LaunchAircraft = 24,
+
+    /// <summary>The aircraft fly back to an airport (<c>TargetUnitId</c>, or -1 for the nearest with room) and land.</summary>
+    LandAircraft = 25,
+
+    /// <summary>
+    /// The airports keep aircraft that came home for fuel in the hangar (<c>TargetUnitId</c> 1), or
+    /// send them back out once they are full again (0, the default).
+    /// </summary>
+    KeepAircraft = 26,
+
+    /// <summary>A move given with Shift held: the units go there after the orders they already have.</summary>
+    QueueMove = 27,
+
+    /// <summary>A building placed with Shift held (<c>TargetUnitId</c> the type): laid out now, built after the builders' other jobs.</summary>
+    QueueBuild = 28,
+
+    /// <summary>A rocket base launches one of its missiles (<c>TargetUnitId</c> the type, -1 any) at the spot.</summary>
+    LaunchMissile = 29,
+
+    /// <summary>
+    /// Turns finished wall sections into gates: <c>UnitIds</c> are the sections and
+    /// <c>TargetUnitId</c> the gate type. Each section becomes an unfinished gate that puts
+    /// itself up (citizens can help); the owner's and allies' units walk through it, nobody else.
+    /// </summary>
+    MakeGate = 30,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
@@ -250,6 +278,24 @@ public enum ProjectKind
 
     /// <summary>Enemies around the chosen place panic and stop fighting for a moment (War Drums).</summary>
     WarDrums = 19,
+
+    /// <summary>The fog of war lifts for good around the chosen place (Minister's Report).</summary>
+    Infiltration = 20,
+
+    /// <summary>Every enemy unit shows through the fog of war for a while (Army Recon).</summary>
+    UnitEspionage = 21,
+
+    /// <summary>Every enemy building shows through the fog of war for a while (City Reconnaissance).</summary>
+    BuildingEspionage = 22,
+
+    /// <summary>Every aircraft of the player is refuelled and every gun reloaded at once (Rearm).</summary>
+    Resupply = 23,
+
+    /// <summary>The player's units around the chosen place take almost no damage for a while (Heroism).</summary>
+    Heroism = 24,
+
+    /// <summary>A thick wood grows at the chosen place (New Forest).</summary>
+    NewForest = 25,
 }
 
 /// <summary>What a finished research does besides moving the player to another epoch.</summary>
