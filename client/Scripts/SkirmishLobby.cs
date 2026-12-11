@@ -428,16 +428,29 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
         }
 
+        Dictionary<string, UiRect> optionPlaces = PackOptionRows(controls);
         var arranged = new List<UiControl>(controls.Count + 32);
         foreach (UiControl control in controls)
         {
             int seat = SeatOf(control.Name);
             if (seat < 1)
             {
-                arranged.Add(control);
-                if (control.Name is "M-SS Map Size Title" or "M-SS Map Size Combo")
+                if (optionPlaces.TryGetValue(control.Name, out UiRect packed))
                 {
-                    arranged.Add(DayCycleCopy(control));
+                    arranged.Add(control with { Rect = packed });
+                    if (control.Name is "M-SS Map Size Title" or "M-SS Map Size Combo")
+                    {
+                        string copyName = control.Name == "M-SS Map Size Title" ? DayCycleTitle : DayCycleCombo;
+                        arranged.Add(DayCycleCopy(control) with { Rect = optionPlaces[copyName] });
+                    }
+                }
+                else
+                {
+                    arranged.Add(control);
+                    if (control.Name is "M-SS Map Size Title" or "M-SS Map Size Combo")
+                    {
+                        arranged.Add(DayCycleCopy(control));
+                    }
                 }
 
                 continue;
@@ -457,6 +470,85 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
 
         return arranged;
+    }
+
+    /// <summary>The option rows of the map panel, top to bottom; the day and night row goes after the map size.</summary>
+    private static readonly (string Title, string Combo)[] OptionRows =
+    {
+        ("M-SS Game Type Title", GameTypeCombo),
+        ("M-SS Epoch Start Title", StartAgeCombo),
+        ("M-SS Epoch End Title", EndAgeCombo),
+        ("M-SS Map Size Title", "M-SS Map Size Combo"),
+        ("M-SS World Pop Limit Title", PopulationCombo),
+        ("M-SS Game Speed Title", SpeedCombo),
+    };
+
+    /// <summary>
+    /// Fits the form's option rows and the added day and night row into the space the form's own
+    /// rows take, each row a little shorter, so no row lies over another. Empty when the form
+    /// lacks any of the rows (the day and night row then keeps its old place).
+    /// </summary>
+    private static Dictionary<string, UiRect> PackOptionRows(IReadOnlyList<UiControl> controls)
+    {
+        var rects = new Dictionary<string, UiRect>(StringComparer.Ordinal);
+        foreach (UiControl control in controls)
+        {
+            rects[control.Name] = control.Rect;
+        }
+
+        var rows = new List<(string Title, string Combo)>();
+        foreach ((string title, string combo) in OptionRows)
+        {
+            if (!rects.ContainsKey(title) || !rects.ContainsKey(combo))
+            {
+                return new Dictionary<string, UiRect>();
+            }
+
+            rows.Add((title, combo));
+            if (title == "M-SS Map Size Title")
+            {
+                rows.Add((DayCycleTitle, DayCycleCombo));
+            }
+        }
+
+        rows.Sort((a, b) =>
+        {
+            float aTop = a.Title == DayCycleTitle ? rects["M-SS Map Size Title"].Top + 0.0001f : rects[a.Title].Top;
+            float bTop = b.Title == DayCycleTitle ? rects["M-SS Map Size Title"].Top + 0.0001f : rects[b.Title].Top;
+            return aTop.CompareTo(bTop);
+        });
+
+        float top = float.MaxValue;
+        float bottom = 0f;
+        float height = 0f;
+        foreach ((string title, string combo) in OptionRows)
+        {
+            top = Math.Min(top, Math.Min(rects[title].Top, rects[combo].Top));
+            bottom = Math.Max(bottom, Math.Max(rects[title].Bottom, rects[combo].Bottom));
+            height = Math.Max(height, rects[title].Bottom - rects[title].Top);
+        }
+
+        int count = rows.Count;
+        float formGap = ((bottom - top) - (height * OptionRows.Length)) / Math.Max(1, OptionRows.Length - 1);
+        float gapShare = Math.Clamp(formGap / Math.Max(height + formGap, 0.0001f), 0.05f, 0.4f);
+        // The last row needs no gap below it, so the span holds count rows and count - 1 gaps.
+        float pitch = (bottom - top) / (count - gapShare);
+        float rowHeight = pitch * (1f - gapShare);
+
+        var places = new Dictionary<string, UiRect>(StringComparer.Ordinal);
+        UiRect sizeTitle = rects["M-SS Map Size Title"];
+        UiRect sizeCombo = rects["M-SS Map Size Combo"];
+        for (int index = 0; index < count; index++)
+        {
+            (string title, string combo) = rows[index];
+            UiRect titleShape = title == DayCycleTitle ? sizeTitle : rects[title];
+            UiRect comboShape = combo == DayCycleCombo ? sizeCombo : rects[combo];
+            float rowTop = top + (index * pitch);
+            places[title] = new UiRect(titleShape.Left, rowTop, titleShape.Right, rowTop + rowHeight);
+            places[combo] = new UiRect(comboShape.Left, rowTop, comboShape.Right, rowTop + rowHeight);
+        }
+
+        return places;
     }
 
     /// <summary>
