@@ -144,7 +144,7 @@ public partial class TerrainView
     {
         ProjectKind.HealAll or ProjectKind.Mercenaries or ProjectKind.FinishQueues or ProjectKind.Embargo
             or ProjectKind.NightOperations or ProjectKind.BlackMarket or ProjectKind.UnitEspionage
-            or ProjectKind.BuildingEspionage or ProjectKind.Resupply => Aim.None,
+            or ProjectKind.BuildingEspionage or ProjectKind.Resupply or ProjectKind.Buddhism => Aim.None,
         ProjectKind.Rebellion or ProjectKind.Plunder => Aim.EnemyUnit,
         ProjectKind.Arson => Aim.EnemyBuilding,
         _ => Aim.Place,
@@ -179,6 +179,7 @@ public partial class TerrainView
             ProjectKind.Resupply => "refuels your aircraft and reloads your guns",
             ProjectKind.Heroism => "your units at a place take almost no damage for a while",
             ProjectKind.NewForest => "a thick wood grows at a place",
+            ProjectKind.Buddhism => "for a while your monks convert enemies at once",
             _ => "enemies at a place stop fighting for a moment",
         };
 

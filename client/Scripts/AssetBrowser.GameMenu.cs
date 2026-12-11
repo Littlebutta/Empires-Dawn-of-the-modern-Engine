@@ -598,8 +598,8 @@ public partial class AssetBrowser
 
     /// <summary>
     /// The game's internal names of the University's classified projects (the shown names, such
-    /// as "Mother of Lightning", come from the language file) and what each does. "The Force"
-    /// (Buddhism) is left out: it lowers conversion resistance, and nothing converts units yet.
+    /// as "Mother of Lightning", come from the language file) and what each does. "The Force" is
+    /// Korea's Buddhism: enemies' resistance to the monks' conversion drops to nothing for a while.
     /// </summary>
     private static readonly Dictionary<string, ProjectKind> ProjectKinds = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -630,6 +630,7 @@ public partial class AssetBrowser
         ["Resupply"] = ProjectKind.Resupply,
         ["Fanatacism"] = ProjectKind.Heroism,
         ["Ecology"] = ProjectKind.NewForest,
+        ["The Force"] = ProjectKind.Buddhism,
     };
 
     /// <summary>
@@ -906,16 +907,28 @@ public partial class AssetBrowser
 
     private (string? Icon, int Slot) FindActionButton(string name)
     {
+        // A name that starts with "~" is looked for anywhere in the entry names (the nation powers,
+        // whose exact entry names are not known), case aside.
+        bool loose = name.StartsWith('~');
+        string wanted = loose ? name[1..] : name;
         foreach (TechEntry entry in TechEntries())
         {
-            if (entry.Name == name && entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? button))
+            bool match = loose ? entry.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) : entry.Name == wanted;
+            if (match && entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? button))
             {
+                if (loose && _loggedLooseButtons.Add(name))
+                {
+                    GD.Print($"Power button \"{wanted}\": entry \"{entry.Name}\", picture {button.TextureName}");
+                }
+
                 return (button.TextureName, button.Slot);
             }
         }
 
         return (null, 0);
     }
+
+    private readonly HashSet<string> _loggedLooseButtons = new();
 
     private (string? Icon, int Slot) FindButton(int typeId)
     {

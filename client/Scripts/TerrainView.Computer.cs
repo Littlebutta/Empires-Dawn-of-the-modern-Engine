@@ -264,6 +264,7 @@ public partial class TerrainView
         ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
         bool threatened = ComputerArmy(player);
         ComputerProjects(player, threatened, reserve);
+        ComputerPowers(player, threatened, reserve);
 
         int wanted = WantedCitizens(player, advancing) + (style == ComputerStyle.Boomer ? 6 : 0);
         for (int id = 0; id < _playUnits.Count; id++)

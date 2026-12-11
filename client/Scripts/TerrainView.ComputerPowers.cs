@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Computer players and their nation's powers: they use them as a person would, through the
+/// same orders, and only on what they can see. Nothing here gives them resources or vision a
+/// person would not have (Devin, 2026-12-10).
+/// </summary>
+public partial class TerrainView
+{
+    /// <summary>How near a known enemy must be for a computer player's guns to dig in, in tiles.</summary>
+    private const float BombardReach = 10f;
+
+    /// <summary>Most peasants a threatened computer player sends to the militia at one go.</summary>
+    private const int MilitiaCallUp = 4;
+
+    /// <summary>Hand-made siege weapons (China's Siege Craft) a computer player keeps.</summary>
+    private const int HandMadeWanted = 2;
+
+    private readonly Dictionary<int, int> _computerEpochs = new();
+
+    /// <summary>One turn of a computer player's powers.</summary>
+    private void ComputerPowers(int player, bool threatened, TrainCost reserve)
+    {
+        if (_world is null || _world.GetCivPowers(player) == CivPowers.None)
+        {
+            return;
+        }
+
+        (int crowd, int crowdSize) = BiggestKnownCrowd(player, buildings: false, enemies: true);
+        (int own, int ownSize) = BiggestKnownCrowd(player, buildings: false, enemies: false);
+        bool fighting = threatened || (crowd >= 0 && own >= 0 && _playUnits[crowd].Current.DistanceTo(_playUnits[own].Current) < CrowdRadius * 3f);
+
+        bool Ready(PowerKind power, CivPowers flag) => _world.HasPower(player, flag) && _world.GetPowerRest(player, power) == 0;
+        void Use(PowerKind power, int[] units, FixVector2 place) =>
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.UsePower, units, place, (int)power));
+
+        if (fighting && own >= 0 && ownSize >= ProjectCrowd && Ready(PowerKind.MartialArts, CivPowers.MartialArts))
+        {
+            // The soldiers in the thick of it.
+            int[] soldiers = OwnSoldiersNear(player, _playUnits[own].Current, CrowdRadius * 2f, gatherers: false);
+            if (soldiers.Length >= ProjectCrowd)
+            {
+                Use(PowerKind.MartialArts, soldiers, FixVector2.Zero);
+            }
+        }
+
+        if (fighting && Ready(PowerKind.ZenMaster, CivPowers.ZenMaster))
+        {
+            int temple = OwnBuildingNamed(player, "Temple");
+            if (temple >= 0 && OwnSoldiersNear(player, _playUnits[temple].Current, 6f, gatherers: false).Length >= ProjectCrowd)
+            {
+                Use(PowerKind.ZenMaster, new[] { temple }, FixVector2.Zero);
+            }
+        }
+
+        if (fighting && crowd >= 0 && crowdSize >= ProjectCrowd && Ready(PowerKind.Monsoon, CivPowers.Monsoon))
+        {
+            int commoner = FirstOwn(player, gatherers: true);
+            if (commoner >= 0)
+            {
+                Use(PowerKind.Monsoon, new[] { commoner }, FixVector2.Zero);
+            }
+        }
+
+        if (!fighting && Ready(PowerKind.SecretService, CivPowers.SecretService))
+        {
+            // The agent looks where the player has not been, toward the enemy.
+            int centre = OwnBuildingNamed(player, "Town Center");
+            if (centre >= 0 && FindUnexplored(player, _playUnits[centre].Current) is { } dark)
+            {
+                Use(PowerKind.SecretService, new[] { centre }, NavGrid.CellCenter((int)dark.X, (int)dark.Y));
+            }
+        }
+
+        if (_world.HasPower(player, CivPowers.Bombardment))
+        {
+            ComputerBombard(player);
+        }
+
+        if (threatened && _world.HasPower(player, CivPowers.Militia) && CountSoldiers(player) < ComputerArmySize(player) / 2)
+        {
+            TrainPrice price = _world.MilitiaPrice(player);
+            var cost = new TrainCost(price.Wood, price.Stone, price.Food, price.Gold, 0);
+            var called = new List<int>();
+            TrainCost total = default;
+            FixVector2 home = ComputerHome(player);
+            foreach (int peasant in OwnSoldiersNear(player, ToVector(home), DefenceRange, gatherers: true))
+            {
+                if (called.Count >= MilitiaCallUp || !CanPay(player, Add(total, cost)))
+                {
+                    break;
+                }
+
+                called.Add(peasant);
+                total = Add(total, cost);
+            }
+
+            if (called.Count > 0)
+            {
+                Use(PowerKind.Militia, called.ToArray(), FixVector2.Zero);
+            }
+        }
+
+        if (!threatened && _handMade.Count > 0)
+        {
+            ComputerSiegeCraft(player, reserve);
+        }
+
+        NoteComputerEpoch(player);
+    }
+
+    /// <summary>Guns dig in when a known enemy is close, and limber up again when none is left near.</summary>
+    private void ComputerBombard(int player)
+    {
+        var digIn = new List<int>();
+        var limber = new List<int>();
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world!.IsAlive(id) || _world.GetOwner(id) != player || !_world.IsFieldWeapon(id))
+            {
+                continue;
+            }
+
+            bool near = NearestKnownEnemy(player, _playUnits[id].Current, BombardReach * 1.4f) >= 0;
+            if (_world.IsBombarding(id))
+            {
+                if (!near)
+                {
+                    limber.Add(id);
+                }
+            }
+            else if (!_world.IsMoving(id) && NearestKnownEnemy(player, _playUnits[id].Current, BombardReach) >= 0)
+            {
+                digIn.Add(id);
+            }
+        }
+
+        if (digIn.Count > 0)
+        {
+            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.UsePower, digIn.ToArray(), FixVector2.Zero, (int)PowerKind.Bombardment));
+        }
+
+        if (limber.Count > 0)
+        {
+            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.UsePower, limber.ToArray(), FixVector2.Zero, (int)PowerKind.Bombardment));
+        }
+    }
+
+    /// <summary>China's commoners make a siege weapon or two by hand once the town can spare the price.</summary>
+    private void ComputerSiegeCraft(int player, TrainCost reserve)
+    {
+        int have = 0;
+        int maker = -1;
+        Production? weapon = null;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world!.IsAlive(id) || _world.GetOwner(id) != player || _playUnits[id].Building)
+            {
+                continue;
+            }
+
+            int type = _world.GetTypeId(id);
+            if (_handMade.Contains(type))
+            {
+                have++;
+                continue;
+            }
+
+            if (_world.GetTrainQueueLength(id) > 0)
+            {
+                // One is being made already.
+                return;
+            }
+
+            if (maker < 0 && _world.IsGatherer(id) && _makes.TryGetValue(type, out List<Production>? makes))
+            {
+                weapon = makes.Find(item => _handMade.Contains(item.TypeId) && _world.IsTypeAvailable(player, item.TypeId));
+                maker = weapon is null ? -1 : id;
+            }
+        }
+
+        if (weapon is not null && have < HandMadeWanted && CountSoldiers(player) >= ComputerArmySize(player) / 2
+            && CanPay(player, Add(weapon.Cost with { Milliseconds = 0 }, reserve)))
+        {
+            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Train, new[] { maker }, FixVector2.Zero, weapon.TypeId));
+        }
+    }
+
+    /// <summary>Prints when a computer player reaches a new epoch, so a test run shows how fast it ages.</summary>
+    private void NoteComputerEpoch(int player)
+    {
+        int epoch = _world!.GetEpoch(player);
+        if (_computerEpochs.TryGetValue(player, out int known) && known == epoch)
+        {
+            return;
+        }
+
+        if (_computerEpochs.ContainsKey(player))
+        {
+            int seconds = _world.Tick / SimWorld.TicksPerSecond;
+            GD.Print($"Computer player {player} ({StyleOf(player)}) reached epoch {epoch} at {seconds / 60}:{seconds % 60:00}");
+        }
+
+        _computerEpochs[player] = epoch;
+    }
+
+    /// <summary>The player's own units within a distance of a point: soldiers, or citizens.</summary>
+    private int[] OwnSoldiersNear(int player, Vector2 at, float distance, bool gatherers)
+    {
+        var found = new List<int>();
+        float reach = distance * distance;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world!.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.IsGatherer(id) == gatherers
+                && (gatherers || _world.GetAttackDamage(id) > 0)
+                && _playUnits[id].Current.DistanceSquaredTo(at) <= reach)
+            {
+                found.Add(id);
+            }
+        }
+
+        return found.ToArray();
+    }
+
+    /// <summary>The player's first finished building whose model name holds the words; -1 when none.</summary>
+    private int OwnBuildingNamed(int player, string words)
+    {
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Building && _world!.IsAlive(id) && _world.GetOwner(id) == player && !_world.IsUnderConstruction(id)
+                && _playUnits[id].Group.Model.Name.Contains(words, StringComparison.OrdinalIgnoreCase))
+            {
+                return id;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>The player's first unit that gathers (or does not); -1 when none.</summary>
+    private int FirstOwn(int player, bool gatherers)
+    {
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world!.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.IsGatherer(id) == gatherers)
+            {
+                return id;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>The nearest enemy the player knows of within a distance of a point; -1 when none.</summary>
+    private int NearestKnownEnemy(int player, Vector2 at, float distance)
+    {
+        int found = -1;
+        float best = distance * distance;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!IsKnownEnemy(player, id))
+            {
+                continue;
+            }
+
+            float squared = _playUnits[id].Current.DistanceSquaredTo(at);
+            if (squared <= best)
+            {
+                best = squared;
+                found = id;
+            }
+        }
+
+        return found;
+    }
+}

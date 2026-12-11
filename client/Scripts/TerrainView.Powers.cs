@@ -1,19 +1,25 @@
 using System;
 using System.Collections.Generic;
+using Godot;
 using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
 
 /// <summary>
 /// The nation powers used from a button, as the game's manual tells them: Korean soldiers'
-/// Martial Arts, the Korean temple's Zen Master and the Chinese commoners' Monsoon forecast.
-/// The icons are the game's own (<c>but_xmartialarts</c>, <c>but_xzenmaster</c>); the game
-/// lists no button for Monsoon, so its tropical storm icon stands in.
+/// Martial Arts, the Korean temple's Zen Master, the Chinese commoners' Monsoon forecast,
+/// England's Secret Service (sent from the town centre) and Bombardment (field weapons), and the
+/// Franks' Colonialism (fortress to fortress) and Militia (peasants become infantry). Icons
+/// are the game's own where its technology table has an entry for the power; Monsoon has
+/// none, so the tropical storm icon stands in.
 /// </summary>
 public partial class TerrainView
 {
     /// <summary>The bar has places 1 to 42; powers take the free ones counting down from 40 (41 and 42 are Replant and Move).</summary>
     private const int PowerButtonSlot = 40;
+
+    /// <summary>The power waiting for a click on the map (Secret Service, Colonialism); null when none.</summary>
+    private PowerKind? _aimingPower;
 
     /// <summary>Each player's nation powers, handed to the simulation when the match starts.</summary>
     public IReadOnlyDictionary<int, CivPowers>? PlayerPowers { get; set; }
@@ -25,7 +31,7 @@ public partial class TerrainView
             return;
         }
 
-        void Add(PowerKind power, string icon, string name, string use)
+        void Add(PowerKind power, string? icon, string name, string use, bool enabled = true)
         {
             int slot = PowerButtonSlot;
             while (slot > 1 && !used.Add(slot))
@@ -34,10 +40,15 @@ public partial class TerrainView
             }
 
             int rest = _world.GetPowerRest(_humanPlayer, power);
-            string tip = rest > 0 ? $"{name}: ready again in {(rest + SimWorld.TicksPerSecond - 1) / SimWorld.TicksPerSecond} s" : $"{name}: {use}";
-            _hudButtons.Add(new HudButton(slot, icon, name, tip, rest == 0, 0, rest > 0 ? 1f - (rest / (float)SimWorld.PowerRestTicks) : -1f));
+            string tip = rest > 0
+                ? $"{name}: ready again in {(rest + SimWorld.TicksPerSecond - 1) / SimWorld.TicksPerSecond} s"
+                : _aimingPower == power ? $"{name}: now click on the map (right click to cancel)" : $"{name}: {use}";
+            float progress = rest > 0 ? 1f - (rest / (float)SimWorld.PowerRestTicks) : _aimingPower == power ? 1f : -1f;
+            _hudButtons.Add(new HudButton(slot, icon, name, tip, rest == 0 && enabled, 0, progress));
             _hudActions.Add(('w', (int)power));
         }
+
+        string? Icon(string words, string? fallback = null) => ActionButtonLookup?.Invoke("~" + words).Icon ?? fallback;
 
         bool gatherer = _world.IsGatherer(first);
         if (!building && !gatherer && _world.GetAttackDamage(first) > 0 && _world.HasPower(_humanPlayer, CivPowers.MartialArts))
@@ -55,6 +66,35 @@ public partial class TerrainView
         {
             Add(PowerKind.Monsoon, "but_xtropicalstormt", "Monsoon", "heavy rains slow every enemy unit for a while");
         }
+
+        if (building && _world.HasPower(_humanPlayer, CivPowers.SecretService) && !_world.IsUnderConstruction(first)
+            && _playUnits[first].Group.Model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase))
+        {
+            Add(PowerKind.SecretService, Icon("Secret Service"), "Secret Service", "an agent of the Crown lifts the fog of war over a place you choose for a while (click, then click on the map)");
+        }
+
+        if (!building && _world.HasPower(_humanPlayer, CivPowers.Bombardment) && _world.IsFieldWeapon(first))
+        {
+            bool dug = _world.IsBombarding(first);
+            Add(
+                PowerKind.Bombardment,
+                Icon("Bombard"),
+                dug ? "Limber Up" : "Bombardment",
+                dug ? "the guns limber up and can move again" : "the guns dig in and fire in a high arc: stronger shot over a wider area, farther, but they cannot move");
+        }
+
+        if (!building && _world.HasPower(_humanPlayer, CivPowers.Colonialism) && _world.FortressesOf(_humanPlayer).Count >= 2)
+        {
+            Add(PowerKind.Colonialism, Icon("Colonialism"), "Colonialism", "the chosen units at one of your fortresses come out of another (click, then click near the fortress)");
+        }
+
+        if (!building && gatherer && _world.HasPower(_humanPlayer, CivPowers.Militia) && _world.MilitiaTypeFor(_humanPlayer) is { } soldier)
+        {
+            TrainPrice price = _world.MilitiaPrice(_humanPlayer);
+            var cost = new TrainCost(price.Wood, price.Stone, price.Food, price.Gold, 0);
+            string becomes = _typeNames.GetValueOrDefault(soldier.TypeId, "infantry");
+            Add(PowerKind.Militia, Icon("Militia"), "Militia", $"the chosen peasants join the militia and become {becomes} for good ({CostText(cost)} each)", CanAfford(_humanPlayer, cost));
+        }
     }
 
     private void UsePowerButton(PowerKind power)
@@ -64,7 +104,35 @@ public partial class TerrainView
             return;
         }
 
+        if (power is PowerKind.SecretService or PowerKind.Colonialism)
+        {
+            // These go where the player clicks next.
+            _aimingPower = _aimingPower == power ? null : power;
+            Sounds?.Play("game-select building");
+            return;
+        }
+
         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UsePower, _selected.ToArray(), FixVector2.Zero, (int)power));
         Sounds?.Play("game-rally point");
+    }
+
+    /// <summary>A left click while a power waits for its place: uses it there. True when the click was taken.</summary>
+    private bool UsePowerAt(Vector2 screenPoint)
+    {
+        if (_aimingPower is not { } power || _world is null)
+        {
+            return false;
+        }
+
+        _aimingPower = null;
+        if (_selected.Count == 0 || !TryPickGround(screenPoint, out Vector2 tile))
+        {
+            return true;
+        }
+
+        var place = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UsePower, _selected.ToArray(), place, (int)power));
+        Sounds?.Play("game-rally point");
+        return true;
     }
 }

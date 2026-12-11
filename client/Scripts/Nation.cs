@@ -26,13 +26,18 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
     /// <summary>The nations a match can begin with: the four of the medieval epochs, and the herd last. (The herd is declared first so that it exists when this list is made.)</summary>
     public static IReadOnlyList<Nation> Medieval { get; } = new[]
     {
-        new Nation("England", "Q Citizen (English)", "e", "06", 10) { Side = 1, Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps },
+        new Nation("England", "Q Citizen (English)", "e", "06", 10)
+        {
+            Side = 1,
+            Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety | CivPowers.Bombardment,
+        },
         new Nation("Franks", "Q Citizen (France)", "fk", "06", 5)
         {
             Side = 0,
-            Powers = CivPowers.MiningGuild | CivPowers.Watchmen | CivPowers.MedicalSchool | CivPowers.ButtressedDefenses | CivPowers.GardeNationale,
+            Powers = CivPowers.MiningGuild | CivPowers.Watchmen | CivPowers.MedicalSchool | CivPowers.ButtressedDefenses | CivPowers.GardeNationale
+                | CivPowers.Colonialism | CivPowers.Militia,
         },
-        new Nation("China", "Q Citizen (China)", "c", "06", 3) { Side = 1, Powers = CivPowers.AncientDynasties | CivPowers.Monsoon },
+        new Nation("China", "Q Citizen (China)", "c", "06", 3) { Side = 1, Powers = CivPowers.AncientDynasties | CivPowers.Monsoon | CivPowers.SiegeCraft },
         new Nation("Korea", "Q Citizen (Korea)", "k", "06", 4)
         {
             Side = 1,
