@@ -205,7 +205,7 @@ public partial class TerrainView
 
         Production choice = buildings.Find(item => item.Name.Contains(buildingName ?? "House", StringComparison.OrdinalIgnoreCase)
             && _world.IsTypeAvailable(player, item.TypeId)) ?? buildings[0];
-        for (int ring = 5; ring < 14 && builders.Count > 0; ring++)
+        for (int ring = 5; ring < 30 && builders.Count > 0; ring++)
         {
             for (int step = 0; step < 8; step++)
             {
@@ -421,6 +421,25 @@ public partial class TerrainView
             else if (model.Flies)
             {
                 world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
+                if (IsFalconModel(model))
+                {
+                    // The Korean Falcon flies like a plane but never tires or lands.
+                    world.DefineTirelessFlyer(item.TypeId);
+                }
+            }
+
+            if (IsShipModel(model))
+            {
+                // Ships sail only on water; transports carry land units and carriers take planes.
+                world.DefineShipType(item.TypeId);
+                if (model.Name.Contains("Transport", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineTransport(item.TypeId, TransportCapacity);
+                }
+                else if (model.FamilyId == CarrierFamily)
+                {
+                    world.DefineAirbase(item.TypeId);
+                }
             }
 
             DefineOtherMode(world, item, model, unitTypes);
@@ -561,6 +580,12 @@ public partial class TerrainView
                 if (item.IsWall)
                 {
                     DefineWall(world, item, model);
+                }
+
+                if (model.Name.Contains("Dock", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Docks stand on the water's edge: part on land, part on water.
+                    world.DefineShoreBuildingType(item.TypeId);
                 }
 
                 DefineFarmsFor(world, item, model);
@@ -1188,7 +1213,10 @@ public partial class TerrainView
 
         if (kind == 'g')
         {
-            MakeGates(typeId);
+            // Like placing a building: the gate follows the pointer, but only along a wall.
+            CancelPlacing();
+            _placingType = typeId;
+            Sounds?.Play("game-select building");
             return;
         }
 
@@ -1266,6 +1294,11 @@ public partial class TerrainView
         if (_wallSets.ContainsKey(_placingType))
         {
             return WallPlacingInput(inputEvent);
+        }
+
+        if (_wallSetOfGate.ContainsKey(_placingType))
+        {
+            return GatePlacingInput(inputEvent);
         }
 
         if (inputEvent is InputEventMouseMotion motion)
@@ -1461,6 +1494,19 @@ public partial class TerrainView
         world.DefineModeChange(item.TypeId, otherId);
         world.DefineModeChange(otherId, item.TypeId);
     }
+
+    /// <summary>The Korean Falcon (object family 56).</summary>
+    private static bool IsFalconModel(SceneryModel model) =>
+        model.FamilyId == FalconFamily || model.Name.Contains("Falcon", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The object table's family of falcons.</summary>
+    private const int FalconFamily = 56;
+
+    /// <summary>Land units one transport carries (the object table has no field for it; a guess).</summary>
+    private const int TransportCapacity = 10;
+
+    /// <summary>The object table's family of aircraft carriers.</summary>
+    private const int CarrierFamily = 50;
 
     /// <summary>Ships are named "s06 - ..." in the object table.</summary>
     private static bool IsShipModel(SceneryModel model) =>

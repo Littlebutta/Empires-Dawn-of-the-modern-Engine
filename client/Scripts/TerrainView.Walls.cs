@@ -152,33 +152,165 @@ public partial class TerrainView
         _hudActions.Add(('g', gate.TypeId));
     }
 
-    /// <summary>Turns the selected wall sections into gates.</summary>
-    private void MakeGates(int gateType)
+    /// <summary>
+    /// The wall section a gate being placed would replace, for a point on the screen: a finished
+    /// section of the player's own wall of the right kind, in the middle of a straight or diagonal
+    /// run (a wall on both sides to hold the gate up). False when there is none under the pointer.
+    /// </summary>
+    private bool TryGateSpot(Vector2 screenPoint, int gateType, out int section, out (int X, int Y) cell, out (int X, int Y) along)
+    {
+        section = -1;
+        cell = default;
+        along = (0, 1);
+        if (_world is null || !TryPickGround(screenPoint, out Vector2 tile))
+        {
+            return false;
+        }
+
+        cell = (Mathf.FloorToInt(tile.X), Mathf.FloorToInt(tile.Y));
+        Dictionary<(int, int), (int Id, int Owner, bool Gate)> cells = WallCells();
+        if (!cells.TryGetValue(cell, out var here) || here.Gate || here.Owner != _humanPlayer || _world.IsUnderConstruction(here.Id)
+            || _world.GetGateFor(_world.GetTypeId(here.Id)) != gateType)
+        {
+            // Near a wall but not on it: try the wall cell nearest the pointer.
+            (int X, int Y) best = cell;
+            float bestDistance = float.MaxValue;
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    (int X, int Y) other = (cell.X + dx, cell.Y + dy);
+                    if (!cells.TryGetValue(other, out var wall) || wall.Gate || wall.Owner != _humanPlayer || _world.IsUnderConstruction(wall.Id)
+                        || _world.GetGateFor(_world.GetTypeId(wall.Id)) != gateType)
+                    {
+                        continue;
+                    }
+
+                    float distance = new Vector2(other.X + 0.5f - tile.X, other.Y + 0.5f - tile.Y).LengthSquared();
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        best = other;
+                    }
+                }
+            }
+
+            if (bestDistance == float.MaxValue)
+            {
+                return false;
+            }
+
+            cell = best;
+            here = cells[cell];
+        }
+
+        bool Joined((int X, int Y) other) => cells.TryGetValue(other, out var wall) && wall.Owner == _humanPlayer;
+        foreach ((int X, int Y) side in new[] { (0, 1), (1, 0), (1, 1), (1, -1) })
+        {
+            if (Joined((cell.X + side.X, cell.Y + side.Y)) && Joined((cell.X - side.X, cell.Y - side.Y)))
+            {
+                section = here.Id;
+                along = side;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Mouse input while a place for a gate is chosen: the gate shows on the wall section under
+    /// the pointer where one fits (red where it does not), a left click turns that section into
+    /// the gate (Shift keeps placing more), a right click gives up. True when the input was used up.
+    /// </summary>
+    private bool GatePlacingInput(InputEvent inputEvent)
     {
         if (_world is null)
+        {
+            return false;
+        }
+
+        int gateType = _placingType;
+        if (inputEvent is InputEventMouseMotion motion)
+        {
+            if ((motion.ButtonMask & MouseButtonMask.Middle) != 0)
+            {
+                return false;
+            }
+
+            ShowGateGhost(motion.Position, gateType);
+            return true;
+        }
+
+        if (inputEvent is not InputEventMouseButton button || button.ButtonIndex is not (MouseButton.Left or MouseButton.Right))
+        {
+            return false;
+        }
+
+        if (!button.Pressed)
+        {
+            return true;
+        }
+
+        if (button.ButtonIndex == MouseButton.Right)
+        {
+            CancelPlacing();
+            return true;
+        }
+
+        if (!TryGateSpot(button.Position, gateType, out int section, out _, out _))
+        {
+            return true;
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.MakeGate, new[] { section }, FixVector2.Zero, gateType));
+        PlayOrderSound();
+        if (!button.ShiftPressed)
+        {
+            CancelPlacing();
+        }
+
+        return true;
+    }
+
+    /// <summary>Shows the gate being placed: along the wall on a section where it fits, red under the pointer where it does not.</summary>
+    private void ShowGateGhost(Vector2 screenPoint, int gateType)
+    {
+        bool fits = TryGateSpot(screenPoint, gateType, out _, out (int X, int Y) cell, out (int X, int Y) along);
+        if (!fits)
+        {
+            if (!TryPickGround(screenPoint, out Vector2 tile))
+            {
+                return;
+            }
+
+            cell = (Mathf.FloorToInt(tile.X), Mathf.FloorToInt(tile.Y));
+        }
+
+        if (!ShowGhostModel(cell.X + 0.5f, cell.Y + 0.5f) || _ghostModel is null)
         {
             return;
         }
 
-        var sections = new List<int>();
-        foreach (int id in _selected)
+        _ghostModel.Rotation = new Vector3(0f, DirectionYaw(along), 0f);
+        _ghostBlockedMaterial ??= new StandardMaterial3D
         {
-            if (_world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer && _world.GetGateFor(_world.GetTypeId(id)) == gateType)
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(1f, 0.1f, 0.05f, 0.45f),
+        };
+        foreach (Node child in _ghostModel.GetChildren())
+        {
+            if (child is MeshInstance3D mesh)
             {
-                sections.Add(id);
+                mesh.MaterialOverlay = fits ? null : _ghostBlockedMaterial;
             }
-        }
-
-        if (sections.Count > 0)
-        {
-            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.MakeGate, sections.ToArray(), FixVector2.Zero, gateType));
-            Sounds?.Play("game-select building");
         }
     }
 
     /// <summary>
     /// Mouse input while a wall is placed: press on the ground where it starts, drag (or move and
-    /// click again) to where it ends, and it is laid along the nearest of the eight directions.
+    /// click again) to where it ends, and it is laid in a line of cells at whatever angle that is.
     /// Shift keeps the wall tool for another line; a right click gives up.
     /// </summary>
     private bool WallPlacingInput(InputEvent inputEvent)
@@ -272,35 +404,42 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// The cells of a wall from one cell towards another, along the nearest of the eight
-    /// directions and as far as the other cell reaches in it.
+    /// The cells of a wall from one cell to another at any angle: a line of cells each touching
+    /// the one before (side or corner), ending on the other cell itself.
     /// </summary>
     private static List<Vector2I> WallLine(Vector2I from, Vector2I to)
     {
-        int dx = to.X - from.X;
-        int dy = to.Y - from.Y;
         var cells = new List<Vector2I> { from };
-        if (dx == 0 && dy == 0)
+        int dx = Math.Abs(to.X - from.X);
+        int dy = -Math.Abs(to.Y - from.Y);
+        int stepX = Math.Sign(to.X - from.X);
+        int stepY = Math.Sign(to.Y - from.Y);
+        int error = dx + dy;
+        int x = from.X;
+        int y = from.Y;
+        while ((x != to.X || y != to.Y) && cells.Count <= MaxWallCells)
         {
-            return cells;
-        }
+            int doubled = 2 * error;
+            if (doubled >= dy)
+            {
+                error += dy;
+                x += stepX;
+            }
 
-        // Nearest of the eight directions, by angle.
-        double angle = Math.Atan2(dy, dx);
-        int octant = (int)Math.Round(angle / (Math.PI / 4.0));
-        int stepX = Math.Sign((int)Math.Round(Math.Cos(octant * Math.PI / 4.0)));
-        int stepY = Math.Sign((int)Math.Round(Math.Sin(octant * Math.PI / 4.0)));
-        int length = stepX != 0 && stepY != 0
-            ? (int)Math.Round((Math.Abs(dx) + Math.Abs(dy)) / 2.0)
-            : Math.Max(Math.Abs(stepX * dx), Math.Abs(stepY * dy));
-        length = Math.Min(length, 200);
-        for (int i = 1; i <= length; i++)
-        {
-            cells.Add(new Vector2I(from.X + (stepX * i), from.Y + (stepY * i)));
+            if (doubled <= dx)
+            {
+                error += dx;
+                y += stepY;
+            }
+
+            cells.Add(new Vector2I(x, y));
         }
 
         return cells;
     }
+
+    /// <summary>The longest wall one drag lays, in cells.</summary>
+    private const int MaxWallCells = 200;
 
     /// <summary>
     /// Orders the selected citizens to build a wall along cells: one building per free cell, sent

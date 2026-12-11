@@ -354,6 +354,7 @@ public partial class TerrainView
             ProfileEnd("StepWallTest");
             ProfileStart();
             StepAirTest();
+            StepNavalTest();
             ProfileEnd("StepAirTest");
             ProfileStart();
             StepMissileTest();
@@ -595,6 +596,7 @@ public partial class TerrainView
             }
         }
 
+        SetUpWater();
         SetUpHerds(players);
         ApplyMatchRules(players);
 
@@ -2290,6 +2292,25 @@ void fragment() {
             }
 
             int site = PickUnit(button.Position, ownOnly: true);
+            if (site >= 0 && _world is not null && _world.GetTransportCapacity(site) > 0)
+            {
+                // Land units sent to their own transport go on board.
+                int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && !_world.IsShip(id) && !_world.IsAircraft(id)
+                    && _world.GetOwner(id) == _humanPlayer).ToArray();
+                if (riders.Length > 0)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Board, riders, FixVector2.Zero, site));
+                    PlayOrderSound();
+                    return;
+                }
+            }
+
+            if (site < 0 && _world is not null && TryUnloadOn(button.Position, button.ShiftPressed))
+            {
+                PlayOrderSound();
+                return;
+            }
+
             if (site >= 0 && _world is not null && _world.IsAirbase(site) && !_world.IsUnderConstruction(site))
             {
                 // Planes sent to their own airport land there.
@@ -2665,6 +2686,42 @@ void fragment() {
     }
 
     /// <summary>Hands the simulation one move command per owning player; it runs on the next tick.</summary>
+    /// <summary>
+    /// A right-click on dry land with transports selected: the transports sail to the shore there
+    /// and put their passengers on land; the rest of the selection walks there. False when the
+    /// click is on water or no transport is selected.
+    /// </summary>
+    private bool TryUnloadOn(Vector2 screenPoint, bool queued)
+    {
+        if (_world is null || !TryPickGround(screenPoint, out Vector2 tile))
+        {
+            return false;
+        }
+
+        int[] transports = _selected.FindAll(id => _world.IsAlive(id) && _world.GetTransportCapacity(id) > 0 && _world.GetOwner(id) == _humanPlayer).ToArray();
+        int column = Mathf.FloorToInt(tile.X);
+        int row = Mathf.FloorToInt(tile.Y);
+        if (transports.Length == 0 || !_world.Grid.IsWalkable(column, row))
+        {
+            return false;
+        }
+
+        var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Unload, transports, target));
+        var others = _selected.FindAll(id => Array.IndexOf(transports, id) < 0);
+        if (others.Count > 0)
+        {
+            var all = new List<int>(_selected);
+            _selected.Clear();
+            _selected.AddRange(others);
+            OrderMove(tile, queued);
+            _selected.Clear();
+            _selected.AddRange(all);
+        }
+
+        return true;
+    }
+
     private void OrderMove(Vector2 tile, bool queued = false)
     {
         if (_world is null || _selected.Count == 0)

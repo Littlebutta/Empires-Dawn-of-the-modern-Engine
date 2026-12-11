@@ -1409,6 +1409,13 @@ public partial class AssetBrowser : Control
                 .Timeout += () => GD.Print(_terrainView.AirTestSummary());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-naval"))
+        {
+            GD.Print(_terrainView.RunNavalTest(int.TryParse(GetArgument("--play-epoch="), out int navalEpoch) ? navalEpoch : 0));
+            GetTree().CreateTimer(GetArgument("--naval-report=") is { } report && double.TryParse(report, NumberStyles.Float, CultureInfo.InvariantCulture, out double after) ? after : 60.0)
+                .Timeout += () => GD.Print(_terrainView.NavalTestSummary());
+        }
+
         if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)
         {
             GD.Print(_terrainView.RunTechTest(techBuilding, int.TryParse(GetArgument("--play-epoch="), out int techEpoch) ? techEpoch : 0));

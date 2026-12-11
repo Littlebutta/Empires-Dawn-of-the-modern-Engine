@@ -36,6 +36,9 @@ public sealed partial class SimWorld
     /// <summary>Radius of the circle an idle plane flies, in tiles.</summary>
     private static readonly Fix64 CircleRadius = Fix64.FromRatio(7, 2);
 
+    /// <summary>Radius of the wide circle an idle bird (a falcon) flies, in tiles.</summary>
+    private static readonly Fix64 WideCircleRadius = Fix64.FromInt(6);
+
     /// <summary>How far before the runway's far end a landing plane lines up, in tiles.</summary>
     private static readonly Fix64 ApproachDistance = Fix64.FromInt(3);
 
@@ -55,6 +58,7 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, int> _launchAsked = new();
     private readonly SortedDictionary<int, FixVector2> _returnTo = new();
     private readonly SortedSet<int> _keepsAircraft = new();
+    private readonly SortedSet<int> _tirelessFlyers = new();
 
     /// <summary>
     /// Where an airport's runway lies, as offsets in tiles from the building's centre: planes come
@@ -69,6 +73,16 @@ public sealed partial class SimWorld
     /// <summary>A unit type flies; <paramref name="fuelSeconds"/> is how long it stays up (0 for as long as it likes: kites, balloons, airships).</summary>
     public void DefineAircraft(int typeId, int fuelSeconds) => _aircraftFuel[typeId] = Math.Max(0, fuelSeconds);
 
+    /// <summary>
+    /// A flying type that moves like a plane (always forward, banked turns, circling wide when
+    /// idle) but needs no fuel and never lands: the Korean Falcon.
+    /// </summary>
+    public void DefineTirelessFlyer(int typeId)
+    {
+        _aircraftFuel.TryAdd(typeId, 0);
+        _tirelessFlyers.Add(typeId);
+    }
+
     /// <summary>A building type where aircraft land and fill up (airports, carriers), with its runway along +Y through the centre.</summary>
     public void DefineAirbase(int typeId) =>
         DefineAirbase(typeId, new FixVector2(Fix64.Zero, Fix64.FromInt(-1)), new FixVector2(Fix64.Zero, Fix64.FromInt(3)));
@@ -80,7 +94,7 @@ public sealed partial class SimWorld
     public bool IsAircraft(int unitId) => unitId >= 0 && unitId < _typeId.Count && _aircraftFuel.ContainsKey(_typeId[unitId]);
 
     /// <summary>True for an aircraft that needs fuel: a plane, which flies like one and cannot hover.</summary>
-    public bool IsPlane(int unitId) => IsAircraft(unitId) && _aircraftFuel[_typeId[unitId]] > 0;
+    public bool IsPlane(int unitId) => IsAircraft(unitId) && (_aircraftFuel[_typeId[unitId]] > 0 || _tirelessFlyers.Contains(_typeId[unitId]));
 
     /// <summary>True while an aircraft is in the air (not in a hangar and not on a runway).</summary>
     public bool IsFlying(int unitId) => IsAircraft(unitId) && !_landedAt.ContainsKey(unitId) && !_rolling.ContainsKey(unitId);
@@ -272,7 +286,7 @@ public sealed partial class SimWorld
                 }
             }
 
-            if (full > 0 && !IsMoving(unit) && _target[unit] < 0)
+            if (IsPlane(unit) && !IsMoving(unit) && _target[unit] < 0)
             {
                 CircleOn(unit);
             }
@@ -642,16 +656,17 @@ public sealed partial class SimWorld
 
         // Eight points around the circle; with the plane's turning that makes a smooth loop.
         int step = (circle.Step + 1) % 8;
-        Fix64 diagonal = CircleRadius * Fix64.FromRatio(707, 1000);
+        Fix64 radius = _tirelessFlyers.Contains(_typeId[unit]) ? WideCircleRadius : CircleRadius;
+        Fix64 diagonal = radius * Fix64.FromRatio(707, 1000);
         (Fix64 dx, Fix64 dy) = step switch
         {
-            0 => (CircleRadius, Fix64.Zero),
+            0 => (radius, Fix64.Zero),
             1 => (diagonal, diagonal),
-            2 => (Fix64.Zero, CircleRadius),
+            2 => (Fix64.Zero, radius),
             3 => (-diagonal, diagonal),
-            4 => (-CircleRadius, Fix64.Zero),
+            4 => (-radius, Fix64.Zero),
             5 => (-diagonal, -diagonal),
-            6 => (Fix64.Zero, -CircleRadius),
+            6 => (Fix64.Zero, -radius),
             _ => (diagonal, -diagonal),
         };
         _circling[unit] = (circle.X, circle.Y, step);

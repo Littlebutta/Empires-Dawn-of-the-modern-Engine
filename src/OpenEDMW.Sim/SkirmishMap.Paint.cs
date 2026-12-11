@@ -185,7 +185,7 @@ public sealed partial class SkirmishMap
                     }
 
                     int index = (py * PointsPerSide) + px;
-                    if (GetHeight(px, py) < 110 || _cliff[index])
+                    if (GetHeight(px, py) < BeachTop || _cliff[index])
                     {
                         continue;
                     }
@@ -202,6 +202,15 @@ public sealed partial class SkirmishMap
         SealPaint();
         Dress(random);
     }
+
+    /// <summary>Height of the drawn water surface (the client's water line, 0.15 tiles under sea level).</summary>
+    private const int WaterSurface = -(HeightScale * 15 / 100);
+
+    /// <summary>Up to this height the shore is bare wet sand.</summary>
+    private const int WetSandTop = 90;
+
+    /// <summary>Up to this height the shore is beach (sand, or grassy sand away from dry climates).</summary>
+    private const int BeachTop = 220;
 
     private MapGround PaintPoint(int column, int row, int c, int r, MapClimate climate, MapGround? fringe, int paintSeed, int detailSeed, int seaSeed)
     {
@@ -233,12 +242,18 @@ public sealed partial class SkirmishMap
                 };
         }
 
-        if (height < 0)
+        if (height < WaterSurface)
         {
             return MapGround.Shallows;
         }
 
-        if (height < 110)
+        if (height < WetSandTop)
+        {
+            // The strip the water laps: sand in every climate, so no sea-bed texture shows on dry land.
+            return MapGround.SandWet;
+        }
+
+        if (height < BeachTop)
         {
             return dry ? MapGround.SandWet : Noise(detailSeed, c, r, 7) > 512 ? MapGround.GrassBeach2 : MapGround.GrassBeach;
         }

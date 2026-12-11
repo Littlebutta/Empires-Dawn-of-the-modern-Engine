@@ -136,6 +136,37 @@ public class AirAndCrowdTests
     }
 
     [Fact]
+    public void A_falcon_flies_on_without_fuel_and_circles_wide_when_idle()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineTirelessFlyer(Plane);
+        int falcon = world.SpawnUnit(1, Plane, NavGrid.CellCenter(30, 30), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        FixVector2 home = world.GetPosition(falcon);
+        Fix64 widest = Fix64.Zero;
+        FixVector2 last = home;
+
+        // Two minutes aloft: it never stops, never comes down, and swings wider than a plane's loop.
+        for (int tick = 0; tick < 120 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+            Assert.True(world.IsAlive(falcon));
+            Assert.True(world.IsFlying(falcon));
+            if (tick > SimWorld.TicksPerSecond)
+            {
+                Assert.True(world.GetPosition(falcon) != last, $"stopped at tick {tick}");
+            }
+
+            last = world.GetPosition(falcon);
+
+            widest = Fix64.Max(widest, (world.GetPosition(falcon) - home).Length);
+        }
+
+        Assert.True(world.IsPlane(falcon));
+        Assert.True(widest > Fix64.FromRatio(13, 2), $"widest {widest}");
+        Assert.True(widest < Fix64.FromInt(20), $"widest {widest}");
+    }
+
+    [Fact]
     public void Planes_turn_in_curves_instead_of_on_the_spot()
     {
         SimWorld world = OpenWorld();

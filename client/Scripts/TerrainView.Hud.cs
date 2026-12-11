@@ -287,6 +287,11 @@ public partial class TerrainView : IHudSource
                     details.Add(new HudDetail(null, innovationText));
                 }
 
+                if (_world.GetTransportCapacity(id) is int room and > 0)
+                {
+                    details.Add(new HudDetail(null, $"Carrying {_world.GetPassengers(id).Count}/{room}"));
+                }
+
                 if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)
                 {
                     details.Add(new HudDetail(null, $"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}"));

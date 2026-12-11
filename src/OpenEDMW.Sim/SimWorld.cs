@@ -390,7 +390,7 @@ public sealed partial class SimWorld
     {
         int job = _buildJob[unitId];
         return job >= 0 && _alive[job] && (_buildLeft[job] > 0 || NeedsRepair(job)) && !IsMoving(unitId)
-            && new FixVector2(DeltaX(_x[unitId], _x[job]), DeltaY(_y[unitId], _y[job])).Length <= BuildReach(job);
+            && AtBuildSite(unitId, job);
     }
 
     /// <summary>
@@ -405,6 +405,12 @@ public sealed partial class SimWorld
         }
 
         (int left, int top) = FootprintCorner(type, position);
+        if (_shoreTypes.Contains(typeId))
+        {
+            // A dock stands with a foot on land and a foot in the water.
+            return FitsOnShore(type, left, top);
+        }
+
         for (int y = top; y < top + type.CellsDeep; y++)
         {
             for (int x = left; x < left + type.CellsWide; x++)
@@ -813,6 +819,7 @@ public sealed partial class SimWorld
         }
 
         SeparateUnits();
+        StepNaval();
 
         StepMissiles();
         StepBombRuns();
@@ -948,6 +955,7 @@ public sealed partial class SimWorld
         MixResearchState(Mix);
         MixMobileState(Mix);
         MixMomentumState(Mix);
+        MixNavalState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1018,8 +1026,15 @@ public sealed partial class SimWorld
                 }
             }
 
+            ForgetBoarding(command);
             switch (command.Type)
             {
+                case CommandType.Board:
+                    RunBoard(command);
+                    break;
+                case CommandType.Unload:
+                    RunUnload(command);
+                    break;
                 case CommandType.DropOff:
                     OrderDropOff(command);
                     break;
@@ -1821,6 +1836,7 @@ public sealed partial class SimWorld
         }
 
         _heldCells[building] = Grid.BlockCells(cells);
+        HoldWaterCells(building, cells);
         StepAside(building, left, top, type.CellsWide, type.CellsDeep);
         if (sendBuilders)
         {
@@ -1874,6 +1890,111 @@ public sealed partial class SimWorld
                 _buildJob[unit] = building;
             }
         }
+    }
+
+    /// <summary>How far from the edge of a footprint a builder's middle may be and still work on it (a cell beside it, corners too).</summary>
+    private static readonly Fix64 BuildStandOff = Fix64.FromRatio(9, 10);
+
+    /// <summary>How far a unit's middle is from the nearest edge of a building's footprint (0 inside it).</summary>
+    private Fix64 GapToFootprint(int unit, int building)
+    {
+        Fix64 halfWide = _radius[building];
+        Fix64 halfDeep = _radius[building];
+        if (_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
+        {
+            halfWide = Fix64.FromRatio(type.CellsWide, 2);
+            halfDeep = Fix64.FromRatio(type.CellsDeep, 2);
+        }
+
+        Fix64 gapX = Fix64.Max(Fix64.Zero, Fix64.Abs(DeltaX(_x[unit], _x[building])) - halfWide);
+        Fix64 gapY = Fix64.Max(Fix64.Zero, Fix64.Abs(DeltaY(_y[unit], _y[building])) - halfDeep);
+        return new FixVector2(gapX, gapY).Length;
+    }
+
+    /// <summary>True when a builder stands right beside a building site, anywhere along its edge.</summary>
+    private bool AtBuildSite(int unit, int building) => GapToFootprint(unit, building) <= BuildStandOff;
+
+    /// <summary>
+    /// Brings a builder to the side of its site: it stops as soon as it is beside the footprint,
+    /// wherever along the edge that is, and otherwise walks to the open cell beside the footprint
+    /// nearest to it. Returns true once it is there.
+    /// </summary>
+    private bool WalkToBuildSite(int unit, int job)
+    {
+        if (AtBuildSite(unit, job))
+        {
+            if (IsMoving(unit))
+            {
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+            }
+
+            return true;
+        }
+
+        if (IsMoving(unit))
+        {
+            return false;
+        }
+
+        if (_walkTried[unit])
+        {
+            // The walk ended out of reach of the site.
+            _gatherPhase[unit] = GatherIdle;
+            return false;
+        }
+
+        _walkTried[unit] = true;
+        if (TryFindCellBeside(unit, job, out int cellX, out int cellY) && TryPathTo(unit, cellX, cellY))
+        {
+            return false;
+        }
+
+        return WalkWithin(unit, _x[job], _y[job], BuildReach(job));
+    }
+
+    /// <summary>The open cell around a building's footprint nearest to a unit, that the unit can walk to.</summary>
+    private bool TryFindCellBeside(int unit, int building, out int cellX, out int cellY)
+    {
+        cellX = 0;
+        cellY = 0;
+        int wide = 1;
+        int deep = 1;
+        if (_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
+        {
+            wide = type.CellsWide;
+            deep = type.CellsDeep;
+        }
+
+        (int left, int top) = ((_x[building] - Fix64.FromRatio(wide, 2) + Fix64.Half).FloorToInt(), (_y[building] - Fix64.FromRatio(deep, 2) + Fix64.Half).FloorToInt());
+        int region = Grid.GetRegion(Grid.WrapX(_x[unit].FloorToInt()), Grid.WrapY(_y[unit].FloorToInt()));
+        bool found = false;
+        Fix64 best = Fix64.Zero;
+        for (int y = top - 1; y <= top + deep; y++)
+        {
+            for (int x = left - 1; x <= left + wide; x++)
+            {
+                bool edge = y == top - 1 || y == top + deep || x == left - 1 || x == left + wide;
+                int wx = Grid.WrapX(x);
+                int wy = Grid.WrapY(y);
+                if (!edge || !Grid.IsWalkable(wx, wy) || Grid.GetRegion(wx, wy) != region)
+                {
+                    continue;
+                }
+
+                FixVector2 centre = NavGrid.CellCenter(wx, wy);
+                Fix64 length = new FixVector2(DeltaX(_x[unit], centre.X), DeltaY(_y[unit], centre.Y)).Length;
+                if (!found || length < best)
+                {
+                    found = true;
+                    best = length;
+                    cellX = wx;
+                    cellY = wy;
+                }
+            }
+        }
+
+        return found;
     }
 
     /// <summary>How close to a building's centre a builder has to stand to work on it.</summary>
@@ -1948,7 +2069,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!WalkToSpotAround(unit, _x[job], _y[job], BuildReach(job), BuildReach(job) - Fix64.FromRatio(1, 2)))
+        if (!WalkToBuildSite(unit, job))
         {
             if (!IsMoving(unit) && _walkTried[unit])
             {
@@ -2233,6 +2354,7 @@ public sealed partial class SimWorld
         int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
         OnAircraftMade(spawned, unit);
         OnHerdBorn(spawned, unit);
+        OnShipLaunched(spawned, unit);
         ApplyInnovation(spawned);
         if (type.CarryCapacity > 0)
         {

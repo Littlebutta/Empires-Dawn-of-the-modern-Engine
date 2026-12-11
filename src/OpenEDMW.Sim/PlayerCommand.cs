@@ -136,6 +136,12 @@ public enum CommandType
     /// </summary>
     MakeGate = 30,
 
+    /// <summary>Go on board a transport (<see cref="PlayerCommand.TargetUnitId"/>): walk to the shore by it and into its hold.</summary>
+    Board = 31,
+
+    /// <summary>Sail transports to the shore nearest the target point and put their passengers on land there.</summary>
+    Unload = 32,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.

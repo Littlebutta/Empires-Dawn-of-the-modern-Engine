@@ -20,6 +20,34 @@ public class BuildTests
     }
 
     [Fact]
+    public void Builders_work_from_the_side_of_the_site_they_reach_first()
+    {
+        SimWorld world = World(out int first);
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        int second = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(24, 26), Fix64.FromInt(3));
+        int third = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(16, 4), Fix64.FromInt(3));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { first, second, third }, NavGrid.CellCenter(15, 15), House));
+        for (int tick = 0; tick < 200 && !new[] { first, second, third }.All(world.IsConstructing); tick++)
+        {
+            world.Step();
+        }
+
+        // Each works from the edge nearest where it came from, right beside the 3 by 3 footprint (14..16).
+        foreach (int builder in new[] { first, second, third })
+        {
+            Assert.True(world.IsConstructing(builder), $"builder {builder} at {world.GetPosition(builder)}");
+            FixVector2 at = world.GetPosition(builder);
+            Fix64 gapX = Fix64.Max(Fix64.Zero, Fix64.Abs(at.X - Fix64.FromRatio(31, 2)) - Fix64.FromRatio(3, 2));
+            Fix64 gapY = Fix64.Max(Fix64.Zero, Fix64.Abs(at.Y - Fix64.FromRatio(31, 2)) - Fix64.FromRatio(3, 2));
+            Assert.True(new FixVector2(gapX, gapY).Length <= Fix64.One, $"builder {builder} works from {at}");
+        }
+
+        Assert.True(world.GetPosition(first).X < Fix64.FromInt(15) && world.GetPosition(first).Y < Fix64.FromInt(15), "the first came from the top left");
+        Assert.True(world.GetPosition(second).Y > Fix64.FromInt(16), "the second came from below");
+        Assert.True(world.GetPosition(third).Y < Fix64.FromInt(14), "the third came from above");
+    }
+
+    [Fact]
     public void A_finished_tower_shoots_enemies_in_reach_and_an_unfinished_one_does_not()
     {
         const int Tower = 1093;
