@@ -71,6 +71,9 @@ public interface IHudSource
     /// <summary>The epoch the human player is in.</summary>
     int HudEpoch { get; }
 
+    /// <summary>How far the player's age advance is, in thousandths; -1 when none is under way.</summary>
+    int HudAdvancePermille { get; }
+
     /// <summary>Name of the speed the match runs at.</summary>
     string HudSpeed { get; }
 
@@ -217,6 +220,9 @@ public partial class TerrainView : IHudSource
     /// <inheritdoc />
     public int HudEpoch => _world is null || _humanPlayer < 0 ? 0 : _world.GetEpoch(_humanPlayer);
 
+    /// <inheritdoc/>
+    public int HudAdvancePermille => _world is null || _humanPlayer <= 0 ? -1 : _world.GetAdvanceProgressPermille(_humanPlayer);
+
     /// <inheritdoc />
     public string HudSpeed => GameSpeeds[_gameSpeed].Name;
 
@@ -281,10 +287,22 @@ public partial class TerrainView : IHudSource
                     details.Add(new HudDetail(null, innovationText));
                 }
 
+                if (_world.GetTransportCapacity(id) is int room and > 0)
+                {
+                    details.Add(new HudDetail(null, $"Carrying {_world.GetPassengers(id).Count}/{room}"));
+                }
+
                 if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)
                 {
                     details.Add(new HudDetail(null, $"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}"));
                 }
+            }
+
+            if (unit.Building && model.Attack > 0 && model.AttackRange > 0f)
+            {
+                // Towers show the damage and reach of their shots, as units do.
+                details.Add(new HudDetail(HudStatIcon.Attack, $"{model.Attack}"));
+                details.Add(new HudDetail(HudStatIcon.Range, $"{Math.Max(1, Mathf.RoundToInt(model.AttackRange))}"));
             }
 
             return new HudSelection(

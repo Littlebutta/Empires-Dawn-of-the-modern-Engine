@@ -29,9 +29,34 @@ public sealed partial class SimWorld
         _typeRadius.TryGetValue(_typeId[unitId], out Fix64 radius) ? radius : DefaultUnitRadius;
 
     private bool TakesRoom(int unit) =>
-        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]) && !_packed.Contains(unit) && !IsAircraft(unit) && !_missileTargets.ContainsKey(unit);
+        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]) && !_packed.Contains(unit) && !IsAircraft(unit) && !_missileTargets.ContainsKey(unit) && !_landedAt.ContainsKey(unit);
 
     private bool IsWalking(int unit) => _waypointIndex[unit] < _waypoints[unit].Count;
+
+    /// <summary>How far a walker steps aside in one tick when it meets another head on, in tiles.</summary>
+    private static readonly Fix64 SidestepPerTick = Fix64.FromRatio(3, 100);
+
+    /// <summary>The direction a walker is heading in (toward its next waypoint), one tile long; false when it is on it.</summary>
+    private bool TryHeading(int unit, out FixVector2 heading)
+    {
+        heading = default;
+        if (!IsWalking(unit))
+        {
+            return false;
+        }
+
+        FixVector2 next = _waypoints[unit][_waypointIndex[unit]];
+        Fix64 dx = DeltaX(_x[unit], next.X);
+        Fix64 dy = DeltaY(_y[unit], next.Y);
+        Fix64 length = new FixVector2(dx, dy).Length;
+        if (length <= Fix64.FromRatio(1, 100))
+        {
+            return false;
+        }
+
+        heading = new FixVector2(dx / length, dy / length);
+        return true;
+    }
 
     /// <summary>Pushes overlapping units apart; cells of the walk grid sort them, so only neighbours are compared.</summary>
     private void SeparateUnits()
@@ -98,6 +123,22 @@ public sealed partial class SimWorld
                         Fix64 reach = radiusA + GetUnitRadius(b);
                         Fix64 offX = DeltaX(_x[a], _x[b]);
                         Fix64 offY = DeltaY(_y[a], _y[b]);
+                        bool walkingA = IsWalking(a);
+                        bool walkingB = IsWalking(b);
+
+                        // Two walkers that meet head on each step to their own right a little
+                        // before they touch, so they pass instead of pushing against each other.
+                        Fix64 sightReach = reach * Fix64.FromInt(2);
+                        if (walkingA && walkingB && Fix64.Abs(offX) < sightReach && Fix64.Abs(offY) < sightReach
+                            && TryHeading(a, out FixVector2 headA) && TryHeading(b, out FixVector2 headB)
+                            && (headA.X * headB.X) + (headA.Y * headB.Y) < -Fix64.FromRatio(1, 2)
+                            && (headA.X * offX) + (headA.Y * offY) > Fix64.Zero
+                            && new FixVector2(offX, offY).Length < sightReach)
+                        {
+                            Push(a, headA.Y * SidestepPerTick, -headA.X * SidestepPerTick);
+                            Push(b, headB.Y * SidestepPerTick, -headB.X * SidestepPerTick);
+                        }
+
                         if (Fix64.Abs(offX) >= reach || Fix64.Abs(offY) >= reach)
                         {
                             continue;
@@ -126,8 +167,6 @@ public sealed partial class SimWorld
                         }
 
                         Fix64 overlap = Fix64.Min(reach - distance, MaxPushPerTick * Fix64.FromInt(2));
-                        bool walkingA = IsWalking(a);
-                        bool walkingB = IsWalking(b);
 
                         // A walker shoulders a stander aside; otherwise both give way by half.
                         Fix64 shareA = walkingA && !walkingB ? Fix64.Zero : !walkingA && walkingB ? Fix64.One : half;

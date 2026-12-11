@@ -40,12 +40,12 @@ public class RulesTests
     public void Training_waits_for_room_and_houses_give_room_up_to_the_shared_limit()
     {
         SimWorld world = World(out int hall);
-        world.ApplyRules(new MatchRules(PopulationLimit: 80), 2);
+        world.ApplyRules(new MatchRules(PopulationLimit: 80, Variant: GameVariant.Action), 2);
         Assert.Equal(40, world.PopulationLimitPerPlayer);
 
-        // The starting room and the hall's ten, as the game's town centres give.
-        Train(world, hall, SimWorld.BasePopulationCapacity + 15);
-        Assert.Equal(SimWorld.BasePopulationCapacity + 10, world.GetPopulation(1));
+        // Action's starting room and the hall's ten, as the game's town centres give.
+        Train(world, hall, world.BasePopulationCapacity + 15);
+        Assert.Equal(world.BasePopulationCapacity + 10, world.GetPopulation(1));
         Assert.Equal(5, world.GetTrainQueueLength(hall));
 
         int builder = world.UnitCount - 1;

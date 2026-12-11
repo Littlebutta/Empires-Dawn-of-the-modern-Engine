@@ -17,6 +17,28 @@ public class AirAndCrowdTests
     }
 
     [Fact]
+    public void Two_walkers_meeting_head_on_step_aside_and_pass()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineUnitRadius(Tank, Fix64.FromRatio(3, 10));
+        int east = world.SpawnUnit(1, Tank, NavGrid.CellCenter(5, 20), Fix64.FromRatio(12, 10));
+        int west = world.SpawnUnit(1, Tank, NavGrid.CellCenter(30, 20), Fix64.FromRatio(12, 10));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { east }, NavGrid.CellCenter(30, 20)));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { west }, NavGrid.CellCenter(5, 20)));
+        Fix64 widest = Fix64.Zero;
+        for (int tick = 0; tick < 1000; tick++)
+        {
+            world.Step();
+            widest = Fix64.Max(widest, Fix64.Abs(world.GetPosition(east).Y - world.GetPosition(west).Y));
+        }
+
+        // They stepped apart sideways to pass, rather than shoving through each other.
+        Assert.True(widest > Fix64.FromRatio(4, 10));
+        Assert.True(world.GetPosition(east).X > Fix64.FromInt(28));
+        Assert.True(world.GetPosition(west).X < Fix64.FromInt(7));
+    }
+
+    [Fact]
     public void Units_sent_one_by_one_to_the_same_spot_spread_out_instead_of_stacking()
     {
         SimWorld world = OpenWorld();
@@ -111,6 +133,37 @@ public class AirAndCrowdTests
 
         Assert.True(world.IsFlying(homed));
         Assert.True((world.GetPosition(homed) - NavGrid.CellCenter(15, 5)).Length < Fix64.FromInt(5), $"at {world.GetPosition(homed)} fuel {world.GetFuelPermille(homed)}");
+    }
+
+    [Fact]
+    public void A_falcon_flies_on_without_fuel_and_circles_wide_when_idle()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineTirelessFlyer(Plane);
+        int falcon = world.SpawnUnit(1, Plane, NavGrid.CellCenter(30, 30), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        FixVector2 home = world.GetPosition(falcon);
+        Fix64 widest = Fix64.Zero;
+        FixVector2 last = home;
+
+        // Two minutes aloft: it never stops, never comes down, and swings wider than a plane's loop.
+        for (int tick = 0; tick < 120 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+            Assert.True(world.IsAlive(falcon));
+            Assert.True(world.IsFlying(falcon));
+            if (tick > SimWorld.TicksPerSecond)
+            {
+                Assert.True(world.GetPosition(falcon) != last, $"stopped at tick {tick}");
+            }
+
+            last = world.GetPosition(falcon);
+
+            widest = Fix64.Max(widest, (world.GetPosition(falcon) - home).Length);
+        }
+
+        Assert.True(world.IsPlane(falcon));
+        Assert.True(widest > Fix64.FromRatio(13, 2), $"widest {widest}");
+        Assert.True(widest < Fix64.FromInt(20), $"widest {widest}");
     }
 
     [Fact]

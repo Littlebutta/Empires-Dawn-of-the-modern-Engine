@@ -148,6 +148,9 @@ public partial class TerrainView
 
         public float ShownBlend { get; set; }
 
+        /// <summary>The frame pair whose materials the blend was last set on.</summary>
+        public int ShownStepKey { get; set; } = -1;
+
         public List<(ArrayMesh Mesh, Transform3D Local)> ShownParts { get; set; } = new();
 
         public double AnimationTime { get; set; }
@@ -167,6 +170,9 @@ public partial class TerrainView
 
         /// <summary>True while the fog of war hides the unit from the human player.</summary>
         public bool FogHidden { get; set; }
+
+        /// <summary>Ticks the unit has stood on the same spot (for checks of idle workers).</summary>
+        public int StillTicks { get; set; }
 
         /// <summary>For another player's building: the human player has seen it at least once.</summary>
         public bool Spotted { get; set; }
@@ -248,6 +254,60 @@ public partial class TerrainView
         set => _gameSpeed = Math.Clamp(value, 0, GameSpeeds.Count - 1);
     }
 
+    /// <summary>True when each frame's parts are timed and printed every two seconds (the --profile check).</summary>
+    public bool Profiling { get; set; }
+
+    private readonly System.Diagnostics.Stopwatch _profileWatch = new();
+    private readonly Dictionary<string, double> _profileTotals = new();
+    private double _profileSeconds;
+    private int _profileFrames;
+
+    private void ProfileStart()
+    {
+        if (Profiling)
+        {
+            _profileWatch.Restart();
+        }
+    }
+
+    private void ProfileEnd(string name)
+    {
+        if (Profiling)
+        {
+            _profileTotals[name] = _profileTotals.GetValueOrDefault(name) + _profileWatch.Elapsed.TotalMilliseconds;
+        }
+    }
+
+    /// <summary>Every two seconds of play, prints the frame rate and the parts that took longest per frame.</summary>
+    private void ProfileFrame(double delta)
+    {
+        if (!Profiling)
+        {
+            return;
+        }
+
+        _profileFrames++;
+        _profileSeconds += delta;
+        if (_profileSeconds < 2.0)
+        {
+            return;
+        }
+
+        var parts = new List<KeyValuePair<string, double>>(_profileTotals);
+        parts.Sort((a, b) => b.Value.CompareTo(a.Value));
+        var text = new System.Text.StringBuilder();
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"Profile at tick {_world?.Tick}: {_profileFrames / _profileSeconds:0.0} frames/s, {_playUnits.Count} units, ms per frame:");
+        for (int i = 0; i < Math.Min(8, parts.Count); i++)
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $" {parts[i].Key} {parts[i].Value / _profileFrames:0.00}");
+        }
+
+        GD.Print(text.ToString());
+        _profileTotals.Clear();
+        _profileFrames = 0;
+        _profileSeconds = 0.0;
+    }
+
     public override void _Process(double delta)
     {
         if (_world is null || !IsVisibleInTree())
@@ -255,8 +315,12 @@ public partial class TerrainView
             return;
         }
 
+        ProfileStart();
         PanWithKeys((float)delta);
+        ProfileEnd("PanWithKeys");
+        ProfileStart();
         UpdateDayNight();
+        ProfileEnd("UpdateDayNight");
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
@@ -265,7 +329,10 @@ public partial class TerrainView
         bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
-            if (!StepWorld())
+            ProfileStart();
+            bool stepped = StepWorld();
+            ProfileEnd("StepWorld");
+            if (!stepped)
             {
                 _tickAccumulator = Math.Min(_tickAccumulator, TickSeconds);
                 stalled = true;
@@ -273,17 +340,33 @@ public partial class TerrainView
             }
 
             _tickAccumulator -= TickSeconds;
+            ProfileStart();
             NetworkTickDone();
+            ProfileEnd("NetworkTickDone");
+            ProfileStart();
             RunComputerPlayers();
+            ProfileEnd("RunComputerPlayers");
+            ProfileStart();
             StepTechTest();
+            ProfileEnd("StepTechTest");
+            ProfileStart();
             StepWallTest();
+            ProfileEnd("StepWallTest");
+            ProfileStart();
             StepAirTest();
+            StepNavalTest();
+            ProfileEnd("StepAirTest");
+            ProfileStart();
             StepMissileTest();
+            ProfileEnd("StepMissileTest");
+            ProfileStart();
             StepMoveTest();
+            ProfileEnd("StepMoveTest");
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
                 _playUnits[unit].Current = ToVector(_world.GetPosition(unit));
+                _playUnits[unit].StillTicks = _playUnits[unit].Current == _playUnits[unit].Previous ? _playUnits[unit].StillTicks + 1 : 0;
                 if (Globe)
                 {
                     // A unit that just stepped over a join of the globe slides on instead of across the whole map.
@@ -291,29 +374,71 @@ public partial class TerrainView
                 }
             }
 
+            ProfileStart();
             AddTrainedUnits();
+            ProfileEnd("AddTrainedUnits");
+            ProfileStart();
             ShowConvertedUnits();
+            ProfileEnd("ShowConvertedUnits");
+            ProfileStart();
             LeaveTracks();
+            ProfileEnd("LeaveTracks");
+            ProfileStart();
             UpdateConstruction();
+            ProfileEnd("UpdateConstruction");
+            ProfileStart();
             WatchEpoch();
+            ProfileEnd("WatchEpoch");
         }
 
+        ProfileStart();
         UpdateWalls();
+        ProfileEnd("UpdateWalls");
+        ProfileStart();
         UpdateRoads();
+        ProfileEnd("UpdateRoads");
+        ProfileStart();
         UpdateNetworkLabel(delta, stalled);
+        ProfileEnd("UpdateNetworkLabel");
+        ProfileStart();
         UpdateMatchEnd();
+        ProfileEnd("UpdateMatchEnd");
+        ProfileStart();
         UpdateFogView();
+        ProfileEnd("UpdateFogView");
+        ProfileStart();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        ProfileEnd("DrawUnits");
+        ProfileStart();
         ShowMissileBursts();
+        ProfileEnd("ShowMissileBursts");
+        ProfileStart();
         DrawBarrenGround();
+        ProfileEnd("DrawBarrenGround");
+        ProfileStart();
         DrawShots((float)(_tickAccumulator / TickSeconds));
+        ProfileEnd("DrawShots");
+        ProfileStart();
         StepFlashes((float)delta);
+        ProfileEnd("StepFlashes");
+        ProfileStart();
         StepEffects((float)delta);
+        ProfileEnd("StepEffects");
+        ProfileStart();
         UpdateAmbience(delta);
+        ProfileEnd("UpdateAmbience");
+        ProfileStart();
         UpdateRallyFlag(delta);
+        ProfileEnd("UpdateRallyFlag");
+        ProfileStart();
         UpdateMoveArrows(delta);
+        ProfileEnd("UpdateMoveArrows");
+        ProfileStart();
         UpdatePointer(delta);
+        ProfileEnd("UpdatePointer");
+        ProfileStart();
         FadeTracks(delta);
+        ProfileEnd("FadeTracks");
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
             PlayUnit followed = _playUnits[_followUnit];
@@ -322,12 +447,24 @@ public partial class TerrainView
             UpdateCamera();
         }
 
+        ProfileStart();
         DrawSelection();
+        ProfileEnd("DrawSelection");
+        ProfileStart();
         DrawHealthBars();
+        ProfileEnd("DrawHealthBars");
+        ProfileStart();
         ShowFarmPlots();
+        ProfileEnd("ShowFarmPlots");
+        ProfileStart();
         ShowChopping(delta);
+        ProfileEnd("ShowChopping");
+        ProfileStart();
         HideEmptyNodes();
+        ProfileEnd("HideEmptyNodes");
+        ProfileStart();
         UpdateTrainPanel();
+        ProfileEnd("UpdateTrainPanel");
         if (_labelTick != _world.Tick)
         {
             _labelTick = _world.Tick;
@@ -340,7 +477,10 @@ public partial class TerrainView
             _orderMarker.Visible = _orderMarkerTime > 0;
         }
 
+        ProfileStart();
         SyncGlobe();
+        ProfileEnd("SyncGlobe");
+        ProfileFrame(delta);
     }
 
     /// <summary>
@@ -363,6 +503,14 @@ public partial class TerrainView
             {
                 _selected.Add(unit);
             }
+        }
+
+        if (column < 0f && _selected.Count > 0)
+        {
+            // A negative column moves the group that many tiles east of where its first unit stands.
+            Vector2 from = _playUnits[_selected[0]].Current;
+            column = from.X - column;
+            row = from.Y + row;
         }
 
         OrderMove(new Vector2(column, row));
@@ -396,6 +544,15 @@ public partial class TerrainView
     /// Starts a skirmish match on the map that is shown: the person commands one player, everyone
     /// gets starting resources and the computer's citizens go gathering. Returns a one-line summary.
     /// </summary>
+    /// <summary>
+    /// True when the next single-player match is one the person only watches: every seat is a
+    /// computer player, nothing can be ordered and the fog is off.
+    /// </summary>
+    public bool Spectate { get; set; }
+
+    /// <summary>True during a match the person only watches.</summary>
+    public bool Spectating => _world is not null && _humanPlayer == SimWorld.NeutralPlayer;
+
     public string StartSkirmish(int humanPlayer, Vector2 startTile)
     {
         StopPlay();
@@ -403,6 +560,12 @@ public partial class TerrainView
         if (_world is null)
         {
             return "The match could not start";
+        }
+
+        if (Spectate && Lockstep is null)
+        {
+            // Every player is a computer; the person only watches, with the whole map in sight.
+            humanPlayer = SimWorld.NeutralPlayer;
         }
 
         _humanPlayer = humanPlayer;
@@ -433,6 +596,7 @@ public partial class TerrainView
             }
         }
 
+        SetUpWater();
         SetUpHerds(players);
         ApplyMatchRules(players);
 
@@ -1093,13 +1257,9 @@ public partial class TerrainView
     private void BuildPlayNodes()
     {
         var ring = new TorusMesh { InnerRadius = 0.36f, OuterRadius = 0.44f, Rings = 24, RingSegments = 6 };
-        var ringMaterial = new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = Colors.White,
-            VertexColorUseAsAlbedo = true,
-            NoDepthTest = true,
-        };
+        // Rings and outlines lie on the ground under what is selected: the unit or building covers
+        // the part of its ring that is behind it, as in the original.
+        var ringMaterial = new ShaderMaterial { Shader = new Shader { Code = SelectionShader } };
         ring.SurfaceSetMaterial(0, ringMaterial);
 
         // Each ring is drawn in its owner's colour.
@@ -1121,13 +1281,7 @@ public partial class TerrainView
         // A selected building gets a thin square outline: four bars per building.
         // Drawn in the owner's team colour.
         var edge = new BoxMesh { Size = new Vector3(1f, 0.02f, 1f) };
-        edge.SurfaceSetMaterial(0, new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = Colors.White,
-            VertexColorUseAsAlbedo = true,
-            NoDepthTest = true,
-        });
+        edge.SurfaceSetMaterial(0, ringMaterial);
         _selectionEdges = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
@@ -1277,13 +1431,24 @@ public partial class TerrainView
             }
         }
 
-        float amount = next < 0 ? 0f : Math.Clamp(blend, 0f, 1f);
-        if (unit.ShownBlend != amount)
+        // The pose between the two keyframes, in steps: each step is a shared copy of the
+        // part's materials (instance uniforms would run out on a big map).
+        int steps = BlendSteps;
+        int step = next < 0 ? 0 : Math.Clamp((int)MathF.Round(Math.Clamp(blend, 0f, 1f) * steps), 0, steps);
+        float amount = (float)step / steps;
+        if (unit.ShownBlend != amount || unit.ShownStepKey != key)
         {
             unit.ShownBlend = amount;
-            foreach (MeshInstance3D node in unit.Nodes)
+            unit.ShownStepKey = key;
+            for (int i = 0; i < unit.Nodes.Count && i < unit.ShownParts.Count; i++)
             {
-                node.SetInstanceShaderParameter("frame_blend", amount);
+                MeshInstance3D node = unit.Nodes[i];
+                ArrayMesh mesh = unit.ShownParts[i].Mesh;
+                for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
+                {
+                    Material? material = mesh.SurfaceGetMaterial(surface);
+                    node.SetSurfaceOverrideMaterial(surface, material is null || step == 0 ? null : BlendVariant(material, step, steps));
+                }
             }
         }
     }
@@ -1711,6 +1876,26 @@ public partial class TerrainView
 
     private const float RingMeshRadius = 0.4f;
 
+    /// <summary>
+    /// Selection rings and building outlines: drawn in their instance colour, tested against
+    /// depth so models in front hide them, and pulled a little toward the camera so the ground
+    /// they lie on does not.
+    /// </summary>
+    private const string SelectionShader = @"
+shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled;
+
+void vertex() {
+    vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+    view.xyz += normalize(-view.xyz) * 0.12;
+    POSITION = PROJECTION_MATRIX * view;
+}
+
+void fragment() {
+    ALBEDO = COLOR.rgb;
+}
+";
+
     private readonly Dictionary<SceneryModel, float> _footprints = new();
 
     /// <summary>Radius of the selection circle: just outside the feet of a unit, around the walls of a building.</summary>
@@ -1751,26 +1936,15 @@ public partial class TerrainView
             PlayUnit unit = _playUnits[id];
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             float ground = (AirHeight(id) ?? GroundHeight(position.X, position.Y)) + 0.06f;
+            if (unit.Building && _world is not null && _levelledTypes.Contains(_world.GetTypeId(id)))
+            {
+                // An airport is drawn shifted so hangar and strip sit round its ground plan; so is its outline.
+                position += ModelCentreOffset(unit.Group.Model);
+            }
+
             if (unit.Building && edges + 4 <= _selectionEdges.InstanceCount && TryGroundBox(unit, out Vector3 low, out Vector3 high))
             {
-                // A thin square that hugs the walls and turns with the building: two bars along each direction.
-                var turn = new Basis(Vector3.Up, unit.Yaw);
-                Vector3 origin = ToWorld(position.X, position.Y, ground);
-                float midX = 0.5f * (low.X + high.X);
-                float midZ = 0.5f * (low.Z + high.Z);
-                float lengthX = high.X - low.X + OutlineThickness;
-                float lengthZ = high.Z - low.Z + OutlineThickness;
-                Basis alongX = turn * Basis.Identity.Scaled(new Vector3(lengthX, 1f, OutlineThickness));
-                Basis alongZ = turn * Basis.Identity.Scaled(new Vector3(OutlineThickness, 1f, lengthZ));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, low.Z))));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, high.Z))));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(low.X, 0f, midZ))));
-                _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(high.X, 0f, midZ))));
-                Color team = TeamColor(_world?.GetOwner(id) ?? 0);
-                for (int bar = edges - 4; bar < edges; bar++)
-                {
-                    _selectionEdges.SetInstanceColor(bar, team);
-                }
+                Outline(ref edges, ToWorld(position.X, position.Y, ground), unit.Yaw, low, high, TeamColor(_world?.GetOwner(id) ?? 0));
             }
             else if (rings < _selectionRings.InstanceCount)
             {
@@ -1782,6 +1956,14 @@ public partial class TerrainView
         }
 
         if (_selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
+            && _world.IsFarmPlot(_selectedNode) && _selectedNode < _nodeObjects.Count && edges + 4 <= _selectionEdges.InstanceCount
+            && TryGroundBox(_nodeObjects[_selectedNode].Group, out Vector3 plotLow, out Vector3 plotHigh))
+        {
+            // A farm plot is a building: a square in its owner's colour, not a ring.
+            Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
+            Outline(ref edges, ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.06f), 0f, plotLow, plotHigh, TeamColor(_world.GetNodeOwner(_selectedNode)));
+        }
+        else if (_selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
             && _world.GetNodeAmount(_selectedNode) > 0 && rings < _selectionRings.InstanceCount)
         {
             Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
@@ -1794,18 +1976,46 @@ public partial class TerrainView
         _selectionEdges.VisibleInstanceCount = edges;
     }
 
+    /// <summary>A thin square in a colour that hugs a box on the ground and turns with it: two bars along each direction.</summary>
+    private void Outline(ref int edges, Vector3 origin, float yaw, Vector3 low, Vector3 high, Color color)
+    {
+        if (_selectionEdges is null)
+        {
+            return;
+        }
+
+        var turn = new Basis(Vector3.Up, yaw);
+        float midX = 0.5f * (low.X + high.X);
+        float midZ = 0.5f * (low.Z + high.Z);
+        float lengthX = high.X - low.X + OutlineThickness;
+        float lengthZ = high.Z - low.Z + OutlineThickness;
+        Basis alongX = turn * Basis.Identity.Scaled(new Vector3(lengthX, 1f, OutlineThickness));
+        Basis alongZ = turn * Basis.Identity.Scaled(new Vector3(OutlineThickness, 1f, lengthZ));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, low.Z))));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongX, origin + (turn * new Vector3(midX, 0f, high.Z))));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(low.X, 0f, midZ))));
+        _selectionEdges.SetInstanceTransform(edges++, new Transform3D(alongZ, origin + (turn * new Vector3(high.X, 0f, midZ))));
+        for (int bar = edges - 4; bar < edges; bar++)
+        {
+            _selectionEdges.SetInstanceColor(bar, color);
+        }
+    }
+
     /// <summary>
     /// The box around a building's model at its size but before it is turned, measured from
     /// its own middle. False when the model has no parts.
     /// </summary>
-    private static bool TryGroundBox(PlayUnit unit, out Vector3 low, out Vector3 high)
+    private static bool TryGroundBox(PlayUnit unit, out Vector3 low, out Vector3 high) => TryGroundBox(unit.Group, out low, out high);
+
+    /// <inheritdoc cref="TryGroundBox(PlayUnit, out Vector3, out Vector3)"/>
+    private static bool TryGroundBox(PlacedGroup group, out Vector3 low, out Vector3 high)
     {
         low = default;
         high = default;
         bool any = false;
         Aabb box = default;
-        var size = Basis.Identity.Scaled(Vector3.One * unit.Group.Scale);
-        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        var size = Basis.Identity.Scaled(Vector3.One * group.Scale);
+        foreach ((MultiMesh instances, Transform3D local) in group.Parts)
         {
             if (instances.Mesh is null)
             {
@@ -2082,6 +2292,25 @@ void fragment() {
             }
 
             int site = PickUnit(button.Position, ownOnly: true);
+            if (site >= 0 && _world is not null && _world.GetTransportCapacity(site) > 0)
+            {
+                // Land units sent to their own transport go on board.
+                int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && !_world.IsShip(id) && !_world.IsAircraft(id)
+                    && _world.GetOwner(id) == _humanPlayer).ToArray();
+                if (riders.Length > 0)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Board, riders, FixVector2.Zero, site));
+                    PlayOrderSound();
+                    return;
+                }
+            }
+
+            if (site < 0 && _world is not null && TryUnloadOn(button.Position, button.ShiftPressed))
+            {
+                PlayOrderSound();
+                return;
+            }
+
             if (site >= 0 && _world is not null && _world.IsAirbase(site) && !_world.IsUnderConstruction(site))
             {
                 // Planes sent to their own airport land there.
@@ -2457,6 +2686,42 @@ void fragment() {
     }
 
     /// <summary>Hands the simulation one move command per owning player; it runs on the next tick.</summary>
+    /// <summary>
+    /// A right-click on dry land with transports selected: the transports sail to the shore there
+    /// and put their passengers on land; the rest of the selection walks there. False when the
+    /// click is on water or no transport is selected.
+    /// </summary>
+    private bool TryUnloadOn(Vector2 screenPoint, bool queued)
+    {
+        if (_world is null || !TryPickGround(screenPoint, out Vector2 tile))
+        {
+            return false;
+        }
+
+        int[] transports = _selected.FindAll(id => _world.IsAlive(id) && _world.GetTransportCapacity(id) > 0 && _world.GetOwner(id) == _humanPlayer).ToArray();
+        int column = Mathf.FloorToInt(tile.X);
+        int row = Mathf.FloorToInt(tile.Y);
+        if (transports.Length == 0 || !_world.Grid.IsWalkable(column, row))
+        {
+            return false;
+        }
+
+        var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Unload, transports, target));
+        var others = _selected.FindAll(id => Array.IndexOf(transports, id) < 0);
+        if (others.Count > 0)
+        {
+            var all = new List<int>(_selected);
+            _selected.Clear();
+            _selected.AddRange(others);
+            OrderMove(tile, queued);
+            _selected.Clear();
+            _selected.AddRange(all);
+        }
+
+        return true;
+    }
+
     private void OrderMove(Vector2 tile, bool queued = false)
     {
         if (_world is null || _selected.Count == 0)

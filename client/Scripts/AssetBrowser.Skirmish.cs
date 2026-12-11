@@ -346,6 +346,7 @@ public partial class AssetBrowser
                     _terrainView.ComputerDifficulty = _lobby.Difficulty;
                     _terrainView.Rules = _lobby.BuildRules(limit => (int)(GD.Randi() % (uint)limit));
                     _terrainView.StartSpeed = _lobby.StartSpeed;
+                    _terrainView.Spectate = _lobby.Spectate;
                     _terrainView.RecordTo = _lobby.RecordGame ? TerrainView.NewRecordingPath() : null;
                     _replayOrders = null;
                     StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors, _lobby.PlayerNations, globe: _lobby.Globe);
@@ -533,7 +534,7 @@ public partial class AssetBrowser
         }
 
         LoadSceneryTables();
-        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams);
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams, _terrainView.Rules.Variant == GameVariant.Action);
         IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte cliff = grass;

@@ -298,6 +298,12 @@ public sealed partial class SimWorld
     /// <summary>The ground a unit moves on: water for sea animals, both for amphibious ones, land for everyone else.</summary>
     private NavGrid GridOf(int unit)
     {
+        if (_shipTypes.Count > 0 && _waterGrid is not null && _shipTypes.Contains(_typeId[unit]))
+        {
+            // Ships sail on the water only.
+            return _waterGrid;
+        }
+
         if (_herdAnimals.Count == 0 || !_herdAnimals.TryGetValue(_typeId[unit], out HerdAnimal? animal))
         {
             return Grid;

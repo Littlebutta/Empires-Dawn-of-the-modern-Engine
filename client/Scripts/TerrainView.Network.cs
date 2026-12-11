@@ -65,6 +65,12 @@ public partial class TerrainView
             return;
         }
 
+        if (Spectating && command.PlayerId == SimWorld.NeutralPlayer)
+        {
+            // Someone watching a match of computers gives no orders.
+            return;
+        }
+
         RecordOrder(command);
         if (Lockstep is not null)
         {

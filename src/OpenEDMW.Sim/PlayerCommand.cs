@@ -136,6 +136,12 @@ public enum CommandType
     /// </summary>
     MakeGate = 30,
 
+    /// <summary>Go on board a transport (<see cref="PlayerCommand.TargetUnitId"/>): walk to the shore by it and into its hold.</summary>
+    Board = 31,
+
+    /// <summary>Sail transports to the shore nearest the target point and put their passengers on land there.</summary>
+    Unload = 32,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
@@ -530,6 +536,12 @@ public readonly record struct BuildingType(
 
     /// <summary>Footprint depth in cells; 0 means <c>2 * HalfDepth + 1</c>.</summary>
     public int Depth { get; init; }
+
+    /// <summary>
+    /// The weapon of a building that shoots (towers): damage, reach, reload and shot. Hit points
+    /// and sight come from the building type itself. Null for a building that does not fight.
+    /// </summary>
+    public UnitStats? Weapon { get; init; }
 
     /// <summary>Cells across, along X.</summary>
     public int CellsWide => Width > 0 ? Width : (2 * HalfWidth) + 1;

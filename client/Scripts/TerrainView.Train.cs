@@ -93,6 +93,12 @@ public partial class TerrainView
                     Fix64.Zero,
                     Fix64.FromFloatData(group.Model.LineOfSight),
                     AttackCooldownTicks);
+                if (group.Model.Attack > 0 && group.Model.AttackRange > 0f)
+                {
+                    // Towers on the map shoot as the table says.
+                    stats = StatsFor(group.Model) with { HitPoints = stats.HitPoints, SightRange = stats.SightRange };
+                }
+
                 int id = world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.Zero, stats);
                 world.SetRadius(id, Fix64.FromFloatData(BuildingRadius));
                 if (IsMobileBuildingModel(group.Model))

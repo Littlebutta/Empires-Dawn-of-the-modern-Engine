@@ -359,6 +359,10 @@ public partial class TerrainView
             if (model.Flies)
             {
                 _world.DefineAircraft(type, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
+                if (IsFalconModel(model))
+                {
+                    _world.DefineTirelessFlyer(type);
+                }
             }
         }
         AddTrainedUnits();

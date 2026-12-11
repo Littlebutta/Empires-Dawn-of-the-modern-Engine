@@ -1227,6 +1227,14 @@ public partial class AssetBrowser : Control
             GD.Print(PlayRecordedGame(replay) ? $"Replay check: playing {replay}" : $"Replay check: cannot play '{replay}'");
         }
 
+        _sounds.LogPlays = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--sound-log");
+        _terrainView.Profiling = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--profile");
+        _terrainView.Spectate = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--spectate");
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--action"))
+        {
+            _terrainView.Rules = _terrainView.Rules with { Variant = GameVariant.Action };
+        }
+
         string[] skirmish = (GetArgument("--skirmish=") ?? string.Empty).Split(',');
         SkirmishMapType skirmishType = SkirmishMapType.Plains;
         bool skirmishRequested = skirmish.Length is 3 or 4
@@ -1389,11 +1397,23 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunMissileTest(int.TryParse(missilePlayer, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rocketPlayer) ? rocketPlayer : 0));
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--gooch"))
+        {
+            OnChatCommand("gooch");
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-air"))
         {
             GD.Print(_terrainView.RunAirTest());
             GetTree().CreateTimer(GetArgument("--air-report=") is { } report && double.TryParse(report, NumberStyles.Float, CultureInfo.InvariantCulture, out double after) ? after : 30.0)
                 .Timeout += () => GD.Print(_terrainView.AirTestSummary());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-naval"))
+        {
+            GD.Print(_terrainView.RunNavalTest(int.TryParse(GetArgument("--play-epoch="), out int navalEpoch) ? navalEpoch : 0));
+            GetTree().CreateTimer(GetArgument("--naval-report=") is { } report && double.TryParse(report, NumberStyles.Float, CultureInfo.InvariantCulture, out double after) ? after : 60.0)
+                .Timeout += () => GD.Print(_terrainView.NavalTestSummary());
         }
 
         if (GetArgument("--play-tech=") is { Length: > 0 } techBuilding)

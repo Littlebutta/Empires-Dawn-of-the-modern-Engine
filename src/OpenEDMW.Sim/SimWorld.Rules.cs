@@ -49,11 +49,18 @@ public sealed partial class SimWorld
     public const int DeathmatchGold = 2000;
 
     /// <summary>
-    /// People every player has room for without houses, on top of the town centre's 10 (dbobjects
-    /// +644). The game starts everyone with 20 citizens, so it must give room for them; its object
-    /// table has an "XSP - Invisible House" worth 10, most likely two per player. So 20.
+    /// People every player has room for without houses in an Action game, on top of the town
+    /// centre's 10 (dbobjects +644): Action starts everyone with 20 citizens, so it gives room for
+    /// them (the object table's "XSP - Invisible House" is worth 10, most likely two per player).
     /// </summary>
-    public const int BasePopulationCapacity = 20;
+    public const int ActionBasePopulationCapacity = 20;
+
+    /// <summary>
+    /// People every player has room for without any building: none in Empire Builder, where the
+    /// town centre and houses give all the room (+644); <see cref="ActionBasePopulationCapacity"/>
+    /// in Action.
+    /// </summary>
+    public int BasePopulationCapacity => Rules.Variant == GameVariant.Action ? ActionBasePopulationCapacity : 0;
 
     private readonly SortedDictionary<int, int> _housing = new();
     private readonly SortedSet<int> _noHousesNeeded = new();

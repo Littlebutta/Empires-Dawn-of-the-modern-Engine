@@ -440,6 +440,8 @@ void fragment() {
     {
         StopPlay();
         _placedGroups.Clear();
+        _objectMaterials.Clear();
+        _blendVariants.Clear();
         foreach (Node child in _scenery.GetChildren())
         {
             _scenery.RemoveChild(child);
@@ -502,20 +504,7 @@ void fragment() {
                     ? (byAlpha && textureHasAlpha ? 1 : textureHasAlpha ? 4 : 2)
                     : textureHasAlpha ? (hasColorByAlpha ? 1 : 3) : 0;
 
-                var shaderMaterial = new ShaderMaterial { Shader = _objectShader };
-                shaderMaterial.SetShaderParameter("has_texture", texture is not null);
-                shaderMaterial.SetShaderParameter("mode", mode);
-                shaderMaterial.SetShaderParameter("team_color", teamColor);
-                if (floating == true)
-                {
-                    shaderMaterial.SetShaderParameter("floats", true);
-                }
-                if (texture is not null)
-                {
-                    shaderMaterial.SetShaderParameter("albedo_texture", texture);
-                }
-
-                mesh.SurfaceSetMaterial(s, shaderMaterial);
+                mesh.SurfaceSetMaterial(s, ObjectMaterial(texture, mode, teamColor, floating == true));
             }
 
             if (surfaces.Count > 0)
@@ -529,6 +518,65 @@ void fragment() {
         {
             CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames, floating);
         }
+    }
+
+    private readonly Dictionary<(ulong Texture, int Mode, Color Team, bool Floats), ShaderMaterial> _objectMaterials = new();
+
+    /// <summary>
+    /// One shared material for each texture, colour mode, team colour and floating: every frame
+    /// of every model with the same look draws with it, so the map holds few materials.
+    /// </summary>
+    private ShaderMaterial ObjectMaterial(Texture2D? texture, int mode, Color teamColor, bool floats)
+    {
+        var key = (texture?.GetInstanceId() ?? 0UL, mode, teamColor, floats);
+        if (_objectMaterials.TryGetValue(key, out ShaderMaterial? shared))
+        {
+            return shared;
+        }
+
+        var material = new ShaderMaterial { Shader = _objectShader };
+        material.SetShaderParameter("has_texture", texture is not null);
+        material.SetShaderParameter("mode", mode);
+        material.SetShaderParameter("team_color", teamColor);
+        if (floats)
+        {
+            material.SetShaderParameter("floats", true);
+        }
+
+        if (texture is not null)
+        {
+            material.SetShaderParameter("albedo_texture", texture);
+        }
+
+        _objectMaterials[key] = material;
+        return material;
+    }
+
+    private readonly Dictionary<(ulong Material, int Step), ShaderMaterial> _blendVariants = new();
+
+    /// <summary>Steps between two keyframes; the HD look uses more for the smoothest motion.</summary>
+    private int BlendSteps => HdActive ? 48 : 16;
+
+    /// <summary>
+    /// A copy of a model material that shows the pose a share of the way from one keyframe to
+    /// the next (step out of <see cref="BlendSteps"/>); the material itself for step 0.
+    /// </summary>
+    private Material BlendVariant(Material material, int step, int steps)
+    {
+        if (step <= 0 || material is not ShaderMaterial shader || shader.Shader != _objectShader)
+        {
+            return material;
+        }
+
+        var key = (material.GetInstanceId(), (step * 4096) / steps);
+        if (!_blendVariants.TryGetValue(key, out ShaderMaterial? variant))
+        {
+            variant = (ShaderMaterial)shader.Duplicate();
+            variant.SetShaderParameter("frame_blend", (float)step / steps);
+            _blendVariants[key] = variant;
+        }
+
+        return variant;
     }
 
     /// <summary>Releases the current terrain.</summary>

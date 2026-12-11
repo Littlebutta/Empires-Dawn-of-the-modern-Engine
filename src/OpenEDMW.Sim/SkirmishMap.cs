@@ -117,11 +117,18 @@ public sealed partial class SkirmishMap
 
     private const int StartClearRadius = 13;
     private const int StartFlatRadius = 7;
+    /// <summary>Citizens each player starts with in an Empire Builder game, in a row beside the town centre.</summary>
+    public const int CitizensPerPlayer = 5;
+
     /// <summary>
-    /// Citizens each player starts with: the game's map scripts ("Common Initial Units") place a
-    /// town centre, 20 citizens in four rows of five and a domestic wolf scout for everyone.
+    /// Citizens each player starts with in an Action game: the game's map scripts ("Common
+    /// Initial Units") place a town centre, 20 citizens in four rows of five and a domestic wolf
+    /// scout for everyone.
     /// </summary>
-    public const int CitizensPerPlayer = 20;
+    public const int ActionCitizensPerPlayer = 20;
+
+    /// <summary>True when the map was made for an Action game: 20 citizens and a scout each.</summary>
+    public bool ActionStart { get; private set; }
 
     // Start corners as thousandths of the map side, in player order.
     private static readonly (int X, int Y)[] StartSpots = { (220, 220), (780, 780), (780, 220), (220, 780) };
@@ -221,13 +228,14 @@ public sealed partial class SkirmishMap
     /// Team of each player, player 1 first (0 plays alone); Team Islands puts every team on one
     /// island. Other map types ignore it.
     /// </param>
-    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false, IReadOnlyList<int>? teams = null)
+    /// <param name="actionStart">True for an Action game: 20 citizens and a scout each instead of 5 citizens.</param>
+    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false, IReadOnlyList<int>? teams = null, bool actionStart = false)
     {
         players = Math.Clamp(players, MinPlayers, MaxPlayers);
         tiles = globe
             ? Math.Clamp(((Math.Max(tiles, SmallestSide(players)) + 7) / 8) * 8, MinTiles, MaxGlobeTiles)
             : Math.Clamp(Math.Max(tiles, SmallestSide(players)), MinTiles, MaxTiles);
-        var map = new SkirmishMap(tiles) { Type = type, Wraps = globe };
+        var map = new SkirmishMap(tiles) { Type = type, Wraps = globe, ActionStart = actionStart };
         var random = new SimRandom(seed);
         int hillSeed = random.Next(1 << 20);
         int sandSeed = random.Next(1 << 20);
@@ -630,24 +638,34 @@ public sealed partial class SkirmishMap
         // Everything else sits on the side that faces the middle of the map.
         int towardX = start.X < Tiles / 2 ? 1 : -1;
         int towardY = start.Y < Tiles / 2 ? 1 : -1;
-        // Four rows of five, as in the scripts: two rows on the side toward the middle of the map
-        // in one direction, two on the side toward it in the other.
-        for (int i = 0; i < CitizensPerPlayer; i++)
+        if (ActionStart)
         {
-            int row = i / 5;
-            int along = (i % 5) - 2;
-            int depth = 4 + (row % 2);
-            if (row < 2)
+            // Four rows of five, as in the scripts: two rows on the side toward the middle of the
+            // map in one direction, two on the side toward it in the other; then the scout.
+            for (int i = 0; i < ActionCitizensPerPlayer; i++)
             {
-                Add(MapObjectKind.Citizen, player, start.X + (towardX * along), start.Y + (towardY * depth), i, half: true, force: true);
+                int row = i / 5;
+                int along = (i % 5) - 2;
+                int depth = 4 + (row % 2);
+                if (row < 2)
+                {
+                    Add(MapObjectKind.Citizen, player, start.X + (towardX * along), start.Y + (towardY * depth), i, half: true, force: true);
+                }
+                else
+                {
+                    Add(MapObjectKind.Citizen, player, start.X + (towardX * depth), start.Y + (towardY * along), i, half: true, force: true);
+                }
             }
-            else
+
+            Add(MapObjectKind.Scout, player, start.X + (towardX * 2), start.Y + (towardY * 7), 0, half: true, force: true);
+        }
+        else
+        {
+            for (int i = 0; i < CitizensPerPlayer; i++)
             {
-                Add(MapObjectKind.Citizen, player, start.X + (towardX * depth), start.Y + (towardY * along), i, half: true, force: true);
+                Add(MapObjectKind.Citizen, player, start.X + (towardX * (i - 2)), start.Y + (towardY * 5), i, half: true, force: true);
             }
         }
-
-        Add(MapObjectKind.Scout, player, start.X + (towardX * 2), start.Y + (towardY * 7), 0, half: true, force: true);
 
         // As the game's random map scripts place them for each player (Plains, Medium): one gold
         // mine 7 to 9 tiles from the town centre, one stone mine 12 to 17, one forage bush 6 to 7

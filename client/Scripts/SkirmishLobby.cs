@@ -184,6 +184,12 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <inheritdoc cref="LockTeams"/>
     public bool RevealMap { get; private set; }
 
+    /// <summary>True when the person only watches: their seat is played by a computer too.</summary>
+    public bool Spectate { get; private set; }
+
+    /// <summary>What the first seat's drop-down offers: playing, or watching the computers play.</summary>
+    private static readonly string[] FirstSeatChoices = { "You", "Spectate" };
+
     /// <summary>True when the match's orders are written to a file to watch again later.</summary>
     public bool RecordGame { get; private set; }
 
@@ -299,6 +305,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         {
             _closed[seat] = seat > 4;
             _color[seat] = seat - 1;
+            _nation[seat] = Nation.RandomChoice;
         }
     }
 
@@ -586,12 +593,12 @@ public sealed class SkirmishLobby : IMenuFormHost
 
         if (control.Name.Contains("Name Label Player", StringComparison.Ordinal))
         {
-            return seat == 1;
+            return false;
         }
 
         if (control.Name.Contains("Name Combo Player", StringComparison.Ordinal))
         {
-            return seat > 1;
+            return true;
         }
 
         return !_closed[seat]
@@ -708,6 +715,12 @@ public sealed class SkirmishLobby : IMenuFormHost
             return Nation.ChoiceNames();
         }
 
+        if (seat == 1 && control.Name.Contains("Name Combo", StringComparison.Ordinal))
+        {
+            selected = Spectate ? 1 : 0;
+            return FirstSeatChoices;
+        }
+
         if (seat == 2)
         {
             // A match needs an opponent.
@@ -790,6 +803,10 @@ public sealed class SkirmishLobby : IMenuFormHost
         else if (control.Name.Contains("Civilization Combo", StringComparison.Ordinal))
         {
             _nation[seat] = Nation.ClampChoice(index);
+        }
+        else if (control.Name.Contains("Name Combo", StringComparison.Ordinal) && seat == 1)
+        {
+            Spectate = index == 1;
         }
         else if (control.Name.Contains("Name Combo", StringComparison.Ordinal) && seat > 2)
         {

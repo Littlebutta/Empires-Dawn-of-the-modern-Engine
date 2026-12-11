@@ -27,9 +27,6 @@ public sealed partial class SimWorld
     /// <summary>How far, in tiles, a builder looks for another unfinished building when its own is done.</summary>
     private static readonly Fix64 NextSiteRange = Fix64.FromInt(20);
 
-    /// <summary>How far an idle citizen looks for an unfinished building to help with, in tiles (my choice).</summary>
-    private static readonly Fix64 IdleBuildRange = Fix64.FromInt(12);
-
     /// <summary>How far an idle citizen runs from an attacker, in tiles (my choice).</summary>
     private static readonly Fix64 FleeDistance = Fix64.FromInt(7);
 
@@ -284,6 +281,33 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
+    /// How far a player's age advance is, in thousandths: 0 while it waits its turn in a queue,
+    /// -1 when no advance is under way.
+    /// </summary>
+    public int GetAdvanceProgressPermille(int player)
+    {
+        int found = -1;
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (!_alive[unit] || _owner[unit] != player)
+            {
+                continue;
+            }
+
+            List<int> queue = _trainQueue[unit];
+            for (int place = 0; place < queue.Count; place++)
+            {
+                if (queue[place] < 0 && _researches.TryGetValue(-queue[place], out ResearchType? research) && research.Effect is null)
+                {
+                    found = Math.Max(found, place == 0 ? GetTrainProgressPermille(unit) : 0);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
     /// Makes a player's units and buildings of the listed types into other types, as when a
     /// nation becomes another one. Hit points keep their share of the new full value.
     /// </summary>
@@ -366,7 +390,7 @@ public sealed partial class SimWorld
     {
         int job = _buildJob[unitId];
         return job >= 0 && _alive[job] && (_buildLeft[job] > 0 || NeedsRepair(job)) && !IsMoving(unitId)
-            && new FixVector2(DeltaX(_x[unitId], _x[job]), DeltaY(_y[unitId], _y[job])).Length <= BuildReach(job);
+            && AtBuildSite(unitId, job);
     }
 
     /// <summary>
@@ -381,6 +405,12 @@ public sealed partial class SimWorld
         }
 
         (int left, int top) = FootprintCorner(type, position);
+        if (_shoreTypes.Contains(typeId))
+        {
+            // A dock stands with a foot on land and a foot in the water.
+            return FitsOnShore(type, left, top);
+        }
+
         for (int y = top; y < top + type.CellsDeep; y++)
         {
             for (int x = left; x < left + type.CellsWide; x++)
@@ -582,7 +612,8 @@ public sealed partial class SimWorld
                 _stockpiles[owner][(int)ResourceKind.Wood] -= layout.Wood;
             }
 
-            // A new or replanted plot is laid out by the first citizen who comes to work it.
+            // The plots of a granary are finished along with it; a replanted plot is laid out
+            // again by the first citizen who comes to work it.
             if (existing >= 0)
             {
                 _nodeAmount[existing] = layout.Food;
@@ -594,7 +625,11 @@ public sealed partial class SimWorld
             _nodeOwner[node] = owner;
             _nodeLimit[node] = 1;
             _nodeHome[node] = granary;
-            _plotBuildLeft[node] = PlotBuildTicks;
+            if (replant)
+            {
+                _plotBuildLeft[node] = PlotBuildTicks;
+            }
+
             _farmPlots.Add(new FarmPlot(node, granary, slot, layout.PlotTypeIds[slot]));
         }
     }
@@ -784,6 +819,7 @@ public sealed partial class SimWorld
         }
 
         SeparateUnits();
+        StepNaval();
 
         StepMissiles();
         StepBombRuns();
@@ -919,6 +955,7 @@ public sealed partial class SimWorld
         MixResearchState(Mix);
         MixMobileState(Mix);
         MixMomentumState(Mix);
+        MixNavalState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -989,8 +1026,15 @@ public sealed partial class SimWorld
                 }
             }
 
+            ForgetBoarding(command);
             switch (command.Type)
             {
+                case CommandType.Board:
+                    RunBoard(command);
+                    break;
+                case CommandType.Unload:
+                    RunUnload(command);
+                    break;
                 case CommandType.DropOff:
                     OrderDropOff(command);
                     break;
@@ -1337,6 +1381,12 @@ public sealed partial class SimWorld
             return;
         }
 
+        if (_buildLeft[unit] > 0 && _buildingTypes.ContainsKey(_typeId[unit]))
+        {
+            // A tower shoots once it is finished.
+            return;
+        }
+
         if (_attackDamage[unit] <= 0 || _missileTargets.ContainsKey(unit) || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
             // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
@@ -1352,22 +1402,10 @@ public sealed partial class SimWorld
             _waypointIndex[unit] = 0;
         }
 
-        // Citizens fight only when told to. An idle one goes to help with an unfinished building
-        // of its player close by instead.
+        // Citizens fight only when told to, and an idle one waits for an order: it does not
+        // start work on its own.
         if (_carryCapacity[unit] > 0 && target < 0)
         {
-            if (IsIdleWorker(unit) && (Tick + unit) % AcquireIntervalTicks == 0)
-            {
-                int site = FindSiteAround(unit);
-                if (site >= 0)
-                {
-                    _buildJob[unit] = site;
-                    _walkTried[unit] = false;
-                    _waypoints[unit].Clear();
-                    _waypointIndex[unit] = 0;
-                }
-            }
-
             _swingLeft[unit] = 0;
             return;
         }
@@ -1778,7 +1816,10 @@ public sealed partial class SimWorld
             return;
         }
 
-        int building = SpawnUnit(command.PlayerId, type.TypeId, WrapPoint(position), Fix64.Zero, new UnitStats(type.HitPoints, 0, Fix64.Zero, type.SightRange, 1));
+        UnitStats stats = type.Weapon is { } weapon
+            ? weapon with { HitPoints = type.HitPoints, SightRange = type.SightRange }
+            : new UnitStats(type.HitPoints, 0, Fix64.Zero, type.SightRange, 1);
+        int building = SpawnUnit(command.PlayerId, type.TypeId, WrapPoint(position), Fix64.Zero, stats);
         _radius[building] = type.Radius;
         _buildTotal[building] = Math.Max(1, type.BuildTicks);
         _buildLeft[building] = _buildTotal[building];
@@ -1795,6 +1836,7 @@ public sealed partial class SimWorld
         }
 
         _heldCells[building] = Grid.BlockCells(cells);
+        HoldWaterCells(building, cells);
         StepAside(building, left, top, type.CellsWide, type.CellsDeep);
         if (sendBuilders)
         {
@@ -1848,6 +1890,111 @@ public sealed partial class SimWorld
                 _buildJob[unit] = building;
             }
         }
+    }
+
+    /// <summary>How far from the edge of a footprint a builder's middle may be and still work on it (a cell beside it, corners too).</summary>
+    private static readonly Fix64 BuildStandOff = Fix64.FromRatio(9, 10);
+
+    /// <summary>How far a unit's middle is from the nearest edge of a building's footprint (0 inside it).</summary>
+    private Fix64 GapToFootprint(int unit, int building)
+    {
+        Fix64 halfWide = _radius[building];
+        Fix64 halfDeep = _radius[building];
+        if (_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
+        {
+            halfWide = Fix64.FromRatio(type.CellsWide, 2);
+            halfDeep = Fix64.FromRatio(type.CellsDeep, 2);
+        }
+
+        Fix64 gapX = Fix64.Max(Fix64.Zero, Fix64.Abs(DeltaX(_x[unit], _x[building])) - halfWide);
+        Fix64 gapY = Fix64.Max(Fix64.Zero, Fix64.Abs(DeltaY(_y[unit], _y[building])) - halfDeep);
+        return new FixVector2(gapX, gapY).Length;
+    }
+
+    /// <summary>True when a builder stands right beside a building site, anywhere along its edge.</summary>
+    private bool AtBuildSite(int unit, int building) => GapToFootprint(unit, building) <= BuildStandOff;
+
+    /// <summary>
+    /// Brings a builder to the side of its site: it stops as soon as it is beside the footprint,
+    /// wherever along the edge that is, and otherwise walks to the open cell beside the footprint
+    /// nearest to it. Returns true once it is there.
+    /// </summary>
+    private bool WalkToBuildSite(int unit, int job)
+    {
+        if (AtBuildSite(unit, job))
+        {
+            if (IsMoving(unit))
+            {
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+            }
+
+            return true;
+        }
+
+        if (IsMoving(unit))
+        {
+            return false;
+        }
+
+        if (_walkTried[unit])
+        {
+            // The walk ended out of reach of the site.
+            _gatherPhase[unit] = GatherIdle;
+            return false;
+        }
+
+        _walkTried[unit] = true;
+        if (TryFindCellBeside(unit, job, out int cellX, out int cellY) && TryPathTo(unit, cellX, cellY))
+        {
+            return false;
+        }
+
+        return WalkWithin(unit, _x[job], _y[job], BuildReach(job));
+    }
+
+    /// <summary>The open cell around a building's footprint nearest to a unit, that the unit can walk to.</summary>
+    private bool TryFindCellBeside(int unit, int building, out int cellX, out int cellY)
+    {
+        cellX = 0;
+        cellY = 0;
+        int wide = 1;
+        int deep = 1;
+        if (_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
+        {
+            wide = type.CellsWide;
+            deep = type.CellsDeep;
+        }
+
+        (int left, int top) = ((_x[building] - Fix64.FromRatio(wide, 2) + Fix64.Half).FloorToInt(), (_y[building] - Fix64.FromRatio(deep, 2) + Fix64.Half).FloorToInt());
+        int region = Grid.GetRegion(Grid.WrapX(_x[unit].FloorToInt()), Grid.WrapY(_y[unit].FloorToInt()));
+        bool found = false;
+        Fix64 best = Fix64.Zero;
+        for (int y = top - 1; y <= top + deep; y++)
+        {
+            for (int x = left - 1; x <= left + wide; x++)
+            {
+                bool edge = y == top - 1 || y == top + deep || x == left - 1 || x == left + wide;
+                int wx = Grid.WrapX(x);
+                int wy = Grid.WrapY(y);
+                if (!edge || !Grid.IsWalkable(wx, wy) || Grid.GetRegion(wx, wy) != region)
+                {
+                    continue;
+                }
+
+                FixVector2 centre = NavGrid.CellCenter(wx, wy);
+                Fix64 length = new FixVector2(DeltaX(_x[unit], centre.X), DeltaY(_y[unit], centre.Y)).Length;
+                if (!found || length < best)
+                {
+                    found = true;
+                    best = length;
+                    cellX = wx;
+                    cellY = wy;
+                }
+            }
+        }
+
+        return found;
     }
 
     /// <summary>How close to a building's centre a builder has to stand to work on it.</summary>
@@ -1904,9 +2051,9 @@ public sealed partial class SimWorld
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
             }
-            else if (!HasQueuedOrders(unit) && _alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
+            else if (!HasQueuedOrders(unit) && _alive[job] && _carryCapacity[unit] > 0 && FreePlotOf(job, unit) is int plot and >= 0)
             {
-                // The builders of a granary go on to lay out its plots, and farm them after.
+                // The builders of a granary go on to farm its plots.
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
                 _gatherNode[unit] = plot;
@@ -1922,7 +2069,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!WalkToSpotAround(unit, _x[job], _y[job], BuildReach(job), BuildReach(job) - Fix64.FromRatio(1, 2)))
+        if (!WalkToBuildSite(unit, job))
         {
             if (!IsMoving(unit) && _walkTried[unit])
             {
@@ -2035,34 +2182,6 @@ public sealed partial class SimWorld
         return found;
     }
 
-    private int UnbuiltPlotOf(int granary, int unit)
-    {
-        int found = -1;
-        Fix64 best = Fix64.Zero;
-        foreach (FarmPlot plot in _farmPlots)
-        {
-            if (plot.Granary != granary || !_plotBuildLeft.ContainsKey(plot.Node) || HasValidClaim(plot.Node, unit))
-            {
-                continue;
-            }
-
-            bool taken = false;
-            for (int other = 0; other < _alive.Count && !taken; other++)
-            {
-                taken = other != unit && _alive[other] && _gatherNode[other] == plot.Node && _gatherPhase[other] != GatherIdle;
-            }
-
-            Fix64 distance = new FixVector2(DeltaX(_x[unit], _nodeX[plot.Node]), DeltaY(_y[unit], _nodeY[plot.Node])).Length;
-            if (!taken && (found < 0 || distance < best))
-            {
-                found = plot.Node;
-                best = distance;
-            }
-        }
-
-        return found;
-    }
-
     /// <summary>One tick of work on a building; it opens for use when the last one is done.</summary>
     private void AdvanceBuild(int job)
     {
@@ -2093,35 +2212,9 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>The nearest unfinished building of the unit's player within reach of a finished job; -1 when none.</summary>
     /// <summary>True for a citizen with nothing to do: no order, no work, not walking anywhere.</summary>
     private bool IsIdleWorker(int unit) =>
         !IsMoving(unit) && _gatherPhase[unit] == GatherIdle && _buildJob[unit] < 0 && _target[unit] < 0 && _trainQueue[unit].Count == 0;
-
-    /// <summary>The nearest unfinished building of a unit's player within reach of an idle citizen; -1 when none.</summary>
-    private int FindSiteAround(int unit)
-    {
-        Fix64 best = IdleBuildRange * IdleBuildRange;
-        int found = -1;
-        for (int other = 0; other < _alive.Count; other++)
-        {
-            if (!_alive[other] || _buildLeft[other] <= 0 || _owner[other] != _owner[unit])
-            {
-                continue;
-            }
-
-            Fix64 dx = DeltaX(_x[unit], _x[other]);
-            Fix64 dy = DeltaY(_y[unit], _y[other]);
-            Fix64 squared = (dx * dx) + (dy * dy);
-            if (squared < best)
-            {
-                best = squared;
-                found = other;
-            }
-        }
-
-        return found;
-    }
 
     /// <summary>An idle citizen that is hit runs a few tiles straight away from whoever hit it.</summary>
     private void RunFrom(int unit, int attacker)
@@ -2261,6 +2354,7 @@ public sealed partial class SimWorld
         int spawned = SpawnUnit(_owner[unit], type.TypeId, position, type.SpeedPerSecond, type.Stats);
         OnAircraftMade(spawned, unit);
         OnHerdBorn(spawned, unit);
+        OnShipLaunched(spawned, unit);
         ApplyInnovation(spawned);
         if (type.CarryCapacity > 0)
         {
