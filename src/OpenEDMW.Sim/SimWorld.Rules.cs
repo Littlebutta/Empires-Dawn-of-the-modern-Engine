@@ -49,10 +49,11 @@ public sealed partial class SimWorld
     public const int DeathmatchGold = 2000;
 
     /// <summary>
-    /// People every player has room for without any building. None: in the game's object table
-    /// (+644) town centres and houses each give room for 10, and nothing else is added.
+    /// People every player has room for without houses, on top of the town centre's 10 (dbobjects
+    /// +644). The game starts everyone with 20 citizens, so it must give room for them; its object
+    /// table has an "XSP - Invisible House" worth 10, most likely two per player. So 20.
     /// </summary>
-    public const int BasePopulationCapacity = 0;
+    public const int BasePopulationCapacity = 20;
 
     private readonly SortedDictionary<int, int> _housing = new();
     private readonly SortedSet<int> _noHousesNeeded = new();

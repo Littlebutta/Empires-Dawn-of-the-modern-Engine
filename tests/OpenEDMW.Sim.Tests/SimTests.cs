@@ -324,7 +324,7 @@ public class SimTests
         for (int player = 1; player <= 3; player++)
         {
             Assert.Equal(1, map.Objects.Count(o => o.Kind == MapObjectKind.TownCenter && o.Player == player));
-            Assert.Equal(5, map.Objects.Count(o => o.Kind == MapObjectKind.Citizen && o.Player == player));
+            Assert.Equal(SkirmishMap.CitizensPerPlayer, map.Objects.Count(o => o.Kind == MapObjectKind.Citizen && o.Player == player));
 
             // The ground under a town centre is level.
             (int x, int y) = map.Starts[player - 1];

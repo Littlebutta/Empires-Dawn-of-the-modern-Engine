@@ -592,6 +592,7 @@ public partial class AssetBrowser
             [MapObjectKind.ForageBush] = FindObject("Res - Forage Bush"),
             [MapObjectKind.TownCenter] = FindObject("Town Center (English)", "Town Center"),
             [MapObjectKind.Citizen] = FindObject("Citizen (English)", "Citizen"),
+            [MapObjectKind.Scout] = FindObject("Domestic Wolf"),
         };
 
         var nationTypes = new Dictionary<int, (int Citizen, int TownCenter)>();
@@ -642,7 +643,7 @@ public partial class AssetBrowser
 
             float x = item.X.ToFloat();
             float y = item.Y.ToFloat();
-            bool isUnit = item.Kind is MapObjectKind.TownCenter or MapObjectKind.Citizen;
+            bool isUnit = item.Kind is MapObjectKind.TownCenter or MapObjectKind.Citizen or MapObjectKind.Scout;
             float angle = item.Kind == MapObjectKind.Tree ? item.Variant * (Mathf.Tau / 1024f) : 0f;
             placed.Add(new ScenarioObject(typeId, i + 1, x, y, GroundHeight(heights, side, x, y), angle, isUnit, item.Player));
         }

@@ -40,12 +40,12 @@ public class RulesTests
     public void Training_waits_for_room_and_houses_give_room_up_to_the_shared_limit()
     {
         SimWorld world = World(out int hall);
-        world.ApplyRules(new MatchRules(PopulationLimit: 40), 2);
-        Assert.Equal(20, world.PopulationLimitPerPlayer);
+        world.ApplyRules(new MatchRules(PopulationLimit: 80), 2);
+        Assert.Equal(40, world.PopulationLimitPerPlayer);
 
-        // The hall gives room for ten, as the game's town centres do.
-        Train(world, hall, 15);
-        Assert.Equal(10, world.GetPopulation(1));
+        // The starting room and the hall's ten, as the game's town centres give.
+        Train(world, hall, SimWorld.BasePopulationCapacity + 15);
+        Assert.Equal(SimWorld.BasePopulationCapacity + 10, world.GetPopulation(1));
         Assert.Equal(5, world.GetTrainQueueLength(hall));
 
         int builder = world.UnitCount - 1;
@@ -55,11 +55,11 @@ public class RulesTests
             world.Step();
         }
 
-        // The house gives ten more, the share of the world limit stops it at twenty.
-        Assert.Equal(15, world.GetPopulation(1));
+        // The house gives ten more, the share of the world limit stops it at forty.
+        Assert.Equal(35, world.GetPopulation(1));
         Train(world, hall, 10);
-        Assert.Equal(20, world.GetPopulation(1));
-        Assert.Equal(20, world.GetPopulationCapacity(1));
+        Assert.Equal(40, world.GetPopulation(1));
+        Assert.Equal(40, world.GetPopulationCapacity(1));
     }
 
     [Fact]
