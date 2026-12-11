@@ -176,6 +176,8 @@ public sealed class MatchSetup
             {
                 writer.WriteVarInt(team);
             }
+
+            writer.WriteVarInt(Rules.DayCycleMinutes);
         }
     }
 
@@ -245,7 +247,8 @@ public sealed class MatchSetup
                 teams[i] = reader.ReadVarInt();
             }
 
-            setup.Rules = new MatchRules(start, end, population, variant, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, teams);
+            int dayCycle = Math.Clamp(reader.ReadVarInt(), 0, 24 * 60);
+            setup.Rules = new MatchRules(start, end, population, variant, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, teams, dayCycle);
         }
 
         return setup;

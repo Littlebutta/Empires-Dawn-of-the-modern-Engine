@@ -282,7 +282,7 @@ public sealed class NetworkLobby : IMenuFormHost
 
         if (control.Name.Contains("Civilization Label Player", StringComparison.Ordinal))
         {
-            return Nation.Medieval[Math.Clamp(info.Nation, 0, Nation.Medieval.Count - 1)].Name;
+            return Nation.ChoiceNames()[Nation.ClampChoice(info.Nation)];
         }
 
         return null;
@@ -348,14 +348,8 @@ public sealed class NetworkLobby : IMenuFormHost
 
         if (control.Name.Contains("Civilization Combo Player", StringComparison.Ordinal))
         {
-            selected = Math.Clamp(info.Nation, 0, Nation.Medieval.Count - 1);
-            var names = new string[Nation.Medieval.Count];
-            for (int i = 0; i < names.Length; i++)
-            {
-                names[i] = Nation.Medieval[i].Name;
-            }
-
-            return names;
+            selected = Nation.ClampChoice(info.Nation);
+            return Nation.ChoiceNames();
         }
 
         if (control.Name.Contains("Name Combo Player", StringComparison.Ordinal) && IsHost)
@@ -409,7 +403,7 @@ public sealed class NetworkLobby : IMenuFormHost
         }
         else if (control.Name.Contains("Civilization Combo", StringComparison.Ordinal) && MayEdit(seat - 1))
         {
-            _session.ChangeSeat(seat - 1, Math.Clamp(index, 0, Nation.Medieval.Count - 1), info.Color, info.Team);
+            _session.ChangeSeat(seat - 1, Nation.ClampChoice(index), info.Color, info.Team);
         }
         else if (control.Name.Contains("Color Button", StringComparison.Ordinal) && MayEdit(seat - 1) && index < SkirmishLobby.Palette.Count)
         {

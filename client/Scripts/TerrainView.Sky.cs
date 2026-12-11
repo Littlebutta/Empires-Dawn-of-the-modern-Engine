@@ -43,6 +43,7 @@ public partial class TerrainView
     /// <summary>Keeps the sky around the camera and the fog beyond what the camera looks at.</summary>
     private void UpdateSky()
     {
+        UpdateDayNight();
         if (_environment is not null)
         {
             // Clear around the spot in view, thick by a few view distances away.
@@ -161,6 +162,7 @@ public partial class TerrainView
             DisableReceiveShadows = true,
             TextureFilter = BaseMaterial3D.TextureFilterEnum.Linear,
         };
+        _skyMaterial = material;
         _skyBox = new Node3D();
         _viewport.AddChild(_skyBox);
         _skyBox.AddChild(new MeshInstance3D
