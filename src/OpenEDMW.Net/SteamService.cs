@@ -186,6 +186,33 @@ public static class SteamService
         }
     }
 
+    /// <summary>
+    /// The player's Steam friends who are online now: id, name, and whether they are in
+    /// OpenEDMW already. Friends in the game come first, then by name.
+    /// </summary>
+    public static IReadOnlyList<(ulong Id, string Name, bool InGame)> OnlineFriends()
+    {
+        var friends = new List<(ulong Id, string Name, bool InGame)>();
+        if (!IsRunning)
+        {
+            return friends;
+        }
+
+        foreach (Friend friend in SteamFriends.GetFriends())
+        {
+            if (friend.IsOnline)
+            {
+                friends.Add((friend.Id.Value, friend.Name, friend.IsPlayingThisGame));
+            }
+        }
+
+        friends.Sort((a, b) => a.InGame != b.InGame ? (a.InGame ? -1 : 1) : string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
+        return friends;
+    }
+
+    /// <summary>Sends a friend Steam's invite to a lobby; false when Steam refused.</summary>
+    public static bool InviteToLobby(Lobby lobby, ulong friendId) => IsRunning && lobby.InviteFriend(friendId);
+
     /// <summary>Stops the lobby being joinable once the match starts.</summary>
     public static void CloseLobby(Lobby lobby)
     {

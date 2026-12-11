@@ -329,6 +329,7 @@ public partial class OriginalMenu : Control
             return;
         }
 
+        _fontIds[control.Name] = control.FontId;
         UiFont? font = _tables.FindFont(control.FontId);
         string text = control.TextId > 0 ? _strings.Text(control.TextId) : string.Empty;
         text = _host?.TextOf(control) ?? text;

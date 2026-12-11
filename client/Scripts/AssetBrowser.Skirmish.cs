@@ -267,11 +267,7 @@ public partial class AssetBrowser
                 HostMultiplayer();
                 break;
             case NetworkLobby.InviteButton:
-                if (_net?.Transport is SteamTransport steamTransport)
-                {
-                    SteamService.OpenInviteOverlay(steamTransport.Lobby);
-                }
-
+                OpenInviteWindow(control.FontId);
                 break;
             case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is not null:
                 if (_netLobby.Pressed(control))

@@ -21,6 +21,7 @@ public partial class AssetBrowser
     private NetworkLobby? _netLobby;
     private bool _netLobbyDirty;
     private bool _netOverSteam;
+    private bool _inviteCheckDone;
 
     /// <summary>
     /// Starts Steam (unless <c>--no-steam</c>), listens for invites, and acts on
@@ -100,6 +101,14 @@ public partial class AssetBrowser
         SteamService.RunCallbacks();
         _net?.Poll();
         UpdateChat();
+
+        // Automated check: --invite-window opens the window once a Steam lobby is up.
+        if (!_inviteCheckDone && _net?.Transport is SteamTransport && Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--invite-window"))
+        {
+            _inviteCheckDone = true;
+            OpenInviteWindow(_originalMenu?.FontIdOf(NetworkLobby.InviteButton) ?? 0);
+            GD.Print($"Invite check: {SteamService.OnlineFriends().Count} friends online.");
+        }
 
         // Automated check: the host starts once enough people sit in the lobby.
         if (_net is { IsHost: true, Match: null } && int.TryParse(GetArgument("--net-autostart="), out int people))
@@ -236,6 +245,36 @@ public partial class AssetBrowser
         }
     }
 
+    /// <summary>
+    /// The Invite Friends window: the online Steam friends, a click sends Steam's invite to this
+    /// lobby. It works without the Steam overlay, which only appears when Steam started the game.
+    /// </summary>
+    private void OpenInviteWindow(int fontId)
+    {
+        if (_originalMenu is null || _net?.Transport is not SteamTransport steam)
+        {
+            _originalMenu?.SetNote("Invites need Steam: start Steam, then host again.");
+            return;
+        }
+
+        var friends = new List<FriendEntry>();
+        foreach ((ulong id, string name, bool inGame) in SteamService.OnlineFriends())
+        {
+            friends.Add(new FriendEntry(id, name, inGame ? "in OpenEDMW" : string.Empty));
+        }
+
+        _originalMenu.ShowFriendsWindow(
+            friends,
+            "Click a friend to invite them. They should have OpenEDMW running to join straight away.",
+            fontId,
+            friend =>
+            {
+                bool sent = SteamService.InviteToLobby(steam.Lobby, friend.Id);
+                GD.Print($"Steam invite to {friend.Name}: {(sent ? "sent" : "refused")}.");
+                return sent ? "invited" : "invite failed";
+            });
+    }
+
     /// <summary>Host: starts the match from the lobby on every computer.</summary>
     private void StartNetworkGame()
     {
@@ -297,6 +336,7 @@ public partial class AssetBrowser
     /// <summary>Leaves the network game, if any: the connection closes and the next match is local.</summary>
     private void LeaveMultiplayer()
     {
+        _originalMenu?.CloseFriendsWindow();
         _net?.Dispose();
         _net = null;
         _netLobby = null;
