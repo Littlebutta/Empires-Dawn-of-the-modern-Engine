@@ -1934,6 +1934,12 @@ void fragment() {
             PlayUnit unit = _playUnits[id];
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             float ground = (AirHeight(id) ?? GroundHeight(position.X, position.Y)) + 0.06f;
+            if (unit.Building && _world is not null && _levelledTypes.Contains(_world.GetTypeId(id)))
+            {
+                // An airport is drawn shifted so hangar and strip sit round its ground plan; so is its outline.
+                position += ModelCentreOffset(unit.Group.Model);
+            }
+
             if (unit.Building && edges + 4 <= _selectionEdges.InstanceCount && TryGroundBox(unit, out Vector3 low, out Vector3 high))
             {
                 Outline(ref edges, ToWorld(position.X, position.Y, ground), unit.Yaw, low, high, TeamColor(_world?.GetOwner(id) ?? 0));
