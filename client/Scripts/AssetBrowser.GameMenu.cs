@@ -955,6 +955,7 @@ public partial class AssetBrowser
 
         if (site.UpgradeTo > 0 && site.UpgradeTo != siteObjectId)
         {
+            GD.Print($"Siege Craft site \"{site.Name.Trim()}\" ({siteObjectId}) becomes object {site.UpgradeTo} (its upgrade entry)");
             return site.UpgradeTo;
         }
 
