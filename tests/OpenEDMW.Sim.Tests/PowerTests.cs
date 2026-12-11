@@ -36,7 +36,7 @@ public class PowerTests
         world.SetCivPowers(1, CivPowers.MasonsGuild);
         int builder = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(12, 10), Fix64.FromInt(3));
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
-        Run(world, 60);
+        Run(world, 80);
         int house = 1;
         Assert.True(world.IsUnderConstruction(house));
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { builder }, NavGrid.CellCenter(2, 28)));

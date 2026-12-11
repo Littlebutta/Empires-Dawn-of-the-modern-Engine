@@ -65,8 +65,8 @@ public class SimTests
         world.Step();
         Assert.True(world.IsMoving(unit));
 
-        // 2 tiles per second is a tenth of a tile per tick.
-        Assert.InRange(world.GetPosition(unit).X.Raw, Fix64.FromRatio(6, 10).Raw - 8, Fix64.FromRatio(6, 10).Raw + 8);
+        // 2 tiles per second is a tenth of a tile per tick; a unit setting off covers a fifth of that.
+        Assert.InRange(world.GetPosition(unit).X.Raw, Fix64.FromRatio(52, 100).Raw - 8, Fix64.FromRatio(52, 100).Raw + 8);
 
         for (int i = 0; i < 100; i++)
         {
@@ -162,8 +162,9 @@ public class SimTests
 
         Fix64 start = NavGrid.CellCenter(0, 0).X;
         Fix64 tolerance = Fix64.FromRatio(1, 1000);
-        Assert.True(Fix64.Abs(flat.GetPosition(0).X - start - Fix64.FromInt(4)) < tolerance);
-        Assert.True(Fix64.Abs(hill.GetPosition(0).X - start - Fix64.FromInt(2)) < tolerance);
+        // Forty ticks at full pace would be 4 tiles; picking up pace over the first ten costs 0.44 of them.
+        Assert.True(Fix64.Abs(flat.GetPosition(0).X - start - Fix64.FromRatio(356, 100)) < tolerance);
+        Assert.True(Fix64.Abs(hill.GetPosition(0).X - start - Fix64.FromRatio(178, 100)) < tolerance);
     }
 
     [Fact]
