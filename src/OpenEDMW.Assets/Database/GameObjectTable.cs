@@ -41,10 +41,14 @@ public sealed record GameObject(
     public int ProjectileId { get; init; }
 
     /// <summary>
-    /// What the object holds or makes on its own (+412): 1 for England's food warehouse, which
-    /// makes food by itself, 2 for farm plots, which hold food to gather; 0 for most objects.
+    /// The resource the object holds or takes (+412): 2 food, 3 wood, 4 stone, 5 gold, 6 iron;
+    /// 1 on drop-off buildings that take every resource (town centres, capitols) and on England's
+    /// and the UK's mine shafts, which mine by themselves; 0 for most objects.
     /// </summary>
     public int YieldKind { get; init; }
+
+    /// <summary>+408: 1 for resources (and units), 2 for buildings where gatherers drop off.</summary>
+    public int ResourceRole { get; init; }
 
     /// <summary>
     /// Half the width (+520) and depth (+524) of a building's ground, in tiles: 1 for houses and
@@ -55,8 +59,29 @@ public sealed record GameObject(
     /// <inheritdoc cref="FootprintX"/>
     public float FootprintY { get; init; }
 
-    /// <summary>+712: people a building houses (10 for every nation's house).</summary>
+    /// <summary>
+    /// +644: room for people the object gives its owner: 10 for town centres and houses; 0 for
+    /// buildings that give none (the German and French "NO POP SUPPORT" houses hold -1 there).
+    /// (+712 holds 10 on every house, those included, so it is not the population field.)
+    /// </summary>
     public int Housing { get; init; }
+
+    /// <summary>
+    /// +428: on gatherers, how much they carry back at once (30 for every nation's citizen and
+    /// fishing boat, 10 for the base citizen); on trees (2) and animals or fish (5) the field holds
+    /// another small number, probably how many may gather at once.
+    /// </summary>
+    public float CarryCapacity { get; init; }
+
+    /// <summary>
+    /// +308..+336: milliseconds of work per unit of each task, in this order: build, hunt, wood,
+    /// gold, stone, farm, fish, forage (the English citizen: 750, 2500, 2700, 2550, 4000, 2065,
+    /// 1500, 1850). Matched to the nations' stated bonuses: Koreans and Germans build faster (640),
+    /// Germans cut wood (2180) and farm (1375) faster, Koreans and Americans mine gold faster (2040),
+    /// the French mine stone faster (3200), Russians fish faster (1200), Americans and Chinese forage
+    /// faster (1500). Fishing boats fill only the fish slot. Empty when the object has none.
+    /// </summary>
+    public IReadOnlyList<float> WorkMilliseconds { get; init; } = Array.Empty<float>();
 
     /// <summary>1 for objects that fly (aircraft, kites, balloons), at +172.</summary>
     public bool Flies { get; init; }
@@ -116,7 +141,11 @@ public static class GameObjectTable
     private const int YieldAmountOffset = 416;
     private const int FootprintXOffset = 520;
     private const int FootprintYOffset = 524;
-    private const int HousingOffset = 712;
+    private const int HousingOffset = 644;
+    private const int ResourceRoleOffset = 408;
+    private const int CarryOffset = 428;
+    private const int WorkTimesOffset = 308;
+    private const int WorkTimeCount = 8;
     private const int FliesOffset = 172;
     private const int FuelOffset = 176;
     private const int ModeChangeOffset = 964;
@@ -165,7 +194,10 @@ public static class GameObjectTable
                 YieldAmount = BinaryPrimitives.ReadSingleLittleEndian(bytes[YieldAmountOffset..]),
                 FootprintX = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintXOffset..]),
                 FootprintY = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintYOffset..]),
-                Housing = BinaryPrimitives.ReadInt32LittleEndian(bytes[HousingOffset..]),
+                Housing = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[HousingOffset..])),
+                ResourceRole = BinaryPrimitives.ReadInt32LittleEndian(bytes[ResourceRoleOffset..]),
+                CarryCapacity = FloatOrInt(bytes[CarryOffset..]),
+                WorkMilliseconds = ReadWorkTimes(bytes),
                 Flies = BinaryPrimitives.ReadInt32LittleEndian(bytes[FliesOffset..]) == 1,
                 FuelSeconds = BinaryPrimitives.ReadInt32LittleEndian(bytes[FuelOffset..]),
                 ModeChangeId = BinaryPrimitives.ReadInt32LittleEndian(bytes[ModeChangeOffset..]),
@@ -178,6 +210,35 @@ public static class GameObjectTable
         }
 
         return objects;
+    }
+
+    /// <summary>
+    /// A number field that may be written as a float or as an int: a float that reads as
+    /// a tiny denormal (an int's bit pattern) is taken as the int instead.
+    /// </summary>
+    private static float FloatOrInt(ReadOnlySpan<byte> bytes)
+    {
+        float value = BinaryPrimitives.ReadSingleLittleEndian(bytes);
+        if (float.IsFinite(value) && (value == 0f || MathF.Abs(value) >= 1e-6f))
+        {
+            return value;
+        }
+
+        return BinaryPrimitives.ReadInt32LittleEndian(bytes);
+    }
+
+    private static IReadOnlyList<float> ReadWorkTimes(ReadOnlySpan<byte> bytes)
+    {
+        var times = new float[WorkTimeCount];
+        bool any = false;
+        for (int i = 0; i < WorkTimeCount; i++)
+        {
+            float value = FloatOrInt(bytes[(WorkTimesOffset + (i * 4))..]);
+            times[i] = value is > 0f and < 1_000_000f ? value : 0f;
+            any |= times[i] > 0f;
+        }
+
+        return any ? times : Array.Empty<float>();
     }
 
     /// <summary>A float field that holds a small distance or share; anything else (an int in that slot) reads as 0.</summary>

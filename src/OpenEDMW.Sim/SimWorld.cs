@@ -2331,10 +2331,13 @@ public sealed partial class SimWorld
                 {
                     _facingX[unit] = DeltaX(_x[unit], _nodeX[node]);
                     _facingY[unit] = DeltaY(_y[unit], _nodeY[node]);
-                    _gatherProgress[unit] += (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
-                    if (_gatherProgress[unit] >= _ticksPerResource[unit] * 100)
+                    // Progress counts hundredths of a millisecond of work; one unit needs the
+                    // type's work time for this resource (citizens: 2.7 s a unit of wood).
+                    _gatherProgress[unit] += MillisecondsPerTick * (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
+                    int needed = GetWorkMilliseconds(unit, node) * 100;
+                    if (_gatherProgress[unit] >= needed)
                     {
-                        _gatherProgress[unit] -= _ticksPerResource[unit] * 100;
+                        _gatherProgress[unit] -= needed;
                         _nodeAmount[node]--;
                         _carryAmount[unit]++;
                     }

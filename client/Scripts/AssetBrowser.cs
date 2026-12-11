@@ -682,6 +682,8 @@ public partial class AssetBrowser : Control
                         Farm = farm,
                         YieldKind = item.YieldKind,
                         YieldAmount = item.YieldAmount,
+                        CarryCapacity = item.CarryCapacity,
+                        WorkMilliseconds = item.WorkMilliseconds,
                         FootprintX = item.FootprintX,
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
