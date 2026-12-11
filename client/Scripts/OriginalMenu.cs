@@ -117,6 +117,7 @@ public partial class OriginalMenu : Control
     private bool ShowForm(string name, IMenuFormHost? host, bool overlay, bool overGame = false)
     {
         _host = host;
+        FadeWhenMouseAway = false;
         _popup?.Hide();
         _palette?.Hide();
         UiForm? form = _tables.FindForm(name);

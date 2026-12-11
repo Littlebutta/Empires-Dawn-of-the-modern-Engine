@@ -102,6 +102,8 @@ public partial class AssetBrowser
         _diplomacy = host;
         if (_gameMenu.ShowFormOverGame(DiplomacyMenu.FormName, host))
         {
+            // See-through while the mouse is away from it, so the match shows behind the long player list.
+            _gameMenu.FadeWhenMouseAway = true;
             _gameMenu.Visible = true;
             _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
         }
@@ -167,7 +169,10 @@ public partial class AssetBrowser
                 default:
                     if (diplomacy.Pressed(control))
                     {
-                        _gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy);
+                        if (_gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy) == true)
+                        {
+                            _gameMenu.FadeWhenMouseAway = true;
+                        }
                     }
 
                     break;

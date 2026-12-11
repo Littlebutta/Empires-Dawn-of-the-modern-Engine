@@ -1238,6 +1238,14 @@ public partial class AssetBrowser : Control
             OpenDiplomacy();
         }
 
+        if (GetArgument("--mouse-at=")?.Split(',') is [string mouseX, string mouseY]
+            && float.TryParse(mouseX, System.Globalization.CultureInfo.InvariantCulture, out float warpX)
+            && float.TryParse(mouseY, System.Globalization.CultureInfo.InvariantCulture, out float warpY))
+        {
+            // For checks of what follows the mouse.
+            Input.WarpMouse(new Vector2(warpX, warpY));
+        }
+
         if (double.TryParse(GetArgument("--play-rate="), System.Globalization.CultureInfo.InvariantCulture, out double rate) && rate > 0)
         {
             _terrainView.CheckRate = rate;
