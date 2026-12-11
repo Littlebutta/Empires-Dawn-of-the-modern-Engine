@@ -82,7 +82,7 @@ public sealed partial class SimWorld
             {
                 for (int dx = -1; dx <= 1; dx++)
                 {
-                    if (!cells.TryGetValue((cellX + dx, cellY + dy), out List<int>? near))
+                    if (!cells.TryGetValue((Grid.WrapX(cellX + dx), Grid.WrapY(cellY + dy)), out List<int>? near))
                     {
                         continue;
                     }
@@ -95,8 +95,8 @@ public sealed partial class SimWorld
                         }
 
                         Fix64 reach = radiusA + GetUnitRadius(b);
-                        Fix64 offX = _x[b] - _x[a];
-                        Fix64 offY = _y[b] - _y[a];
+                        Fix64 offX = DeltaX(_x[a], _x[b]);
+                        Fix64 offY = DeltaY(_y[a], _y[b]);
                         if (Fix64.Abs(offX) >= reach || Fix64.Abs(offY) >= reach)
                         {
                             continue;
@@ -149,6 +149,7 @@ public sealed partial class SimWorld
             {
                 _x[unit] = newX;
                 _y[unit] = newY;
+                WrapUnit(unit);
             }
         }
     }

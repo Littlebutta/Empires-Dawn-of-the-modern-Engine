@@ -293,8 +293,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 dx = _nodeX[node] - _x[camp];
-            Fix64 dy = _nodeY[node] - _y[camp];
+            Fix64 dx = DeltaX(_x[camp], _nodeX[node]);
+            Fix64 dy = DeltaY(_y[camp], _nodeY[node]);
             Fix64 squared = (dx * dx) + (dy * dy);
             if (squared <= best)
             {

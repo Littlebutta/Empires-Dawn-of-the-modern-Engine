@@ -192,7 +192,7 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 length = new FixVector2(_x[other] - _x[unit], _y[other] - _y[unit]).Length;
+            Fix64 length = new FixVector2(DeltaX(_x[unit], _x[other]), DeltaY(_y[unit], _y[other])).Length;
             if (found < 0 || length < distance)
             {
                 distance = length;
@@ -226,8 +226,8 @@ public sealed partial class SimWorld
             _ => (diagonal, -diagonal),
         };
         _circling[unit] = (circle.X, circle.Y, step);
-        Fix64 x = Clamp(circle.X + dx, Fix64.Zero, Fix64.FromInt(Grid.Width) - Fix64.FromRatio(1, 100));
-        Fix64 y = Clamp(circle.Y + dy, Fix64.Zero, Fix64.FromInt(Grid.Height) - Fix64.FromRatio(1, 100));
+        Fix64 x = Wraps ? WrapX(circle.X + dx) : Clamp(circle.X + dx, Fix64.Zero, Fix64.FromInt(Grid.Width) - Fix64.FromRatio(1, 100));
+        Fix64 y = Wraps ? WrapY(circle.Y + dy) : Clamp(circle.Y + dy, Fix64.Zero, Fix64.FromInt(Grid.Height) - Fix64.FromRatio(1, 100));
         _waypoints[unit].Clear();
         _waypoints[unit].Add(new FixVector2(x, y));
         _waypointIndex[unit] = 0;
@@ -239,7 +239,7 @@ public sealed partial class SimWorld
     private void FlyStraightTo(int unit, Fix64 x, Fix64 y)
     {
         _waypoints[unit].Clear();
-        _waypoints[unit].Add(new FixVector2(
+        _waypoints[unit].Add(Wraps ? WrapPoint(new FixVector2(x, y)) : new FixVector2(
             Clamp(x, Fix64.Zero, Fix64.FromInt(Grid.Width) - Fix64.FromRatio(1, 100)),
             Clamp(y, Fix64.Zero, Fix64.FromInt(Grid.Height) - Fix64.FromRatio(1, 100))));
         _waypointIndex[unit] = 0;

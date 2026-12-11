@@ -63,7 +63,7 @@ public sealed partial class SimWorld
             for (int site = 0; site < _siteBuilding.Count; site++)
             {
                 if (_siteBuilding[site] < 0 && _siteOwner[site] == _owner[unit]
-                    && new FixVector2(_siteX[site] - _x[unit], _siteY[site] - _y[unit]).Length < Fix64.One)
+                    && new FixVector2(DeltaX(_x[unit], _siteX[site]), DeltaY(_y[unit], _siteY[site])).Length < Fix64.One)
                 {
                     _siteBuilding[site] = unit;
                 }
