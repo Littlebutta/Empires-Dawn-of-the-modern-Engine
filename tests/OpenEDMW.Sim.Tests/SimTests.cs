@@ -333,7 +333,7 @@ public class SimTests
         Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.Tree) > 150);
         Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.GoldMine) >= 3);
         Assert.True(map.Objects.Count(o => o.Kind == MapObjectKind.StoneMine) >= 3);
-        Assert.Equal(18, map.Objects.Count(o => o.Kind == MapObjectKind.ForageBush));
+        Assert.Equal(3, map.Objects.Count(o => o.Kind == MapObjectKind.ForageBush));
         SkirmishMap clamped = SkirmishMap.Generate(1, 10, 99);
         Assert.Equal(SkirmishMap.MaxPlayers, clamped.Starts.Count);
         Assert.Equal(SkirmishMap.SmallestSide(SkirmishMap.MaxPlayers), clamped.Tiles);

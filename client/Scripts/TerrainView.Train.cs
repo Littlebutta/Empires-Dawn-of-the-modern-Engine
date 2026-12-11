@@ -136,7 +136,7 @@ public partial class TerrainView
                 _trainableTypeId,
                 StatsFor(model),
                 Fix64.FromFloatData(model.Speed * SpeedScale),
-                CarryCapacity,
+                CarryFor(model),
                 TicksPerResource,
                 _trainerTypeId,
                 _trainableCost.Wood,
@@ -144,6 +144,7 @@ public partial class TerrainView
                 _trainableCost.Food,
                 _trainableCost.Gold,
                 Math.Max(1, _trainableCost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
+            DefineWorkTimes(world, _trainableTypeId, model);
         }
 
         DefineProductions(world);

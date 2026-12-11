@@ -628,11 +628,16 @@ public sealed partial class SkirmishMap
             Add(MapObjectKind.Citizen, player, start.X + (towardX * (i - 2)), start.Y + (towardY * 5), i, half: true, force: true);
         }
 
+        // As the game's random map scripts place them for each player (Plains, Medium): one gold
+        // mine 7 to 9 tiles from the town centre, one stone mine 12 to 17, one forage bush 6 to 7
+        // (a bush holds 2000 food, a gold mine 3600, a stone mine 2800), and 2 or 3 lone trees 3 to 5.
         Add(MapObjectKind.GoldMine, 0, start.X + (towardX * 8), start.Y - (towardY * 2), 0, half: true, force: true);
-        Add(MapObjectKind.StoneMine, 0, start.X - (towardX * 2), start.Y + (towardY * 9), 0, half: true, force: true);
-        for (int i = 0; i < 6; i++)
+        Add(MapObjectKind.StoneMine, 0, start.X - (towardX * 3), start.Y + (towardY * 13), 0, half: true, force: true);
+        Add(MapObjectKind.ForageBush, 0, start.X - (towardX * 6), start.Y + (towardY * 3), random.Next(4), half: true, force: true);
+        int loneTrees = 2 + random.Next(2);
+        for (int i = 0; i < loneTrees; i++)
         {
-            Add(MapObjectKind.ForageBush, 0, start.X - (towardX * 6) + (i % 3), start.Y + (towardY * 3) + (i / 3), random.Next(4), half: true, force: true);
+            Add(MapObjectKind.Tree, 0, start.X - (towardX * (4 + i)), start.Y - (towardY * (2 + (i * 2))), random.Next(1024), half: true, force: true);
         }
 
         PlaceForest(start.X + (towardX * 9), start.Y + (towardY * 9), 30, 4, random);

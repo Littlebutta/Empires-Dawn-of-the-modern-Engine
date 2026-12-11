@@ -438,7 +438,7 @@ public partial class TerrainView
                         item.TypeId,
                         StatsFor(model),
                         Fix64.FromFloatData(model.Speed * SpeedScale),
-                        gathers ? CarryCapacity : 0,
+                        gathers ? CarryFor(model) : 0,
                         gathers ? TicksPerResource : 0,
                         maker,
                         item.Cost.Wood,
@@ -448,6 +448,10 @@ public partial class TerrainView
                         Math.Max(1, item.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000)));
                     world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
                     DefineGunHandling(world, item.TypeId, model);
+                    if (gathers)
+                    {
+                        DefineWorkTimes(world, item.TypeId, model);
+                    }
 
                     // Room on the ground from the object table (a citizen 0.3 tiles, a tank 1.75 by 1).
                     if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)

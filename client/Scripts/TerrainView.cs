@@ -54,11 +54,17 @@ public sealed record SceneryModel(
     /// <summary>The citizen's farming animation (unit slot 6).</summary>
     public AnimationRange Farm { get; init; }
 
-    /// <summary>dbobjects +412: 1 makes food by itself, 2 is a farm plot.</summary>
+    /// <summary>dbobjects +412: the resource it holds (2 food, 3 wood, 4 stone, 5 gold, 6 iron); 1 on mine shafts and drop-offs that take everything.</summary>
     public int YieldKind { get; init; }
 
-    /// <summary>dbobjects +416: food per payment, or food in a farm plot.</summary>
+    /// <summary>dbobjects +416: how much it holds (gold mine 3600, tree 500, farm plot 90000), or the mine shaft's payment.</summary>
     public float YieldAmount { get; init; }
+
+    /// <summary>dbobjects +428: how much a gatherer carries at once (30 for citizens); see <see cref="OpenEDMW.Assets.Database.GameObject.CarryCapacity"/>.</summary>
+    public float CarryCapacity { get; init; }
+
+    /// <summary>dbobjects +308..+336: milliseconds of work per unit (build, hunt, wood, gold, stone, farm, fish, forage).</summary>
+    public IReadOnlyList<float> WorkMilliseconds { get; init; } = Array.Empty<float>();
 
     /// <summary>dbobjects +520/+524: half the width and depth of a building's ground, in tiles.</summary>
     public float FootprintX { get; init; }
@@ -66,7 +72,7 @@ public sealed record SceneryModel(
     /// <inheritdoc cref="FootprintX"/>
     public float FootprintY { get; init; }
 
-    /// <summary>dbobjects +712: people the building houses.</summary>
+    /// <summary>dbobjects +644: room for people it gives (10 for town centres and houses).</summary>
     public int Housing { get; init; }
 
     /// <summary>True for aircraft, kites and balloons.</summary>
