@@ -606,7 +606,8 @@ public sealed partial class SimWorld
                 _stockpiles[owner][(int)ResourceKind.Wood] -= layout.Wood;
             }
 
-            // A new or replanted plot is laid out by the first citizen who comes to work it.
+            // The plots of a granary are finished along with it; a replanted plot is laid out
+            // again by the first citizen who comes to work it.
             if (existing >= 0)
             {
                 _nodeAmount[existing] = layout.Food;
@@ -618,7 +619,11 @@ public sealed partial class SimWorld
             _nodeOwner[node] = owner;
             _nodeLimit[node] = 1;
             _nodeHome[node] = granary;
-            _plotBuildLeft[node] = PlotBuildTicks;
+            if (replant)
+            {
+                _plotBuildLeft[node] = PlotBuildTicks;
+            }
+
             _farmPlots.Add(new FarmPlot(node, granary, slot, layout.PlotTypeIds[slot]));
         }
     }
@@ -1916,9 +1921,9 @@ public sealed partial class SimWorld
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
             }
-            else if (!HasQueuedOrders(unit) && _alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
+            else if (!HasQueuedOrders(unit) && _alive[job] && _carryCapacity[unit] > 0 && FreePlotOf(job, unit) is int plot and >= 0)
             {
-                // The builders of a granary go on to lay out its plots, and farm them after.
+                // The builders of a granary go on to farm its plots.
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
                 _gatherNode[unit] = plot;
@@ -2037,34 +2042,6 @@ public sealed partial class SimWorld
             }
 
             Fix64 distance = new FixVector2(_nodeX[plot.Node] - _x[unit], _nodeY[plot.Node] - _y[unit]).Length;
-            if (!taken && (found < 0 || distance < best))
-            {
-                found = plot.Node;
-                best = distance;
-            }
-        }
-
-        return found;
-    }
-
-    private int UnbuiltPlotOf(int granary, int unit)
-    {
-        int found = -1;
-        Fix64 best = Fix64.Zero;
-        foreach (FarmPlot plot in _farmPlots)
-        {
-            if (plot.Granary != granary || !_plotBuildLeft.ContainsKey(plot.Node) || HasValidClaim(plot.Node, unit))
-            {
-                continue;
-            }
-
-            bool taken = false;
-            for (int other = 0; other < _alive.Count && !taken; other++)
-            {
-                taken = other != unit && _alive[other] && _gatherNode[other] == plot.Node && _gatherPhase[other] != GatherIdle;
-            }
-
-            Fix64 distance = new FixVector2(DeltaX(_x[unit], _nodeX[plot.Node]), DeltaY(_y[unit], _nodeY[plot.Node])).Length;
             if (!taken && (found < 0 || distance < best))
             {
                 found = plot.Node;

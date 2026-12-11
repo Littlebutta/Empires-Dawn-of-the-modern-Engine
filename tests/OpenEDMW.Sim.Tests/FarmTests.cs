@@ -155,21 +155,14 @@ public class FarmTests
     }
 
     [Fact]
-    public void A_new_plot_is_built_by_its_first_farmer_before_anything_is_harvested()
+    public void A_granary_s_plots_are_finished_with_it_and_can_be_harvested_at_once()
     {
         SimWorld world = World(400, out int[] citizens);
         BuildGranary(world, citizens[0]);
         int plot = world.FarmPlots[0].Node;
-        Assert.Equal(0, world.GetPlotBuildPermille(plot));
-        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Gather, new[] { citizens[1] }, default, plot));
-        for (int i = 0; i < 400 && world.GetPlotBuildPermille(plot) < 1000; i++)
-        {
-            Assert.Equal(30, world.GetNodeAmount(plot));
-            world.Step();
-        }
-
         Assert.Equal(1000, world.GetPlotBuildPermille(plot));
-        for (int i = 0; i < 200; i++)
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Gather, new[] { citizens[1] }, default, plot));
+        for (int i = 0; i < 300; i++)
         {
             world.Step();
         }
@@ -178,7 +171,7 @@ public class FarmTests
     }
 
     [Fact]
-    public void The_builders_of_a_granary_go_on_to_lay_out_its_plots()
+    public void The_builders_of_a_granary_go_on_to_farm_its_plots()
     {
         SimWorld world = World(400, out int[] citizens);
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Build, new[] { citizens[0], citizens[1] }, NavGrid.CellCenter(20, 20), Granary));
