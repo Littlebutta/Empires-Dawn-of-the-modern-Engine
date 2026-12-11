@@ -322,6 +322,7 @@ public partial class TerrainView
         DrawSelection();
         DrawHealthBars();
         ShowFarmPlots();
+        ShowChopping(delta);
         HideEmptyNodes();
         UpdateTrainPanel();
         if (_labelTick != _world.Tick)
@@ -782,6 +783,7 @@ public partial class TerrainView
             if (_nodeShown[node] && _world.GetNodeAmount(node) <= 0)
             {
                 _nodeShown[node] = false;
+                FellTree(node);
                 (PlacedGroup group, int index) = _nodeObjects[node];
                 foreach ((MultiMesh instances, _) in group.Parts)
                 {

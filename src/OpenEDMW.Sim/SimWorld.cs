@@ -918,6 +918,7 @@ public sealed partial class SimWorld
         }
         MixResearchState(Mix);
         MixMobileState(Mix);
+        MixMomentumState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -2678,6 +2679,11 @@ public sealed partial class SimWorld
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
         int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) || IgnoresSlope(unit) ? NavGrid.FullSpeed : GridOf(unit).GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
+        if (!IsFlying(unit) && !_missileTargets.ContainsKey(unit))
+        {
+            FixVector2 next = waypoints[_waypointIndex[unit]];
+            remaining = PaceStep(unit, remaining, new FixVector2(DeltaX(_x[unit], next.X), DeltaY(_y[unit], next.Y)));
+        }
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {
             FixVector2 target = waypoints[_waypointIndex[unit]];
