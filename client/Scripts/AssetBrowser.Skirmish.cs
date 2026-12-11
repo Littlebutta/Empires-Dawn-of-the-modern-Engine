@@ -537,17 +537,12 @@ public partial class AssetBrowser
         IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte cliff = grass;
-        byte sandCliff = 255;
         foreach (TerrainType terrainType in types)
         {
-            // Cliff ground is what the play rules treat as impassable.
+            // Cliff ground is what the play rules treat as impassable. All cliffs are the grey
+            // grassland rock: the sandy "Cliff Rock" made mountains look like sand.
             if (terrainType.IsCliff && terrainType.Id is >= 0 and <= byte.MaxValue)
             {
-                if (sandCliff == 255 && terrainType.Name.StartsWith("Cliff", StringComparison.OrdinalIgnoreCase))
-                {
-                    sandCliff = (byte)terrainType.Id;
-                }
-
                 if (cliff == grass || terrainType.Name.StartsWith("Grasslands", StringComparison.OrdinalIgnoreCase) && !types[cliff].Name.StartsWith("Grasslands", StringComparison.OrdinalIgnoreCase))
                 {
                     cliff = (byte)terrainType.Id;
@@ -555,10 +550,6 @@ public partial class AssetBrowser
             }
         }
 
-        if (sandCliff == 255)
-        {
-            sandCliff = cliff;
-        }
 
         byte[] groundIds = GroundTypeIds(types, grass);
         byte grassShallows = FindTerrain(types, "Grass Shallows", groundIds[(int)MapGround.SandWet]);
@@ -576,7 +567,7 @@ public partial class AssetBrowser
                 ground[(row * side) + column] = map.GetGround(column, row) switch
                 {
                     // Painted ground is looks only, but cliffs must stay cliffs: the play rules read them.
-                    _ when map.IsCliff(column, row) => dry ? sandCliff : cliff,
+                    _ when map.IsCliff(column, row) => cliff,
                     MapGround.Shallows => dry ? sandShallows : grassShallows,
                     MapGround painted => groundIds[(int)painted],
                 };
