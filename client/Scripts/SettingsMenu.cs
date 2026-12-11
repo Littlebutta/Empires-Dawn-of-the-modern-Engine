@@ -34,10 +34,21 @@ public sealed class SettingsMenu : IMenuFormHost
     private const string AmbientBox = "GS Ambient Sounds CheckBox";
     private const string EdgeSlider = "GS Side Scroll Speed Slider";
     private const string KeySlider = "GS Grab Scroll Speed Slider";
+    private const string ScreenLabel = "GS Screen Res Label";
+
+    /// <summary>The rows of graphics choices on the Video tab: the HD switch (also F2) and the finer HD choices.</summary>
+    private static readonly string[] GraphicsRows =
+    {
+        "Graphics (F2)", "Lighting", "Shadows", "Reflections", "Water", "Mist and smoke", "Ambient occlusion", "Bloom", "Explosion lights",
+    };
+
+    private static string RowTitle(int row) => $"GS HD Title {row}";
+
+    private static string RowCombo(int row) => $"GS HD Combo {row}";
 
     private static readonly Dictionary<string, string[]> Shown = new(StringComparer.Ordinal)
     {
-        [VideoTab] = new[] { "GS Video Settings Title", "GS Screen Res Label", WindowList, VSyncBox },
+        [VideoTab] = VideoControls(),
         [AudioTab] = new[]
         {
             "GS Audio SettingsTitle", "GS Music Volume Label", MusicSlider, "GS Music Vol Min Label", "GS Music Vol Max Label",
@@ -55,7 +66,21 @@ public sealed class SettingsMenu : IMenuFormHost
         VideoTab, AudioTab, InterfaceTab, OkButton, CancelButton, DefaultsButton, "GS Help Roll Over Text Display",
     };
 
+    private static string[] VideoControls()
+    {
+        var names = new List<string> { "GS Video Settings Title", ScreenLabel, WindowList, VSyncBox };
+        for (int row = 0; row < GraphicsRows.Length; row++)
+        {
+            names.Add(RowTitle(row));
+            names.Add(RowCombo(row));
+        }
+
+        return names.ToArray();
+    }
+
     private string _tab = VideoTab;
+    private bool _hd = GameSettings.Hd;
+    private HdOptions _hdChoices = GameSettings.HdChoices;
     private GameSettings.WindowKind _window = GameSettings.Window;
     private bool _vsync = GameSettings.VSync;
     private int _music = GameSettings.MusicVolume;
@@ -82,6 +107,8 @@ public sealed class SettingsMenu : IMenuFormHost
             _ambience = true;
             _edge = 5;
             _keys = 5;
+            _hd = false;
+            _hdChoices = HdOptions.Default;
             return true;
         }
 
@@ -98,6 +125,8 @@ public sealed class SettingsMenu : IMenuFormHost
         GameSettings.Ambience = _ambience;
         GameSettings.EdgeScrollSpeed = _edge;
         GameSettings.KeyScrollSpeed = _keys;
+        GameSettings.Hd = _hd;
+        GameSettings.HdChoices = _hdChoices;
         GameSettings.Save();
         GameSettings.Apply();
     }
@@ -135,9 +164,50 @@ public sealed class SettingsMenu : IMenuFormHost
             }
 
             arranged.Add(placed);
+            if (control.Name == ScreenLabel)
+            {
+                arranged.AddRange(GraphicsCopies(control));
+            }
         }
 
         return arranged;
+    }
+
+    /// <summary>
+    /// The graphics rows, copies of the screen resolution caption: a title on the left and a
+    /// drop-down on the right of each, in the empty right half of the Video tab.
+    /// </summary>
+    private static IEnumerable<UiControl> GraphicsCopies(UiControl caption)
+    {
+        const float top = 0.2f;
+        const float pitch = 0.062f;
+        const float height = 0.045f;
+        for (int row = 0; row < GraphicsRows.Length; row++)
+        {
+            float y = top + (row * pitch) + (row > 0 ? 0.02f : 0f);
+            yield return caption with
+            {
+                Name = RowTitle(row),
+                Id = caption.Id + 910000 + row,
+                Rect = new UiRect(0.5f, y, 0.71f, y + height),
+                TextId = 0,
+                TooltipId = 0,
+            };
+            yield return caption with
+            {
+                Name = RowCombo(row),
+                Id = caption.Id + 920000 + row,
+                Rect = new UiRect(0.72f, y, 0.94f, y + height),
+                TextId = 0,
+                TooltipId = 0,
+            };
+        }
+    }
+
+    private static int RowOf(UiControl control, bool combo)
+    {
+        string prefix = combo ? "GS HD Combo " : "GS HD Title ";
+        return control.Name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(control.Name.AsSpan(prefix.Length), out int row) ? row : -1;
     }
 
     private static UiRect FindRect(IReadOnlyList<UiControl> controls, string name)
@@ -157,7 +227,7 @@ public sealed class SettingsMenu : IMenuFormHost
     public bool Shows(UiControl control) => Always.Contains(control.Name) || Array.IndexOf(Shown[_tab], control.Name) >= 0;
 
     /// <inheritdoc/>
-    public string? TextOf(UiControl control) => null;
+    public string? TextOf(UiControl control) => RowOf(control, false) is >= 0 and var row ? GraphicsRows[row] : null;
 
     /// <inheritdoc/>
     public IReadOnlyList<string>? ItemsOf(UiControl control, out int selected)
@@ -233,13 +303,56 @@ public sealed class SettingsMenu : IMenuFormHost
     /// <inheritdoc/>
     public IReadOnlyList<string>? OptionsOf(UiControl control, out int selected)
     {
-        selected = 0;
-        return null;
+        int row = RowOf(control, true);
+        (string[]? names, selected) = row switch
+        {
+            0 => (new[] { "Original", "HD" }, _hd ? 1 : 0),
+            1 => (HdOptions.LightingNames, _hdChoices.Lighting),
+            2 => (HdOptions.ShadowNames, _hdChoices.Shadows),
+            3 => (HdOptions.OnOffNames, _hdChoices.Reflections ? 1 : 0),
+            4 => (HdOptions.WaveNames, _hdChoices.Waves),
+            5 => (HdOptions.FogNames, _hdChoices.Fog),
+            6 => (HdOptions.OnOffNames, _hdChoices.AmbientOcclusion ? 1 : 0),
+            7 => (HdOptions.OnOffNames, _hdChoices.Bloom ? 1 : 0),
+            8 => (HdOptions.OnOffNames, _hdChoices.ExplosionLights ? 1 : 0),
+            _ => ((string[]?)null, 0),
+        };
+        return names;
     }
 
     /// <inheritdoc/>
     public void Chosen(UiControl control, int index)
     {
+        switch (RowOf(control, true))
+        {
+            case 0:
+                _hd = index == 1;
+                break;
+            case 1:
+                _hdChoices = _hdChoices with { Lighting = index };
+                break;
+            case 2:
+                _hdChoices = _hdChoices with { Shadows = index };
+                break;
+            case 3:
+                _hdChoices = _hdChoices with { Reflections = index == 1 };
+                break;
+            case 4:
+                _hdChoices = _hdChoices with { Waves = index };
+                break;
+            case 5:
+                _hdChoices = _hdChoices with { Fog = index };
+                break;
+            case 6:
+                _hdChoices = _hdChoices with { AmbientOcclusion = index == 1 };
+                break;
+            case 7:
+                _hdChoices = _hdChoices with { Bloom = index == 1 };
+                break;
+            case 8:
+                _hdChoices = _hdChoices with { ExplosionLights = index == 1 };
+                break;
+        }
     }
 
     /// <inheritdoc/>

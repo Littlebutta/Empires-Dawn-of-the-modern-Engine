@@ -65,6 +65,12 @@ public partial class TerrainView
     /// </summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
     {
+        if (inputEvent is InputEventKey { Pressed: true, Echo: false } graphicsKey && HandleGraphicsKey(graphicsKey))
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (_world is null || !IsVisibleInTree() || inputEvent is not InputEventKey { Pressed: true, Echo: false } key)
         {
             return;
