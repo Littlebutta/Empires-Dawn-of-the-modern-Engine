@@ -309,6 +309,12 @@ public sealed partial class SimWorld
         // The airport repairs what is inside.
         _hitPoints[unit] = Math.Min(_maxHitPoints[unit], _hitPoints[unit] + Math.Max(1, _maxHitPoints[unit] / fillTicks));
         bool ready = (full <= 0 || _fuelLeft[unit] >= full) && _hitPoints[unit] >= _maxHitPoints[unit];
+        if (ready)
+        {
+            // Bombs are loaded while it fills up.
+            _outOfBombs.Remove(unit);
+        }
+
         if (ready && _returnTo.TryGetValue(unit, out FixVector2 back))
         {
             // Full again: back out where it was, or where the airport's rally point says, unless the airport keeps it.
@@ -562,11 +568,13 @@ public sealed partial class SimWorld
         int nearest = NearestAirbase(unit, out Fix64 way);
         if (nearest < 0 || _speedPerTick[unit] <= Fix64.Zero)
         {
+            // With no airport to load more bombs at, a bomber makes do with what it is given.
+            _outOfBombs.Remove(unit);
             return false;
         }
 
         int ticksHome = (way / (_speedPerTick[unit] * PlaneSpeedFactor)).FloorToInt() + FuelMarginTicks;
-        if (_fuelLeft[unit] > ticksHome)
+        if (_fuelLeft[unit] > ticksHome && !_outOfBombs.Contains(unit))
         {
             return false;
         }
