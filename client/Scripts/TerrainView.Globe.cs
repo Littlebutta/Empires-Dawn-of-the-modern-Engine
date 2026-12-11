@@ -20,6 +20,10 @@ public partial class TerrainView
 
     private readonly Dictionary<GeometryInstance3D, GeometryInstance3D[]> _mirrors = new();
     private readonly HashSet<Node> _mirrorNodes = new();
+    private readonly Dictionary<ShaderMaterial, ShaderMaterial> _staticMaterials = new();
+    private readonly Dictionary<Shader, Shader> _staticShaders = new();
+    private readonly Dictionary<Mesh, Mesh> _staticMeshes = new();
+    private readonly Dictionary<MultiMeshInstance3D, (MultiMesh Twin, MultiMesh Source, ulong Frame)> _mirrorInstances = new();
 
     /// <summary>
     /// True for a globe map that wraps round on both axes. Set before <see cref="ShowTerrain"/>;
@@ -144,6 +148,7 @@ public partial class TerrainView
         spatial.Position = NearCamera(spatial.Position);
     }
 
+    /// <summary>Copies a mesh round the map on all eight sides.</summary>
     private void MirrorGeometry(GeometryInstance3D original)
     {
         if (!_mirrors.TryGetValue(original, out GeometryInstance3D[]? copies))
@@ -151,13 +156,7 @@ public partial class TerrainView
             copies = new GeometryInstance3D[MirrorOffsets.Length];
             for (int i = 0; i < copies.Length; i++)
             {
-                GeometryInstance3D copy = original switch
-                {
-                    MultiMeshInstance3D instances => new MultiMeshInstance3D { Multimesh = instances.Multimesh },
-                    MeshInstance3D mesh => new MeshInstance3D { Mesh = mesh.Mesh },
-                    _ => new MeshInstance3D(),
-                };
-                copy.MaterialOverride = original.MaterialOverride;
+                GeometryInstance3D copy = original is MultiMeshInstance3D ? new MultiMeshInstance3D() : new MeshInstance3D();
                 copy.CastShadow = original.CastShadow;
                 copy.CustomAabb = original.CustomAabb;
                 _mirrorNodes.Add(copy);
@@ -171,6 +170,10 @@ public partial class TerrainView
         float size = GlobeSize;
         bool visible = original.Visible;
         Transform3D transform = original.Transform;
+        Material? material = StaticVariant(original.MaterialOverride
+            ?? (original is MultiMeshInstance3D { Multimesh.Mesh: Mesh oneSurface } && oneSurface.GetSurfaceCount() == 1 ? oneSurface.SurfaceGetMaterial(0) : null));
+        MultiMesh? instances = original is MultiMeshInstance3D multi ? MirrorInstancesOf(multi) : null;
+        Mesh? mesh = original is MeshInstance3D single ? single.Mesh : null;
         for (int i = 0; i < copies.Length; i++)
         {
             GeometryInstance3D copy = copies[i];
@@ -185,20 +188,138 @@ public partial class TerrainView
                 copy.Transform = wanted;
             }
 
-            if (copy is MeshInstance3D copyMesh && original is MeshInstance3D originalMesh && copyMesh.Mesh != originalMesh.Mesh)
+            if (copy.MaterialOverride != material)
             {
-                copyMesh.Mesh = originalMesh.Mesh;
+                copy.MaterialOverride = material;
             }
 
-            if (copy.MaterialOverride != original.MaterialOverride)
+            if (copy is MultiMeshInstance3D copyInstances && copyInstances.Multimesh != instances)
             {
-                copy.MaterialOverride = original.MaterialOverride;
+                copyInstances.Multimesh = instances;
+            }
+            else if (copy is MeshInstance3D copyMesh && copyMesh.Mesh != mesh)
+            {
+                copyMesh.Mesh = mesh;
+                for (int surface = 0; mesh is not null && surface < mesh.GetSurfaceCount(); surface++)
+                {
+                    copyMesh.SetSurfaceOverrideMaterial(surface, StaticVariant(mesh.SurfaceGetMaterial(surface)));
+                }
             }
         }
     }
 
+    /// <summary>
+    /// The instances the copies of a multimesh draw: the original itself when its materials need no
+    /// per-instance values, otherwise a twin with plain materials whose placements follow the original's.
+    /// </summary>
+    private MultiMesh? MirrorInstancesOf(MultiMeshInstance3D original)
+    {
+        MultiMesh? source = original.Multimesh;
+        if (source?.Mesh is not Mesh mesh || original.MaterialOverride is not null || mesh.GetSurfaceCount() == 1 || !UsesInstanceValues(mesh))
+        {
+            return source;
+        }
+
+        if (!_mirrorInstances.TryGetValue(original, out (MultiMesh Twin, MultiMesh Source, ulong Frame) twin) || twin.Source != source || twin.Twin.Mesh != StaticMeshOf(mesh))
+        {
+            twin = (new MultiMesh
+            {
+                TransformFormat = source.TransformFormat,
+                UseColors = source.UseColors,
+                UseCustomData = source.UseCustomData,
+                Mesh = StaticMeshOf(mesh),
+            }, source, 0);
+        }
+
+        ulong frame = Engine.GetProcessFrames();
+        if (twin.Twin.InstanceCount != source.InstanceCount || frame >= twin.Frame + 15)
+        {
+            // Placements change rarely (a tree felled, a mine used up), so they are copied a few times a second.
+            twin.Twin.InstanceCount = source.InstanceCount;
+            if (source.InstanceCount > 0)
+            {
+                twin.Twin.Buffer = source.Buffer;
+            }
+
+            twin.Frame = frame;
+        }
+
+        if (twin.Twin.VisibleInstanceCount != source.VisibleInstanceCount)
+        {
+            twin.Twin.VisibleInstanceCount = source.VisibleInstanceCount;
+        }
+
+        _mirrorInstances[original] = twin;
+        return twin.Twin;
+    }
+
+    private static bool UsesInstanceValues(Mesh mesh)
+    {
+        for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
+        {
+            if (mesh.SurfaceGetMaterial(surface) is ShaderMaterial { Shader: not null } shaded && shaded.Shader.Code.Contains("instance uniform", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>A copy of a mesh drawn with plain materials (see <see cref="StaticVariant"/>).</summary>
+    private Mesh StaticMeshOf(Mesh mesh)
+    {
+        if (!_staticMeshes.TryGetValue(mesh, out Mesh? plain))
+        {
+            plain = (Mesh)mesh.Duplicate();
+            if (plain is ArrayMesh arrays)
+            {
+                for (int surface = 0; surface < arrays.GetSurfaceCount(); surface++)
+                {
+                    arrays.SurfaceSetMaterial(surface, StaticVariant(mesh.SurfaceGetMaterial(surface)));
+                }
+            }
+
+            _staticMeshes[mesh] = plain;
+        }
+
+        return plain;
+    }
+
+    /// <summary>
+    /// A material with the model shader's per-instance values made plain uniforms. The renderer has room
+    /// for only a couple of hundred instances with per-instance values, and copies never blend animation frames.
+    /// </summary>
+    private Material? StaticVariant(Material? material)
+    {
+        if (material is not ShaderMaterial shaded || shaded.Shader is null || !shaded.Shader.Code.Contains("instance uniform", StringComparison.Ordinal))
+        {
+            return material;
+        }
+
+        if (!_staticMaterials.TryGetValue(shaded, out ShaderMaterial? plain))
+        {
+            if (!_staticShaders.TryGetValue(shaded.Shader, out Shader? shader))
+            {
+                shader = new Shader { Code = shaded.Shader.Code.Replace("instance uniform", "uniform", StringComparison.Ordinal) };
+                _staticShaders[shaded.Shader] = shader;
+            }
+
+            plain = (ShaderMaterial)shaded.Duplicate();
+            plain.Shader = shader;
+            _staticMaterials[shaded] = plain;
+        }
+
+        return plain;
+    }
+
     private void FreeMirrors(GeometryInstance3D original)
     {
+        if (original is MultiMeshInstance3D instances)
+        {
+            _mirrorInstances.Remove(instances);
+        }
+
         if (_mirrors.Remove(original, out GeometryInstance3D[]? copies))
         {
             foreach (GeometryInstance3D copy in copies)
@@ -218,5 +339,10 @@ public partial class TerrainView
         {
             FreeMirrors(original);
         }
+
+        _mirrorInstances.Clear();
+        _staticMeshes.Clear();
+        _staticMaterials.Clear();
+        _staticShaders.Clear();
     }
 }

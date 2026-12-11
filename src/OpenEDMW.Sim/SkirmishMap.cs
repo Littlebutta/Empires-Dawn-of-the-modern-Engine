@@ -43,6 +43,33 @@ public enum SkirmishMapType
     /// forest it has.
     /// </summary>
     TrueRandom = 4,
+
+    /// <summary>Few big islands, each shared by two neighbours, and one in the middle for nobody.</summary>
+    LargeIslands = 5,
+
+    /// <summary>One island for each team, its players side by side.</summary>
+    TeamIslands = 6,
+
+    /// <summary>Land all round an inland sea in the middle, with a few islands in it.</summary>
+    Mediterranean = 7,
+
+    /// <summary>Land with the open sea along one side and a few islands off the coast.</summary>
+    Coastal = 8,
+
+    /// <summary>Land cut by winding rivers that can be waded at fords.</summary>
+    Rivers = 9,
+
+    /// <summary>Dry, hilly land round a great lake in the middle.</summary>
+    CaspianSea = 10,
+
+    /// <summary>Each player's land is cut off from the next by a channel, with a few fords and an island where they meet.</summary>
+    Channels = 11,
+
+    /// <summary>Small islands scattered over a wide ocean.</summary>
+    Oceania = 12,
+
+    /// <summary>Land round a ring-shaped gulf, with a peninsula in the middle joined to it by a narrow neck.</summary>
+    Peloponnese = 13,
 }
 
 /// <summary>One thing placed on a generated map.</summary>
@@ -59,7 +86,7 @@ public readonly record struct MapObject(MapObjectKind Kind, int Player, Fix64 X,
 /// player count always give exactly the same map on every computer, because only whole numbers
 /// are used.
 /// </summary>
-public sealed class SkirmishMap
+public sealed partial class SkirmishMap
 {
     /// <summary>Fewest players a map can be made for.</summary>
     public const int MinPlayers = 2;
@@ -183,7 +210,11 @@ public sealed class SkirmishMap
     /// True for a globe map that wraps round on both axes. <paramref name="tiles"/> is then used as
     /// given (see <see cref="GlobeSide"/>), rounded up to a multiple of 8.
     /// </param>
-    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false)
+    /// <param name="teams">
+    /// Team of each player, player 1 first (0 plays alone); Team Islands puts every team on one
+    /// island. Other map types ignore it.
+    /// </param>
+    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false, IReadOnlyList<int>? teams = null)
     {
         players = Math.Clamp(players, MinPlayers, MaxPlayers);
         tiles = globe
@@ -200,10 +231,19 @@ public sealed class SkirmishMap
             map._starts.Add((tiles * x / 1000, tiles * y / 1000));
         }
 
+        if (type == SkirmishMapType.TeamIslands && teams is not null)
+        {
+            map.SeatTeamsTogether(teams);
+        }
+
         map.ShapeGround(hillSeed, sandSeed);
         map.SealSeams();
         int forestShare = 100;
-        if (type == SkirmishMapType.TrueRandom)
+        if (type >= SkirmishMapType.LargeIslands)
+        {
+            forestShare = map.ShapeOriginalType(type, new SimRandom(seed ^ 0x1B873593), teams);
+        }
+        else if (type == SkirmishMapType.TrueRandom)
         {
             forestShare = map.ShapeTrueRandom(new SimRandom(seed ^ 0x2545F491));
         }
@@ -234,6 +274,7 @@ public sealed class SkirmishMap
         }
 
         map.ScatterResources(random, forestShare);
+        map.Paint(new SimRandom(seed ^ 0x68E31DA4));
         return map;
     }
 

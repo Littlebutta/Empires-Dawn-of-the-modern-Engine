@@ -531,27 +531,36 @@ public partial class AssetBrowser
         }
 
         LoadSceneryTables();
-        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe);
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams);
         IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
-        byte sand = FindTerrain(types, "Grass Sand", FindTerrain(types, "Sand Grassy", grass));
-        byte beach = FindTerrain(types, "Grass Beach", FindTerrain(types, "Sand Base", sand));
-        byte seaBed = FindTerrain(types, "Water Deep", beach);
-        byte shallows = FindTerrain(types, "Sand Shallows", FindTerrain(types, "Sand Wet", beach));
         byte cliff = grass;
+        byte sandCliff = 255;
         foreach (TerrainType terrainType in types)
         {
             // Cliff ground is what the play rules treat as impassable.
             if (terrainType.IsCliff && terrainType.Id is >= 0 and <= byte.MaxValue)
             {
-                cliff = (byte)terrainType.Id;
-                if (terrainType.Name.StartsWith("Grasslands", StringComparison.OrdinalIgnoreCase))
+                if (sandCliff == 255 && terrainType.Name.StartsWith("Cliff", StringComparison.OrdinalIgnoreCase))
                 {
-                    break;
+                    sandCliff = (byte)terrainType.Id;
+                }
+
+                if (cliff == grass || terrainType.Name.StartsWith("Grasslands", StringComparison.OrdinalIgnoreCase) && !types[cliff].Name.StartsWith("Grasslands", StringComparison.OrdinalIgnoreCase))
+                {
+                    cliff = (byte)terrainType.Id;
                 }
             }
         }
 
+        if (sandCliff == 255)
+        {
+            sandCliff = cliff;
+        }
+
+        byte[] groundIds = GroundTypeIds(types, grass);
+        byte grassShallows = FindTerrain(types, "Grass Shallows", groundIds[(int)MapGround.SandWet]);
+        byte sandShallows = FindTerrain(types, "Sand Shallows", grassShallows);
 
         int side = map.PointsPerSide;
         var heights = new float[side * side];
@@ -561,11 +570,14 @@ public partial class AssetBrowser
             for (int column = 0; column < side; column++)
             {
                 heights[(row * side) + column] = map.GetHeight(column, row) / (float)SkirmishMap.HeightScale;
-                ground[(row * side) + column] = map.IsCliff(column, row) ? cliff
-                    : map.GetHeight(column, row) < -300 ? seaBed
-                    : map.GetHeight(column, row) < 0 ? shallows
-                    : map.GetHeight(column, row) < 110 ? beach
-                    : map.IsSand(column, row) ? sand : grass;
+                bool dry = map.GetClimate(column, row) is MapClimate.Dry or MapClimate.Desert;
+                ground[(row * side) + column] = map.GetGround(column, row) switch
+                {
+                    // Painted ground is looks only, but cliffs must stay cliffs: the play rules read them.
+                    _ when map.IsCliff(column, row) => dry ? sandCliff : cliff,
+                    MapGround.Shallows => dry ? sandShallows : grassShallows,
+                    MapGround painted => groundIds[(int)painted],
+                };
             }
         }
 
@@ -573,6 +585,13 @@ public partial class AssetBrowser
 
         // Pick the game objects that stand in for each kind of map object.
         List<int> trees = FindObjects(item => item.FamilyId == TreeFamily, MaxTreeModels);
+        var treesOf = new Dictionary<MapClimate, List<int>>();
+        foreach ((MapClimate climate, string[] kinds) in TreesByClimate)
+        {
+            List<int> found = FindObjects(item => item.FamilyId == TreeFamily && Array.Exists(kinds, kind => IsNumberedName(item.Name, kind)), 16);
+            treesOf[climate] = found.Count > 0 ? found : trees;
+        }
+
         var typeFor = new Dictionary<MapObjectKind, int>
         {
             [MapObjectKind.GoldMine] = FindObject("Res - Gold Mine"),
@@ -588,8 +607,11 @@ public partial class AssetBrowser
         for (int i = 0; i < map.Objects.Count; i++)
         {
             MapObject item = map.Objects[i];
+            List<int> treeChoices = item.Kind == MapObjectKind.Tree
+                ? treesOf[map.GetClimate(Math.Clamp((int)item.X.ToFloat(), 0, side - 1), Math.Clamp((int)item.Y.ToFloat(), 0, side - 1))]
+                : trees;
             int typeId = item.Kind == MapObjectKind.Tree
-                ? (trees.Count > 0 ? trees[item.Variant % trees.Count] : -1)
+                ? (treeChoices.Count > 0 ? treeChoices[item.Variant % treeChoices.Count] : -1)
                 : typeFor[item.Kind];
             if (item.Kind is MapObjectKind.TownCenter or MapObjectKind.Citizen && item.Player >= 1)
             {
@@ -618,6 +640,29 @@ public partial class AssetBrowser
             bool isUnit = item.Kind is MapObjectKind.TownCenter or MapObjectKind.Citizen;
             float angle = item.Kind == MapObjectKind.Tree ? item.Variant * (Mathf.Tau / 1024f) : 0f;
             placed.Add(new ScenarioObject(typeId, i + 1, x, y, GroundHeight(heights, side, x, y), angle, isUnit, item.Player));
+        }
+
+        // Small scenery: flowers, rocks, bushes, cacti, kelp. Looks only; nothing walks into it.
+        var decorTypes = new Dictionary<MapDecorKind, List<int>>();
+        int decorId = map.Objects.Count + 100000;
+        foreach (MapDecor decor in map.Decor)
+        {
+            if (!decorTypes.TryGetValue(decor.Kind, out List<int>? choices))
+            {
+                string name = DecorNames[(int)decor.Kind];
+                choices = FindObjects(item => item.FamilyId == DecorFamily && IsNumberedName(item.Name, name), 12);
+                decorTypes[decor.Kind] = choices;
+            }
+
+            if (choices.Count == 0)
+            {
+                continue;
+            }
+
+            float x = decor.X16 / 16f;
+            float y = decor.Y16 / 16f;
+            float angle = (((decor.X16 * 73856093) ^ (decor.Y16 * 19349663)) & 1023) * (Mathf.Tau / 1024f);
+            placed.Add(new ScenarioObject(choices[decor.Variant % choices.Count], decorId++, x, y, GroundHeight(heights, side, x, y), angle, false, 0));
         }
 
         // England starts with a food warehouse ("Imported Foodstuffs" in the game's manual).
@@ -718,6 +763,78 @@ public partial class AssetBrowser
 
         GD.Print(summary);
         return true;
+    }
+
+    /// <summary>The game's terrain type for each painted ground, in <see cref="MapGround"/> order.</summary>
+    private static readonly string[] GroundNames =
+    {
+        "Grass Base", "Grass Base 2", "Grass Dying", "Grass Patch", "Grass Flowers", "Grass Tall 1", "Grass Fern", "Grass Rocks", "Grass Bush", "Grass Logs",
+        "Grass Dirt", "Grass Sand", "Grass Undergrowth", "Grass Beach", "Grass Beach 2",
+        "Sand Base", "Sand Ripple", "Sand Cracked", "Sand Gravel", "Sand Rocky", "Sand Grassy", "Sand Bones", "Sand Cactus", "Sand Cactus Balls",
+        "Sand Cactus Clumps", "Sand Wild Flowers", "Sand Tall Grass", "Sand Dust", "Sand Wet",
+        "Grass Shallows", "Coral Transition", "Water Brain Coral", "Water Sea Fans", "Water Seaweed", "Water Kelp", "Water Deep", "Cliff Rock",
+    };
+
+    /// <summary>The scenery objects ("Q Amb - ...") for each kind of small decoration, in <see cref="MapDecorKind"/> order.</summary>
+    private static readonly string[] DecorNames =
+    {
+        "Flower", "Wild Flower", "Fern", "Bush", "Dry Bush", "Log", "Stump", "Rock", "Granite", "Tall Grass", "Green Grass", "Desert Grass",
+        "Beach Grass", "Beach Driftwood", "Starfish", "Cactus", "Cactus Ball", "Cactus Clump", "Spike Bush", "Desert Bones", "Tumbleweed",
+        "Kelp", "Seaweed", "Brain Coral", "Sea Fan", "Lilly Pads",
+    };
+
+    /// <summary>The trees that grow in each climate, by the game's tree names.</summary>
+    private static readonly (MapClimate Climate, string[] Kinds)[] TreesByClimate =
+    {
+        (MapClimate.Cold, new[] { "Spruce", "Balsam Fir", "Pinyon Pine", "White Birch", "Dead Tree" }),
+        (MapClimate.Temperate, new[] { "Maple", "Elm", "White Oak", "White Birch", "Autumn Maple", "Balsam Fir" }),
+        (MapClimate.Dry, new[] { "Acacia", "Juniper", "Pinyon Pine" }),
+        (MapClimate.Desert, new[] { "Palm", "PalmTwo", "Double Palm", "Coconut Palm" }),
+    };
+
+    /// <summary>The family of the game's small scenery objects ("Q Amb - ...").</summary>
+    private const int DecorFamily = 35;
+
+    /// <summary>
+    /// True when an object's name, after any "Prefix - ", is <paramref name="kind"/> or <paramref name="kind"/>
+    /// followed by a number ("Maple 3" is a Maple, "Autumn Maple 1" is not).
+    /// </summary>
+    private static bool IsNumberedName(string name, string kind)
+    {
+        int dash = name.LastIndexOf(" - ", StringComparison.Ordinal);
+        string rest = (dash >= 0 ? name[(dash + 3)..] : name).Trim();
+        if (!rest.StartsWith(kind, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string tail = rest[kind.Length..].Trim();
+        foreach (char letter in tail)
+        {
+            if (!char.IsDigit(letter))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The terrain id for each painted ground; missing names fall back to the nearest kind that exists.</summary>
+    private static byte[] GroundTypeIds(IReadOnlyList<TerrainType> types, byte grass)
+    {
+        var ids = new byte[GroundNames.Length];
+        byte sand = FindTerrain(types, "Sand Base", grass);
+        byte water = FindTerrain(types, "Water Deep", sand);
+        for (int i = 0; i < GroundNames.Length; i++)
+        {
+            byte fallback = GroundNames[i].StartsWith("Sand", StringComparison.Ordinal) ? sand
+                : GroundNames[i].StartsWith("Water", StringComparison.Ordinal) || GroundNames[i].StartsWith("Coral", StringComparison.Ordinal) ? water
+                : grass;
+            ids[i] = FindTerrain(types, GroundNames[i], fallback);
+        }
+
+        return ids;
     }
 
     private static byte FindTerrain(IReadOnlyList<TerrainType> types, string name, byte fallback)

@@ -18,11 +18,20 @@ public class GlobeTests
     [InlineData(SkirmishMapType.Continental)]
     [InlineData(SkirmishMapType.Islands)]
     [InlineData(SkirmishMapType.TrueRandom)]
+    [InlineData(SkirmishMapType.LargeIslands)]
+    [InlineData(SkirmishMapType.TeamIslands)]
+    [InlineData(SkirmishMapType.Mediterranean)]
+    [InlineData(SkirmishMapType.Coastal)]
+    [InlineData(SkirmishMapType.Rivers)]
+    [InlineData(SkirmishMapType.CaspianSea)]
+    [InlineData(SkirmishMapType.Channels)]
+    [InlineData(SkirmishMapType.Oceania)]
+    [InlineData(SkirmishMapType.Peloponnese)]
     public void Globe_maps_join_at_the_edges_without_a_step(SkirmishMapType type)
     {
         for (int seed = 1; seed <= 6; seed++)
         {
-            SkirmishMap map = SkirmishMap.Generate(seed, SkirmishMap.GlobeSide(120), 4, type, globe: true);
+            SkirmishMap map = SkirmishMap.Generate(seed, SkirmishMap.GlobeSide(120), 4, type, globe: true, teams: new[] { 1, 2, 1, 2 });
             Assert.True(map.Wraps);
             Assert.Equal(0, map.Tiles % 8);
             int last = map.Tiles;
@@ -32,6 +41,8 @@ public class GlobeTests
                 Assert.Equal(map.GetHeight(i, 0), map.GetHeight(i, last));
                 Assert.Equal(map.IsSand(0, i), map.IsSand(last, i));
                 Assert.Equal(map.IsCliff(i, 0), map.IsCliff(i, last));
+                Assert.Equal(map.GetGround(0, i), map.GetGround(last, i));
+                Assert.Equal(map.GetGround(i, 0), map.GetGround(i, last));
             }
 
             // The ground just over the join differs no more than ground anywhere else does.
@@ -130,5 +141,45 @@ public class GlobeTests
 
         Assert.True(world.GetHitPoints(b) < 100);
         Assert.InRange(world.GetPosition(a).X.ToFloat(), 0f, 2f);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Every_map_type_starts_every_player_on_dry_level_land(bool globe)
+    {
+        foreach (SkirmishMapType type in Enum.GetValues<SkirmishMapType>())
+        {
+            foreach (int players in new[] { 2, 4, 7, 12 })
+            {
+                int tiles = globe ? SkirmishMap.GlobeSide(120) : 120;
+                SkirmishMap map = SkirmishMap.Generate(11 + players, tiles, players, type, globe, new[] { 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6 });
+                Assert.Equal(players, map.Starts.Count);
+                foreach ((int x, int y) in map.Starts)
+                {
+                    for (int dy = -3; dy <= 3; dy++)
+                    {
+                        for (int dx = -3; dx <= 3; dx++)
+                        {
+                            int column = ((x + dx) % map.Tiles + map.Tiles) % map.Tiles;
+                            int row = ((y + dy) % map.Tiles + map.Tiles) % map.Tiles;
+                            Assert.True(map.GetHeight(column, row) > 40, $"{type} with {players} players: water at a start");
+                            Assert.False(map.IsCliff(column, row), $"{type} with {players} players: cliff at a start");
+                        }
+                    }
+                }
+
+                Assert.NotEmpty(map.Decor);
+            }
+        }
+    }
+
+    [Fact]
+    public void Team_islands_seat_team_mates_side_by_side()
+    {
+        SkirmishMap map = SkirmishMap.Generate(3, 120, 4, SkirmishMapType.TeamIslands, teams: new[] { 1, 2, 1, 2 });
+        int Apart(int a, int b) => ((map.Starts[a].X - map.Starts[b].X) * (map.Starts[a].X - map.Starts[b].X)) + ((map.Starts[a].Y - map.Starts[b].Y) * (map.Starts[a].Y - map.Starts[b].Y));
+        Assert.True(Apart(0, 2) < Apart(0, 1));
+        Assert.True(Apart(1, 3) < Apart(1, 0));
     }
 }

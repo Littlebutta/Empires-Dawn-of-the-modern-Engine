@@ -46,6 +46,7 @@ public partial class TerrainView
     private const int ResourceFamily = 1;
     private const int BuildingFamily = 3;
     private const int TreeFamily = 34;
+    private const int DecorFamily = 35;
     private const int CitizenFamily = 36;
     private static readonly string[] DropSiteNames = { "Town Center", "Settlement", "Capitol", "Granary" };
     private const float ClickRadiusPixels = 22f;
@@ -481,6 +482,12 @@ public partial class TerrainView
             if (IsMobile(group) || (IsMobileBuildingModel(group.Model) && group.Items.Count > 0 && group.Items[0].IsUnit))
             {
                 // Moving buildings close their ground in the simulation, which opens it again when they move.
+                continue;
+            }
+
+            if (group.Model.FamilyId == DecorFamily)
+            {
+                // Flowers, small rocks and kelp are looks only.
                 continue;
             }
 
