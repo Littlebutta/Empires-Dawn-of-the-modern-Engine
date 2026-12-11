@@ -28,6 +28,32 @@ public partial class TerrainView
     private readonly List<Node3D> _shotNodes = new();
     private Node3D? _shotRoot;
     private readonly List<int> _fighters = new();
+    private int[,]? _damageTable;
+    private Func<int, WeaponInfo?>? _weaponLookup;
+
+    /// <summary>
+    /// The game's combat tables: the family damage table (percent of each weapon class's damage each
+    /// family takes) and how each object type fights. Every match started later uses them.
+    /// </summary>
+    public void SetCombatTables(int[,]? damagePercent, Func<int, WeaponInfo?>? weaponLookup)
+    {
+        _damageTable = damagePercent;
+        _weaponLookup = weaponLookup;
+    }
+
+    /// <summary>Hands a new world the combat tables.</summary>
+    private void DefineCombat(SimWorld world)
+    {
+        if (_damageTable is not null)
+        {
+            world.DefineDamageTable(_damageTable);
+        }
+
+        if (_weaponLookup is not null)
+        {
+            world.DefineWeaponLookup(_weaponLookup);
+        }
+    }
 
     /// <summary>
     /// The fighting values of a unit type for the simulation. One attack takes the table's reload time,
@@ -50,7 +76,10 @@ public partial class TerrainView
         int shotType = 0;
         // A cannon with no shot of its own in the tables (tanks, field guns) fires a shell that flies.
         int projectile = model.ProjectileId > 0 ? model.ProjectileId : IsCannon(model) ? ShellFor(model) : 0;
-        if (model.AttackRange > 2.5f && projectile > 0)
+        // Every unit that has a shot in the tables fires it, however short its reach: bombs fall from
+        // bombers right over their target, axes and flames fly two tiles. Citizens are the exception:
+        // the table names an arrow for them, but they fight with their tools.
+        if (projectile > 0 && (model.AttackRange > 2.5f || model.Flies || model.FamilyId != CitizenFamily))
         {
             float tilesPerSecond = 10f;
             if (_resolveScenery?.Invoke(projectile) is { Speed: > 0.01f } shot && float.IsFinite(shot.Speed))
@@ -164,6 +193,28 @@ public partial class TerrainView
             float total = Math.Max(1, shot.ArriveTick - shot.LaunchTick);
             float part = Mathf.Clamp((_world.Tick - shot.LaunchTick + blend) / total, 0f, 1f);
             Vector2 from = ToVector(shot.From);
+            if (shot.Dropped)
+            {
+                // A bomb falls from the plane, keeping its forward speed and dropping ever faster, nose turning down.
+                Vector2 down = NearTile(ToVector(shot.TargetAt), from);
+                float high = GroundHeight(from.X, from.Y) + (FlightHeightTiles * GridSpacing) - 0.15f;
+                Vector3 release = ToWorld(from.X, from.Y, high);
+                Vector3 impact = ToWorld(down.X, down.Y, GroundHeight(down.X, down.Y));
+                Vector3 Fall(float t) => new Vector3(Mathf.Lerp(release.X, impact.X, t), Mathf.Lerp(release.Y, impact.Y, t * t), Mathf.Lerp(release.Z, impact.Z, t));
+                Vector3 at = Fall(part);
+                _shotsNow[(shot.Shooter, shot.LaunchTick * 64)] = (impact, impact, shot.Type, shot.Target, BlastSize(shot));
+                Vector3 onward = Fall(Math.Min(1f, part + 0.05f)) - at;
+                node.Visible = true;
+                node.Position = at;
+                if (onward.LengthSquared() > 1e-8f)
+                {
+                    node.Basis = Basis.LookingAt(onward.Normalized(), Mathf.Abs(onward.Normalized().Y) > 0.98f ? Vector3.Forward : Vector3.Up)
+                        * new Basis(Vector3.Up, Mathf.Pi) * Basis.FromScale(Vector3.One * ShotScale(shot.Type));
+                }
+
+                continue;
+            }
+
             PlayUnit target = _playUnits[shot.Target];
             Vector2 to = NearTile(target.Previous.Lerp(target.Current, blend), from);
             float lift = 0.9f;
@@ -174,7 +225,7 @@ public partial class TerrainView
             Vector3 here = Along(part);
             // Where it will come down if it misses: where the target stood when it was fired.
             Vector2 aimed = NearTile(ToVector(shot.TargetAt), from);
-            _shotsNow[(shot.Shooter, shot.LaunchTick)] = (end, ToWorld(aimed.X, aimed.Y, GroundHeight(aimed.X, aimed.Y)), shot.Type, shot.Target);
+            _shotsNow[(shot.Shooter, shot.LaunchTick * 64)] = (end, ToWorld(aimed.X, aimed.Y, GroundHeight(aimed.X, aimed.Y)), shot.Type, shot.Target, BlastSize(shot));
             Vector3 ahead = Along(Math.Min(1f, part + 0.02f)) - here;
             node.Visible = true;
             node.Position = here;
@@ -191,20 +242,32 @@ public partial class TerrainView
         }
 
         // Shots that were in the air last frame and are gone now have landed: shells burst.
-        foreach (((int Shooter, int Launch) key, (Vector3 End, Vector3 Aimed, int Type, int Target) landed) in _shotsBefore)
+        foreach (((int Shooter, int Launch) key, (Vector3 End, Vector3 Aimed, int Type, int Target, float Size) landed) in _shotsBefore)
         {
-            if (!_shotsNow.ContainsKey(key) && IsBurstingShot(landed.Type))
+            if (!_shotsNow.ContainsKey(key) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
             {
                 Vector3 at = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing ? landed.Aimed : landed.End;
-                ShowExplosion(at, landed.Type is DirectShellType or LobbedShellType ? 1f : 0.75f);
+                float size = landed.Size > 0f ? landed.Size : landed.Type is DirectShellType or LobbedShellType ? 1f : 0.75f;
+                ShowExplosion(at, size);
             }
         }
 
         (_shotsBefore, _shotsNow) = (_shotsNow, _shotsBefore);
     }
 
-    private Dictionary<(int Shooter, int Launch), (Vector3 End, Vector3 Aimed, int Type, int Target)> _shotsNow = new();
-    private Dictionary<(int Shooter, int Launch), (Vector3 End, Vector3 Aimed, int Type, int Target)> _shotsBefore = new();
+    private Dictionary<(int Shooter, int Launch), (Vector3 End, Vector3 Aimed, int Type, int Target, float Size)> _shotsNow = new();
+    private Dictionary<(int Shooter, int Launch), (Vector3 End, Vector3 Aimed, int Type, int Target, float Size)> _shotsBefore = new();
+
+    /// <summary>
+    /// How big the burst of a shot is drawn: from the blast radius in the tables (a B-17's bomb, 1.4
+    /// tiles, bursts nearly twice as big as a tank shell; the B-29's atomic bomb fills the screen);
+    /// 0 for shots without a blast, which use the size for their kind.
+    /// </summary>
+    private static float BlastSize(Projectile shot)
+    {
+        float radius = shot.BlastRadius.ToFloat();
+        return radius <= 0f ? 0f : Math.Clamp(radius * 1.25f, 0.75f, 6f);
+    }
 
     private float ShotScale(int type) => _resolveScenery?.Invoke(type) is { Scale: > 0f } model ? model.Scale : 1f;
 
@@ -230,8 +293,9 @@ public partial class TerrainView
             }
         }
 
-        // Shells the install has no model for fly as the game's small cannon ball, so they can be seen.
-        if (parts is null && type != StandInShellType && IsBurstingShot(type))
+        // Shots the install has no model for (the artillery's "Artillery Shell - Area Effect" among them)
+        // fly as the game's small cannon ball, so they can be seen and burst where they land.
+        if (parts is null && type != StandInShellType && (IsBurstingShot(type) || _resolveScenery?.Invoke(type) is null))
         {
             parts = ShotMeshes(StandInShellType);
         }
@@ -283,6 +347,13 @@ public partial class TerrainView
 
         DefineGunHandling(_world, firstType, first);
         DefineGunHandling(_world, secondType, second);
+        foreach ((int type, SceneryModel model) in new[] { (firstType, first), (secondType, second) })
+        {
+            if (model.Flies)
+            {
+                _world.DefineAircraft(type, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
+            }
+        }
         AddTrainedUnits();
         _fighters.Clear();
         _fighters.Add(mine[0]);

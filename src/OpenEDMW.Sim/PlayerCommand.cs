@@ -578,7 +578,43 @@ public readonly record struct Projectile(int Shooter, int Target, int Type, FixV
 {
     /// <summary>Where the target stood when the shot left; a target that has walked well away by the time it lands is missed, unless the shooter's player has Ballistics.</summary>
     public FixVector2 TargetAt { get; init; }
+
+    /// <summary>A bomb let go by an aircraft: it falls on the ground at <see cref="TargetAt"/> instead of flying at its target.</summary>
+    public bool Dropped { get; init; }
+
+    /// <summary>Weapon class of the shooter (a column of the family damage table); -1 when unknown.</summary>
+    public int WeaponClass { get; init; } = -1;
+
+    /// <summary>Radius of the blast where the shot lands, in tiles; zero for a shot that hurts only its target.</summary>
+    public Fix64 BlastRadius { get; init; }
+
+    /// <summary>Share of the damage, in percent, dealt at the rim of the blast (full at its centre).</summary>
+    public int BlastEdgePercent { get; init; } = 100;
+
+    /// <summary>Player who fired it; the blast spares that player and its allies.</summary>
+    public int Owner { get; init; }
 }
+
+/// <summary>
+/// How a kind of object fights and is hurt, from the game's object table.
+/// </summary>
+/// <param name="Family">Row of the family damage table the object is hurt by (its family).</param>
+/// <param name="WeaponClass">Column of the family damage table the object's attacks use; -1 for none.</param>
+/// <param name="BlastRadius">Radius of the blast its shots make, in tiles; zero for none.</param>
+/// <param name="BlastEdgePercent">Share of the damage dealt at the rim of the blast, in percent.</param>
+/// <param name="ShotsPerAttack">Bombs an aircraft drops on one pass (1 for everything else).</param>
+/// <param name="Bomber">True for aircraft that drop bombs on what lies below them.</param>
+/// <param name="MultipleRuns">True for a bomber that can make several bombing passes before it must go home to re-arm (the B-17).</param>
+/// <param name="MinimumRange">Closest a target may be for the weapon to fire at it, in tiles (siege guns and artillery); zero for none.</param>
+public readonly record struct WeaponInfo(
+    int Family,
+    int WeaponClass,
+    Fix64 BlastRadius = default,
+    int BlastEdgePercent = 100,
+    int ShotsPerAttack = 1,
+    bool Bomber = false,
+    bool MultipleRuns = false,
+    Fix64 MinimumRange = default);
 
 /// <summary>
 /// One order from a player. Human players, AI players and the network all hand the simulation
