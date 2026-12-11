@@ -172,7 +172,8 @@ public sealed partial class SimWorld
     /// <summary>
     /// A blast where a shot lands: every unit of another side within its radius is hurt, fully at the
     /// centre and less toward the rim, by as much as the weapon class may hurt its family. Units of the
-    /// shooter's side are spared (my choice until it is known how the original game does it).
+    /// shooter's side are spared, except by bombs dropped from aircraft, which hurt everything (Devin,
+    /// from the original game).
     /// </summary>
     private void Blast(Projectile shot, FixVector2 centre)
     {
@@ -180,7 +181,9 @@ public sealed partial class SimWorld
         _hitter = shot.Shooter;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || _owner[other] == NeutralPlayer || AreAllies(_owner[other], shot.Owner) || _landedAt.ContainsKey(other))
+            // Bombs dropped from aircraft hurt everything they land on, friend or foe (as in the original);
+            // other blasts spare the shooter's side.
+            if (!_alive[other] || _owner[other] == NeutralPlayer || (!shot.Dropped && AreAllies(_owner[other], shot.Owner)) || _landedAt.ContainsKey(other))
             {
                 continue;
             }
