@@ -30,12 +30,12 @@ public partial class TerrainView
     private const int StartingGold = 100;
 
     /// <summary>
-    /// Tiles per second for one unit of the object table's speed. The original's walk cycles were
-    /// drawn for this: a unit's stride over one walk loop, at the loop's own frame rate, covers
-    /// 0.8 to 0.95 of its table speed in tiles a second (citizen 0.51 of 0.55, knight 0.73 of
-    /// 0.88, spearman 0.57 of 0.66, longbowman 0.58 of 0.61), so 1 keeps the legs at their drawn pace.
+    /// Tiles per second for one unit of the object table's speed. Set by eye with Devin: the walk
+    /// cycles alone suggest about 1 (a unit's stride over one loop covers 0.8 to 0.95 of its table
+    /// speed), which looked too slow; 4 and then 3 looked too fast. The walk cycle speeds up to keep
+    /// the feet on the ground (<see cref="WalkRate"/>).
     /// </summary>
-    private const float SpeedScale = 1f;
+    private const float SpeedScale = 2.2f;
     private const float WaterLine = -0.15f;
 
     /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
