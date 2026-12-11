@@ -311,6 +311,24 @@ public sealed partial class SimWorld
         return (animal.Traits & HerdTrait.Amphibious) != 0 && _shoreGrid is not null ? _shoreGrid : Grid;
     }
 
+    /// <summary>Most of a herd's room, in percent, one kind fills by breeding; the Ox can still gestate more.</summary>
+    public const int BreedSharePercent = 40;
+
+    /// <summary>
+    /// True when an animal's kind already fills <see cref="BreedSharePercent"/> of its herd's room:
+    /// then it has no more young, so one fast breeder cannot crowd out the rest of the herd.
+    /// </summary>
+    private bool IsKindCrowded(int unit)
+    {
+        int kind = 0;
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            kind += _alive[other] && _owner[other] == _owner[unit] && _typeId[other] == _typeId[unit] ? 1 : 0;
+        }
+
+        return kind * 100 >= HerdCapacity(_owner[unit]) * BreedSharePercent;
+    }
+
     /// <summary>True for the Ox: a new one is born even when the herd is full, since it brings the room with it.</summary>
     private bool IsHerdLeaderType(int typeId) =>
         _herdAnimals.Count > 0 && _herdAnimals.TryGetValue(typeId, out HerdAnimal? animal) && animal.Role == HerdRole.Leader;
@@ -494,7 +512,7 @@ public sealed partial class SimWorld
         }
 
         _breedProgress[unit] = needed * 2;
-        if (!HasRoomForOneMore(_owner[unit]))
+        if (!HasRoomForOneMore(_owner[unit]) || IsKindCrowded(unit))
         {
             return;
         }
@@ -537,7 +555,7 @@ public sealed partial class SimWorld
         }
 
         _breedProgress[unit] = needed;
-        if (!HasRoomForOneMore(_owner[unit]))
+        if (!HasRoomForOneMore(_owner[unit]) || IsKindCrowded(unit))
         {
             return;
         }
@@ -838,7 +856,7 @@ public sealed partial class SimWorld
         }
 
         int kills = _kills.GetValueOrDefault(killer) + 1;
-        if (kills >= animal.KillsToBreed && HasRoomForOneMore(_owner[killer]))
+        if (kills >= animal.KillsToBreed && HasRoomForOneMore(_owner[killer]) && !IsKindCrowded(killer))
         {
             _kills[killer] = 0;
             Bear(killer, animal.TypeId);

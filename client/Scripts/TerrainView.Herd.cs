@@ -237,32 +237,38 @@ public partial class TerrainView
             return;
         }
 
-        // Each cell is four triangles around its middle: solid brown there, see-through at the corners,
-        // so neighbouring bare cells run together into one soft patch.
+        // Each cell is four triangles around its middle. A corner is solid brown only where all four
+        // cells around it are bare, see-through otherwise, so a patch fades into the grass at its rim.
+        var bare = new HashSet<(int, int)>(cells);
+        bool Inside(int cornerX, int cornerY) =>
+            bare.Contains((cornerX - 1, cornerY - 1)) && bare.Contains((cornerX, cornerY - 1))
+            && bare.Contains((cornerX - 1, cornerY)) && bare.Contains((cornerX, cornerY));
         var vertices = new Vector3[cells.Count * 12];
         var colors = new Color[vertices.Length];
-        var middleColor = new Color(0.42f, 0.31f, 0.19f, 0.92f);
-        var edgeColor = new Color(0.45f, 0.35f, 0.22f, 0.25f);
+        var solid = new Color(0.42f, 0.31f, 0.19f, 0.9f);
+        var clear = new Color(0.45f, 0.35f, 0.22f, 0f);
         int at = 0;
         const float Lift = 0.03f;
         foreach ((int x, int y) in cells)
         {
-            Vector3[] corners =
+            (int X, int Y)[] points = { (x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1) };
+            var corners = new Vector3[4];
+            var shades = new Color[4];
+            for (int i = 0; i < 4; i++)
             {
-                ToWorld(x, y, PointHeight(x, y) + Lift),
-                ToWorld(x + 1, y, PointHeight(x + 1, y) + Lift),
-                ToWorld(x + 1, y + 1, PointHeight(x + 1, y + 1) + Lift),
-                ToWorld(x, y + 1, PointHeight(x, y + 1) + Lift),
-            };
+                corners[i] = ToWorld(points[i].X, points[i].Y, PointHeight(points[i].X, points[i].Y) + Lift);
+                shades[i] = Inside(points[i].X, points[i].Y) ? solid : clear;
+            }
+
             Vector3 middle = (corners[0] + corners[1] + corners[2] + corners[3]) / 4f;
             for (int side = 0; side < 4; side++)
             {
                 vertices[at] = middle;
-                colors[at++] = middleColor;
+                colors[at++] = solid;
                 vertices[at] = corners[side];
-                colors[at++] = edgeColor;
+                colors[at++] = shades[side];
                 vertices[at] = corners[(side + 1) % 4];
-                colors[at++] = edgeColor;
+                colors[at++] = shades[(side + 1) % 4];
             }
         }
 

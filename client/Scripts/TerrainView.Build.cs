@@ -1010,8 +1010,9 @@ public partial class TerrainView
             _hudActions.Add((trains ? 't' : 'b', item.TypeId));
         }
 
-        if (!building)
+        if (!building && !IsGestator(first))
         {
+            // The Ox's bar is full with its animals, which the order buttons would cover.
             AddUnitActionButtons();
         }
 

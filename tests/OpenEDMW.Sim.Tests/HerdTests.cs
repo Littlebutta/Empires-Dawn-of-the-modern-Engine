@@ -18,7 +18,6 @@ public class HerdTests
     {
         ["XSP - Ox"] = Ox,
         ["Res - Chicken"] = Chicken,
-        ["Res - Squirrel"] = 325,
         ["Res - Sheep"] = Sheep,
         ["Res - Bighorn Sheep"] = 292,
         ["Res - Deer"] = 261,
@@ -135,7 +134,7 @@ public class HerdTests
         int hen = Spawn(world, 1, "Res - Chicken", 10, 10);
         world.SetHerdPlayer(1);
 
-        Run(world, 31);
+        Run(world, 46);
         Assert.Equal(1, world.HerdBirths);
         Assert.Equal(Chicken, world.GetTypeId(2));
         Assert.True(world.GetBreedProgressPermille(hen) < 100);
@@ -165,8 +164,10 @@ public class HerdTests
         Run(world, 46);
         Assert.Equal(0, world.GetTrainQueueLength(ox));
         Assert.Equal(2 * SimWorld.HerdRoomPerOx, world.GetPopulationCapacity(1));
-        Run(world, 31);
-        Assert.True(world.HerdBirths > 0);
+
+        // Nineteen chickens already fill more than 40% of that room: they lay no more.
+        Run(world, 50);
+        Assert.Equal(0, world.HerdBirths);
     }
 
     [Fact]

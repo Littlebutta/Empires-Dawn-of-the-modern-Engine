@@ -57,12 +57,14 @@ public static class HerdRoster
     public static HerdRosterEntry Ox { get; } = new(
         "XSP - Ox", "Ox", HerdRole.Leader, HerdTrait.None, 600, 12, 30, 8, 9, 350, 45, 0);
 
-    /// <summary>Every animal, the Ox first, in the order of the Ox's buttons.</summary>
+    /// <summary>
+    /// Every animal, the Ox first, in the order of the Ox's buttons. The bar has 14 places for
+    /// them, so the squirrel was left out (the chicken already is the cheap swarm animal).
+    /// </summary>
     public static IReadOnlyList<HerdRosterEntry> All { get; } = new[]
     {
         Ox,
-        new HerdRosterEntry("Res - Chicken", "Chicken", HerdRole.Layer, HerdTrait.None, 20, 1, 20, 5, 12, 15, 6, 30),
-        new HerdRosterEntry("Res - Squirrel", "Squirrel", HerdRole.Grazer, HerdTrait.None, 15, 2, 14, 7, 18, 10, 5, 15),
+        new HerdRosterEntry("Res - Chicken", "Chicken", HerdRole.Layer, HerdTrait.None, 20, 1, 20, 5, 12, 15, 6, 45),
         new HerdRosterEntry("Res - Sheep", "Sheep", HerdRole.Grazer, HerdTrait.Flock, 70, 3, 24, 5, 10, 30, 10, 25),
         new HerdRosterEntry("Res - Bighorn Sheep", "Mountain Goat", HerdRole.Grazer, HerdTrait.Headbutt | HerdTrait.SureFooted, 80, 6, 30, 6, 13, 40, 12, 30),
         new HerdRosterEntry("Res - Deer", "Deer", HerdRole.Grazer, HerdTrait.Skittish, 50, 4, 20, 12, 22, 30, 10, 20),

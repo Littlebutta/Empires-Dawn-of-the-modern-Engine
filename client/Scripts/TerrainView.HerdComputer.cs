@@ -14,7 +14,7 @@ namespace OpenEDMW.Client;
 public partial class TerrainView
 {
     /// <summary>Animals gestated in the opening, round and round: wolves and chickens for an early rush.</summary>
-    private static readonly string[] HerdOpening = { "Domestic Wolf", "Res - Chicken", "Res - Sheep", "Domestic Wolf", "Res - Squirrel", "Res - Deer" };
+    private static readonly string[] HerdOpening = { "Domestic Wolf", "Res - Chicken", "Res - Sheep", "Domestic Wolf", "Res - Deer" };
 
     /// <summary>Animals gestated after the first minutes.</summary>
     private static readonly string[] HerdLater =
