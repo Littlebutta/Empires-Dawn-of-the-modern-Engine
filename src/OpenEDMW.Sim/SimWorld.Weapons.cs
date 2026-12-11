@@ -1,0 +1,265 @@
+namespace OpenEDMW.Sim;
+
+/// <summary>
+/// Weapons as the original game's tables describe them: the family damage table (how hard each
+/// weapon class hits each family, and which it cannot hurt at all), blasts that hurt everything
+/// near where a shell or bomb lands, and bombers that drop a stick of bombs on each pass.
+/// </summary>
+public sealed partial class SimWorld
+{
+    /// <summary>Ticks a dropped bomb takes to fall to the ground (my guess; the tables do not say).</summary>
+    public const int BombFallTicks = 14;
+
+    /// <summary>Ticks between two bombs of one stick (my guess).</summary>
+    public const int BombGapTicks = 2;
+
+    private int[,]? _damagePercent;
+    private Func<int, WeaponInfo?>? _weaponLookup;
+    private readonly SortedDictionary<int, WeaponInfo?> _weapons = new();
+    private readonly SortedDictionary<int, (int Left, int Next, int Target)> _bombRuns = new();
+    private readonly SortedSet<int> _outOfBombs = new();
+
+    /// <summary>
+    /// The family damage table: percent of an attack's damage that a weapon class (second index)
+    /// deals to a family (first index); 0 means the weapon cannot hurt that family at all.
+    /// </summary>
+    public void DefineDamageTable(int[,] percentByFamilyAndWeapon) => _damagePercent = (int[,])percentByFamilyAndWeapon.Clone();
+
+    /// <summary>
+    /// Where to look up how an object type fights and is hurt. The answer must come from data every
+    /// computer in the game shares (the game's tables), and is kept once asked. Null for types that
+    /// take and deal plain damage.
+    /// </summary>
+    public void DefineWeaponLookup(Func<int, WeaponInfo?> lookup)
+    {
+        _weaponLookup = lookup;
+        _weapons.Clear();
+    }
+
+    /// <summary>How an object type fights and is hurt; null when nothing is known about it.</summary>
+    public WeaponInfo? GetWeapon(int typeId)
+    {
+        if (_weaponLookup is null)
+        {
+            return null;
+        }
+
+        if (!_weapons.TryGetValue(typeId, out WeaponInfo? info))
+        {
+            info = _weaponLookup(typeId);
+            _weapons[typeId] = info;
+        }
+
+        return info;
+    }
+
+    /// <summary>Percent of its attack a unit deals to another (100 when the tables say nothing; 0 when it cannot hurt it).</summary>
+    public int DamagePercent(int attacker, int target)
+    {
+        if (attacker < 0 || attacker >= _typeId.Count || target < 0 || target >= _typeId.Count)
+        {
+            return 100;
+        }
+
+        return PercentAgainst(GetWeapon(_typeId[attacker])?.WeaponClass ?? -1, target);
+    }
+
+    /// <summary>True when a unit's weapon can hurt another unit at all.</summary>
+    public bool CanHarm(int attacker, int target) => DamagePercent(attacker, target) > 0;
+
+    /// <summary>True for a bomber with no bombs left, on its way home to load more.</summary>
+    public bool IsOutOfBombs(int unit) => _outOfBombs.Contains(unit);
+
+    private int PercentAgainst(int weaponClass, int target)
+    {
+        if (_damagePercent is null || weaponClass < 0 || weaponClass >= _damagePercent.GetLength(1))
+        {
+            return 100;
+        }
+
+        int family = GetWeapon(_typeId[target])?.Family ?? -1;
+        if (family < 0 || family >= _damagePercent.GetLength(0))
+        {
+            return 100;
+        }
+
+        return _damagePercent[family, weaponClass];
+    }
+
+    private static int Scaled(int amount, int percent) => percent <= 0 ? 0 : Math.Max(1, (int)((long)amount * percent / 100));
+
+    /// <summary>
+    /// How close to its target a bomber starts its stick: the bombs keep the plane's speed as they
+    /// fall, so they are let go before the plane is over the target.
+    /// </summary>
+    private Fix64 BombLead(int unit)
+    {
+        WeaponInfo? weapon = GetWeapon(_typeId[unit]);
+        Fix64 speed = _speedPerTick[unit] * PlaneSpeedFactor;
+        int shots = Math.Max(1, weapon?.ShotsPerAttack ?? 1);
+        // The middle of the stick lands on the target.
+        return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks * (shots - 1) / 2));
+    }
+
+    /// <summary>True for a unit of a type that drops bombs.</summary>
+    public bool IsBomber(int unit) => unit >= 0 && unit < _typeId.Count && GetWeapon(_typeId[unit]) is { Bomber: true };
+
+    /// <summary>A bomber starts dropping its stick of bombs.</summary>
+    private void StartBombRun(int unit, int target)
+    {
+        WeaponInfo weapon = GetWeapon(_typeId[unit]) ?? default;
+        _bombRuns[unit] = (Math.Max(1, weapon.ShotsPerAttack), Tick, target);
+    }
+
+    /// <summary>Bombers on a run let go of their next bomb; a bomber that has dropped them all goes home for more, unless it can make several runs.</summary>
+    private void StepBombRuns()
+    {
+        if (_bombRuns.Count == 0)
+        {
+            return;
+        }
+
+        foreach (int unit in new List<int>(_bombRuns.Keys))
+        {
+            (int left, int next, int target) = _bombRuns[unit];
+            if (!_alive[unit] || _landedAt.ContainsKey(unit))
+            {
+                _bombRuns.Remove(unit);
+                continue;
+            }
+
+            if (Tick < next)
+            {
+                continue;
+            }
+
+            DropBomb(unit, target);
+            if (left > 1)
+            {
+                _bombRuns[unit] = (left - 1, Tick + BombGapTicks, target);
+                continue;
+            }
+
+            _bombRuns.Remove(unit);
+            if (GetWeapon(_typeId[unit]) is not { MultipleRuns: true } && IsPlane(unit))
+            {
+                _outOfBombs.Add(unit);
+            }
+        }
+    }
+
+    /// <summary>One bomb leaves the plane and falls ahead of it, keeping the plane's speed.</summary>
+    private void DropBomb(int unit, int target)
+    {
+        var heading = new FixVector2(_facingX[unit], _facingY[unit]);
+        Fix64 length = heading.Length;
+        Fix64 speed = _speedPerTick[unit] * PlaneSpeedFactor;
+        Fix64 dx = length > Fix64.Zero ? heading.X / length * speed * Fix64.FromInt(BombFallTicks) : Fix64.Zero;
+        Fix64 dy = length > Fix64.Zero ? heading.Y / length * speed * Fix64.FromInt(BombFallTicks) : Fix64.Zero;
+        FixVector2 landing = KeepOnMap(_x[unit] + dx, _y[unit] + dy);
+        WeaponInfo weapon = GetWeapon(_typeId[unit]) ?? default;
+        _projectiles.Add(new Projectile(unit, target >= 0 ? target : unit, _projectileType[unit], new FixVector2(_x[unit], _y[unit]), Tick, Tick + BombFallTicks, AttackOf(unit))
+        {
+            TargetAt = landing,
+            Dropped = true,
+            WeaponClass = weapon.WeaponClass,
+            BlastRadius = Fix64.Max(weapon.BlastRadius, Fix64.FromRatio(1, 2)),
+            BlastEdgePercent = weapon.BlastEdgePercent,
+            Owner = _owner[unit],
+        });
+    }
+
+    /// <summary>
+    /// A blast where a shot lands: every unit of another side within its radius is hurt, fully at the
+    /// centre and less toward the rim, by as much as the weapon class may hurt its family. Units of the
+    /// shooter's side are spared (my choice until it is known how the original game does it).
+    /// </summary>
+    private void Blast(Projectile shot, FixVector2 centre)
+    {
+        Fix64 radius = shot.BlastRadius;
+        _hitter = shot.Shooter;
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            if (!_alive[other] || _owner[other] == NeutralPlayer || AreAllies(_owner[other], shot.Owner) || _landedAt.ContainsKey(other))
+            {
+                continue;
+            }
+
+            Fix64 dx = DeltaX(centre.X, _x[other]);
+            Fix64 dy = DeltaY(centre.Y, _y[other]);
+            Fix64 reach = radius + _radius[other];
+            Fix64 squared = (dx * dx) + (dy * dy);
+            if (squared > reach * reach)
+            {
+                continue;
+            }
+
+            int percent = PercentAgainst(shot.WeaponClass, other);
+            if (percent <= 0)
+            {
+                continue;
+            }
+
+            Fix64 gap = Fix64.Max(Fix64.Zero, new FixVector2(dx, dy).Length - _radius[other]);
+            int outward = radius > Fix64.Zero ? (Fix64.Min(Fix64.One, gap / radius) * Fix64.FromInt(100)).FloorToInt() : 0;
+            int falloff = 100 - ((100 - shot.BlastEdgePercent) * outward / 100);
+            Damage(other, Scaled(Scaled(shot.Damage, percent), falloff));
+        }
+
+        _hitter = -1;
+    }
+
+    /// <summary>True when a target this far off is inside the unit's shortest firing range.</summary>
+    private bool TooClose(int unit, Fix64 gap) =>
+        !IsAircraft(unit) && GetWeapon(_typeId[unit]) is { } weapon && weapon.MinimumRange > Fix64.Zero && gap < weapon.MinimumRange;
+
+    /// <summary>A gun too close to its target pulls back straight away from it until it can fire. False when it cannot move.</summary>
+    private bool BackOff(int unit, int target, FixVector2 delta)
+    {
+        if (_speedPerTick[unit] <= Fix64.Zero || GetStance(unit) == UnitStance.StandGround)
+        {
+            return false;
+        }
+
+        if (_repathLeft[unit] > 0 && IsMoving(unit))
+        {
+            _repathLeft[unit]--;
+            return true;
+        }
+
+        _repathLeft[unit] = ChaseRepathTicks;
+        Fix64 length = delta.Length;
+        Fix64 away = (GetWeapon(_typeId[unit])?.MinimumRange ?? Fix64.Zero) + _radius[target] + Fix64.One;
+        FixVector2 from = length > Fix64.Zero
+            ? new FixVector2(-delta.X / length, -delta.Y / length)
+            : new FixVector2(Fix64.Zero, -Fix64.One);
+        FixVector2 to = KeepOnMap(_x[target] + (from.X * away), _y[target] + (from.Y * away));
+        return TryPathTo(unit, to.X.FloorToInt(), to.Y.FloorToInt());
+    }
+
+    /// <summary>A blast made at once by a weapon without a shot.</summary>
+    private Projectile BlastOf(int unit, int target, int damage, WeaponInfo weapon) =>
+        new(unit, target, 0, new FixVector2(_x[unit], _y[unit]), Tick, Tick, damage)
+        {
+            WeaponClass = weapon.WeaponClass,
+            BlastRadius = weapon.BlastRadius,
+            BlastEdgePercent = weapon.BlastEdgePercent,
+            Owner = _owner[unit],
+        };
+
+    private void MixWeaponState(Action<long> mix)
+    {
+        foreach ((int unit, (int left, int next, int target) run) in _bombRuns)
+        {
+            mix(unit);
+            mix(run.left);
+            mix(run.next);
+            mix(run.target);
+        }
+
+        foreach (int unit in _outOfBombs)
+        {
+            mix(unit);
+        }
+    }
+}

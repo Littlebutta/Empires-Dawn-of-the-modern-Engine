@@ -551,6 +551,51 @@ public partial class AssetBrowser : Control
         {
             GD.PushWarning($"Object tables could not be read: {ex.Message}");
         }
+
+        int[,]? damage = null;
+        try
+        {
+            if (_fileSystem.TryGetFile("db/dbfamily.dat", out GameFile? familyFile))
+            {
+                damage = FamilyTable.ReadDamagePercent(_fileSystem.ReadAllBytes(familyFile));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Family damage table could not be read: {ex.Message}");
+        }
+
+        _terrainView.SetCombatTables(damage, WeaponFor);
+    }
+
+    /// <summary>
+    /// How an object type fights and is hurt, from the object table: its family (row of the family
+    /// damage table), its weapon class (column), the blast of its shots, and for bombers the bombs
+    /// dropped on each pass.
+    /// </summary>
+    private OpenEDMW.Sim.WeaponInfo? WeaponFor(int typeId)
+    {
+        if (_objectsById is null || !_objectsById.TryGetValue(typeId, out GameObject? item))
+        {
+            return null;
+        }
+
+        // Aircraft whose shot falls on what is below them: every bomber, the B-29 and the Zeppelin.
+        bool bomber = item.Flies && item.Attack > 0 && item.ProjectileId > 0 && item.AttackRange <= 2f;
+        float edge = item.BlastEdgeShare > 0f ? item.BlastEdgeShare : 0.5f;
+        // The blast is the shooter's (+144); a shot with a blast of its own (the Molotov cocktail) keeps it when the shooter names none.
+        float blast = item.BlastRadius > 0f ? item.BlastRadius
+            : item.ProjectileId > 0 && _objectsById.TryGetValue(item.ProjectileId, out GameObject? shot) ? shot.BlastRadius : 0f;
+        return new OpenEDMW.Sim.WeaponInfo(
+            item.FamilyId,
+            item.Attack > 0 ? item.WeaponClass : -1,
+            OpenEDMW.Sim.Fix64.FromFloatData(item.Attack > 0 ? blast : 0f),
+            (int)Math.Round(edge * 100f),
+            bomber ? Math.Max(1, item.ShotsPerAttack) : 1,
+            bomber,
+            // The manual: the B-17 Flying Fortress is "able to make multiple bombing runs on the same flight".
+            bomber && item.Name.Contains("B-17", StringComparison.Ordinal),
+            OpenEDMW.Sim.Fix64.FromFloatData(item.MinimumRange));
     }
 
     /// <summary>Follows object type, graphic entry and unit definition to the model.</summary>

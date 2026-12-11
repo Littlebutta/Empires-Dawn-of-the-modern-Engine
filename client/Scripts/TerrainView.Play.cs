@@ -537,6 +537,8 @@ public partial class TerrainView
         {
             _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
         }
+
+        DefineCombat(_world);
         _nodeObjects.Clear();
         _nodeShown.Clear();
         _farmPlotsShown = 0;

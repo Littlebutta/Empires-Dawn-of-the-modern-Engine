@@ -70,6 +70,24 @@ public sealed record GameObject(
     /// <summary>The amount that goes with <see cref="YieldKind"/> (+416): 10 food per payment for the warehouse, 90000 food in a farm plot.</summary>
     public float YieldAmount { get; init; }
 
+    /// <summary>+228: weapon class, the column of the family damage table (dbfamily) its attacks use.</summary>
+    public int WeaponClass { get; init; }
+
+    /// <summary>
+    /// +144: radius in tiles of the blast its attack makes (B-17 1.4, artillery 1.6, B-29 3.5, battleships 1;
+    /// 0 for weapons that hurt only their target).
+    /// </summary>
+    public float BlastRadius { get; init; }
+
+    /// <summary>+872: 0.25 on most weapons with a blast; read as the share of damage dealt at the blast's rim (a guess).</summary>
+    public float BlastEdgeShare { get; init; }
+
+    /// <summary>+540: bombs a bomber drops on one pass (B-17 and Caproni 8, Heinkel 4, Lancaster 3, Katyusha 12 rockets).</summary>
+    public int ShotsPerAttack { get; init; }
+
+    /// <summary>+128: probably the shortest range it can fire at, in tiles (2 or 3 for siege guns and artillery).</summary>
+    public float MinimumRange { get; init; }
+
     /// <summary>True when the object cannot move.</summary>
     public bool IsStationary => Speed <= 0f;
 }
@@ -89,6 +107,11 @@ public static class GameObjectTable
     private const int ReloadOffset = 140;
     private const int AttackOffset = 196;
     private const int ProjectileOffset = 224;
+    private const int WeaponClassOffset = 228;
+    private const int BlastRadiusOffset = 144;
+    private const int BlastEdgeOffset = 872;
+    private const int ShotsPerAttackOffset = 540;
+    private const int MinimumRangeOffset = 128;
     private const int YieldKindOffset = 412;
     private const int YieldAmountOffset = 416;
     private const int FootprintXOffset = 520;
@@ -146,9 +169,17 @@ public static class GameObjectTable
                 Flies = BinaryPrimitives.ReadInt32LittleEndian(bytes[FliesOffset..]) == 1,
                 FuelSeconds = BinaryPrimitives.ReadInt32LittleEndian(bytes[FuelOffset..]),
                 ModeChangeId = BinaryPrimitives.ReadInt32LittleEndian(bytes[ModeChangeOffset..]),
+                WeaponClass = BinaryPrimitives.ReadInt32LittleEndian(bytes[WeaponClassOffset..]),
+                BlastRadius = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastRadiusOffset..])),
+                BlastEdgeShare = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastEdgeOffset..])),
+                ShotsPerAttack = BinaryPrimitives.ReadInt32LittleEndian(bytes[ShotsPerAttackOffset..]),
+                MinimumRange = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[MinimumRangeOffset..])),
             });
         }
 
         return objects;
     }
+
+    /// <summary>A float field that holds a small distance or share; anything else (an int in that slot) reads as 0.</summary>
+    private static float Sane(float value) => float.IsFinite(value) && value > 0f && value < 100f ? value : 0f;
 }

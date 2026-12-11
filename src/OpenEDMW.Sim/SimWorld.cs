@@ -786,6 +786,7 @@ public sealed partial class SimWorld
         SeparateUnits();
 
         StepMissiles();
+        StepBombRuns();
         LandProjectiles();
         StepStorms();
         StepPowers();
@@ -839,6 +840,7 @@ public sealed partial class SimWorld
         MixQueueState(Mix);
         MixMissileState(Mix);
         MixHerdState(Mix);
+        MixWeaponState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1039,7 +1041,8 @@ public sealed partial class SimWorld
                             && _owner[unit] == command.PlayerId
                             && _attackDamage[unit] > 0
                             && unit != command.TargetUnitId
-                            && IsAlive(command.TargetUnitId))
+                            && IsAlive(command.TargetUnitId)
+                            && CanHarm(unit, command.TargetUnitId))
                         {
                             _toldToAttack.Add(unit);
                             _target[unit] = command.TargetUnitId;
@@ -1367,6 +1370,13 @@ public sealed partial class SimWorld
             _repathLeft[unit] = 0;
         }
 
+        if (target >= 0 && !CanHarm(unit, target))
+        {
+            // The tables say this weapon cannot hurt that kind of unit (a tank against a plane).
+            target = -1;
+            _target[unit] = -1;
+        }
+
         if (target < 0 || IsPanicked(unit))
         {
             _swingLeft[unit] = 0;
@@ -1375,6 +1385,18 @@ public sealed partial class SimWorld
 
         var delta = new FixVector2(DeltaX(_x[unit], _x[target]), DeltaY(_y[unit], _y[target]));
         Fix64 gap = delta.Length - _radius[target];
+        if (TooClose(unit, gap))
+        {
+            // Inside the gun's shortest range: it cannot fire; it backs off if it can, else it looks elsewhere.
+            _swingLeft[unit] = 0;
+            if (!BackOff(unit, target, delta))
+            {
+                _target[unit] = -1;
+            }
+
+            return;
+        }
+
         if (_swingLeft[unit] > 0)
         {
             // A swing under way goes on while the target stays roughly within reach; a target that got
@@ -1402,7 +1424,7 @@ public sealed partial class SimWorld
             engage = Fix64.Max(engage / Fix64.FromInt(2), engage - drift);
         }
 
-        if (IsPlane(unit) && gap <= _attackRange[unit])
+        if (IsPlane(unit) && gap <= (IsBomber(unit) ? Fix64.Max(_attackRange[unit], BombLead(unit)) : _attackRange[unit]))
         {
             StrafeRun(unit, target, delta, gap);
             return;
@@ -1473,11 +1495,33 @@ public sealed partial class SimWorld
     private void Strike(int unit, int target, Fix64 gap)
     {
         _cooldownLeft[unit] = _cooldownTicks[unit];
+        WeaponInfo? weapon = GetWeapon(_typeId[unit]);
+        if (weapon is { Bomber: true } && IsAircraft(unit))
+        {
+            // Bombers let go of a stick of bombs that fall on whatever lies below.
+            if (!_bombRuns.ContainsKey(unit) && !_outOfBombs.Contains(unit))
+            {
+                StartBombRun(unit, target);
+            }
+
+            return;
+        }
+
+        Fix64 blast = weapon?.BlastRadius ?? Fix64.Zero;
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
             _hitter = unit;
             int blow = HerdBlow(unit, target, AttackOf(unit));
-            Damage(target, blow);
+            if (blast > Fix64.Zero)
+            {
+                // A weapon with a blast but no shot (flames, a charge) hurts all around the target.
+                Blast(BlastOf(unit, target, blow, weapon!.Value), new FixVector2(_x[target], _y[target]));
+            }
+            else
+            {
+                Damage(target, Scaled(blow, DamagePercent(unit, target)));
+            }
+
             AfterHerdBlow(unit, target, blow);
             _hitter = -1;
             return;
@@ -1487,6 +1531,10 @@ public sealed partial class SimWorld
         _projectiles.Add(new Projectile(unit, target, _projectileType[unit], new FixVector2(_x[unit], _y[unit]), Tick, Tick + flight, AttackOf(unit))
         {
             TargetAt = new FixVector2(_x[target], _y[target]),
+            WeaponClass = weapon?.WeaponClass ?? -1,
+            BlastRadius = blast,
+            BlastEdgePercent = weapon?.BlastEdgePercent ?? 100,
+            Owner = _owner[unit],
         });
     }
 
@@ -1507,10 +1555,16 @@ public sealed partial class SimWorld
             Projectile shot = _projectiles[i];
             if (shot.ArriveTick <= Tick)
             {
-                if (_alive[shot.Target] && !Misses(shot))
+                if (shot.Dropped || shot.BlastRadius > Fix64.Zero)
+                {
+                    // Bombs burst where they fall; shells with a blast burst on their target, or where it stood.
+                    bool hit = !shot.Dropped && _alive[shot.Target] && !Misses(shot);
+                    Blast(shot, hit ? new FixVector2(_x[shot.Target], _y[shot.Target]) : shot.TargetAt);
+                }
+                else if (_alive[shot.Target] && !Misses(shot))
                 {
                     _hitter = shot.Shooter;
-                    Damage(shot.Target, shot.Damage);
+                    Damage(shot.Target, Scaled(shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)));
                     _hitter = -1;
                 }
                 else if (_alive[shot.Target] && _burstingShots.Contains(shot.Type)
@@ -1518,7 +1572,7 @@ public sealed partial class SimWorld
                 {
                     // A shell that lands beside its target still hurts it with its blast.
                     _hitter = shot.Shooter;
-                    Damage(shot.Target, Math.Max(1, shot.Damage / 2));
+                    Damage(shot.Target, Math.Max(1, Scaled(shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)) / 2));
                     _hitter = -1;
                 }
 
@@ -1549,7 +1603,13 @@ public sealed partial class SimWorld
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other))
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other)
+                || !CanHarm(unit, other))
+            {
+                continue;
+            }
+
+            if (!canWalk && TooClose(unit, new FixVector2(DeltaX(_x[unit], _x[other]), DeltaY(_y[unit], _y[other])).Length - _radius[other]))
             {
                 continue;
             }
