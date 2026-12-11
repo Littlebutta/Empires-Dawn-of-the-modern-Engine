@@ -54,7 +54,7 @@ public sealed partial class SkirmishMap
     // Painting.rmv), and the small patches laid over it: (ground, noise spacing, threshold of 1023).
     private static readonly MapGround[] GrassBases = { MapGround.GrassBase2, MapGround.GrassBase, MapGround.GrassBase, MapGround.GrassDying };
     private static readonly MapGround[] ColdBases = { MapGround.GrassDying, MapGround.GrassBase2, MapGround.GrassDying };
-    private static readonly MapGround[] DryBases = { MapGround.GrassDying, MapGround.SandGrassy, MapGround.GrassDying };
+    private static readonly MapGround[] DryBases = { MapGround.GrassDying, MapGround.GrassBase2, MapGround.GrassDying };
     private static readonly MapGround[] DesertBases = { MapGround.SandRipple, MapGround.SandBase, MapGround.SandCracked };
 
     private static readonly (MapGround Ground, int Spacing, int Above)[] GrassAccents =
@@ -71,8 +71,7 @@ public sealed partial class SkirmishMap
 
     private static readonly (MapGround Ground, int Spacing, int Above)[] DryAccents =
     {
-        (MapGround.SandTallGrass, 5, 800), (MapGround.GrassTall, 6, 820), (MapGround.GrassPatch, 4, 860), (MapGround.SandRocky, 6, 870),
-        (MapGround.SandWildFlowers, 5, 900),
+        (MapGround.GrassTall, 6, 800), (MapGround.GrassPatch, 4, 850), (MapGround.GrassDirt, 6, 870), (MapGround.GrassRocks, 6, 890),
     };
 
     private static readonly (MapGround Ground, int Spacing, int Above)[] DesertAccents =
@@ -110,7 +109,7 @@ public sealed partial class SkirmishMap
         int seaSeed = random.Next(1 << 20);
         int roll = random.Next(100);
         IsDesertMap = !Wraps && (roll < 30 || Type == SkirmishMapType.CaspianSea && roll < 70);
-        int baseTemperature = IsDesertMap ? 880 : 520;
+        int baseTemperature = IsDesertMap ? 900 : 450;
         _ground = new byte[PointsPerSide * PointsPerSide];
         _climate = new byte[PointsPerSide * PointsPerSide];
         for (int row = 0; row < PointsPerSide; row++)
@@ -131,7 +130,9 @@ public sealed partial class SkirmishMap
                 }
                 else
                 {
-                    temperature = baseTemperature + ((Fractal(temperatureSeed, c, r, 40) - 512) * 9 / 10);
+                    // A normal map keeps one climate: green land with drier and lusher parts, or a desert.
+                    // Sand turning up in odd places away from the coast looked wrong.
+                    temperature = baseTemperature + ((Fractal(temperatureSeed, c, r, 40) - 512) * 2 / 5);
                 }
 
                 temperature += (Noise(temperatureSeed + 13, c, r, 3) - 512) / 6;
@@ -189,10 +190,10 @@ public sealed partial class SkirmishMap
                         continue;
                     }
 
-                    bool dry = (MapClimate)_climate[index] is MapClimate.Dry or MapClimate.Desert;
+                    bool desert = (MapClimate)_climate[index] == MapClimate.Desert;
                     MapGround ground = floor == MapGround.Undergrowth
-                        ? (dry ? MapGround.SandGrassy : MapGround.Undergrowth)
-                        : dry ? MapGround.SandCracked : floor;
+                        ? (desert ? MapGround.SandGrassy : MapGround.Undergrowth)
+                        : desert ? MapGround.SandCracked : floor;
                     _ground[index] = (byte)ground;
                 }
             }
@@ -244,18 +245,15 @@ public sealed partial class SkirmishMap
 
         if (DistanceToStart(column, row) <= StartFlatRadius + 1)
         {
-            return dry ? MapGround.SandBase : Noise(detailSeed, c, r, 5) > 560 ? MapGround.GrassBase2 : MapGround.GrassBase;
+            return climate == MapClimate.Desert ? MapGround.SandBase : Noise(detailSeed, c, r, 5) > 560 ? MapGround.GrassBase2 : MapGround.GrassBase;
         }
 
-        if (height > 1900 && Noise(detailSeed + 29, c, r, 4) > 380)
+        if (height > 1500)
         {
-            // Stony hilltops, in patches.
-            return dry ? MapGround.SandRocky : MapGround.GrassRocks;
-        }
-
-        if (_sand[(row * PointsPerSide) + column] && climate == MapClimate.Temperate)
-        {
-            return MapGround.SandGrassy;
+            // Mountains are earth and rock, never sand, whatever the climate below.
+            return climate is MapClimate.Desert or MapClimate.Dry || Noise(detailSeed + 29, c, r, 5) > 560
+                ? MapGround.GrassDirt
+                : height > 2200 ? MapGround.GrassRocks : MapGround.GrassDying;
         }
 
         // Small patches first (flowers, ferns, rocks, cacti), each from a noise field of its own,
