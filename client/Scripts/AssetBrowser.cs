@@ -1227,6 +1227,7 @@ public partial class AssetBrowser : Control
             GD.Print(PlayRecordedGame(replay) ? $"Replay check: playing {replay}" : $"Replay check: cannot play '{replay}'");
         }
 
+        _terrainView.Profiling = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--profile");
         _terrainView.Spectate = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--spectate");
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--action"))
         {

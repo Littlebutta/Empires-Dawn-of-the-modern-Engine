@@ -254,6 +254,60 @@ public partial class TerrainView
         set => _gameSpeed = Math.Clamp(value, 0, GameSpeeds.Count - 1);
     }
 
+    /// <summary>True when each frame's parts are timed and printed every two seconds (the --profile check).</summary>
+    public bool Profiling { get; set; }
+
+    private readonly System.Diagnostics.Stopwatch _profileWatch = new();
+    private readonly Dictionary<string, double> _profileTotals = new();
+    private double _profileSeconds;
+    private int _profileFrames;
+
+    private void ProfileStart()
+    {
+        if (Profiling)
+        {
+            _profileWatch.Restart();
+        }
+    }
+
+    private void ProfileEnd(string name)
+    {
+        if (Profiling)
+        {
+            _profileTotals[name] = _profileTotals.GetValueOrDefault(name) + _profileWatch.Elapsed.TotalMilliseconds;
+        }
+    }
+
+    /// <summary>Every two seconds of play, prints the frame rate and the parts that took longest per frame.</summary>
+    private void ProfileFrame(double delta)
+    {
+        if (!Profiling)
+        {
+            return;
+        }
+
+        _profileFrames++;
+        _profileSeconds += delta;
+        if (_profileSeconds < 2.0)
+        {
+            return;
+        }
+
+        var parts = new List<KeyValuePair<string, double>>(_profileTotals);
+        parts.Sort((a, b) => b.Value.CompareTo(a.Value));
+        var text = new System.Text.StringBuilder();
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"Profile at tick {_world?.Tick}: {_profileFrames / _profileSeconds:0.0} frames/s, {_playUnits.Count} units, ms per frame:");
+        for (int i = 0; i < Math.Min(8, parts.Count); i++)
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $" {parts[i].Key} {parts[i].Value / _profileFrames:0.00}");
+        }
+
+        GD.Print(text.ToString());
+        _profileTotals.Clear();
+        _profileFrames = 0;
+        _profileSeconds = 0.0;
+    }
+
     public override void _Process(double delta)
     {
         if (_world is null || !IsVisibleInTree())
@@ -261,8 +315,12 @@ public partial class TerrainView
             return;
         }
 
+        ProfileStart();
         PanWithKeys((float)delta);
+        ProfileEnd("PanWithKeys");
+        ProfileStart();
         UpdateDayNight();
+        ProfileEnd("UpdateDayNight");
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
@@ -271,7 +329,10 @@ public partial class TerrainView
         bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
-            if (!StepWorld())
+            ProfileStart();
+            bool stepped = StepWorld();
+            ProfileEnd("StepWorld");
+            if (!stepped)
             {
                 _tickAccumulator = Math.Min(_tickAccumulator, TickSeconds);
                 stalled = true;
@@ -279,13 +340,27 @@ public partial class TerrainView
             }
 
             _tickAccumulator -= TickSeconds;
+            ProfileStart();
             NetworkTickDone();
+            ProfileEnd("NetworkTickDone");
+            ProfileStart();
             RunComputerPlayers();
+            ProfileEnd("RunComputerPlayers");
+            ProfileStart();
             StepTechTest();
+            ProfileEnd("StepTechTest");
+            ProfileStart();
             StepWallTest();
+            ProfileEnd("StepWallTest");
+            ProfileStart();
             StepAirTest();
+            ProfileEnd("StepAirTest");
+            ProfileStart();
             StepMissileTest();
+            ProfileEnd("StepMissileTest");
+            ProfileStart();
             StepMoveTest();
+            ProfileEnd("StepMoveTest");
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
@@ -298,29 +373,71 @@ public partial class TerrainView
                 }
             }
 
+            ProfileStart();
             AddTrainedUnits();
+            ProfileEnd("AddTrainedUnits");
+            ProfileStart();
             ShowConvertedUnits();
+            ProfileEnd("ShowConvertedUnits");
+            ProfileStart();
             LeaveTracks();
+            ProfileEnd("LeaveTracks");
+            ProfileStart();
             UpdateConstruction();
+            ProfileEnd("UpdateConstruction");
+            ProfileStart();
             WatchEpoch();
+            ProfileEnd("WatchEpoch");
         }
 
+        ProfileStart();
         UpdateWalls();
+        ProfileEnd("UpdateWalls");
+        ProfileStart();
         UpdateRoads();
+        ProfileEnd("UpdateRoads");
+        ProfileStart();
         UpdateNetworkLabel(delta, stalled);
+        ProfileEnd("UpdateNetworkLabel");
+        ProfileStart();
         UpdateMatchEnd();
+        ProfileEnd("UpdateMatchEnd");
+        ProfileStart();
         UpdateFogView();
+        ProfileEnd("UpdateFogView");
+        ProfileStart();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        ProfileEnd("DrawUnits");
+        ProfileStart();
         ShowMissileBursts();
+        ProfileEnd("ShowMissileBursts");
+        ProfileStart();
         DrawBarrenGround();
+        ProfileEnd("DrawBarrenGround");
+        ProfileStart();
         DrawShots((float)(_tickAccumulator / TickSeconds));
+        ProfileEnd("DrawShots");
+        ProfileStart();
         StepFlashes((float)delta);
+        ProfileEnd("StepFlashes");
+        ProfileStart();
         StepEffects((float)delta);
+        ProfileEnd("StepEffects");
+        ProfileStart();
         UpdateAmbience(delta);
+        ProfileEnd("UpdateAmbience");
+        ProfileStart();
         UpdateRallyFlag(delta);
+        ProfileEnd("UpdateRallyFlag");
+        ProfileStart();
         UpdateMoveArrows(delta);
+        ProfileEnd("UpdateMoveArrows");
+        ProfileStart();
         UpdatePointer(delta);
+        ProfileEnd("UpdatePointer");
+        ProfileStart();
         FadeTracks(delta);
+        ProfileEnd("FadeTracks");
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
             PlayUnit followed = _playUnits[_followUnit];
@@ -329,12 +446,24 @@ public partial class TerrainView
             UpdateCamera();
         }
 
+        ProfileStart();
         DrawSelection();
+        ProfileEnd("DrawSelection");
+        ProfileStart();
         DrawHealthBars();
+        ProfileEnd("DrawHealthBars");
+        ProfileStart();
         ShowFarmPlots();
+        ProfileEnd("ShowFarmPlots");
+        ProfileStart();
         ShowChopping(delta);
+        ProfileEnd("ShowChopping");
+        ProfileStart();
         HideEmptyNodes();
+        ProfileEnd("HideEmptyNodes");
+        ProfileStart();
         UpdateTrainPanel();
+        ProfileEnd("UpdateTrainPanel");
         if (_labelTick != _world.Tick)
         {
             _labelTick = _world.Tick;
@@ -347,7 +476,10 @@ public partial class TerrainView
             _orderMarker.Visible = _orderMarkerTime > 0;
         }
 
+        ProfileStart();
         SyncGlobe();
+        ProfileEnd("SyncGlobe");
+        ProfileFrame(delta);
     }
 
     /// <summary>
