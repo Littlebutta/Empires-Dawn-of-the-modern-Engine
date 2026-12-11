@@ -120,7 +120,12 @@ public partial class TerrainView
         {
             Vector2 tile = ToVector(at);
             float size = _typeNames.TryGetValue(typeId, out string? name) && name.Contains("V2", StringComparison.OrdinalIgnoreCase) ? 4f : 2.5f;
-            ShowExplosion(ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y)), size);
+            Vector3 burst = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y));
+            if (!PlayImpactEffects(typeId, burst, size))
+            {
+                ShowExplosion(burst, size);
+            }
+
             Sounds?.Play("exp-large 1");
         }
 

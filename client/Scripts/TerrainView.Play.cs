@@ -299,6 +299,7 @@ public partial class TerrainView
         DrawBarrenGround();
         DrawShots((float)(_tickAccumulator / TickSeconds));
         StepFlashes((float)delta);
+        StepEffects((float)delta);
         UpdateAmbience(delta);
         UpdateRallyFlag(delta);
         UpdateMoveArrows(delta);
@@ -558,6 +559,7 @@ public partial class TerrainView
         }
 
         _playUnits.Clear();
+        ClearUnitEffects();
         _selected.Clear();
         foreach (PlacedGroup group in _placedGroups)
         {
@@ -659,6 +661,7 @@ public partial class TerrainView
         _infoLabel.Visible = true;
         _followUnit = -1;
         _playUnits.Clear();
+        ClearUnitEffects();
         _selected.Clear();
         _selectionNode?.QueueFree();
         _selectionNode = null;
@@ -1298,6 +1301,7 @@ public partial class TerrainView
                 continue;
             }
 
+            StepUnitEffects(unit, id, (float)delta);
             if (unit.Building)
             {
                 if (!_world.IsAlive(id))

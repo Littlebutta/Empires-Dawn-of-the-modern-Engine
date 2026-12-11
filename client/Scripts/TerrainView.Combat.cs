@@ -244,9 +244,16 @@ public partial class TerrainView
         // Shots that were in the air last frame and are gone now have landed: shells burst.
         foreach (((int Shooter, int Launch) key, (Vector3 End, Vector3 Aimed, int Type, int Target, float Size) landed) in _shotsBefore)
         {
-            if (!_shotsNow.ContainsKey(key) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
+            if (_shotsNow.ContainsKey(key))
             {
-                Vector3 at = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing ? landed.Aimed : landed.End;
+                continue;
+            }
+
+            Vector3 at = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing ? landed.Aimed : landed.End;
+            // The shot's own impact effects from its unit file (an arrow's puff of dust, a bomb's
+            // blast, the atomic bomb's mushroom cloud); the hand-made burst for shells without any.
+            if (!PlayImpactEffects(landed.Type, at, landed.Size) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
+            {
                 float size = landed.Size > 0f ? landed.Size : landed.Type is DirectShellType or LobbedShellType ? 1f : 0.75f;
                 ShowExplosion(at, size);
             }

@@ -77,6 +77,9 @@ public sealed record SceneryModel(
 
     /// <summary>The type the Change Mode action turns this one into; 0 when none.</summary>
     public int ModeChangeId { get; init; }
+
+    /// <summary>The effects its unit file attaches to events (firing, hits, death, moving, burning).</summary>
+    public IReadOnlyList<OpenEDMW.Assets.Units.UnitEffect> Effects { get; init; } = Array.Empty<OpenEDMW.Assets.Units.UnitEffect>();
 }
 
 /// <summary>

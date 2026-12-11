@@ -637,6 +637,7 @@ public partial class AssetBrowser : Control
                 AnimationRange farm = default;
                 IReadOnlyList<string> attackSounds = Array.Empty<string>();
                 IReadOnlyList<string> moveSounds = Array.Empty<string>();
+                IReadOnlyList<UnitEffect> effects = Array.Empty<UnitEffect>();
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
                 {
@@ -651,6 +652,7 @@ public partial class AssetBrowser : Control
                     death = unit.Death;
                     attackSounds = unit.AttackSounds.ToArray();
                     moveSounds = unit.MoveSounds.ToArray();
+                    effects = unit.Effects;
                     if (item.FamilyId == CitizenFamilyId)
                     {
                         carryWalk = unit.CarryWalk;
@@ -674,6 +676,7 @@ public partial class AssetBrowser : Control
                     {
                         AttackSounds = attackSounds,
                         MoveSounds = moveSounds,
+                        Effects = effects,
                         ReloadSeconds = item.ReloadSeconds,
                         ProjectileId = item.ProjectileId,
                         Farm = farm,
@@ -734,6 +737,25 @@ public partial class AssetBrowser : Control
         catch (Exception ex) when (ex is IOException or InvalidDataException)
         {
             GD.PushWarning($"Unit file {unitFileName} could not be loaded: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>One of the game's effect files by name (no folder or extension); null when the install has none.</summary>
+    private EffectDefinition? ReadEffectFile(string effectName)
+    {
+        if (_fileSystem is null || !_fileSystem.TryGetFile($"effects/{effectName}.edf", out GameFile? effectFile))
+        {
+            return null;
+        }
+
+        try
+        {
+            return EffectDefinition.Read(_fileSystem.ReadAllBytes(effectFile));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Effect {effectName} could not be read: {ex.Message}");
             return null;
         }
     }
@@ -1402,6 +1424,7 @@ public partial class AssetBrowser : Control
         string? frameText = GetArgument("--frames=");
         int frames = int.TryParse(frameText, out int parsed) ? parsed : 20;
         string[] blast = (GetArgument("--hd-blast=") ?? string.Empty).Split(',');
+        string[] effectTest = (GetArgument("--play-effect=") ?? string.Empty).Split(',');
         for (int i = 0; i < frames; i++)
         {
             if (blast.Length >= 3 && i == Math.Max(0, frames - (blast.Length > 3 && int.TryParse(blast[3], out int before) ? before : 15))
@@ -1410,6 +1433,15 @@ public partial class AssetBrowser : Control
                 && float.TryParse(blast[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float blastSize))
             {
                 _terrainView.TestExplosion(blastColumn, blastRow, blastSize);
+            }
+
+            if (effectTest.Length >= 4 && i == Math.Max(0, frames - (effectTest.Length > 4 && int.TryParse(effectTest[4], out int effectBefore) ? effectBefore : 15))
+                && float.TryParse(effectTest[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float effectColumn)
+                && float.TryParse(effectTest[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float effectRow)
+                && float.TryParse(effectTest[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float effectScale))
+            {
+                float effectDistance = effectTest.Length > 5 && float.TryParse(effectTest[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float d) ? d : 30f;
+                GD.Print(_terrainView.TestEffect(effectTest[0], effectColumn, effectRow, effectScale, effectDistance));
             }
 
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -1424,6 +1456,11 @@ public partial class AssetBrowser : Control
         if (wallTest)
         {
             GD.Print(_terrainView.WallSummary());
+        }
+
+        if (effectTest.Length >= 4 || skirmishRequested)
+        {
+            GD.Print(_terrainView.EffectReport());
         }
 
         if (GetArgument("--tip-at=")?.Split(',') is [string tipX, string tipY]
