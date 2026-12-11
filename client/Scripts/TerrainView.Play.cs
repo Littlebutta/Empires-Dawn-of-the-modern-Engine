@@ -99,6 +99,15 @@ public partial class TerrainView
         /// <summary>Height the unit was last drawn at.</summary>
         public float ShownHeight { get; set; }
 
+        /// <summary>How far a plane leans into its turn, in radians (positive rolls to its left).</summary>
+        public float Bank { get; set; }
+
+        /// <summary>How far a plane's nose is up, in radians.</summary>
+        public float Pitch { get; set; }
+
+        /// <summary>The height a plane was drawn at last frame, to tip its nose as it climbs or sinks.</summary>
+        public float LastAltitude { get; set; } = float.NaN;
+
         /// <summary>When the unit's moving sound ends (seconds of the engine clock); a new one starts after it while it moves.</summary>
         public double MoveSoundEnds { get; set; }
 
@@ -256,6 +265,7 @@ public partial class TerrainView
             NetworkTickDone();
             RunComputerPlayers();
             StepTechTest();
+            StepAirTest();
             StepMoveTest();
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
@@ -989,13 +999,17 @@ public partial class TerrainView
         var ringMaterial = new StandardMaterial3D
         {
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = new Color(0.3f, 1f, 0.35f),
+            AlbedoColor = Colors.White,
+            VertexColorUseAsAlbedo = true,
             NoDepthTest = true,
         };
         ring.SurfaceSetMaterial(0, ringMaterial);
+
+        // Each ring is drawn in its owner's colour.
         _selectionRings = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseColors = true,
             Mesh = ring,
             InstanceCount = Math.Max(1, _playUnits.Count) + MaxTrainedUnits,
             VisibleInstanceCount = 0,
@@ -1287,6 +1301,45 @@ public partial class TerrainView
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             Vector2 step = unit.Current - unit.Previous;
             bool heavy = IsHeavyVehicle(unit.Group) && !aircraft;
+            if (aircraft && _world.IsPlane(id))
+            {
+                // A plane points where it flies and leans into its turns.
+                BankPlane(unit, id, (float)delta);
+                position += RecoilOffset(unit, id, delta);
+                if (_world.GetTarget(id) >= 0)
+                {
+                    PlayAttackSound(unit, id);
+                }
+
+                if (moving || step.LengthSquared() > 1e-8f)
+                {
+                    PlayMoveSound(unit);
+                }
+
+                unit.AnimationTime += delta;
+                if (IsUsable(unit.Group.Model.Walk, unit.Group.Model))
+                {
+                    // The propellers turn.
+                    ShowAnimation(unit, unit.Group.Model.Walk, unit.AnimationTime);
+                }
+                else
+                {
+                    ShowFrame(unit, IdleFrame(unit));
+                }
+
+                float altitude = UnitHeight(id, position, (float)delta);
+                float climb = float.IsNaN(unit.LastAltitude) || delta <= 0 ? 0f : (altitude - unit.LastAltitude) / (float)delta;
+                unit.LastAltitude = altitude;
+                unit.Pitch = Mathf.Lerp(unit.Pitch, Mathf.Clamp(climb * 0.25f, -0.35f, 0.35f), 1f - MathF.Exp(-(float)delta * 6f));
+                PlaceUnit(unit, position.X, position.Y, altitude, unit.Yaw);
+                if (_world.GetTarget(id) >= 0)
+                {
+                    ShowGunfire(unit, id, position, unit.ShownHeight);
+                }
+
+                continue;
+            }
+
             if (fighting && !unit.Group.HasTurret && _world.AimsGun(id))
             {
                 // A field gun's barrel is the gun: the whole piece turns as the simulation aims it.
@@ -1400,6 +1453,37 @@ public partial class TerrainView
         }
     }
 
+    /// <summary>Largest lean of a plane in a turn, in radians.</summary>
+    private const float MostBank = 0.9f;
+
+    /// <summary>
+    /// Points a plane along its flight path (the simulation's heading) and leans it into the turn
+    /// by how fast it is turning, easing in and out so it rolls rather than snaps.
+    /// </summary>
+    private void BankPlane(PlayUnit unit, int id, float delta)
+    {
+        if (_world is null || delta <= 0f)
+        {
+            return;
+        }
+
+        Vector2 heading = ToVector(_world.GetFacing(id));
+        if (heading.LengthSquared() < 1e-8f)
+        {
+            return;
+        }
+
+        float wanted = MathF.Atan2(-heading.X, heading.Y);
+        float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+        float follow = 1f - MathF.Exp(-delta * 8f);
+        float before = unit.Yaw;
+        unit.Yaw = Mathf.Wrap(unit.Yaw + (turn * follow), -Mathf.Pi, Mathf.Pi);
+        float rate = Mathf.Wrap(unit.Yaw - before, -Mathf.Pi, Mathf.Pi) / delta;
+        bool rolling = _world.TryGetRunwayRoll(id, out _, out _);
+        float lean = rolling || !_world.IsFlying(id) ? 0f : Mathf.Clamp(-rate * 0.55f, -MostBank, MostBank);
+        unit.Bank = Mathf.Lerp(unit.Bank, lean, 1f - MathF.Exp(-delta * 4f));
+    }
+
     /// <summary>How high aircraft fly above the ground, in tiles (my choice; the tables' +724 is 2.6 for planes).</summary>
     private const float FlightHeightTiles = 2.6f;
 
@@ -1414,9 +1498,23 @@ public partial class TerrainView
             return ground;
         }
 
-        float wanted = _world.IsFlying(id) ? FlightHeightTiles * GridSpacing : 0.05f * GridSpacing;
+        float cruise = FlightHeightTiles * GridSpacing;
+        float wanted = _world.IsFlying(id) ? cruise : 0.05f * GridSpacing;
         float now = _altitude.TryGetValue(id, out float known) ? known : wanted;
-        now = Mathf.MoveToward(now, wanted, GridSpacing * 1.5f * delta);
+        if (_world.TryGetRunwayRoll(id, out int permille, out bool landing))
+        {
+            // On the runway: a take-off rolls along the ground for the first half and climbs away
+            // in the second; a landing comes down over the first half and rolls in the second.
+            float done = permille / 1000f;
+            float lift = landing ? Mathf.Clamp(1f - (done * 2f), 0f, 1f) : Mathf.Clamp((done - 0.5f) * 2f, 0f, 1f);
+            wanted = Mathf.Lerp(0.05f * GridSpacing, cruise, lift * lift * (3f - (2f * lift)));
+            now = Mathf.MoveToward(now, wanted, GridSpacing * 4f * delta);
+        }
+        else
+        {
+            now = Mathf.MoveToward(now, wanted, GridSpacing * 1.5f * delta);
+        }
+
         _altitude[id] = now;
         return ground + now;
     }
@@ -1486,6 +1584,12 @@ public partial class TerrainView
     {
         unit.ShownHeight = height;
         Transform3D placement = Placement(unit.Group.Scale, column, row, height, yaw);
+        if (unit.Bank != 0f || unit.Pitch != 0f)
+        {
+            // Models face their own +Y, which is -Z here: a bank rolls about that axis, a climb tips about X.
+            placement.Basis = placement.Basis * new Basis(Vector3.Forward, unit.Bank) * new Basis(Vector3.Right, unit.Pitch);
+        }
+
         List<(ArrayMesh Mesh, Transform3D Local)> parts = unit.ShownParts;
         MovingPart[]? kinds = unit.Group.PartKinds;
         for (int i = 0; i < unit.Nodes.Count && i < parts.Count; i++)
@@ -1543,7 +1647,7 @@ public partial class TerrainView
         {
             PlayUnit unit = _playUnits[id];
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
-            float ground = GroundHeight(position.X, position.Y) + 0.06f;
+            float ground = (AirHeight(id) ?? GroundHeight(position.X, position.Y)) + 0.06f;
             if (unit.Building && edges + 4 <= _selectionEdges.InstanceCount && TryGroundBox(unit, out Vector3 low, out Vector3 high))
             {
                 // A thin square that hugs the walls and turns with the building: two bars along each direction.
@@ -1569,6 +1673,7 @@ public partial class TerrainView
             {
                 Vector3 world = ToWorld(position.X, position.Y, ground);
                 float size = RingRadius(unit) / RingMeshRadius;
+                _selectionRings.SetInstanceColor(rings, TeamColor(_world?.GetOwner(id) ?? 0));
                 _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), world));
             }
         }
@@ -1578,6 +1683,7 @@ public partial class TerrainView
         {
             Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
             float size = Math.Clamp(_world.GetNodeReach(_selectedNode).ToFloat() * 0.6f, 0.3f, 3f) / RingMeshRadius;
+            _selectionRings.SetInstanceColor(rings, new Color(0.95f, 0.85f, 0.3f));
             _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.06f)));
         }
 
@@ -1818,6 +1924,11 @@ void fragment() {
             _movingBuilding = -1;
             _orderMode = null;
         }
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && button.DoubleClick && SelectSameTypeOnScreen(button.Position, button.ShiftPressed))
+        {
+            _dragging = false;
+            PlaySelectionSound();
+        }
         else if (button.ButtonIndex == MouseButton.Left && button.Pressed)
         {
             _dragging = true;
@@ -1860,6 +1971,18 @@ void fragment() {
             }
 
             int site = PickUnit(button.Position, ownOnly: true);
+            if (site >= 0 && _world is not null && _world.IsAirbase(site) && !_world.IsUnderConstruction(site))
+            {
+                // Planes sent to their own airport land there.
+                int[] planes = _selected.FindAll(id => _world.IsAircraft(id) && _world.GetOwner(id) == _humanPlayer).ToArray();
+                if (planes.Length > 0)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LandAircraft, planes, FixVector2.Zero, site));
+                    PlayOrderSound();
+                    return;
+                }
+            }
+
             if (site >= 0 && _playUnits[site].Building && OrderAssist(site))
             {
                 PlayOrderSound();
@@ -1894,6 +2017,55 @@ void fragment() {
         }
     }
 
+    /// <summary>
+    /// A double click on one of the player's units selects every unit of that type that can be
+    /// seen on the screen now (added to the selection with Shift). False when the click is on none.
+    /// </summary>
+    private bool SelectSameTypeOnScreen(Vector2 screenPoint, bool addToSelection)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        int picked = PickUnit(screenPoint, ownOnly: true);
+        if (picked < 0)
+        {
+            return false;
+        }
+
+        int type = _world.GetTypeId(picked);
+        bool buildings = _playUnits[picked].Building;
+        _selectedNode = -1;
+        if (!addToSelection)
+        {
+            _selected.Clear();
+        }
+
+        Rect2 screen = _container.GetRect() with { Position = Vector2.Zero };
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            PlayUnit unit = _playUnits[id];
+            if (unit.Dead || unit.FogHidden || unit.Building != buildings || !_world.IsAlive(id) || _world.GetTypeId(id) != type
+                || (_humanPlayer >= 0 && _world.GetOwner(id) != _humanPlayer) || _selected.Contains(id))
+            {
+                continue;
+            }
+
+            if (TryScreenTarget(unit.Group, unit.Current, out Vector2 at, out _, AirHeight(id)) && screen.HasPoint(at))
+            {
+                _selected.Add(id);
+            }
+        }
+
+        if (!_selected.Contains(picked))
+        {
+            _selected.Add(picked);
+        }
+
+        return true;
+    }
+
     private void SelectUnits(Rect2 box, bool addToSelection)
     {
         _selectedNode = -1;
@@ -1921,12 +2093,12 @@ void fragment() {
 
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_playUnits[id].Dead || _playUnits[id].Building || (_humanPlayer >= 0 && _world is not null && _world.GetOwner(id) != _humanPlayer))
+            if (_playUnits[id].Dead || _playUnits[id].FogHidden || _playUnits[id].Building || (_humanPlayer >= 0 && _world is not null && _world.GetOwner(id) != _humanPlayer))
             {
                 continue;
             }
 
-            if (TryScreenTarget(_playUnits[id].Group, _playUnits[id].Current, out Vector2 screen, out _)
+            if (TryScreenTarget(_playUnits[id].Group, _playUnits[id].Current, out Vector2 screen, out _, AirHeight(id))
                 && box.HasPoint(screen)
                 && !_selected.Contains(id))
             {
@@ -1939,7 +2111,7 @@ void fragment() {
     /// Where an object appears in the view and how large it is there, so that a click anywhere on
     /// its body counts, at any zoom. The size comes from the model's bounds.
     /// </summary>
-    private bool TryScreenTarget(PlacedGroup group, Vector2 tile, out Vector2 screen, out float radiusPixels)
+    private bool TryScreenTarget(PlacedGroup group, Vector2 tile, out Vector2 screen, out float radiusPixels, float? baseHeight = null)
     {
         float height = 1f;
         float half = 0.4f;
@@ -1952,7 +2124,8 @@ void fragment() {
             half = Math.Clamp(MathF.Max(MathF.Max(MathF.Abs(min.X), MathF.Abs(max.X)), MathF.Max(MathF.Abs(min.Y), MathF.Abs(max.Y))), 0.3f, 4f);
         }
 
-        Vector3 centre = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + (height * 0.5f));
+        // Aircraft are picked where they are drawn, up in the air.
+        Vector3 centre = ToWorld(tile.X, tile.Y, (baseHeight ?? GroundHeight(tile.X, tile.Y)) + (height * 0.5f));
         screen = default;
         radiusPixels = 0f;
         if (_camera.IsPositionBehind(centre))
@@ -1965,6 +2138,10 @@ void fragment() {
         radiusPixels = MathF.Max(ClickRadiusPixels, _camera.UnprojectPosition(side).DistanceTo(screen));
         return true;
     }
+
+    /// <summary>The height an aircraft is drawn at, or null for anything on the ground.</summary>
+    private float? AirHeight(int id) =>
+        _world is not null && _world.IsAircraft(id) && id < _playUnits.Count && _playUnits[id].ShownHeight != 0f ? _playUnits[id].ShownHeight : null;
 
     /// <summary>The living unit nearest to a point of the view, or -1 when the point is on none.</summary>
     private int PickUnit(Vector2 screenPoint, bool ownOnly, bool othersOnly = false)
@@ -1987,7 +2164,7 @@ void fragment() {
                 continue;
             }
 
-            if (!TryScreenTarget(unit.Group, unit.Current, out Vector2 screen, out float radius))
+            if (!TryScreenTarget(unit.Group, unit.Current, out Vector2 screen, out float radius, AirHeight(id)))
             {
                 continue;
             }

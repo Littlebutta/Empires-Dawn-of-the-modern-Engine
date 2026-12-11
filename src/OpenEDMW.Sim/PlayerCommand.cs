@@ -120,6 +120,12 @@ public enum CommandType
     /// </summary>
     KeepAircraft = 26,
 
+    /// <summary>A move given with Shift held: the units go there after the orders they already have.</summary>
+    QueueMove = 27,
+
+    /// <summary>A building placed with Shift held (<c>TargetUnitId</c> the type): laid out now, built after the builders' other jobs.</summary>
+    QueueBuild = 28,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.

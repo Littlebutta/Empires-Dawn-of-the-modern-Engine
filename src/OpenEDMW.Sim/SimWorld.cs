@@ -765,6 +765,7 @@ public sealed partial class SimWorld
         TopUpCheaters();
         RunCommands();
         StepAircraft();
+        StepQueuedOrders();
         StepStandingOrders();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -828,6 +829,7 @@ public sealed partial class SimWorld
         MixAirState(Mix);
         MixStanceState(Mix);
         MixAimState(Mix);
+        MixQueueState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -944,6 +946,19 @@ public sealed partial class SimWorld
 
         foreach ((PlayerCommand command, _) in due)
         {
+            if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather
+                or CommandType.Build or CommandType.Assist or CommandType.AttackMove or CommandType.Patrol or CommandType.Explore)
+            {
+                // An order given without Shift throws away the waiting ones.
+                foreach (int unit in command.UnitIds)
+                {
+                    if (IsAlive(unit) && _owner[unit] == command.PlayerId)
+                    {
+                        ForgetQueuedOrders(unit);
+                    }
+                }
+            }
+
             if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather)
             {
                 // Any other order takes a builder off its building site.
@@ -971,6 +986,12 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Flare:
                     FireFlare(command);
+                    break;
+                case CommandType.QueueMove:
+                    RunQueuedMove(command);
+                    break;
+                case CommandType.QueueBuild:
+                    RunQueuedBuild(command);
                     break;
                 case CommandType.LaunchAircraft or CommandType.LandAircraft or CommandType.KeepAircraft:
                     RunAirOrder(command);
@@ -1612,7 +1633,7 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Starts a building where the command says, if the place is free and the player can pay.</summary>
-    private void RunBuild(PlayerCommand command)
+    private void RunBuild(PlayerCommand command, bool sendBuilders = true)
     {
         if (!_buildingTypes.TryGetValue(command.TargetUnitId, out BuildingType type))
         {
@@ -1651,7 +1672,10 @@ public sealed partial class SimWorld
 
         _heldCells[building] = Grid.BlockCells(cells);
         StepAside(building, left, top, type.CellsWide, type.CellsDeep);
-        SendBuilders(command, building);
+        if (sendBuilders)
+        {
+            SendBuilders(command, building);
+        }
     }
 
     /// <summary>Whoever stands where the walls of a building go steps out of the way.</summary>
@@ -1746,7 +1770,7 @@ public sealed partial class SimWorld
         {
             // The work here is over: a builder goes on to the nearest unfinished building of
             // its player close by, and stops when there is none.
-            int next = FindSiteNear(unit, job);
+            int next = HasQueuedOrders(unit) ? -1 : FindSiteNear(unit, job);
             _buildJob[unit] = next;
             if (next >= 0)
             {
@@ -1754,7 +1778,7 @@ public sealed partial class SimWorld
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
             }
-            else if (_alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
+            else if (!HasQueuedOrders(unit) && _alive[job] && _carryCapacity[unit] > 0 && UnbuiltPlotOf(job, unit) is int plot and >= 0)
             {
                 // The builders of a granary go on to lay out its plots, and farm them after.
                 _waypoints[unit].Clear();

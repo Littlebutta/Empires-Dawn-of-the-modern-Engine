@@ -503,7 +503,7 @@ public partial class TerrainView
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Carrier", StringComparison.OrdinalIgnoreCase))
                 {
-                    world.DefineAirbase(item.TypeId);
+                    DefineRunway(world, item.TypeId, model);
                 }
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase))
@@ -1010,6 +1010,10 @@ public partial class TerrainView
         if (!building)
         {
             AddUnitActionButtons();
+        }
+        else
+        {
+            AddAirbaseActionButtons();
         }
 
         AddPowerButtons(first, building, used);
