@@ -505,6 +505,12 @@ public partial class AssetBrowser
         IReadOnlySet<int>? remotePlayers = null,
         IReadOnlyList<string>? names = null)
     {
+        if (nations is not null)
+        {
+            // "Random" choices become nations here, from the seed, the same on every computer.
+            nations = Nation.DrawRandom(nations, seed);
+        }
+
         _lastSkirmish = (tiles, players, seed, type, colors, nations);
         localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
         _chat?.Clear();

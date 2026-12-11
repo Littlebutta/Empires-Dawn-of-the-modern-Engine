@@ -205,6 +205,12 @@ public sealed partial class SimWorld
             sight = sight * Fix64.FromRatio(3, 2);
         }
 
+        if (IsNight)
+        {
+            // Everyone sees a tenth less by night.
+            sight = sight * NightSightFactor;
+        }
+
         return IsInDarkness(_owner[unit]) ? sight / Fix64.FromInt(2) : sight;
     }
 

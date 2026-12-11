@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using OpenEDMW.Sim;
 
@@ -63,4 +64,71 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
 
     /// <summary>The last word of the advance that leads to this nation, for the modern ones.</summary>
     public string AdvanceName { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The lobby's "Random" choice: the place just after the last nation of <see cref="Medieval"/>.
+    /// The nation is drawn when the match starts, from the seed, so every computer of a network
+    /// match draws the same one.
+    /// </summary>
+    public static int RandomChoice => Medieval.Count;
+
+    /// <summary>A lobby choice kept in range: a place in <see cref="Medieval"/> or <see cref="RandomChoice"/>.</summary>
+    public static int ClampChoice(int choice) => Math.Clamp(choice, 0, RandomChoice);
+
+    /// <summary>The names the lobby's civilization list shows: every nation, then "Random".</summary>
+    public static string[] ChoiceNames()
+    {
+        var names = new string[Medieval.Count + 1];
+        for (int i = 0; i < Medieval.Count; i++)
+        {
+            names[i] = Medieval[i].Name;
+        }
+
+        names[RandomChoice] = "Random";
+        return names;
+    }
+
+    /// <summary>
+    /// True for the nations "Random" may draw. The animal nation (the only one on no side, -1)
+    /// must be chosen by hand, so it is never drawn.
+    /// </summary>
+    public bool InRandomDraw => Side >= 0;
+
+    /// <summary>
+    /// The players' nations with every "Random" choice drawn: the same seed always draws the same
+    /// nations. Other choices are kept in range.
+    /// </summary>
+    /// <param name="choices">Each player's lobby choice, player 1 first.</param>
+    /// <param name="seed">The match's map seed, which every computer of the match shares.</param>
+    public static IReadOnlyList<int> DrawRandom(IReadOnlyList<int> choices, int seed)
+    {
+        var pool = new List<int>();
+        for (int i = 0; i < Medieval.Count; i++)
+        {
+            if (Medieval[i].InRandomDraw)
+            {
+                pool.Add(i);
+            }
+        }
+
+        var drawn = new int[choices.Count];
+        for (int player = 0; player < choices.Count; player++)
+        {
+            int choice = ClampChoice(choices[player]);
+            if (choice == RandomChoice)
+            {
+                // A small integer hash of the seed and the player (string or HashCode hashes
+                // differ between runs, so they would not agree across computers).
+                uint mix = unchecked(((uint)seed * 2654435761u) ^ ((uint)(player + 1) * 40503u));
+                mix ^= mix >> 15;
+                mix = unchecked(mix * 2246822519u);
+                mix ^= mix >> 13;
+                choice = pool.Count > 0 ? pool[(int)(mix % (uint)pool.Count)] : 0;
+            }
+
+            drawn[player] = choice;
+        }
+
+        return drawn;
+    }
 }

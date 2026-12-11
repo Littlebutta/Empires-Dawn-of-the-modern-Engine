@@ -24,7 +24,7 @@ public class CodecTests
         setup.Seats[0] = new SeatInfo(SeatKind.Human, 77, "Hôst", 4, 7, 1);
         setup.Seats[5] = new SeatInfo(SeatKind.Computer, 0, "Computer", 2, 11, 2);
         setup.Options = new byte[] { 1, 2, 3 };
-        setup.Rules = new MatchRules(6, 9, 500, GameVariant.Action, false, true, true, false, new[] { 1, 2 });
+        setup.Rules = new MatchRules(6, 9, 500, GameVariant.Action, false, true, true, false, new[] { 1, 2 }, 10);
         writer.Clear();
         setup.Write(writer);
         var setupReader = new PacketReader(writer.Written);

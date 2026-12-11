@@ -246,6 +246,7 @@ public partial class TerrainView
         }
 
         PanWithKeys((float)delta);
+        UpdateDayNight();
 
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.

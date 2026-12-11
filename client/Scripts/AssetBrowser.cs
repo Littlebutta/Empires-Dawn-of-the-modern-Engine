@@ -1124,6 +1124,7 @@ public partial class AssetBrowser : Control
                 "reveal" => rules with { RevealMap = true },
                 "lock" => rules with { LockTeams = true },
                 "wonders" => rules with { WondersForVictory = true },
+                "day" => rules with { DayCycleMinutes = Value() },
                 "teams" when pair.Length > 1 => rules with { Teams = Array.ConvertAll(pair[1].Split(';'), team => int.TryParse(team, out int number) ? number : 0) },
                 _ => rules,
             };

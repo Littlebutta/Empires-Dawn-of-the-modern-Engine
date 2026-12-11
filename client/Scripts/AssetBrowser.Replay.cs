@@ -41,6 +41,7 @@ public partial class AssetBrowser
         yield return $"reveal={(rules.RevealMap ? 1 : 0)}";
         yield return $"lock={(rules.LockTeams ? 1 : 0)}";
         yield return $"wonders={(rules.WondersForVictory ? 1 : 0)}";
+        yield return $"daycycle={rules.DayCycleMinutes}";
         yield return "teams=" + Join(rules.Teams, team => team.ToString(CultureInfo.InvariantCulture));
         yield return "date=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
     }
@@ -148,7 +149,8 @@ public partial class AssetBrowser
             RevealMap: Number("reveal") == 1,
             LockTeams: Number("lock") == 1,
             WondersForVictory: Number("wonders") == 1,
-            Teams: Numbers("teams"));
+            Teams: Numbers("teams"),
+            DayCycleMinutes: Number("daycycle"));
         _replayOrders = orders;
         _replays = null;
         GD.Print($"Replay: {Path.GetFileName(path)}, {orders.Count} orders.");
