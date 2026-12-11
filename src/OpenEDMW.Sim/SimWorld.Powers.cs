@@ -316,6 +316,7 @@ public sealed partial class SimWorld
     /// <summary>What follows a death: Bondservants and the Garde Nationale.</summary>
     private void OnKilled(int unit)
     {
+        ReleaseWallCells(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];
         if (killer >= 0 && killer < _owner.Count && _carryCapacity[unit] > 0 && HasPower(_owner[killer], CivPowers.Bondservants))

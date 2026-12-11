@@ -18,6 +18,9 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
 {
     /// <summary>The game's help text for its button, with the game's text codes; empty when none.</summary>
     public string Help { get; init; } = string.Empty;
+
+    /// <summary>True for a wall section (the technology table's wall entries), which is put down as a line.</summary>
+    public bool IsWall { get; init; }
 }
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
@@ -324,6 +327,7 @@ public partial class TerrainView
         _ghostModel = null;
         _ghostModelType = -1;
         ClearPlotGhosts();
+        ClearWallGhost();
         return was;
     }
 
@@ -337,6 +341,8 @@ public partial class TerrainView
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
+        _wallSets.Clear();
+        _wallSetOfGate.Clear();
         _shownEpoch = -1;
         _humanAdvance = null;
         if (ProductionLookup is null || _resolveScenery is null)
@@ -406,6 +412,13 @@ public partial class TerrainView
                 }
 
                 bool moves = model.Speed > 0.01f && float.IsFinite(model.Speed) && model.FamilyId != BuildingFamily;
+                if (!makerMoves && !moves && _wallSets.ContainsKey(maker))
+                {
+                    // What a wall section makes is the gate it can become.
+                    DefineGate(world, maker, item, model);
+                    continue;
+                }
+
                 if (moves == makerMoves)
                 {
                     // Buildings train units and citizens put up buildings, never the other way round.
@@ -465,7 +478,7 @@ public partial class TerrainView
                     continue;
                 }
 
-                (int wide, int deep) = FootprintCells(model);
+                (int wide, int deep) = item.IsWall ? (1, 1) : FootprintCells(model);
                 bool dropSite = model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase)
                     || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
                 world.DefineBuildingType(new BuildingType(
@@ -488,6 +501,11 @@ public partial class TerrainView
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
+                if (item.IsWall)
+                {
+                    DefineWall(world, item, model);
+                }
+
                 DefineFarmsFor(world, item, model);
                 DefineMobileBuildingType(world, item.TypeId, model);
                 if (model.Name.Contains("Wall", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Tower", StringComparison.OrdinalIgnoreCase)
@@ -545,7 +563,8 @@ public partial class TerrainView
     {
         foreach (PlacedGroup group in _placedGroups)
         {
-            if (group.Items.Count > 0 && group.Items[0].IsUnit && group.Items[0].TypeId == typeId && group.Items[0].PlayerIndex == owner)
+            if (group.Items.Count > 0 && group.Items[0].IsUnit && group.Items[0].TypeId == typeId && group.Items[0].PlayerIndex == owner
+                && !_wallPieceGroups.Contains(group))
             {
                 return group;
             }
@@ -690,7 +709,8 @@ public partial class TerrainView
             // While it is being built the game shows a wooden scaffold of the building's size; the
             // finished building takes its place. Without a scaffold model the building comes up out
             // of the ground instead.
-            ShowScaffold(id, unit, item, progress < 1000);
+            // Walls and gates rise without a scaffold.
+            ShowScaffold(id, unit, item, progress < 1000 && !IsWallOrGateType(_world.GetTypeId(id)));
             // The building rises out of the ground inside its scaffold as the work goes on.
             float sunk = height * 0.98f * (1f - (progress / 1000f));
             var shown = new Transform3D(placement.Basis, placement.Origin - new Vector3(0f, sunk, 0f));
@@ -888,6 +908,8 @@ public partial class TerrainView
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
+        ResetWalls();
+        ResetRoads();
     }
 
     /// <summary>The buttons of the bar for what is selected: a building's units or a citizen's buildings.</summary>
@@ -967,6 +989,11 @@ public partial class TerrainView
             _hudActions.Add(('v', first));
         }
 
+        if (building)
+        {
+            AddGateButton(first, used);
+        }
+
         if (building && IsOwnGranarySelected())
         {
             (string? icon, int slot) = ActionButtonLookup?.Invoke(ReplantActionName) ?? (null, 0);
@@ -1041,6 +1068,12 @@ public partial class TerrainView
             return;
         }
 
+        if (kind == 'g')
+        {
+            MakeGates(typeId);
+            return;
+        }
+
         if (kind == 'p')
         {
             Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Replant, Array.Empty<int>(), FixVector2.Zero, typeId));
@@ -1110,6 +1143,11 @@ public partial class TerrainView
         if (_world is null || _placingType < 0)
         {
             return false;
+        }
+
+        if (_wallSets.ContainsKey(_placingType))
+        {
+            return WallPlacingInput(inputEvent);
         }
 
         if (inputEvent is InputEventMouseMotion motion)

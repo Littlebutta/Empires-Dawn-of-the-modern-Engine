@@ -22,6 +22,14 @@ public sealed class NavGrid
     private readonly int[]? _speed;
     private int[] _region;
 
+    // Gates: a gate cell is closed in _walkable like any building, and opens only for the
+    // players whose bit is in the pass mask a search is given. -1 where there is no gate.
+    private int[]? _gateOwner;
+    private int _gateCount;
+
+    // Regions with the gates of some players open, by pass mask; cleared whenever a cell changes.
+    private readonly Dictionary<int, int[]> _maskRegions = new();
+
     // Scratch space for FindPath, reused between calls. A cell's entries count only when its
     // stamp equals the current search number, so nothing has to be cleared.
     private readonly int[] _cost;
@@ -87,6 +95,7 @@ public sealed class NavGrid
         if (closed.Count > 0)
         {
             _region = LabelRegions();
+            _maskRegions.Clear();
         }
 
         return closed;
@@ -108,7 +117,90 @@ public sealed class NavGrid
         if (changed)
         {
             _region = LabelRegions();
+            _maskRegions.Clear();
         }
+    }
+
+    /// <summary>True when the map has at least one gate.</summary>
+    public bool HasGates => _gateCount > 0;
+
+    /// <summary>
+    /// Makes a closed cell a gate of a player (owner 0 to 31), or takes the gate away (owner below
+    /// 0). A gate stays closed to everyone except searches whose pass mask holds its owner's bit.
+    /// </summary>
+    public void SetGate(int x, int y, int owner)
+    {
+        if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
+        {
+            return;
+        }
+
+        if (_gateOwner is null)
+        {
+            if (owner < 0)
+            {
+                return;
+            }
+
+            _gateOwner = new int[_walkable.Length];
+            Array.Fill(_gateOwner, -1);
+        }
+
+        int cell = (y * Width) + x;
+        int before = _gateOwner[cell];
+        int after = owner is >= 0 and < 32 ? owner : -1;
+        if (before == after)
+        {
+            return;
+        }
+
+        _gateCount += (after >= 0 ? 1 : 0) - (before >= 0 ? 1 : 0);
+        _gateOwner[cell] = after;
+        _maskRegions.Clear();
+    }
+
+    /// <summary>True when a gate stands on the cell.</summary>
+    public bool IsGateCell(int x, int y) => GetGateOwner(x, y) >= 0;
+
+    /// <summary>The player whose gate is on a cell, or -1.</summary>
+    public int GetGateOwner(int x, int y) =>
+        _gateOwner is not null && (uint)x < (uint)Width && (uint)y < (uint)Height ? _gateOwner[(y * Width) + x] : -1;
+
+    /// <summary>True when units of the players in <paramref name="passMask"/> may stand on a cell: it is open, or one of their gates.</summary>
+    public bool CanEnter(int x, int y, int passMask)
+    {
+        if (IsWalkable(x, y))
+        {
+            return true;
+        }
+
+        int owner = GetGateOwner(x, y);
+        return owner >= 0 && ((passMask >> owner) & 1) != 0;
+    }
+
+    /// <summary>
+    /// The region of a cell for units that may pass the gates of the players in <paramref name="passMask"/>;
+    /// the same as <see cref="GetRegion(int, int)"/> when there are no such gates.
+    /// </summary>
+    public int GetRegion(int x, int y, int passMask)
+    {
+        if (passMask == 0 || _gateCount == 0)
+        {
+            return GetRegion(x, y);
+        }
+
+        if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
+        {
+            return -1;
+        }
+
+        if (!_maskRegions.TryGetValue(passMask, out int[]? regions))
+        {
+            regions = LabelRegions(passMask);
+            _maskRegions[passMask] = regions;
+        }
+
+        return regions[(y * Width) + x];
     }
 
     /// <summary>Number of cells along X.</summary>
@@ -185,7 +277,11 @@ public sealed class NavGrid
     /// order. Returns false when the region has no cell within <paramref name="maxRadius"/>
     /// (by default the whole map).
     /// </summary>
-    public bool TryFindNearestInRegion(int x, int y, int region, out int foundX, out int foundY, int maxRadius = int.MaxValue)
+    public bool TryFindNearestInRegion(int x, int y, int region, out int foundX, out int foundY, int maxRadius = int.MaxValue) =>
+        TryFindNearestInRegion(x, y, region, 0, out foundX, out foundY, maxRadius);
+
+    /// <summary>As <see cref="TryFindNearestInRegion(int, int, int, out int, out int, int)"/>, with the gates of the players in a pass mask open.</summary>
+    public bool TryFindNearestInRegion(int x, int y, int region, int passMask, out int foundX, out int foundY, int maxRadius = int.MaxValue)
     {
         foundX = x;
         foundY = y;
@@ -205,7 +301,7 @@ public sealed class NavGrid
                 int step = Math.Abs(dy) == radius ? 1 : Math.Max(1, 2 * radius);
                 for (int dx = -radius; dx <= radius; dx += step)
                 {
-                    if (GetRegion(x + dx, y + dy) == region)
+                    if (GetRegion(x + dx, y + dy, passMask) == region)
                     {
                         foundX = x + dx;
                         foundY = y + dy;
@@ -224,11 +320,22 @@ public sealed class NavGrid
     /// start equals goal, and null when there is no path. Ties are broken in a fixed order, so the
     /// same input always gives the same path.
     /// </summary>
-    public List<(int X, int Y)>? FindPath(int startX, int startY, int goalX, int goalY)
+    public List<(int X, int Y)>? FindPath(int startX, int startY, int goalX, int goalY) => FindPath(startX, startY, goalX, goalY, 0);
+
+    /// <summary>
+    /// As <see cref="FindPath(int, int, int, int)"/>, for units that may pass through the gates of
+    /// the players in <paramref name="passMask"/> (bit n for player n).
+    /// </summary>
+    public List<(int X, int Y)>? FindPath(int startX, int startY, int goalX, int goalY, int passMask)
     {
-        if (!IsWalkable(startX, startY)
-            || !IsWalkable(goalX, goalY)
-            || GetRegion(startX, startY) != GetRegion(goalX, goalY))
+        if (_gateCount == 0)
+        {
+            passMask = 0;
+        }
+
+        if (!CanEnter(startX, startY, passMask)
+            || !CanEnter(goalX, goalY, passMask)
+            || GetRegion(startX, startY, passMask) != GetRegion(goalX, goalY, passMask))
         {
             return null;
         }
@@ -283,13 +390,13 @@ public sealed class NavGrid
             {
                 int nx = cx + dx;
                 int ny = cy + dy;
-                if (!IsWalkable(nx, ny))
+                if (!CanEnter(nx, ny, passMask))
                 {
                     continue;
                 }
 
                 bool diagonal = dx != 0 && dy != 0;
-                if (diagonal && (!IsWalkable(cx + dx, cy) || !IsWalkable(cx, cy + dy)))
+                if (diagonal && (!CanEnter(cx + dx, cy, passMask) || !CanEnter(cx, cy + dy, passMask)))
                 {
                     continue;
                 }
@@ -326,7 +433,7 @@ public sealed class NavGrid
     /// Numbers the connected pieces of walkable ground. Sideways steps are enough: a diagonal
     /// step needs both cells beside it open, so it never joins two pieces on its own.
     /// </summary>
-    private int[] LabelRegions()
+    private int[] LabelRegions(int passMask = 0)
     {
         var region = new int[_walkable.Length];
         Array.Fill(region, -1);
@@ -334,7 +441,7 @@ public sealed class NavGrid
         int next = 0;
         for (int seed = 0; seed < region.Length; seed++)
         {
-            if (!_walkable[seed] || region[seed] >= 0)
+            if (!CanEnter(seed % Width, seed / Width, passMask) || region[seed] >= 0)
             {
                 continue;
             }
@@ -351,7 +458,7 @@ public sealed class NavGrid
                     (int dx, int dy) = Neighbours[side];
                     int nx = x + dx;
                     int ny = y + dy;
-                    if (IsWalkable(nx, ny) && region[(ny * Width) + nx] < 0)
+                    if (CanEnter(nx, ny, passMask) && region[(ny * Width) + nx] < 0)
                     {
                         region[(ny * Width) + nx] = next;
                         stack.Push((ny * Width) + nx);

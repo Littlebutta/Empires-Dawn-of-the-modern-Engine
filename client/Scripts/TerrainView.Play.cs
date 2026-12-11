@@ -256,6 +256,7 @@ public partial class TerrainView
             NetworkTickDone();
             RunComputerPlayers();
             StepTechTest();
+            StepWallTest();
             StepMoveTest();
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {
@@ -270,6 +271,8 @@ public partial class TerrainView
             WatchEpoch();
         }
 
+        UpdateWalls();
+        UpdateRoads();
         UpdateNetworkLabel(delta, stalled);
         UpdateMatchEnd();
         UpdateFogView();

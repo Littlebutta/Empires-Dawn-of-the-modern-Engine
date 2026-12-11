@@ -784,6 +784,7 @@ public sealed partial class SimWorld
         StepStorms();
         StepPowers();
         PayIncomes();
+        StepGates();
         SettleArrivedBuildings();
         JudgeMatch();
         Tick++;
@@ -821,6 +822,7 @@ public sealed partial class SimWorld
         }
 
         MixProjectState(Mix);
+        MixWallState(Mix);
         MixPowerState(Mix);
         MixCheatState(Mix);
         MixTeamState(Mix);
@@ -1081,6 +1083,9 @@ public sealed partial class SimWorld
                 case CommandType.Cheat:
                     ToggleCheat(command.PlayerId, (CheatCode)command.TargetUnitId);
                     break;
+                case CommandType.MakeGate:
+                    RunMakeGate(command);
+                    break;
                 case CommandType.CancelQueued:
                     if (command.UnitIds.Count > 0)
                     {
@@ -1162,7 +1167,8 @@ public sealed partial class SimWorld
             int startX = _x[unit].FloorToInt();
             int startY = _y[unit].FloorToInt();
             var waypoints = new List<FixVector2>();
-            if (!Grid.IsWalkable(startX, startY))
+            int passMask = GatePassMask(_owner[unit]);
+            if (!Grid.CanEnter(startX, startY, passMask))
             {
                 if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
                 {
@@ -1174,10 +1180,11 @@ public sealed partial class SimWorld
 
             // A target the unit cannot walk to (across water, inside walls) is replaced by the
             // nearest spot it can reach. This is worked out once per piece of connected ground.
-            int region = Grid.GetRegion(startX, startY);
+            // Own and allied gates open for the unit.
+            int region = Grid.GetRegion(startX, startY, passMask);
             if (!anchors.TryGetValue(region, out (int X, int Y) anchor))
             {
-                if (!Grid.TryFindNearestInRegion(targetX, targetY, region, out int anchorX, out int anchorY))
+                if (!Grid.TryFindNearestInRegion(targetX, targetY, region, passMask, out int anchorX, out int anchorY))
                 {
                     continue;
                 }
@@ -1187,12 +1194,12 @@ public sealed partial class SimWorld
             }
 
             // Each unit of a group gets its own cell near the target, so they do not pile up.
-            if (!TryFindFreeCell(anchor.X, anchor.Y, region, taken, out int goalX, out int goalY))
+            if (!TryFindFreeCell(anchor.X, anchor.Y, region, taken, out int goalX, out int goalY, passMask))
             {
                 continue;
             }
 
-            List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+            List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY, passMask);
             if (path is null)
             {
                 continue;
@@ -1225,7 +1232,7 @@ public sealed partial class SimWorld
         }
     }
 
-    private bool TryFindFreeCell(int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY)
+    private bool TryFindFreeCell(int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY, int passMask = 0)
     {
         for (int radius = 0; radius <= TargetSearchRadius; radius++)
         {
@@ -1234,7 +1241,8 @@ public sealed partial class SimWorld
                 for (int dx = -radius; dx <= radius; dx++)
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == radius
-                        && Grid.GetRegion(x + dx, y + dy) == region
+                        && Grid.GetRegion(x + dx, y + dy, passMask) == region
+                        && !Grid.IsGateCell(x + dx, y + dy)
                         && !taken.Contains((x + dx, y + dy)))
                     {
                         foundX = x + dx;
@@ -2368,7 +2376,8 @@ public sealed partial class SimWorld
         int startX = _x[unit].FloorToInt();
         int startY = _y[unit].FloorToInt();
         var waypoints = new List<FixVector2>();
-        if (!Grid.IsWalkable(startX, startY))
+        int passMask = GatePassMask(_owner[unit]);
+        if (!Grid.CanEnter(startX, startY, passMask))
         {
             if (!Grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
             {
@@ -2378,12 +2387,12 @@ public sealed partial class SimWorld
             waypoints.Add(NavGrid.CellCenter(startX, startY));
         }
 
-        if (!Grid.TryFindNearestInRegion(cellX, cellY, Grid.GetRegion(startX, startY), out int goalX, out int goalY, TargetSearchRadius))
+        if (!Grid.TryFindNearestInRegion(cellX, cellY, Grid.GetRegion(startX, startY, passMask), passMask, out int goalX, out int goalY, TargetSearchRadius))
         {
             return false;
         }
 
-        List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY);
+        List<(int X, int Y)>? path = Grid.FindPath(startX, startY, goalX, goalY, passMask);
         if (path is null)
         {
             return false;

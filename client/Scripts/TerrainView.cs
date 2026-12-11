@@ -39,6 +39,9 @@ public sealed record SceneryModel(
     /// <summary>Seconds from one attack to the next, from the object table; 0 when the table gives none.</summary>
     public float ReloadSeconds { get; init; }
 
+    /// <summary>The name of the model file (no folder or extension), such as "wall_06_connector"; empty when unknown.</summary>
+    public string ModelFile { get; init; } = string.Empty;
+
     /// <summary>Object type of the shot it fires; 0 for none.</summary>
     public int ProjectileId { get; init; }
 

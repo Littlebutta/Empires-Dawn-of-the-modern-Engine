@@ -638,6 +638,7 @@ public partial class AssetBrowser : Control
                         Flies = item.Flies,
                         FuelSeconds = item.FuelSeconds,
                         ModeChangeId = item.ModeChangeId,
+                        ModelFile = System.IO.Path.GetFileNameWithoutExtension(modelPath),
                     };
                 }
             }
@@ -1277,6 +1278,12 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunBuildTest(1, GetArgument("--play-build=")));
         }
 
+        bool wallTest = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-wall");
+        if (wallTest)
+        {
+            GD.Print(_terrainView.RunWallTest(1, float.TryParse(GetArgument("--wall-view="), NumberStyles.Float, CultureInfo.InvariantCulture, out float wallView) ? wallView : 22f, GetArgument("--wall-focus=")));
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-research"))
         {
             string[] start = (GetArgument("--play-epoch=") ?? string.Empty).Split(',');
@@ -1329,6 +1336,11 @@ public partial class AssetBrowser : Control
         {
             GD.Print(_terrainView.PlaySummary());
             GD.Print(_terrainView.BuildSummary(1));
+        }
+
+        if (wallTest)
+        {
+            GD.Print(_terrainView.WallSummary());
         }
 
         if (GetArgument("--tip-at=")?.Split(',') is [string tipX, string tipY]

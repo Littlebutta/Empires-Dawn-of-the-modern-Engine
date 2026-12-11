@@ -404,7 +404,8 @@ public partial class AssetBrowser
             // Epoch 0 marks units a building makes in every epoch, such as the Korean town
             // centre's Falcon; buildings filed that way are editor or scenario pieces.
             bool everyEpoch = entry.Epoch == 0 && entry.LastEpoch >= TerrainView.FirstEpoch && !entry.Name.StartsWith("b ", StringComparison.Ordinal);
-            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || (entry.Epoch < TerrainView.FirstEpoch && !everyEpoch) || !seen.Add(entry.ObjectId)
+            // Walls have their own kind of entry; they are built by citizens like other buildings.
+            if (entry.Kind is not (TechKind.Object or TechKind.Wall) || entry.ObjectId <= 0 || (entry.Epoch < TerrainView.FirstEpoch && !everyEpoch) || !seen.Add(entry.ObjectId)
                 || entry.Name.StartsWith("ZZZ", StringComparison.Ordinal) || entry.Name.StartsWith("XX", StringComparison.Ordinal))
             {
                 continue;
@@ -442,6 +443,7 @@ public partial class AssetBrowser
                 entry.LastEpoch >= entry.Epoch ? entry.LastEpoch : int.MaxValue)
             {
                 Help = HelpOf(entry),
+                IsWall = entry.Kind == TechKind.Wall,
             });
         }
 

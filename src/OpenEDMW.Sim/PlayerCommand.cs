@@ -109,6 +109,13 @@ public enum CommandType
     Explore = 23,
 
     /// <summary>
+    /// Turns finished wall sections into gates: <c>UnitIds</c> are the sections and
+    /// <c>TargetUnitId</c> the gate type. Each section becomes an unfinished gate that puts
+    /// itself up (citizens can help); the owner's and allies' units walk through it, nobody else.
+    /// </summary>
+    MakeGate = 24,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>
