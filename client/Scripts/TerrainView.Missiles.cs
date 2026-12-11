@@ -136,3 +136,128 @@ public partial class TerrainView
         }
     }
 }
+
+/// <summary>Automated check of the rocket base: builds one, makes two missiles, fires them at the enemy's first building.</summary>
+public partial class TerrainView
+{
+    private bool _missileTest;
+    private int _missileTestBase = -1;
+    private int _missileTestStage;
+    private readonly List<string> _missileTestLog = new();
+
+    /// <summary>Starts the check. Returns a one-line summary.</summary>
+    public string RunMissileTest()
+    {
+        if (_world is null || _humanPlayer < 0)
+        {
+            return "Missile test: no match is running";
+        }
+
+        UseCheat(CheatCode.Gooch);
+        _missileTest = true;
+        return $"Missile test: {RunBuildTest(_humanPlayer, "Missile Base")}";
+    }
+
+    private void NoteMissileTest(string line)
+    {
+        _missileTestLog.Add(line);
+        GD.Print($"Missile test: {line}");
+    }
+
+    private void StepMissileTest()
+    {
+        if (!_missileTest || _world is null)
+        {
+            return;
+        }
+
+        if (_missileTestBase < 0)
+        {
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (_world.IsAlive(id) && _world.IsMissileBase(id) && _world.GetOwner(id) == _humanPlayer && !_world.IsUnderConstruction(id))
+                {
+                    _missileTestBase = id;
+                    _selected.Clear();
+                    _selected.Add(id);
+                    if (_makes.TryGetValue(_world.GetTypeId(id), out List<Production>? made))
+                    {
+                        foreach (Production item in made)
+                        {
+                            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Train, new[] { id }, FixVector2.Zero, item.TypeId));
+                        }
+
+                        NoteMissileTest($"base {id} finished at tick {_world.Tick}; ordered {string.Join(", ", made.ConvertAll(item => item.Name))}");
+                    }
+
+                    return;
+                }
+            }
+
+            return;
+        }
+
+        IReadOnlyDictionary<int, int> held = _world.GetStoredMissiles(_missileTestBase);
+        int ready = 0;
+        foreach (int count in held.Values)
+        {
+            ready += count;
+        }
+
+        if (_missileTestStage == 0 && ready >= 2)
+        {
+            int target = -1;
+            for (int id = 0; id < _playUnits.Count && target < 0; id++)
+            {
+                if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) != _humanPlayer && _world.GetOwner(id) > 0)
+                {
+                    target = id;
+                }
+            }
+
+            FixVector2 at = target >= 0 ? _world.GetPosition(target) : new FixVector2(_world.GetPosition(_missileTestBase).X + Fix64.FromInt(15), _world.GetPosition(_missileTestBase).Y);
+            NoteMissileTest($"{ready} missiles ready at tick {_world.Tick}, units {_world.UnitCount}; firing at {(target >= 0 ? $"building {target} ({_world.GetHitPoints(target)} hp)" : "open ground")} {ToVector(at)}");
+            foreach (int typeId in held.Keys)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchMissile, new[] { _missileTestBase }, at, typeId));
+            }
+
+            _missileTestStage = 1;
+            _missileTestTarget = target;
+            HudLookAt(ToVector(_world.GetPosition(_missileTestBase)).Lerp(ToVector(at), 0.5f));
+            return;
+        }
+
+        if (_missileTestStage == 1)
+        {
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (_world.IsMissile(id) && _world.IsAlive(id) && (_world.Tick % 20) == 0)
+                {
+                    NoteMissileTest($"missile {id} at {ToVector(_world.GetPosition(id))} height {_playUnits[id].ShownHeight:0.0} pitch {_playUnits[id].Pitch:0.00} tick {_world.Tick}");
+                }
+            }
+
+            if (_world.Tick % 20 == 0 && !HasMissileInFlight())
+            {
+                NoteMissileTest($"all down at tick {_world.Tick}; target {(_missileTestTarget >= 0 ? $"{_world.GetHitPoints(_missileTestTarget)} hp, alive {_world.IsAlive(_missileTestTarget)}" : "none")}");
+                _missileTestStage = 2;
+            }
+        }
+    }
+
+    private int _missileTestTarget = -1;
+
+    private bool HasMissileInFlight()
+    {
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world!.IsMissile(id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

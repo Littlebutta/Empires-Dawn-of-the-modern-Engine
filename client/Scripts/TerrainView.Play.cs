@@ -267,6 +267,7 @@ public partial class TerrainView
             RunComputerPlayers();
             StepTechTest();
             StepAirTest();
+            StepMissileTest();
             StepMoveTest();
             for (int unit = 0; unit < _playUnits.Count; unit++)
             {

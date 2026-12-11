@@ -1292,6 +1292,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunMoveBuildingTest(moveX, moveY, moveBuilding.Length == 3 ? moveBuilding[2] : null));
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-missile"))
+        {
+            GD.Print(_terrainView.RunMissileTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-air"))
         {
             GD.Print(_terrainView.RunAirTest());
