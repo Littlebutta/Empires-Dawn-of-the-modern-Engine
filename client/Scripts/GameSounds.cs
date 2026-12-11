@@ -59,6 +59,9 @@ public partial class GameSounds : Node
     /// example for distance. Returns false when the install has no such sound.
     /// </summary>
 
+    /// <summary>True when every sound played is printed (the --sound-log check).</summary>
+    public bool LogPlays { get; set; }
+
     public bool Play(string name, float gain = 1f)
     {
         (SoundDefinition Definition, AudioStream? Stream)? sound = Find(name);
@@ -68,6 +71,11 @@ public partial class GameSounds : Node
         }
 
         Played++;
+        if (LogPlays)
+        {
+            GD.Print($"Sound: {name}");
+        }
+
         LastVoice = null;
         float volume = sound.Value.Definition.Volume * gain;
         if (!Enabled || volume <= 0.003f)
