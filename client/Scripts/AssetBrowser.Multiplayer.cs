@@ -291,7 +291,7 @@ public partial class AssetBrowser
         _terrainView.ComputerDifficulty = options.Difficulty;
         _terrainView.RecordTo = null;
         _replayOrders = null;
-        StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names);
+        StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names, options.Globe);
     }
 
     /// <summary>Leaves the network game, if any: the connection closes and the next match is local.</summary>

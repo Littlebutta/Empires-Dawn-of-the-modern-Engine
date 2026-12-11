@@ -43,6 +43,30 @@ public sealed class SkirmishLobby : IMenuFormHost
         ("Huge (240 x 240)", 240),
     };
 
+    /// <summary>
+    /// The size drop-down's labels: on a globe each size shows its larger globe side, and the
+    /// chosen one shows the side this many players need when that is bigger.
+    /// </summary>
+    public static string[] SizeChoices(int chosen, int players, bool globe)
+    {
+        string[] labels = new string[Sizes.Length];
+        for (int i = 0; i < Sizes.Length; i++)
+        {
+            int side = globe ? SkirmishMap.GlobeSide(Sizes[i].Tiles) : Sizes[i].Tiles;
+            string name = Sizes[i].Label[..Sizes[i].Label.IndexOf(' ')];
+            labels[i] = globe ? $"{name} globe ({side} x {side})" : Sizes[i].Label;
+        }
+
+        int needed = SideFor(Sizes[Math.Clamp(chosen, 0, Sizes.Length - 1)].Tiles, players, globe);
+        int plain = globe ? SkirmishMap.GlobeSide(Sizes[chosen].Tiles) : Sizes[chosen].Tiles;
+        if (needed > plain)
+        {
+            labels[chosen] = $"{needed} x {needed}{(globe ? " globe" : string.Empty)} (for {players} players)";
+        }
+
+        return labels;
+    }
+
     /// <summary>The size choices as the size drop-down shows them.</summary>
     public static IReadOnlyList<string> SizeLabels { get; } = Array.ConvertAll(Sizes, size => size.Label);
 
@@ -126,6 +150,15 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <summary>Empire Builder or Action.</summary>
     public GameVariant Variant { get; private set; } = GameVariant.EmpireBuilder;
 
+    /// <summary>
+    /// The game type: false for a Normal map, true for a Globe, which is half as big again and
+    /// wraps round on both axes, so walking or scrolling off one edge comes back in at the other.
+    /// </summary>
+    public bool Globe { get; set; }
+
+    /// <summary>The game types the Game Type drop-down offers, Normal first.</summary>
+    public static IReadOnlyList<string> GameTypes { get; } = new[] { "Normal", "Globe" };
+
     /// <summary>The game options as ticked.</summary>
     public bool LockTeams { get; private set; }
 
@@ -177,7 +210,7 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// </summary>
     public byte[] SaveOptions()
     {
-        int flags = (LockTeams ? 1 : 0) | (WondersForVictory ? 2 : 0) | (Deathmatch ? 4 : 0) | (RevealMap ? 8 : 0) | (RecordGame ? 16 : 0);
+        int flags = (LockTeams ? 1 : 0) | (WondersForVictory ? 2 : 0) | (Deathmatch ? 4 : 0) | (RevealMap ? 8 : 0) | (RecordGame ? 16 : 0) | (Globe ? 32 : 0);
         return new[] { (byte)_startAge, (byte)_endAge, (byte)_population, (byte)_speed, (byte)Variant, (byte)flags, (byte)Difficulty };
     }
 
@@ -199,6 +232,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         Deathmatch = (options[5] & 4) != 0;
         RevealMap = (options[5] & 8) != 0;
         RecordGame = (options[5] & 16) != 0;
+        Globe = (options[5] & 32) != 0;
         Difficulty = Math.Clamp((int)options[6], 0, DifficultyNames.Length - 1);
     }
 
@@ -260,7 +294,14 @@ public sealed class SkirmishLobby : IMenuFormHost
     public SkirmishMapType MapType { get; set; } = SkirmishMapType.Continental;
 
     /// <summary>Side of the map in tiles: the chosen size, or more when this many players need it.</summary>
-    public int Tiles => Math.Max(Sizes[_size].Tiles, SkirmishMap.SmallestSide(Players));
+    public int Tiles => SideFor(Sizes[_size].Tiles, Players, Globe);
+
+    /// <summary>Side in tiles of a map of a size choice for this many players: bigger for many players, and half as big again on a globe.</summary>
+    public static int SideFor(int sizeTiles, int players, bool globe)
+    {
+        int side = Math.Max(sizeTiles, SkirmishMap.SmallestSide(players));
+        return globe ? SkirmishMap.GlobeSide(side) : side;
+    }
 
     /// <summary>The human plus every computer player whose seat is not closed.</summary>
     public int Players
@@ -462,13 +503,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         if (control.Name == "M-SS Map Size Combo")
         {
             selected = _size;
-            string[] labels = Array.ConvertAll(Sizes, size => size.Label);
-            if (Tiles > Sizes[_size].Tiles)
-            {
-                labels[_size] = $"{Tiles} x {Tiles} (for {Players} players)";
-            }
-
-            return labels;
+            return SizeChoices(_size, Players, Globe);
         }
 
         if (control.Name == DifficultyLabel)
@@ -488,7 +523,8 @@ public sealed class SkirmishLobby : IMenuFormHost
         switch (control.Name)
         {
             case GameTypeCombo:
-                return new[] { Text(30245, "Random Map") };
+                selected = Globe ? 1 : 0;
+                return new[] { GameTypes[0], GameTypes[1] };
             case StartAgeCombo:
                 selected = _startAge;
                 return AgeList(0);
@@ -585,6 +621,9 @@ public sealed class SkirmishLobby : IMenuFormHost
 
         switch (control.Name)
         {
+            case GameTypeCombo:
+                Globe = index == 1;
+                return;
             case StartAgeCombo:
                 _startAge = Math.Clamp(index, 0, AgeNames.Length - 1);
                 _endAge = Math.Max(_endAge, _startAge);

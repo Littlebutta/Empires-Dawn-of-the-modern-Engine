@@ -134,7 +134,7 @@ void fragment() {
                 continue;
             }
 
-            Vector2 gone = unit.Current - last;
+            Vector2 gone = TileStep(last, unit.Current);
             float length = gone.Length();
             float stride = kind < 2 ? StepLength : TreadLength;
             if (length < stride)

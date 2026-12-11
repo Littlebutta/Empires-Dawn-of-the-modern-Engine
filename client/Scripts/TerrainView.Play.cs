@@ -261,6 +261,11 @@ public partial class TerrainView
             {
                 _playUnits[unit].Previous = _playUnits[unit].Current;
                 _playUnits[unit].Current = ToVector(_world.GetPosition(unit));
+                if (Globe)
+                {
+                    // A unit that just stepped over a join of the globe slides on instead of across the whole map.
+                    _playUnits[unit].Previous = NearTile(_playUnits[unit].Previous, _playUnits[unit].Current);
+                }
             }
 
             AddTrainedUnits();
@@ -305,6 +310,8 @@ public partial class TerrainView
             _orderMarkerTime -= delta;
             _orderMarker.Visible = _orderMarkerTime > 0;
         }
+
+        SyncGlobe();
     }
 
     /// <summary>
@@ -483,7 +490,24 @@ public partial class TerrainView
             }
         }
 
-        _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
+        if (Globe)
+        {
+            // A globe has one cell fewer each way: the last row and column of points are the first again.
+            int cells = size - 1;
+            var wrappedWalkable = new bool[cells * cells];
+            var wrappedSpeed = new int[cells * cells];
+            for (int row = 0; row < cells; row++)
+            {
+                Array.Copy(walkable, row * size, wrappedWalkable, row * cells, cells);
+                Array.Copy(groundSpeed, row * size, wrappedSpeed, row * cells, cells);
+            }
+
+            _world = new SimWorld(new NavGrid(cells, cells, wrappedWalkable, wrappedSpeed, wraps: true));
+        }
+        else
+        {
+            _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
+        }
         _nodeObjects.Clear();
         _nodeShown.Clear();
         _farmPlotsShown = 0;
@@ -1689,6 +1713,13 @@ void fragment() {
             return 0f;
         }
 
+        if (Globe)
+        {
+            float size = GlobeSize;
+            column = Mathf.PosMod(column, size);
+            row = Mathf.PosMod(row, size);
+        }
+
         int c = (int)MathF.Floor(column);
         int r = (int)MathF.Floor(row);
         float fc = column - c;
@@ -1952,7 +1983,7 @@ void fragment() {
             half = Math.Clamp(MathF.Max(MathF.Max(MathF.Abs(min.X), MathF.Abs(max.X)), MathF.Max(MathF.Abs(min.Y), MathF.Abs(max.Y))), 0.3f, 4f);
         }
 
-        Vector3 centre = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + (height * 0.5f));
+        Vector3 centre = NearCamera(ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y) + (height * 0.5f)));
         screen = default;
         radiusPixels = 0f;
         if (_camera.IsPositionBehind(centre))
@@ -2252,14 +2283,15 @@ void fragment() {
                 }
 
                 Vector3 hit = origin + (direction * high);
-                int column = (int)MathF.Floor(hit.X);
-                int row = (int)MathF.Floor(-hit.Z);
+                Vector2 spot = WrapTile(new Vector2(hit.X, -hit.Z));
+                int column = (int)MathF.Floor(spot.X);
+                int row = (int)MathF.Floor(spot.Y);
                 if (!_terrain.HasPoint(column, row))
                 {
                     return false;
                 }
 
-                tile = new Vector2(hit.X, -hit.Z);
+                tile = spot;
                 return true;
             }
 

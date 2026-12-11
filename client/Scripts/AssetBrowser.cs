@@ -502,6 +502,7 @@ public partial class AssetBrowser : Control
         }
 
         ShowOnly(_terrainView);
+        _terrainView.Globe = false;
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
 
         LoadSceneryTables();
@@ -1161,7 +1162,14 @@ public partial class AssetBrowser : Control
             && int.TryParse(skirmish[1], out int skirmishPlayers)
             && int.TryParse(skirmish[2], out int skirmishSeed)
             && (skirmish.Length == 3 || Enum.TryParse(skirmish[3], ignoreCase: true, out skirmishType))
-            && StartSkirmish(skirmishTiles, skirmishPlayers, skirmishSeed, skirmishType, null, TestNations());
+            && StartSkirmish(
+                (GetArgument("--globe") is not null) ? SkirmishMap.GlobeSide(skirmishTiles) : skirmishTiles,
+                skirmishPlayers,
+                skirmishSeed,
+                skirmishType,
+                null,
+                TestNations(),
+                globe: (GetArgument("--globe") is not null));
         if (select is null && screenshot is null && !skirmishRequested)
         {
             return;

@@ -165,7 +165,7 @@ public partial class TerrainView
             float part = Mathf.Clamp((_world.Tick - shot.LaunchTick + blend) / total, 0f, 1f);
             Vector2 from = ToVector(shot.From);
             PlayUnit target = _playUnits[shot.Target];
-            Vector2 to = target.Previous.Lerp(target.Current, blend);
+            Vector2 to = NearTile(target.Previous.Lerp(target.Current, blend), from);
             float lift = 0.9f;
             Vector3 start = ToWorld(from.X, from.Y, GroundHeight(from.X, from.Y) + lift);
             Vector3 end = ToWorld(to.X, to.Y, GroundHeight(to.X, to.Y) + (lift * 0.7f));
@@ -173,7 +173,7 @@ public partial class TerrainView
             Vector3 Along(float t) => start.Lerp(end, t) + (Vector3.Up * arc * 4f * t * (1f - t));
             Vector3 here = Along(part);
             // Where it will come down if it misses: where the target stood when it was fired.
-            Vector2 aimed = ToVector(shot.TargetAt);
+            Vector2 aimed = NearTile(ToVector(shot.TargetAt), from);
             _shotsNow[(shot.Shooter, shot.LaunchTick)] = (end, ToWorld(aimed.X, aimed.Y, GroundHeight(aimed.X, aimed.Y)), shot.Type, shot.Target);
             Vector3 ahead = Along(Math.Min(1f, part + 0.02f)) - here;
             node.Visible = true;

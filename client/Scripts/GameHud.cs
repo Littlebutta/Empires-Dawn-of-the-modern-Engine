@@ -1085,8 +1085,18 @@ public sealed partial class GameHud : Control
     {
         float half = source.HudMapTiles / 2f;
         float yaw = source.HudCameraYaw;
-        float x = tile.X - half;
-        float y = tile.Y - half;
+        Vector2 centre = MapCentre(source);
+        if (source.HudWraps)
+        {
+            // On a globe the small map is centred on the camera; every tile shows at its nearest copy.
+            float tiles = source.HudMapTiles;
+            tile = new Vector2(
+                tile.X + (tiles * Mathf.Round((centre.X - tile.X) / tiles)),
+                tile.Y + (tiles * Mathf.Round((centre.Y - tile.Y) / tiles)));
+        }
+
+        float x = tile.X - centre.X;
+        float y = tile.Y - centre.Y;
         var turned = new Vector2((x * Mathf.Cos(yaw)) + (y * Mathf.Sin(yaw)), (x * Mathf.Sin(yaw)) - (y * Mathf.Cos(yaw)));
         return _mapArea.GetCenter() + (turned * MapScale(source));
     }
@@ -1099,7 +1109,50 @@ public sealed partial class GameHud : Control
         Vector2 turned = (point - _mapArea.GetCenter()) / Mathf.Max(0.0001f, MapScale(source));
         float x = (turned.X * Mathf.Cos(yaw)) + (turned.Y * Mathf.Sin(yaw));
         float y = (turned.X * Mathf.Sin(yaw)) - (turned.Y * Mathf.Cos(yaw));
-        return new Vector2(x + half, y + half);
+        Vector2 centre = MapCentre(source);
+        if (!source.HudWraps)
+        {
+            return new Vector2(x + half, y + half);
+        }
+
+        float tiles = source.HudMapTiles;
+        return new Vector2(Mathf.PosMod(x + centre.X, tiles), Mathf.PosMod(y + centre.Y, tiles));
+    }
+
+    /// <summary>The tile at the middle of the small map: the map's middle, or on a globe the camera's tile.</summary>
+    private static Vector2 MapCentre(IHudSource source) =>
+        source.HudWraps ? source.HudCameraTile : new Vector2(source.HudMapTiles / 2f, source.HudMapTiles / 2f);
+
+    /// <summary>
+    /// Draws a map-sized picture (one texel row per tile, row 0 at the bottom) so that the tile at
+    /// <paramref name="centre"/> is in the middle, wrapping round: up to four pieces, each from
+    /// inside the picture. Drawn in the small map's turned frame, where the map spans -tiles/2..tiles/2.
+    /// </summary>
+    private void DrawWrappedPicture(Texture2D picture, float tiles, Vector2 centre)
+    {
+        float half = tiles / 2f;
+        Vector2 size = picture.GetSize();
+        float startU = Mathf.PosMod(centre.X - half, tiles);
+        float startV = Mathf.PosMod((tiles - centre.Y) - half, tiles);
+        Span<(float From, float Length, float At)> across = stackalloc (float, float, float)[2];
+        Span<(float From, float Length, float At)> down = stackalloc (float, float, float)[2];
+        across[0] = (startU, tiles - startU, -half);
+        across[1] = (0f, startU, -half + (tiles - startU));
+        down[0] = (startV, tiles - startV, -half);
+        down[1] = (0f, startV, -half + (tiles - startV));
+        foreach ((float fromU, float lengthU, float atX) in across)
+        {
+            foreach ((float fromV, float lengthV, float atY) in down)
+            {
+                if (lengthU <= 0.001f || lengthV <= 0.001f)
+                {
+                    continue;
+                }
+
+                var source = new Rect2(fromU / tiles * size.X, fromV / tiles * size.Y, lengthU / tiles * size.X, lengthV / tiles * size.Y);
+                DrawTextureRectRegion(picture, new Rect2(atX, atY, lengthU, lengthV), source);
+            }
+        }
     }
 
     private void DrawMap(IHudSource source)
@@ -1119,10 +1172,22 @@ public sealed partial class GameHud : Control
         if (picture is not null)
         {
             DrawSetTransform(_mapArea.GetCenter(), source.HudCameraYaw, new Vector2(scale, scale));
-            DrawTextureRect(picture, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
-            if (source.HudFogPicture is { } fog)
+            if (source.HudWraps)
             {
-                DrawTextureRect(fog, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+                Vector2 centre = MapCentre(source);
+                DrawWrappedPicture(picture, tiles, centre);
+                if (source.HudFogPicture is { } wrappedFog)
+                {
+                    DrawWrappedPicture(wrappedFog, tiles, centre);
+                }
+            }
+            else
+            {
+                DrawTextureRect(picture, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+                if (source.HudFogPicture is { } fog)
+                {
+                    DrawTextureRect(fog, new Rect2(-tiles / 2f, -tiles / 2f, tiles, tiles), false);
+                }
             }
 
             DrawSetTransform(Vector2.Zero, 0f, Vector2.One);

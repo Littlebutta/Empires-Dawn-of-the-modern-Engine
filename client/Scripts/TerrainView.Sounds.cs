@@ -58,7 +58,7 @@ public partial class TerrainView
     private float Loudness(Vector2 tile)
     {
         float reach = 10f + (_distance * 0.9f);
-        float away = new Vector2(tile.X - _target.X, tile.Y + _target.Z).Length();
+        float away = TileStep(new Vector2(_target.X, -_target.Z), tile).Length();
         float near = Math.Clamp(1f - (away / reach), 0f, 1f);
 
         // From high above everything is fainter.
@@ -291,7 +291,7 @@ public partial class TerrainView
 
             foreach (OpenEDMW.Assets.Scenarios.ScenarioObject item in group.Items)
             {
-                if (new Vector2(item.X - centre.X, item.Y - centre.Y).LengthSquared() <= reach * reach)
+                if (TileStep(centre, new Vector2(item.X, item.Y)).LengthSquared() <= reach * reach)
                 {
                     buildings += building ? 1 : 0;
                     trees += building ? 0 : 1;

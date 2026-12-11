@@ -95,6 +95,9 @@ public interface IHudSource
     /// <summary>Side of the map in tiles.</summary>
     float HudMapTiles { get; }
 
+    /// <summary>True on a globe map: the small map then scrolls round with the camera at its middle.</summary>
+    bool HudWraps { get; }
+
     /// <summary>The direction the camera looks from, in radians.</summary>
     float HudCameraYaw { get; }
 
@@ -436,6 +439,9 @@ public partial class TerrainView : IHudSource
 
     /// <inheritdoc />
     public float HudMapTiles => _terrain is null ? 1f : Math.Max(1, _terrain.GridSize - 1);
+
+    /// <inheritdoc />
+    public bool HudWraps => GlobeSize > 0f;
 
     /// <inheritdoc />
     public float HudCameraYaw => _yaw;

@@ -18,7 +18,7 @@ public partial class AssetBrowser
     private OriginalMenu? _gameMenu;
     private GameMenu? _gameMenuHost;
     private bool _pausedByPlayer;
-    private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors, IReadOnlyList<int>? Nations)? _lastSkirmish;
+    private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors, IReadOnlyList<int>? Nations, bool Globe)? _lastSkirmish;
 
     /// <summary>Escape opens the in-game menu during a match and closes it again.</summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
@@ -209,7 +209,7 @@ public partial class AssetBrowser
                 CloseGameMenu();
                 if (_lastSkirmish is { } last)
                 {
-                    StartSkirmish(last.Tiles, last.Players, last.Seed, last.Type, last.Colors, last.Nations);
+                    StartSkirmish(last.Tiles, last.Players, last.Seed, last.Type, last.Colors, last.Nations, globe: last.Globe);
                 }
 
                 break;

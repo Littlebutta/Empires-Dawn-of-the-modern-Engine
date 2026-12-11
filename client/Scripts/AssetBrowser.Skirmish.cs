@@ -352,7 +352,7 @@ public partial class AssetBrowser
                     _terrainView.StartSpeed = _lobby.StartSpeed;
                     _terrainView.RecordTo = _lobby.RecordGame ? TerrainView.NewRecordingPath() : null;
                     _replayOrders = null;
-                    StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors, _lobby.PlayerNations);
+                    StartSkirmish(_lobby.Tiles, _lobby.Players, 1 + (int)(GD.Randi() % 999999), _lobby.MapType, _lobby.PlayerColors, _lobby.PlayerNations, globe: _lobby.Globe);
                 }
 
                 break;
@@ -503,9 +503,10 @@ public partial class AssetBrowser
         int localPlayer = 1,
         OpenEDMW.Net.LockstepSession? lockstep = null,
         IReadOnlySet<int>? remotePlayers = null,
-        IReadOnlyList<string>? names = null)
+        IReadOnlyList<string>? names = null,
+        bool globe = false)
     {
-        _lastSkirmish = (tiles, players, seed, type, colors, nations);
+        _lastSkirmish = (tiles, players, seed, type, colors, nations, globe);
         localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
         _chat?.Clear();
         _terrainView.UseNetwork(lockstep, remotePlayers);
@@ -530,7 +531,7 @@ public partial class AssetBrowser
         }
 
         LoadSceneryTables();
-        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type);
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe);
         IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte sand = FindTerrain(types, "Grass Sand", FindTerrain(types, "Sand Grassy", grass));
@@ -688,8 +689,9 @@ public partial class AssetBrowser
         _menu.Visible = false;
         _leftPanel.Visible = false;
         ShowViewerChrome(false);
-        _fileLabel.Text = $"Skirmish, map number {seed}, {map.Tiles} x {map.Tiles} tiles, {players} players";
+        _fileLabel.Text = $"Skirmish, map number {seed}, {map.Tiles} x {map.Tiles} tiles{(map.Wraps ? " (globe)" : string.Empty)}, {players} players";
         ShowOnly(_terrainView);
+        _terrainView.Globe = map.Wraps;
         _terrainView.ShowTerrain(terrain, types, LoadImageByName);
         _terrainView.TrainCostLookup = FindTrainCost;
         _terrainView.ObjectIdLookup = name => FindObject(name);
@@ -701,7 +703,7 @@ public partial class AssetBrowser
         if (_terrainView.RecordTo is not null && lockstep is null && _replayOrders is null)
         {
             _terrainView.RecordTo = TerrainView.NewRecordingPath();
-            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations));
+            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations, globe));
         }
         else
         {
