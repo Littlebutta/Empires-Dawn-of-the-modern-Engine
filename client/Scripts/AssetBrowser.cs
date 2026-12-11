@@ -1227,6 +1227,12 @@ public partial class AssetBrowser : Control
             GD.Print(PlayRecordedGame(replay) ? $"Replay check: playing {replay}" : $"Replay check: cannot play '{replay}'");
         }
 
+        _terrainView.Spectate = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--spectate");
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--action"))
+        {
+            _terrainView.Rules = _terrainView.Rules with { Variant = GameVariant.Action };
+        }
+
         string[] skirmish = (GetArgument("--skirmish=") ?? string.Empty).Split(',');
         SkirmishMapType skirmishType = SkirmishMapType.Plains;
         bool skirmishRequested = skirmish.Length is 3 or 4

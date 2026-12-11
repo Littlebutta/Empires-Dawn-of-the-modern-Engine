@@ -408,6 +408,15 @@ public partial class TerrainView
     /// Starts a skirmish match on the map that is shown: the person commands one player, everyone
     /// gets starting resources and the computer's citizens go gathering. Returns a one-line summary.
     /// </summary>
+    /// <summary>
+    /// True when the next single-player match is one the person only watches: every seat is a
+    /// computer player, nothing can be ordered and the fog is off.
+    /// </summary>
+    public bool Spectate { get; set; }
+
+    /// <summary>True during a match the person only watches.</summary>
+    public bool Spectating => _world is not null && _humanPlayer == SimWorld.NeutralPlayer;
+
     public string StartSkirmish(int humanPlayer, Vector2 startTile)
     {
         StopPlay();
@@ -415,6 +424,12 @@ public partial class TerrainView
         if (_world is null)
         {
             return "The match could not start";
+        }
+
+        if (Spectate && Lockstep is null)
+        {
+            // Every player is a computer; the person only watches, with the whole map in sight.
+            humanPlayer = SimWorld.NeutralPlayer;
         }
 
         _humanPlayer = humanPlayer;

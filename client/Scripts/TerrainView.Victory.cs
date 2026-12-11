@@ -73,7 +73,16 @@ public partial class TerrainView
                 won |= player == _humanPlayer;
             }
 
-            ShowEndBanner(won ? GameText(30401, "You are Victorious!") : GameText(30402, "You have been Defeated!"), won);
+            if (Spectating)
+            {
+                // Nobody here played: the banner names the winner.
+                string winner = string.Join(", ", System.Linq.Enumerable.Select(_world.Victors, NameOfPlayer));
+                ShowEndBanner(GameText(31815, "Player '%s' is victorious!").Replace("%s", winner, StringComparison.Ordinal), true);
+            }
+            else
+            {
+                ShowEndBanner(won ? GameText(30401, "You are Victorious!") : GameText(30402, "You have been Defeated!"), won);
+            }
         }
 
         // "Seconds left until %s wins a Wonder victory: %d" (string 31282), for the nearest one.
