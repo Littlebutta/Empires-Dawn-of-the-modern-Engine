@@ -520,8 +520,11 @@ public partial class TerrainView
         }
         else
         {
-            // Pictures that stand in the air face the camera; nearer ones are drawn over farther ones.
-            sprite.Transform = new Transform3D(Basis.FromScale(new Vector3(size, size, 1f)), at);
+            // Pictures that stand in the air face the camera; one born on the ground (dust, a blast
+            // cloud) is held up by a third of its size so the ground does not cut it in strips.
+            float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
+            var lifted = new Vector3(at.X, Math.Max(at.Y, ground + (size * 0.35f)), at.Z);
+            sprite.Transform = new Transform3D(Basis.FromScale(new Vector3(size, size, 1f)), lifted);
             copy.Sprite.Material.RenderPriority = 0;
         }
     }
