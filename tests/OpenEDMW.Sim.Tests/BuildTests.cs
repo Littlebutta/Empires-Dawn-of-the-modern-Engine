@@ -20,6 +20,40 @@ public class BuildTests
     }
 
     [Fact]
+    public void A_finished_tower_shoots_enemies_in_reach_and_an_unfinished_one_does_not()
+    {
+        const int Tower = 1093;
+        SimWorld world = World(out int builder);
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        world.DefineBuildingType(new BuildingType(Tower, 1250, Fix64.FromInt(1), Fix64.FromInt(8), Citizen, 25, 0, 0, 0, 60, 0, 0, false)
+        {
+            Weapon = new UnitStats(1, 60, Fix64.FromInt(6), Fix64.FromInt(8), 20),
+        });
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), Tower));
+        world.Step();
+        int tower = 1;
+        int enemy = world.SpawnUnit(2, Citizen, NavGrid.CellCenter(18, 10), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.FromInt(4), 20));
+        for (int i = 0; i < 20; i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsUnderConstruction(tower));
+        Assert.Equal(500, world.GetHitPoints(enemy));
+        for (int i = 0; i < 600 && world.IsUnderConstruction(tower); i++)
+        {
+            world.Step();
+        }
+
+        for (int i = 0; i < 100; i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.GetHitPoints(enemy) < 500);
+    }
+
+    [Fact]
     public void BuilderPaysWalksOverAndFinishesTheBuilding()
     {
         SimWorld world = World(out int builder);

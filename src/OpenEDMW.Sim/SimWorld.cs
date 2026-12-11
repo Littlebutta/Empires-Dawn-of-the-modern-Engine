@@ -1366,6 +1366,12 @@ public sealed partial class SimWorld
             return;
         }
 
+        if (_buildLeft[unit] > 0 && _buildingTypes.ContainsKey(_typeId[unit]))
+        {
+            // A tower shoots once it is finished.
+            return;
+        }
+
         if (_attackDamage[unit] <= 0 || _missileTargets.ContainsKey(unit) || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
             // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
@@ -1795,7 +1801,10 @@ public sealed partial class SimWorld
             return;
         }
 
-        int building = SpawnUnit(command.PlayerId, type.TypeId, WrapPoint(position), Fix64.Zero, new UnitStats(type.HitPoints, 0, Fix64.Zero, type.SightRange, 1));
+        UnitStats stats = type.Weapon is { } weapon
+            ? weapon with { HitPoints = type.HitPoints, SightRange = type.SightRange }
+            : new UnitStats(type.HitPoints, 0, Fix64.Zero, type.SightRange, 1);
+        int building = SpawnUnit(command.PlayerId, type.TypeId, WrapPoint(position), Fix64.Zero, stats);
         _radius[building] = type.Radius;
         _buildTotal[building] = Math.Max(1, type.BuildTicks);
         _buildLeft[building] = _buildTotal[building];

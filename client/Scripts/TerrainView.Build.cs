@@ -554,6 +554,7 @@ public partial class TerrainView
                 {
                     Width = wide,
                     Depth = deep,
+                    Weapon = model.Attack > 0 && model.AttackRange > 0f ? StatsFor(model) : null,
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);

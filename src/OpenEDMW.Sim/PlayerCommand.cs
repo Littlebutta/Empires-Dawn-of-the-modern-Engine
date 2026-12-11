@@ -531,6 +531,12 @@ public readonly record struct BuildingType(
     /// <summary>Footprint depth in cells; 0 means <c>2 * HalfDepth + 1</c>.</summary>
     public int Depth { get; init; }
 
+    /// <summary>
+    /// The weapon of a building that shoots (towers): damage, reach, reload and shot. Hit points
+    /// and sight come from the building type itself. Null for a building that does not fight.
+    /// </summary>
+    public UnitStats? Weapon { get; init; }
+
     /// <summary>Cells across, along X.</summary>
     public int CellsWide => Width > 0 ? Width : (2 * HalfWidth) + 1;
 

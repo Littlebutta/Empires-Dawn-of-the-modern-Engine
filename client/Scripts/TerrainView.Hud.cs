@@ -293,6 +293,13 @@ public partial class TerrainView : IHudSource
                 }
             }
 
+            if (unit.Building && model.Attack > 0 && model.AttackRange > 0f)
+            {
+                // Towers show the damage and reach of their shots, as units do.
+                details.Add(new HudDetail(HudStatIcon.Attack, $"{model.Attack}"));
+                details.Add(new HudDetail(HudStatIcon.Range, $"{Math.Max(1, Mathf.RoundToInt(model.AttackRange))}"));
+            }
+
             return new HudSelection(
                 name, Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count, details, progress);
         }
