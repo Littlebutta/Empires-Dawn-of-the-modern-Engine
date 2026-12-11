@@ -2086,6 +2086,11 @@ public sealed partial class SimWorld
             AddDropSite(_owner[job], new FixVector2(_x[job], _y[job]), BuildReach(job), (int)ResourceKind.Food, job);
             PlantFarms(job, replant: false);
         }
+
+        if (_buildLeft[job] == 0 && _siteBecomes.Count > 0)
+        {
+            FinishSite(job);
+        }
     }
 
     /// <summary>The nearest unfinished building of the unit's player within reach of a finished job; -1 when none.</summary>

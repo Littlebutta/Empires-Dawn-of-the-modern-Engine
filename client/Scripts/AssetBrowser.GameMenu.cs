@@ -266,6 +266,7 @@ public partial class AssetBrowser
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
         _terrainView.ActionButtonLookup = FindActionButton;
+        _terrainView.SiteUnitLookup = FindSiteUnit;
         _terrainView.ProductionLookup = FindProductions;
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.EpochChanged -= OnEpochChanged;
@@ -929,6 +930,65 @@ public partial class AssetBrowser
     }
 
     private readonly HashSet<string> _loggedLooseButtons = new();
+
+    /// <summary>
+    /// The unit a construction site of China's Siege Craft turns into ("CS - Fork Cart Build
+    /// (China)" becomes the Fork Cart of China): the entry's upgrade target when it has one, else
+    /// the unit entry named like it. -1 when the object is no such site.
+    /// </summary>
+    private int FindSiteUnit(int siteObjectId)
+    {
+        TechEntry? site = null;
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.ObjectId == siteObjectId && entry.Name.TrimStart().StartsWith("CS -", StringComparison.OrdinalIgnoreCase))
+            {
+                site = entry;
+                break;
+            }
+        }
+
+        if (site is null)
+        {
+            return -1;
+        }
+
+        if (site.UpgradeTo > 0 && site.UpgradeTo != siteObjectId)
+        {
+            return site.UpgradeTo;
+        }
+
+        string text = site.Name.Trim()[4..].Trim();
+        string nation = string.Empty;
+        int bracket = text.IndexOf(" (", StringComparison.Ordinal);
+        if (bracket > 0)
+        {
+            nation = text[bracket..].Trim();
+            text = text[..bracket];
+        }
+
+        text = text.Replace(" Build", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+        int found = -1;
+        foreach (TechEntry entry in TechEntries())
+        {
+            string name = entry.Name.Trim();
+            if (entry.Kind != TechKind.Object || entry.ObjectId <= 0 || entry.ObjectId == siteObjectId
+                || name.StartsWith("CS", StringComparison.OrdinalIgnoreCase)
+                || !name.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || (nation.Length > 0 && !name.Contains(nation, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (found < 0 || name.StartsWith("Q ", StringComparison.Ordinal))
+            {
+                found = entry.ObjectId;
+            }
+        }
+
+        GD.Print($"Siege Craft site \"{site.Name.Trim()}\" ({siteObjectId}) becomes object {found}");
+        return found;
+    }
 
     private (string? Icon, int Slot) FindButton(int typeId)
     {

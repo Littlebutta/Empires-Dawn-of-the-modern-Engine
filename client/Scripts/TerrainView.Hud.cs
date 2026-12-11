@@ -173,6 +173,9 @@ public partial class TerrainView : IHudSource
     /// <summary>Finds the button of a technology entry by its name, such as "ACTION - Replant Farms".</summary>
     public Func<string, (string? Icon, int Slot)>? ActionButtonLookup { get; set; }
 
+    /// <summary>The unit a construction site turns into when finished (China's Siege Craft), by the site's object type; -1 for none.</summary>
+    public Func<int, int>? SiteUnitLookup { get; set; }
+
     /// <summary>True when an in-game bar is drawn over the view, so the plain panels stay away.</summary>
     public bool HasHud { get; private set; }
 
