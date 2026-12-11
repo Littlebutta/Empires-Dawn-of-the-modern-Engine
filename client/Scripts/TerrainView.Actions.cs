@@ -236,6 +236,8 @@ public partial class TerrainView
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.SetStance, fighters, FixVector2.Zero, value));
                 PlayOrderSound();
                 return true;
+            case 'M':
+                return PressMissileButton(value);
             case 'L':
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchAircraft, new[] { value }, FixVector2.Zero));
                 PlayOrderSound();

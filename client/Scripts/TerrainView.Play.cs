@@ -285,6 +285,7 @@ public partial class TerrainView
         UpdateMatchEnd();
         UpdateFogView();
         DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        ShowMissileBursts();
         DrawShots((float)(_tickAccumulator / TickSeconds));
         StepFlashes((float)delta);
         UpdateAmbience(delta);
@@ -1494,6 +1495,11 @@ public partial class TerrainView
     private float UnitHeight(int id, Vector2 position, float delta)
     {
         float ground = GroundHeight(position.X, position.Y);
+        if (_world is not null && _world.IsMissile(id))
+        {
+            return MissileHeight(id, position, _playUnits[id]);
+        }
+
         if (_world is null || !_world.IsAircraft(id))
         {
             return ground;
@@ -1915,7 +1921,7 @@ void fragment() {
         {
             HudFlareAt(flareTile);
         }
-        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || GiveOrderAt(button.Position)))
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || FireMissileAt(button.Position) || GiveOrderAt(button.Position)))
         {
             return;
         }
@@ -2012,7 +2018,7 @@ void fragment() {
 
             if (TryPickGround(button.Position, out Vector2 tile))
             {
-                OrderMove(tile);
+                OrderMove(tile, button.ShiftPressed);
                 PlayOrderSound();
             }
         }
@@ -2347,7 +2353,7 @@ void fragment() {
     }
 
     /// <summary>Hands the simulation one move command per owning player; it runs on the next tick.</summary>
-    private void OrderMove(Vector2 tile)
+    private void OrderMove(Vector2 tile, bool queued = false)
     {
         if (_world is null || _selected.Count == 0)
         {
@@ -2375,7 +2381,8 @@ void fragment() {
         var target = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
         foreach ((int owner, List<int> units) in byOwner)
         {
-            Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target));
+            // With Shift held the move waits until the units have done what they were told before.
+            Issue(new PlayerCommand(_world.Tick + 1, owner, queued ? CommandType.QueueMove : CommandType.Move, units, target));
         }
 
         if (byOwner.Count > 0 && ShowMoveArrows(tile))

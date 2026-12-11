@@ -442,7 +442,12 @@ public partial class TerrainView
                         world.DefineUnitRadius(item.TypeId, Fix64.FromFloatData((model.FootprintX + model.FootprintY) / 4f));
                     }
 
-                    if (model.Flies)
+                    if (IsMissileModel(model))
+                    {
+                        // Germany's V-1 and V-2: kept at the rocket base and launched at a spot.
+                        world.DefineMissile(item.TypeId);
+                    }
+                    else if (model.Flies)
                     {
                         world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
                     }
@@ -494,6 +499,11 @@ public partial class TerrainView
                     || model.Name.Contains("Gate", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineDefensiveType(item.TypeId);
+                }
+
+                if (model.Name.Contains("Missile Base", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Rocket Base", StringComparison.OrdinalIgnoreCase))
+                {
+                    world.DefineMissileBase(item.TypeId);
                 }
 
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
@@ -1014,6 +1024,7 @@ public partial class TerrainView
         else
         {
             AddAirbaseActionButtons();
+            AddMissileButtons();
         }
 
         AddPowerButtons(first, building, used);
@@ -1156,7 +1167,8 @@ public partial class TerrainView
             return true;
         }
 
-        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Build, builders, spot, _placingType));
+        // With Shift held the builders take the new site after the ones they already have.
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, button.ShiftPressed ? CommandType.QueueBuild : CommandType.Build, builders, spot, _placingType));
         PlayOrderSound();
         if (!button.ShiftPressed)
         {
@@ -1267,7 +1279,8 @@ public partial class TerrainView
     private bool OrderAssist(int building)
     {
         int[] builders = SelectedBuilders();
-        if (_world is null || builders.Length == 0 || (!_world.IsUnderConstruction(building) && !_world.NeedsRepair(building)) || _world.GetOwner(building) != _humanPlayer)
+        if (_world is null || builders.Length == 0 || (!_world.IsUnderConstruction(building) && !_world.NeedsRepair(building) && !_world.HasFarmPlots(building))
+            || _world.GetOwner(building) != _humanPlayer)
         {
             return false;
         }

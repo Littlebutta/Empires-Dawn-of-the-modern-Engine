@@ -126,6 +126,9 @@ public enum CommandType
     /// <summary>A building placed with Shift held (<c>TargetUnitId</c> the type): laid out now, built after the builders' other jobs.</summary>
     QueueBuild = 28,
 
+    /// <summary>A rocket base launches one of its missiles (<c>TargetUnitId</c> the type, -1 any) at the spot.</summary>
+    LaunchMissile = 29,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.

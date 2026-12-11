@@ -11,6 +11,8 @@ config_version=5
 [application]
 
 config/name="OpenEDMW"
+config/icon="res://icon.png"
+config/windows_native_icon="res://icon.ico"
 config/description="Clean-room engine for Empires: Dawn of the Modern World. Loads all assets from your own installed copy of the game."
 run/main_scene="res://Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")

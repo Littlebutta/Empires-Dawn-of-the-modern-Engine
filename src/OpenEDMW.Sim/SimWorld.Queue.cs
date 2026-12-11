@@ -37,7 +37,7 @@ public sealed partial class SimWorld
     /// Gathering does not count: a worker leaves its resource for the orders it was given.
     /// </summary>
     private bool IsFreeForQueue(int unit) =>
-        _target[unit] < 0 && _buildJob[unit] < 0 && _swingLeft[unit] == 0 && (_gatherPhase[unit] != GatherIdle || !IsMoving(unit));
+        _target[unit] < 0 && _buildJob[unit] < 0 && _swingLeft[unit] == 0 && (_gatherPhase[unit] != GatherIdle || !IsMoving(unit) || _circling.ContainsKey(unit));
 
     private void Enqueue(int unit, QueuedOrder order)
     {

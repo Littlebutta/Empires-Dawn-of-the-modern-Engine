@@ -781,6 +781,7 @@ public sealed partial class SimWorld
 
         SeparateUnits();
 
+        StepMissiles();
         LandProjectiles();
         StepStorms();
         StepPowers();
@@ -830,6 +831,7 @@ public sealed partial class SimWorld
         MixStanceState(Mix);
         MixAimState(Mix);
         MixQueueState(Mix);
+        MixMissileState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -944,8 +946,12 @@ public sealed partial class SimWorld
             return byPlayer != 0 ? byPlayer : a.Sequence.CompareTo(b.Sequence);
         });
 
-        foreach ((PlayerCommand command, _) in due)
+        foreach ((PlayerCommand given, _) in due)
         {
+            // Missiles in flight take no orders.
+            PlayerCommand command = _missileTargets.Count > 0 && given.Type != CommandType.LaunchMissile
+                ? given with { UnitIds = given.UnitIds.Where(unit => !_missileTargets.ContainsKey(unit)).ToArray() }
+                : given;
             if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather
                 or CommandType.Build or CommandType.Assist or CommandType.AttackMove or CommandType.Patrol or CommandType.Explore)
             {
@@ -986,6 +992,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Flare:
                     FireFlare(command);
+                    break;
+                case CommandType.LaunchMissile:
+                    LaunchMissile(command);
                     break;
                 case CommandType.QueueMove:
                     RunQueuedMove(command);
@@ -1092,6 +1101,10 @@ public sealed partial class SimWorld
                         && _owner[command.TargetUnitId] == command.PlayerId)
                     {
                         SendBuilders(command, command.TargetUnitId);
+                    }
+                    else if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId && HasFarmPlots(command.TargetUnitId))
+                    {
+                        SendFarmers(command, command.TargetUnitId);
                     }
 
                     break;
@@ -1282,7 +1295,7 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
-        if (_attackDamage[unit] <= 0 || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
+        if (_attackDamage[unit] <= 0 || _missileTargets.ContainsKey(unit) || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
             // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
             return;
@@ -1830,6 +1843,85 @@ public sealed partial class SimWorld
     }
 
     /// <summary>The nearest plot of a granary that is still to be laid out and that no other citizen has taken up; -1 when none.</summary>
+    /// <summary>True for a finished granary that has farm plots around it.</summary>
+    public bool HasFarmPlots(int building)
+    {
+        if (building < 0 || building >= _alive.Count || _buildLeft[building] > 0)
+        {
+            return false;
+        }
+
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary == building)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Workers sent to a granary each go to work a plot of it nobody else works, nearest first.</summary>
+    private void SendFarmers(PlayerCommand command, int granary)
+    {
+        foreach (int unit in command.UnitIds)
+        {
+            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _carryCapacity[unit] <= 0)
+            {
+                continue;
+            }
+
+            int plot = FreePlotOf(granary, unit);
+            if (plot < 0)
+            {
+                continue;
+            }
+
+            _buildJob[unit] = -1;
+            _target[unit] = -1;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            _gatherNode[unit] = plot;
+            _walkTried[unit] = false;
+            if (_carryKind[unit] != _nodeKind[plot])
+            {
+                _carryAmount[unit] = 0;
+            }
+
+            _gatherPhase[unit] = GatherWalkToNode;
+        }
+    }
+
+    /// <summary>The nearest plot of a granary that no other worker is working (built or not); -1 when all are taken.</summary>
+    private int FreePlotOf(int granary, int unit)
+    {
+        int found = -1;
+        Fix64 best = Fix64.Zero;
+        foreach (FarmPlot plot in _farmPlots)
+        {
+            if (plot.Granary != granary || _nodeAmount[plot.Node] <= 0)
+            {
+                continue;
+            }
+
+            bool taken = false;
+            for (int other = 0; other < _alive.Count && !taken; other++)
+            {
+                taken = other != unit && _alive[other] && _gatherNode[other] == plot.Node && _gatherPhase[other] != GatherIdle;
+            }
+
+            Fix64 distance = new FixVector2(_nodeX[plot.Node] - _x[unit], _nodeY[plot.Node] - _y[unit]).Length;
+            if (!taken && (found < 0 || distance < best))
+            {
+                found = plot.Node;
+                best = distance;
+            }
+        }
+
+        return found;
+    }
+
     private int UnbuiltPlotOf(int granary, int unit)
     {
         int found = -1;
@@ -2012,6 +2104,10 @@ public sealed partial class SimWorld
 
         _trainProgress[unit] = 0;
         queue.RemoveAt(0);
+        if (StoreMissile(unit, type.TypeId))
+        {
+            return;
+        }
 
         // New units come out on the open cells around the building, a different one each time.
         int skip = _trainedCount[unit]++ % 8;
@@ -2459,7 +2555,7 @@ public sealed partial class SimWorld
         }
 
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
-        int groundSpeed = IsFlying(unit) ? NavGrid.FullSpeed : Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) ? NavGrid.FullSpeed : Grid.GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {

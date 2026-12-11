@@ -102,7 +102,7 @@ public partial class TerrainView
         IReadOnlyList<int> stowed = _world.GetStowedAircraft(_airTestBase);
         switch (_airTestStage)
         {
-            case 0 when stowed.Count >= 3:
+            case 0 when stowed.Count >= 3 && stowed.All(id => id < _playUnits.Count):
                 _airTestPlanes.AddRange(stowed);
                 _airTestLog.Add($"3 planes in the hangar at tick {_world.Tick}, hidden {stowed.All(id => _playUnits[id].FogHidden)}");
                 Next();
