@@ -1,0 +1,78 @@
+using System;
+using Godot;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// The finer choices of the HD graphics, set on the Video tab of the settings. Each one only
+/// changes how the map is drawn; nothing here reaches the simulation, so players with different
+/// choices (or one in HD and one in the original look) play the same match.
+/// </summary>
+/// <param name="Lighting">0 plain sun and sky, 1 light that bounces off nearby surfaces (screen space), 2 ray-traced global illumination (SDFGI).</param>
+/// <param name="Shadows">0 normal, 1 high (sharper, softer edges), 2 ultra.</param>
+/// <param name="Reflections">True mirrors the land, units and sky in the water and shiny surfaces (ray-marched).</param>
+/// <param name="Waves">0 flat water, 1 waves, 2 high seas.</param>
+/// <param name="Fog">0 off, 1 light mist, 2 thick mist; mist rolls along the ground and swirls round units and explosions.</param>
+/// <param name="AmbientOcclusion">True darkens creases and the ground under buildings and units.</param>
+/// <param name="Bloom">True lets bright light (fire, explosions, the sun on water) glow.</param>
+/// <param name="ExplosionLights">True makes explosions and gunfire light up what is around them.</param>
+public sealed record HdOptions(
+    int Lighting,
+    int Shadows,
+    bool Reflections,
+    int Waves,
+    int Fog,
+    bool AmbientOcclusion,
+    bool Bloom,
+    bool ExplosionLights)
+{
+    /// <summary>What a new player gets: everything on, global illumination by ray tracing.</summary>
+    public static HdOptions Default => new(2, 1, true, 1, 1, true, true, true);
+
+    /// <summary>The names the Video tab shows for each choice.</summary>
+    public static readonly string[] LightingNames = { "Sun and sky", "Bounced light", "Ray-traced GI" };
+
+    /// <inheritdoc cref="LightingNames"/>
+    public static readonly string[] ShadowNames = { "Normal", "High", "Ultra" };
+
+    /// <inheritdoc cref="LightingNames"/>
+    public static readonly string[] WaveNames = { "Flat", "Waves", "High seas" };
+
+    /// <inheritdoc cref="LightingNames"/>
+    public static readonly string[] FogNames = { "Off", "Light mist", "Thick mist" };
+
+    /// <inheritdoc cref="LightingNames"/>
+    public static readonly string[] OnOffNames = { "Off", "On" };
+
+    /// <summary>Reads the choices kept in the settings file.</summary>
+    public static HdOptions Read(ConfigFile file, HdOptions fallback) => new(
+        Math.Clamp((int)file.GetValue("hd", "lighting", fallback.Lighting), 0, 2),
+        Math.Clamp((int)file.GetValue("hd", "shadows", fallback.Shadows), 0, 2),
+        (bool)file.GetValue("hd", "reflections", fallback.Reflections),
+        Math.Clamp((int)file.GetValue("hd", "waves", fallback.Waves), 0, 2),
+        Math.Clamp((int)file.GetValue("hd", "fog", fallback.Fog), 0, 2),
+        (bool)file.GetValue("hd", "ambient_occlusion", fallback.AmbientOcclusion),
+        (bool)file.GetValue("hd", "bloom", fallback.Bloom),
+        (bool)file.GetValue("hd", "explosion_lights", fallback.ExplosionLights));
+
+    /// <summary>Keeps the choices in the settings file.</summary>
+    public void Write(ConfigFile file)
+    {
+        file.SetValue("hd", "lighting", Lighting);
+        file.SetValue("hd", "shadows", Shadows);
+        file.SetValue("hd", "reflections", Reflections);
+        file.SetValue("hd", "waves", Waves);
+        file.SetValue("hd", "fog", Fog);
+        file.SetValue("hd", "ambient_occlusion", AmbientOcclusion);
+        file.SetValue("hd", "bloom", Bloom);
+        file.SetValue("hd", "explosion_lights", ExplosionLights);
+    }
+
+    /// <summary>How tall the waves are, in map units, for a choice of <see cref="Waves"/>.</summary>
+    public static float WaveHeight(int waves) => waves switch
+    {
+        1 => 0.22f,
+        2 => 0.5f,
+        _ => 0f,
+    };
+}

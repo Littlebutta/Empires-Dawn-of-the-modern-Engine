@@ -108,13 +108,31 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     private static string FoggedModelShader()
     {
         string code = ModelView.ModelShaderCode;
-        code = code.Replace("instance uniform float frame_blend = 0.0;", "instance uniform float frame_blend = 0.0;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode);
-        code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
+        code = code.Replace("instance uniform float frame_blend = 0.0;", "instance uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
+        code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
         code = code.Replace(
             "    ALBEDO = colour;\n    ROUGHNESS = 0.85;",
             "    vec2 fog = fog_state(fog_world);\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n    ROUGHNESS = 0.85;");
         return code.Replace("\r\n", "\n");
     }
+
+    /// <summary>
+    /// Vertex code of the object shader for things on the water (HD waves only): the object rises
+    /// and falls with the swell at its middle and leans with its slope, as a rigid body, so the
+    /// parts of a ship stay together.
+    /// </summary>
+    private const string FloatingVertexCode = @"    if (floats && hd_waves.x > 0.0) {
+        vec3 centre = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+        vec3 swell = wave_at(centre.xz, TIME) * wave_fade(water_depth_at(centre));
+        // A hull is longer than the short ripples, so it leans with only part of their slope.
+        vec2 lean = swell.yz * 0.45;
+        vec2 off = world.xz - centre.xz;
+        vec3 shift = vec3(-lean.x * world.y, swell.x + dot(lean, off), -lean.y * world.y);
+        VERTEX += inverse(mat3(MODEL_MATRIX)) * shift;
+        NORMAL = normalize(NORMAL + (inverse(mat3(MODEL_MATRIX)) * vec3(-lean.x, 0.0, -lean.y)));
+    }
+";
 
     private bool _fogSwirlSet;
 

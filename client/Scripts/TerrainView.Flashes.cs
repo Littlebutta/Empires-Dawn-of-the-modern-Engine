@@ -324,6 +324,7 @@ public partial class TerrainView
         }
 
         AddFlash("sfx_spark3", burst, Vector3.Zero, 0.25f, 0.3f * size, 1.1f * size, 1f);
+        HdExplosion(floor, size);
         AddFlash("sfx_xcratergrass", floor, Vector3.Zero, 9f, 0.9f * size, 1.0f * size, 0.85f, Colors.White, Colors.White, false, true, 0.1f);
     }
 }
