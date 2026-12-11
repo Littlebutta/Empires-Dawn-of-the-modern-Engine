@@ -6,24 +6,29 @@ namespace OpenEDMW.Client;
 
 /// <summary>
 /// Globe maps: the east edge of the map joins the west and the north joins the south. The map is
-/// drawn as one tile with copies of the ground, water and every instanced mesh beside it on all
-/// eight sides, so the ground runs on without a seam however the camera looks. The camera's
-/// focus is kept on the middle copy, and every single object node is moved each frame to the copy
-/// nearest the camera, so a unit that walks over a join is seen walking on.
+/// drawn once, arranged round the camera: the ground and water in pieces, instances and objects
+/// each at the copy of their place nearest the camera, so the ground runs on without a seam
+/// wherever the camera looks and nothing is drawn twice. The camera's focus is kept on the map.
 /// </summary>
 public partial class TerrainView
 {
-    private static readonly (int X, int Z)[] MirrorOffsets =
-    {
-        (-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1),
-    };
+    /// <summary>Pieces per side that a map-sized mesh (the ground, the water) is cut into on a globe.</summary>
+    private const int GlobePieces = 8;
 
-    private readonly Dictionary<GeometryInstance3D, GeometryInstance3D[]> _mirrors = new();
-    private readonly HashSet<Node> _mirrorNodes = new();
-    private readonly Dictionary<ShaderMaterial, ShaderMaterial> _staticMaterials = new();
-    private readonly Dictionary<Shader, Shader> _staticShaders = new();
-    private readonly Dictionary<Mesh, Mesh> _staticMeshes = new();
-    private readonly Dictionary<MultiMeshInstance3D, (MultiMesh Twin, MultiMesh Source, ulong Frame)> _mirrorInstances = new();
+    /// <summary>Frames between two passes that bring every instance of the instanced meshes round to the camera.</summary>
+    private const int InstanceWrapFrames = 10;
+
+    /// <summary>A map-sized mesh cut into pieces, each drawn once at the copy of its place nearest the camera.</summary>
+    private sealed class GlobePieceSet
+    {
+        public required Mesh Source { get; init; }
+
+        public required List<(MeshInstance3D Node, Vector3 Centre)> Pieces { get; init; }
+    }
+
+    private readonly Dictionary<MeshInstance3D, GlobePieceSet> _globePieces = new();
+    private readonly HashSet<Node> _globePieceNodes = new();
+    private readonly Dictionary<MultiMeshInstance3D, (MultiMesh Source, int Count, Vector3 Target, ulong Frame)> _wrappedInstances = new();
 
     /// <summary>
     /// True for a globe map that wraps round on both axes. Set before <see cref="ShowTerrain"/>;
@@ -73,16 +78,19 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// Runs after everything has been placed for the frame: copies of the ground and instanced
-    /// meshes follow their originals, and single objects move to the copy nearest the camera.
+    /// Runs after everything has been placed for the frame. The map is drawn once, arranged round the
+    /// camera: the ground and the water are cut into pieces that each sit at the copy of their place
+    /// nearest the camera, every instance of the instanced meshes (trees, buildings, rocks) moves the
+    /// same way, and so does every single object. Past the far side of the map from the camera
+    /// nothing is drawn twice, so the globe costs no more to draw than a flat map.
     /// </summary>
     private void SyncGlobe()
     {
         if (GlobeSize <= 0f)
         {
-            if (_mirrors.Count > 0)
+            if (_globePieces.Count > 0 || _wrappedInstances.Count > 0)
             {
-                ClearMirrors();
+                ClearGlobePieces();
             }
 
             return;
@@ -93,49 +101,71 @@ public partial class TerrainView
             _beyond.Visible = false;
         }
 
-        var seen = new HashSet<GeometryInstance3D>();
+        var seen = new HashSet<Node>();
         foreach (Node child in _viewport.GetChildren())
         {
             SyncGlobeNode(child, seen, 0);
         }
 
-        // Copies of meshes that have gone away go too.
-        List<GeometryInstance3D>? gone = null;
-        foreach (GeometryInstance3D original in _mirrors.Keys)
+        // Pieces of meshes that have gone away go too.
+        List<MeshInstance3D>? gone = null;
+        foreach (MeshInstance3D original in _globePieces.Keys)
         {
             if (!seen.Contains(original))
             {
-                (gone ??= new List<GeometryInstance3D>()).Add(original);
+                (gone ??= new List<MeshInstance3D>()).Add(original);
             }
         }
 
         if (gone is not null)
         {
-            foreach (GeometryInstance3D original in gone)
+            foreach (MeshInstance3D original in gone)
             {
-                FreeMirrors(original);
+                FreeGlobePieces(original);
+            }
+        }
+
+        List<MultiMeshInstance3D>? goneInstances = null;
+        foreach (MultiMeshInstance3D instances in _wrappedInstances.Keys)
+        {
+            if (!seen.Contains(instances))
+            {
+                (goneInstances ??= new List<MultiMeshInstance3D>()).Add(instances);
+            }
+        }
+
+        if (goneInstances is not null)
+        {
+            foreach (MultiMeshInstance3D instances in goneInstances)
+            {
+                _wrappedInstances.Remove(instances);
             }
         }
     }
 
-    private void SyncGlobeNode(Node node, HashSet<GeometryInstance3D> seen, int depth)
+    private void SyncGlobeNode(Node node, HashSet<Node> seen, int depth)
     {
-        if (_mirrorNodes.Contains(node) || node == _camera || node == _sun || node == _beyond || node == _skyBox || node is not Node3D spatial)
+        if (_globePieceNodes.Contains(node) || node == _camera || node == _sun || node == _beyond || node == _skyBox || node is not Node3D spatial)
         {
             return;
         }
 
-        if (node == _ground || node == _water || node is MultiMeshInstance3D)
+        seen.Add(node);
+        if (node is MultiMeshInstance3D instances)
         {
-            var geometry = (GeometryInstance3D)node;
-            seen.Add(geometry);
-            MirrorGeometry(geometry);
+            WrapInstances(instances);
+            return;
+        }
+
+        if (node is MeshInstance3D whole && (node == _ground || node == _water || IsMapSized(whole)))
+        {
+            ShowInPieces(whole);
             return;
         }
 
         // Holders that stay at the origin with objects placed inside them in map coordinates.
         if (depth < 2 && spatial.GetType() == typeof(Node3D) && spatial.Transform == Transform3D.Identity && spatial.GetChildCount() > 0
-            && (node == _scenery || node == _unitNodes || node == _shotRoot || node == _flashRoot))
+            && (node == _scenery || node == _unitNodes || node == _shotRoot || node == _flashRoot || node == _effectRoot))
         {
             foreach (Node child in node.GetChildren())
             {
@@ -148,201 +178,295 @@ public partial class TerrainView
         spatial.Position = NearCamera(spatial.Position);
     }
 
-    /// <summary>Copies a mesh round the map on all eight sides.</summary>
-    private void MirrorGeometry(GeometryInstance3D original)
+    /// <summary>True for a mesh that covers much of the map from the origin (tracks, roads, overlays drawn in map coordinates).</summary>
+    private bool IsMapSized(MeshInstance3D node)
     {
-        if (!_mirrors.TryGetValue(original, out GeometryInstance3D[]? copies))
+        if (node.Mesh is not ArrayMesh mesh || node.Position != Vector3.Zero)
         {
-            copies = new GeometryInstance3D[MirrorOffsets.Length];
-            for (int i = 0; i < copies.Length; i++)
-            {
-                GeometryInstance3D copy = original is MultiMeshInstance3D ? new MultiMeshInstance3D() : new MeshInstance3D();
-                copy.CastShadow = original.CastShadow;
-                copy.CustomAabb = original.CustomAabb;
-                _mirrorNodes.Add(copy);
-                original.GetParent().AddChild(copy);
-                copies[i] = copy;
-            }
-
-            _mirrors[original] = copies;
+            return false;
         }
 
-        float size = GlobeSize;
-        bool visible = original.Visible;
-        Transform3D transform = original.Transform;
-        Material? material = StaticVariant(original.MaterialOverride
-            ?? (original is MultiMeshInstance3D { Multimesh.Mesh: Mesh oneSurface } && oneSurface.GetSurfaceCount() == 1 ? oneSurface.SurfaceGetMaterial(0) : null));
-        MultiMesh? instances = original is MultiMeshInstance3D multi ? MirrorInstancesOf(multi) : null;
-        Mesh? mesh = original is MeshInstance3D single ? single.Mesh : null;
-        for (int i = 0; i < copies.Length; i++)
+        Aabb box = mesh.GetAabb();
+        float half = GlobeSize * 0.5f;
+        return box.Size.X > half || box.Size.Z > half;
+    }
+
+    /// <summary>
+    /// Draws a map-sized mesh as pieces, each at the copy of its place nearest the camera; the
+    /// original is hidden. A mesh that cannot be cut (indexed, or with arrays the cutter does not
+    /// know) is moved whole instead.
+    /// </summary>
+    private void ShowInPieces(MeshInstance3D original)
+    {
+        if (original.Mesh is not ArrayMesh source)
         {
-            GeometryInstance3D copy = copies[i];
-            if (copy.Visible != visible)
+            if (_globePieces.ContainsKey(original))
             {
-                copy.Visible = visible;
+                FreeGlobePieces(original);
             }
 
-            Transform3D wanted = transform with { Origin = transform.Origin + new Vector3(MirrorOffsets[i].X * size, 0f, MirrorOffsets[i].Z * size) };
-            if (copy.Transform != wanted)
+            return;
+        }
+
+        if (!_globePieces.TryGetValue(original, out GlobePieceSet? set) || set.Source != source)
+        {
+            FreeGlobePieces(original);
+            List<(ArrayMesh Mesh, Vector3 Centre)>? cut = CutMesh(source, GlobeSize, GlobePieces);
+            if (cut is null)
             {
-                copy.Transform = wanted;
+                GD.PushWarning($"Globe: {original.Name} could not be cut into pieces; it is moved whole");
+                original.Position = NearCamera(original.Position);
+                return;
             }
 
-            if (copy.MaterialOverride != material)
+            set = new GlobePieceSet { Source = source, Pieces = new List<(MeshInstance3D, Vector3)>() };
+            foreach ((ArrayMesh mesh, Vector3 centre) in cut)
             {
-                copy.MaterialOverride = material;
+                var piece = new MeshInstance3D { Mesh = mesh };
+                _globePieceNodes.Add(piece);
+                original.GetParent().AddChild(piece);
+                set.Pieces.Add((piece, centre));
             }
 
-            if (copy is MultiMeshInstance3D copyInstances && copyInstances.Multimesh != instances)
+            _globePieces[original] = set;
+        }
+
+        // The original stays in the tree (other code shows, hides and paints it) but draws nothing.
+        bool visible = original.Visible;
+        GeometryInstance3D.ShadowCastingSetting shadow = PieceShadow(original);
+        original.Transparency = 1f;
+        original.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
+        original.Layers = 0;
+        foreach ((MeshInstance3D piece, Vector3 centre) in set.Pieces)
+        {
+            if (piece.Visible != visible)
             {
-                copyInstances.Multimesh = instances;
+                piece.Visible = visible;
             }
-            else if (copy is MeshInstance3D copyMesh && copyMesh.Mesh != mesh)
+
+            if (piece.MaterialOverride != original.MaterialOverride)
             {
-                copyMesh.Mesh = mesh;
-                for (int surface = 0; mesh is not null && surface < mesh.GetSurfaceCount(); surface++)
-                {
-                    copyMesh.SetSurfaceOverrideMaterial(surface, StaticVariant(mesh.SurfaceGetMaterial(surface)));
-                }
+                piece.MaterialOverride = original.MaterialOverride;
+            }
+
+            if (piece.CastShadow != shadow)
+            {
+                piece.CastShadow = shadow;
+            }
+
+            Vector3 near = NearCamera(centre);
+            var wanted = new Vector3(near.X - centre.X, 0f, near.Z - centre.Z);
+            if (piece.Position != wanted)
+            {
+                piece.Position = wanted;
             }
         }
     }
 
-    /// <summary>
-    /// The instances the copies of a multimesh draw: the original itself when its materials need no
-    /// per-instance values, otherwise a twin with plain materials whose placements follow the original's.
-    /// </summary>
-    private MultiMesh? MirrorInstancesOf(MultiMeshInstance3D original)
+    private readonly Dictionary<MeshInstance3D, GeometryInstance3D.ShadowCastingSetting> _pieceShadows = new();
+
+    /// <summary>The original's own shadow setting, remembered before it was turned off.</summary>
+    private GeometryInstance3D.ShadowCastingSetting PieceShadow(MeshInstance3D original)
     {
-        MultiMesh? source = original.Multimesh;
-        if (source?.Mesh is not Mesh mesh || original.MaterialOverride is not null || mesh.GetSurfaceCount() == 1 || !UsesInstanceValues(mesh))
+        if (!_pieceShadows.TryGetValue(original, out GeometryInstance3D.ShadowCastingSetting shadow))
         {
-            return source;
+            shadow = original.CastShadow;
+            _pieceShadows[original] = shadow;
         }
 
-        if (!_mirrorInstances.TryGetValue(original, out (MultiMesh Twin, MultiMesh Source, ulong Frame) twin) || twin.Source != source || twin.Twin.Mesh != StaticMeshOf(mesh))
+        return shadow;
+    }
+
+    /// <summary>
+    /// Cuts a triangle mesh without indices into <paramref name="pieces"/> by <paramref name="pieces"/>
+    /// squares of the map by where each triangle lies; null when the mesh is of a kind it cannot cut.
+    /// </summary>
+    private static List<(ArrayMesh Mesh, Vector3 Centre)>? CutMesh(ArrayMesh source, float size, int pieces)
+    {
+        int surfaces = source.GetSurfaceCount();
+        var parts = new Dictionary<int, (ArrayMesh Mesh, Vector3 Centre)>();
+        float step = size / pieces;
+        for (int surface = 0; surface < surfaces; surface++)
         {
-            twin = (new MultiMesh
+            if (source.SurfaceGetPrimitiveType(surface) != Mesh.PrimitiveType.Triangles)
             {
-                TransformFormat = source.TransformFormat,
-                UseColors = source.UseColors,
-                UseCustomData = source.UseCustomData,
-                Mesh = StaticMeshOf(mesh),
-            }, source, 0);
+                return null;
+            }
+
+            Godot.Collections.Array arrays = source.SurfaceGetArrays(surface);
+            for (int kind = 0; kind < (int)Mesh.ArrayType.Max; kind++)
+            {
+                if (!IsEmptyArray(arrays[kind]) && kind is not ((int)Mesh.ArrayType.Vertex or (int)Mesh.ArrayType.Normal or (int)Mesh.ArrayType.Tangent
+                    or (int)Mesh.ArrayType.TexUV or (int)Mesh.ArrayType.TexUV2 or (int)Mesh.ArrayType.Color))
+                {
+                    return null;
+                }
+            }
+
+            Vector3[] vertices = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+            Vector3[]? normals = IsEmptyArray(arrays[(int)Mesh.ArrayType.Normal]) ? null : arrays[(int)Mesh.ArrayType.Normal].AsVector3Array();
+            Vector2[]? uv = IsEmptyArray(arrays[(int)Mesh.ArrayType.TexUV]) ? null : arrays[(int)Mesh.ArrayType.TexUV].AsVector2Array();
+            Vector2[]? uv2 = IsEmptyArray(arrays[(int)Mesh.ArrayType.TexUV2]) ? null : arrays[(int)Mesh.ArrayType.TexUV2].AsVector2Array();
+            float[]? tangents = IsEmptyArray(arrays[(int)Mesh.ArrayType.Tangent]) ? null : arrays[(int)Mesh.ArrayType.Tangent].AsFloat32Array();
+            Color[]? colors = IsEmptyArray(arrays[(int)Mesh.ArrayType.Color]) ? null : arrays[(int)Mesh.ArrayType.Color].AsColorArray();
+
+            var byPiece = new Dictionary<int, List<int>>();
+            for (int first = 0; first + 2 < vertices.Length; first += 3)
+            {
+                Vector3 middle = (vertices[first] + vertices[first + 1] + vertices[first + 2]) / 3f;
+                int column = Math.Clamp((int)MathF.Floor(Mathf.PosMod(middle.X, size) / step), 0, pieces - 1);
+                int row = Math.Clamp((int)MathF.Floor(Mathf.PosMod(-middle.Z, size) / step), 0, pieces - 1);
+                int key = (row * pieces) + column;
+                if (!byPiece.TryGetValue(key, out List<int>? list))
+                {
+                    list = new List<int>();
+                    byPiece[key] = list;
+                }
+
+                list.Add(first);
+            }
+
+            foreach ((int key, List<int> triangles) in byPiece)
+            {
+                int count = triangles.Count * 3;
+                var pv = new Vector3[count];
+                Vector3[]? pn = normals is null ? null : new Vector3[count];
+                Vector2[]? pu = uv is null ? null : new Vector2[count];
+                Vector2[]? pu2 = uv2 is null ? null : new Vector2[count];
+                Color[]? pc = colors is null ? null : new Color[count];
+                float[]? pt = tangents is null ? null : new float[count * 4];
+                int at = 0;
+                foreach (int first in triangles)
+                {
+                    for (int corner = 0; corner < 3; corner++, at++)
+                    {
+                        pv[at] = vertices[first + corner];
+                        if (pn is not null) { pn[at] = normals![first + corner]; }
+                        if (pu is not null) { pu[at] = uv![first + corner]; }
+                        if (pu2 is not null) { pu2[at] = uv2![first + corner]; }
+                        if (pc is not null) { pc[at] = colors![first + corner]; }
+                        if (pt is not null) { Array.Copy(tangents!, (first + corner) * 4, pt, at * 4, 4); }
+                    }
+                }
+
+                var piece = new Godot.Collections.Array();
+                piece.Resize((int)Mesh.ArrayType.Max);
+                piece[(int)Mesh.ArrayType.Vertex] = pv;
+                if (pn is not null) { piece[(int)Mesh.ArrayType.Normal] = pn; }
+                if (pu is not null) { piece[(int)Mesh.ArrayType.TexUV] = pu; }
+                if (pu2 is not null) { piece[(int)Mesh.ArrayType.TexUV2] = pu2; }
+                if (pc is not null) { piece[(int)Mesh.ArrayType.Color] = pc; }
+                if (pt is not null) { piece[(int)Mesh.ArrayType.Tangent] = pt; }
+
+                if (!parts.TryGetValue(key, out (ArrayMesh Mesh, Vector3 Centre) part))
+                {
+                    int column = key % pieces;
+                    int row = key / pieces;
+                    part = (new ArrayMesh(), new Vector3((column + 0.5f) * step, 0f, -(row + 0.5f) * step));
+                    parts[key] = part;
+                }
+
+                part.Mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, piece);
+                part.Mesh.SurfaceSetMaterial(part.Mesh.GetSurfaceCount() - 1, source.SurfaceGetMaterial(surface));
+            }
+        }
+
+        return new List<(ArrayMesh, Vector3)>(parts.Values);
+    }
+
+    /// <summary>True for a mesh array slot that holds nothing (no array, or an empty one).</summary>
+    private static bool IsEmptyArray(Variant value) => value.VariantType switch
+    {
+        Variant.Type.Nil => true,
+        Variant.Type.PackedInt32Array => value.AsInt32Array().Length == 0,
+        Variant.Type.PackedFloat32Array => value.AsFloat32Array().Length == 0,
+        Variant.Type.PackedVector2Array => value.AsVector2Array().Length == 0,
+        Variant.Type.PackedVector3Array => value.AsVector3Array().Length == 0,
+        Variant.Type.PackedColorArray => value.AsColorArray().Length == 0,
+        Variant.Type.PackedByteArray => value.AsByteArray().Length == 0,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Moves every instance of an instanced mesh to the copy of its place nearest the camera. Doing
+    /// it again is harmless (the nearest copy of a moved instance is where it already is), so the
+    /// game's own updates to the placements are simply brought round on the next pass.
+    /// </summary>
+    private void WrapInstances(MultiMeshInstance3D node)
+    {
+        MultiMesh? instances = node.Multimesh;
+        if (instances is null || instances.InstanceCount == 0 || instances.TransformFormat != MultiMesh.TransformFormatEnum.Transform3D)
+        {
+            return;
         }
 
         ulong frame = Engine.GetProcessFrames();
-        if (twin.Twin.InstanceCount != source.InstanceCount || frame >= twin.Frame + 15)
+        if (_wrappedInstances.TryGetValue(node, out (MultiMesh Source, int Count, Vector3 Target, ulong Frame) last)
+            && last.Source == instances && last.Count == instances.InstanceCount && frame < last.Frame + InstanceWrapFrames
+            && new Vector2(last.Target.X - _target.X, last.Target.Z - _target.Z).LengthSquared() < 4f)
         {
-            // Placements change rarely (a tree felled, a mine used up), so they are copied a few times a second.
-            twin.Twin.InstanceCount = source.InstanceCount;
-            if (source.InstanceCount > 0)
-            {
-                twin.Twin.Buffer = source.Buffer;
-            }
-
-            twin.Frame = frame;
+            return;
         }
 
-        if (twin.Twin.VisibleInstanceCount != source.VisibleInstanceCount)
+        float[] buffer = instances.Buffer;
+        int stride = 12 + (instances.UseColors ? 4 : 0) + (instances.UseCustomData ? 4 : 0);
+        Vector3 offset = node.Position;
+        bool changed = false;
+        for (int at = 0; at + 11 < buffer.Length; at += stride)
         {
-            twin.Twin.VisibleInstanceCount = source.VisibleInstanceCount;
-        }
-
-        _mirrorInstances[original] = twin;
-        return twin.Twin;
-    }
-
-    private static bool UsesInstanceValues(Mesh mesh)
-    {
-        for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
-        {
-            if (mesh.SurfaceGetMaterial(surface) is ShaderMaterial { Shader: not null } shaded && shaded.Shader.Code.Contains("instance uniform", StringComparison.Ordinal))
+            // Transform3D rows: x at +3, z at +11 (the placement's origin, in the node's frame).
+            float x = buffer[at + 3];
+            float z = buffer[at + 11];
+            float nearX = NearAlong(x + offset.X, _target.X) - offset.X;
+            float nearZ = NearAlong(z + offset.Z, _target.Z) - offset.Z;
+            if (nearX != x || nearZ != z)
             {
-                return true;
+                buffer[at + 3] = nearX;
+                buffer[at + 11] = nearZ;
+                changed = true;
             }
         }
 
-        return false;
+        if (changed)
+        {
+            instances.Buffer = buffer;
+        }
+
+        _wrappedInstances[node] = (instances, instances.InstanceCount, _target, frame);
     }
 
-    /// <summary>A copy of a mesh drawn with plain materials (see <see cref="StaticVariant"/>).</summary>
-    private Mesh StaticMeshOf(Mesh mesh)
+    private void FreeGlobePieces(MeshInstance3D original)
     {
-        if (!_staticMeshes.TryGetValue(mesh, out Mesh? plain))
+        if (_globePieces.Remove(original, out GlobePieceSet? set))
         {
-            plain = (Mesh)mesh.Duplicate();
-            if (plain is ArrayMesh arrays)
+            foreach ((MeshInstance3D piece, _) in set.Pieces)
             {
-                for (int surface = 0; surface < arrays.GetSurfaceCount(); surface++)
+                _globePieceNodes.Remove(piece);
+                if (IsInstanceValid(piece))
                 {
-                    arrays.SurfaceSetMaterial(surface, StaticVariant(mesh.SurfaceGetMaterial(surface)));
-                }
-            }
-
-            _staticMeshes[mesh] = plain;
-        }
-
-        return plain;
-    }
-
-    /// <summary>
-    /// A material with the model shader's per-instance values made plain uniforms. The renderer has room
-    /// for only a couple of hundred instances with per-instance values, and copies never blend animation frames.
-    /// </summary>
-    private Material? StaticVariant(Material? material)
-    {
-        if (material is not ShaderMaterial shaded || shaded.Shader is null || !shaded.Shader.Code.Contains("instance uniform", StringComparison.Ordinal))
-        {
-            return material;
-        }
-
-        if (!_staticMaterials.TryGetValue(shaded, out ShaderMaterial? plain))
-        {
-            if (!_staticShaders.TryGetValue(shaded.Shader, out Shader? shader))
-            {
-                shader = new Shader { Code = shaded.Shader.Code.Replace("instance uniform", "uniform", StringComparison.Ordinal) };
-                _staticShaders[shaded.Shader] = shader;
-            }
-
-            plain = (ShaderMaterial)shaded.Duplicate();
-            plain.Shader = shader;
-            _staticMaterials[shaded] = plain;
-        }
-
-        return plain;
-    }
-
-    private void FreeMirrors(GeometryInstance3D original)
-    {
-        if (original is MultiMeshInstance3D instances)
-        {
-            _mirrorInstances.Remove(instances);
-        }
-
-        if (_mirrors.Remove(original, out GeometryInstance3D[]? copies))
-        {
-            foreach (GeometryInstance3D copy in copies)
-            {
-                _mirrorNodes.Remove(copy);
-                if (IsInstanceValid(copy))
-                {
-                    copy.QueueFree();
+                    piece.QueueFree();
                 }
             }
         }
+
+        if (IsInstanceValid(original))
+        {
+            original.Transparency = 0f;
+            original.Layers = 1;
+            if (_pieceShadows.Remove(original, out GeometryInstance3D.ShadowCastingSetting shadow))
+            {
+                original.CastShadow = shadow;
+            }
+        }
     }
 
-    private void ClearMirrors()
+    private void ClearGlobePieces()
     {
-        foreach (GeometryInstance3D original in new List<GeometryInstance3D>(_mirrors.Keys))
+        foreach (MeshInstance3D original in new List<MeshInstance3D>(_globePieces.Keys))
         {
-            FreeMirrors(original);
+            FreeGlobePieces(original);
         }
 
-        _mirrorInstances.Clear();
-        _staticMeshes.Clear();
-        _staticMaterials.Clear();
-        _staticShaders.Clear();
+        _wrappedInstances.Clear();
     }
 }
