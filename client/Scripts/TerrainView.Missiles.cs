@@ -226,6 +226,9 @@ public partial class TerrainView
             }
 
             _missileTestStage = 1;
+
+            // The build cheat off again, so the player does not fill the map while the missiles fly.
+            Issue(new PlayerCommand(_world.Tick + 1, _missileTestPlayer, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)CheatCode.Gooch));
             _missileTestTarget = target;
             HudLookAt(ToVector(_world.GetPosition(_missileTestBase)).Lerp(ToVector(at), 0.5f));
             return;
