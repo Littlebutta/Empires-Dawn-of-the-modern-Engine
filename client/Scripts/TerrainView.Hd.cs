@@ -390,6 +390,9 @@ void fog() {
     private Image? _stirImage;
     private ImageTexture? _stirTexture;
 
+    /// <summary>Fog volumes (mist, smoke) exist only in the Forward+ renderer; the compatibility one would complain.</summary>
+    private static bool SupportsVolumes => RenderingServer.GetCurrentRenderingMethod() == "forward_plus";
+
     /// <summary>True while the HD look is on.</summary>
     public bool HdActive => _hdOn;
 
@@ -639,7 +642,7 @@ void fog() {
         RenderingServer.GlobalShaderParameterSet("water_depth", _waterDepthTexture);
         RenderingServer.GlobalShaderParameterSet("water_area", new Vector4(1f, size, size, Globe ? 1f : 0f));
 
-        if (_mist is null)
+        if (_mist is null && SupportsVolumes)
         {
             _mistMaterial = new ShaderMaterial { Shader = new Shader { Code = MistShader } };
             _mist = new FogVolume { Shape = RenderingServer.FogVolumeShape.Box, Material = _mistMaterial };
@@ -826,7 +829,7 @@ void fog() {
             AddHdLight(at + new Vector3(0f, 0.6f * size, 0f), new Color(1f, 0.62f, 0.28f), 5f * size, 8f * size, 0.6f);
         }
 
-        if (choices.Fog > 0)
+        if (choices.Fog > 0 && SupportsVolumes)
         {
             _blasts.Add((at, 0f, size));
             if (_blasts.Count > MaxStirs / 2)
