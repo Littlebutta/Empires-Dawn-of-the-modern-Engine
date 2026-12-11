@@ -113,6 +113,7 @@ public class WeaponTests
         int bomber = world.SpawnUnit(1, Bomber, NavGrid.CellCenter(10, 30), Fix64.FromRatio(11, 10), bombs);
         int house = world.SpawnUnit(2, House, NavGrid.CellCenter(25, 30), Fix64.Zero, Dummy(5000));
         world.SetRadius(house, Fix64.One);
+        int ownHouse = world.SpawnUnit(1, House, NavGrid.CellCenter(25, 31), Fix64.Zero, Dummy(5000));
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { bomber }, FixVector2.Zero, house));
 
         int dropped = 0;
@@ -140,6 +141,9 @@ public class WeaponTests
         // Bombs do double damage to buildings; several of the eight land on or near it.
         int lost = 5000 - world.GetHitPoints(house);
         Assert.True(lost >= 330 * 3, $"the house lost only {lost}");
+
+        // Bombs hurt everything they fall on, the bomber's own side too.
+        Assert.True(world.GetHitPoints(ownHouse) < 5000);
         Assert.Equal(-1, world.GetTarget(bomber));
     }
 
