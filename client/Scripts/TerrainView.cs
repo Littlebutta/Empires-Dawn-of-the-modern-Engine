@@ -96,7 +96,9 @@ render_mode cull_back;
 
 uniform sampler2DArray ground_textures : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float texture_scale = 0.125;
-uniform float blend_sharpness = 2.0;
+uniform float blend_sharpness = 3.0;
+// Side of a globe map in blend-noise cells (0 for a map that does not wrap), so the blend noise joins up.
+uniform float noise_period = 0.0;
 
 varying vec3 layers;
 varying vec3 ground_position;
@@ -108,10 +110,29 @@ void vertex() {
     fog_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
+float blend_hash(vec2 cell, float period) {
+    if (period > 0.0) {
+        cell = mod(cell, period);
+    }
+    return fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float blend_noise(vec2 p, float period) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(blend_hash(i, period), blend_hash(i + vec2(1.0, 0.0), period), f.x),
+               mix(blend_hash(i + vec2(0.0, 1.0), period), blend_hash(i + vec2(1.0, 1.0), period), f.x), f.y);
+}
+
 void fragment() {
     vec2 uv = ground_position.xz * texture_scale;
     // Multisampling can evaluate edge pixels slightly outside the triangle, so clamp first.
-    vec3 weights = pow(clamp(COLOR.rgb, vec3(0.0), vec3(1.0)), vec3(blend_sharpness));
+    // Two sizes of noise fray the borders between ground kinds, so they wander instead of following the grid.
+    vec2 np = ground_position.xz * 2.0;
+    vec3 fray = vec3(blend_noise(np, noise_period), blend_noise(np + vec2(37.0, 11.0), noise_period), blend_noise(np + vec2(73.0, 59.0), noise_period))
+              + 0.5 * vec3(blend_noise(np * 2.0 + vec2(5.0), noise_period * 2.0), blend_noise(np * 2.0 + vec2(91.0, 3.0), noise_period * 2.0), blend_noise(np * 2.0 + vec2(17.0, 29.0), noise_period * 2.0));
+    vec3 weights = pow(clamp(COLOR.rgb + (fray - 0.75) * 0.7, vec3(0.0), vec3(1.0)), vec3(blend_sharpness));
     weights /= max(weights.r + weights.g + weights.b, 0.0001);
     vec3 color = texture(ground_textures, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
                + texture(ground_textures, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
@@ -226,6 +247,7 @@ void fragment() {
 
         var material = new ShaderMaterial { Shader = _shader };
         material.SetShaderParameter("ground_textures", textures);
+        material.SetShaderParameter("noise_period", Globe ? (terrain.GridSize - 1) * 2f : 0f);
         _layerOfId = layerOfId;
         _ground.Mesh = BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater);
         _ground.MaterialOverride = material;
