@@ -569,6 +569,7 @@ public partial class TerrainView
                     }
 
                     world.DefineSiteBecomes(item.TypeId, becomes);
+                    GD.Print($"Siege Craft: {item.Name} becomes {weapon.Name}");
                 }
 
                 if (model.Name.Contains("Fortress", StringComparison.OrdinalIgnoreCase))
