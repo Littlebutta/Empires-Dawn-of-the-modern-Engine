@@ -274,7 +274,7 @@ public sealed partial class SimWorld
 
     /// <summary>True when a unit may look for enemies on its own: scouts never do; marching units do even on the move.</summary>
     private bool MayAcquire(int unit) =>
-        GetStance(unit) != UnitStance.Scout && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit));
+        GetStance(unit) != UnitStance.Scout && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
 
     private void MixStanceState(Action<long> mix)
     {

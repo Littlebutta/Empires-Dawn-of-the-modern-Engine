@@ -1,45 +1,138 @@
 namespace OpenEDMW.Sim;
 
 /// <summary>
-/// Aircraft: they fly straight over anything, never stand still in the air (an idle one circles
-/// where it was left), and burn fuel while aloft. Low on fuel, one flies back to the nearest
-/// airport of its owner, lands and fills up; with no airport to reach it falls from the sky when
-/// the tank runs dry. Aircraft made at an airport wait on it until they are sent somewhere.
+/// Aircraft. Planes fly like planes: always forward, turning in banked curves no tighter than
+/// <see cref="TurnRadius"/>; an idle one circles where it was left. Balloons and airships (types
+/// that need no fuel) fly straight and may hover. Planes burn fuel while aloft; low on fuel one
+/// flies back to the nearest airport of its owner with room, lands down the runway and is stored
+/// in the hangar, where it is hidden, cannot be hurt, and is refuelled and repaired, but dies with
+/// the hangar. One aircraft at a time uses an airport's runway, landing or taking off; the others
+/// wait their turn, circling or in the hangar. A plane that came home for fuel goes back out to
+/// where it was (or to the airport's rally point) once it is full, unless the airport keeps it.
 /// </summary>
 public sealed partial class SimWorld
 {
     /// <summary>Seconds it takes to fill an empty tank on the ground (my guess; the tables do not say).</summary>
     public const int RefuelSeconds = 15;
 
+    /// <summary>Planes an airport's hangar holds (the game's manual: up to 15 per airport).</summary>
+    public const int HangarCapacity = 15;
+
+    /// <summary>Ticks a plane takes to roll down the runway and lift off (my guess).</summary>
+    public const int TakeOffTicks = 3 * TicksPerSecond / 2;
+
+    /// <summary>Ticks from the start of the final approach until the plane is in the hangar (my guess).</summary>
+    public const int LandingTicks = 2 * TicksPerSecond;
+
     /// <summary>Spare seconds of fuel kept for the way home.</summary>
-    private const int FuelMarginTicks = 6 * TicksPerSecond;
+    private const int FuelMarginTicks = 8 * TicksPerSecond;
 
-    /// <summary>Radius of the circle an idle aircraft flies, in tiles.</summary>
-    private static readonly Fix64 CircleRadius = Fix64.FromInt(2);
+    /// <summary>How much faster planes fly than the tables' speed would move a ground unit (my guess; they felt sluggish).</summary>
+    private static readonly Fix64 PlaneSpeedFactor = Fix64.FromInt(2);
 
-    private static readonly Fix64 LandingReach = Fix64.FromRatio(3, 2);
+    /// <summary>The tightest curve a plane flies, in tiles.</summary>
+    public static readonly Fix64 TurnRadius = Fix64.FromRatio(5, 2);
+
+    /// <summary>Radius of the circle an idle plane flies, in tiles.</summary>
+    private static readonly Fix64 CircleRadius = Fix64.FromRatio(7, 2);
+
+    /// <summary>How far before the runway's far end a landing plane lines up, in tiles.</summary>
+    private static readonly Fix64 ApproachDistance = Fix64.FromInt(3);
+
+    /// <summary>How close to the approach point a plane must come before it may land.</summary>
+    private static readonly Fix64 ApproachReach = Fix64.FromInt(3);
+
+    /// <summary>A plane fires on a target in reach that lies within this cosine of straight ahead (about 60 degrees).</summary>
+    private static readonly Fix64 StrafeCos = Fix64.FromRatio(1, 2);
 
     private readonly SortedDictionary<int, int> _aircraftFuel = new();
-    private readonly SortedSet<int> _airbaseTypes = new();
+    private readonly SortedDictionary<int, Runway> _airbaseTypes = new();
     private readonly SortedDictionary<int, int> _fuelLeft = new();
     private readonly SortedDictionary<int, int> _landedAt = new();
-    private readonly SortedSet<int> _flyingHome = new();
+    private readonly SortedDictionary<int, int> _flyingHome = new();
     private readonly SortedDictionary<int, (Fix64 X, Fix64 Y, int Step)> _circling = new();
+    private readonly SortedDictionary<int, RunwayRoll> _rolling = new();
+    private readonly SortedDictionary<int, int> _launchAsked = new();
+    private readonly SortedDictionary<int, FixVector2> _returnTo = new();
+    private readonly SortedSet<int> _keepsAircraft = new();
 
-    /// <summary>A unit type flies; <paramref name="fuelSeconds"/> is how long it stays up (0 for as long as it likes: kites, balloons).</summary>
+    /// <summary>
+    /// Where an airport's runway lies, as offsets in tiles from the building's centre: planes come
+    /// out of the hangar at <c>Start</c>, roll toward <c>End</c> and lift off past it; landing
+    /// planes come in over <c>End</c> and roll back to <c>Start</c>.
+    /// </summary>
+    private readonly record struct Runway(FixVector2 Start, FixVector2 End);
+
+    /// <summary>A plane on the runway: landing at, or taking off from, an airport, with ticks to go.</summary>
+    private readonly record struct RunwayRoll(int Airbase, int Left, bool Landing, FixVector2 From);
+
+    /// <summary>A unit type flies; <paramref name="fuelSeconds"/> is how long it stays up (0 for as long as it likes: kites, balloons, airships).</summary>
     public void DefineAircraft(int typeId, int fuelSeconds) => _aircraftFuel[typeId] = Math.Max(0, fuelSeconds);
 
-    /// <summary>A building type where aircraft land and fill up (airports, carriers).</summary>
-    public void DefineAirbase(int typeId) => _airbaseTypes.Add(typeId);
+    /// <summary>A building type where aircraft land and fill up (airports, carriers), with its runway along +Y through the centre.</summary>
+    public void DefineAirbase(int typeId) =>
+        DefineAirbase(typeId, new FixVector2(Fix64.Zero, Fix64.FromInt(-1)), new FixVector2(Fix64.Zero, Fix64.FromInt(3)));
+
+    /// <summary>A building type where aircraft land and fill up, with its runway from <paramref name="start"/> to <paramref name="end"/> (tiles from the centre).</summary>
+    public void DefineAirbase(int typeId, FixVector2 start, FixVector2 end) => _airbaseTypes[typeId] = new Runway(start, end);
 
     /// <summary>True for a unit of a flying type.</summary>
     public bool IsAircraft(int unitId) => unitId >= 0 && unitId < _typeId.Count && _aircraftFuel.ContainsKey(_typeId[unitId]);
 
-    /// <summary>True while an aircraft is in the air.</summary>
-    public bool IsFlying(int unitId) => IsAircraft(unitId) && !_landedAt.ContainsKey(unitId);
+    /// <summary>True for an aircraft that needs fuel: a plane, which flies like one and cannot hover.</summary>
+    public bool IsPlane(int unitId) => IsAircraft(unitId) && _aircraftFuel[_typeId[unitId]] > 0;
 
-    /// <summary>The airport an aircraft stands on, or -1 while it flies.</summary>
+    /// <summary>True while an aircraft is in the air (not in a hangar and not on a runway).</summary>
+    public bool IsFlying(int unitId) => IsAircraft(unitId) && !_landedAt.ContainsKey(unitId) && !_rolling.ContainsKey(unitId);
+
+    /// <summary>True while an aircraft is stored in a hangar: hidden, out of reach of harm.</summary>
+    public bool IsStowed(int unitId) => _landedAt.ContainsKey(unitId);
+
+    /// <summary>The airport an aircraft is stored in, or -1.</summary>
     public int GetLandedAt(int unitId) => _landedAt.TryGetValue(unitId, out int airbase) ? airbase : -1;
+
+    /// <summary>
+    /// For an aircraft on a runway: how far through landing or take-off it is, in thousandths, and
+    /// which. False when it is not on a runway.
+    /// </summary>
+    public bool TryGetRunwayRoll(int unitId, out int permille, out bool landing)
+    {
+        if (_rolling.TryGetValue(unitId, out RunwayRoll roll))
+        {
+            int total = roll.Landing ? LandingTicks : TakeOffTicks;
+            permille = (total - roll.Left) * 1000 / total;
+            landing = roll.Landing;
+            return true;
+        }
+
+        permille = 0;
+        landing = false;
+        return false;
+    }
+
+    /// <summary>The aircraft stored in an airport's hangar, lowest id first.</summary>
+    public IReadOnlyList<int> GetStowedAircraft(int airbase)
+    {
+        var stowed = new List<int>();
+        foreach ((int unit, int at) in _landedAt)
+        {
+            if (at == airbase && _alive[unit])
+            {
+                stowed.Add(unit);
+            }
+        }
+
+        return stowed;
+    }
+
+    /// <summary>True for a building where aircraft land.</summary>
+    public bool IsAirbase(int unitId) => unitId >= 0 && unitId < _typeId.Count && _airbaseTypes.ContainsKey(_typeId[unitId]);
+
+    /// <summary>True when an airport keeps aircraft that came home for fuel instead of sending them back out.</summary>
+    public bool KeepsAircraft(int airbase) => _keepsAircraft.Contains(airbase);
+
+    /// <summary>True while a stored aircraft waits for the runway to take off.</summary>
+    public bool IsWaitingToLaunch(int unitId) => _launchAsked.ContainsKey(unitId);
 
     /// <summary>Fuel left in thousandths of a full tank; 1000 for aircraft that need none, 0 for other units.</summary>
     public int GetFuelPermille(int unitId)
@@ -55,7 +148,7 @@ public sealed partial class SimWorld
 
     private int FullTank(int unit) => _aircraftFuel[_typeId[unit]] * TicksPerSecond;
 
-    /// <summary>A new aircraft from an airport waits on it; from anywhere else it starts in the air.</summary>
+    /// <summary>A new aircraft from an airport is stored in its hangar (or takes off when the hangar is full); from anywhere else it starts in the air.</summary>
     private void OnAircraftMade(int unit, int maker)
     {
         if (!IsAircraft(unit))
@@ -64,15 +157,77 @@ public sealed partial class SimWorld
         }
 
         _fuelLeft[unit] = FullTank(unit);
-        if (maker >= 0 && _airbaseTypes.Contains(_typeId[maker]))
+        if (maker >= 0 && IsAirbase(maker) && IsPlane(unit))
         {
+            int room = HangarCapacity - GetStowedAircraft(maker).Count;
             _landedAt[unit] = maker;
             _x[unit] = _x[maker];
             _y[unit] = _y[maker];
+            if (room <= 0)
+            {
+                _launchAsked[unit] = Tick;
+            }
         }
     }
 
-    /// <summary>The flight of one aircraft for one tick: take off when sent, burn fuel, go home, land, circle.</summary>
+    /// <summary>Launch, land and keep orders.</summary>
+    private void RunAirOrder(PlayerCommand command)
+    {
+        foreach (int unit in command.UnitIds)
+        {
+            if (!IsAlive(unit) || _owner[unit] != command.PlayerId)
+            {
+                continue;
+            }
+
+            switch (command.Type)
+            {
+                case CommandType.LaunchAircraft when IsStowed(unit):
+                    _returnTo.Remove(unit);
+                    _launchAsked.TryAdd(unit, Tick);
+                    break;
+                case CommandType.LaunchAircraft when IsAirbase(unit):
+                    // Given the airport: everything in its hangar goes.
+                    foreach (int plane in GetStowedAircraft(unit))
+                    {
+                        _returnTo.Remove(plane);
+                        _launchAsked.TryAdd(plane, Tick);
+                    }
+
+                    break;
+                case CommandType.LandAircraft when IsAircraft(unit) && !IsStowed(unit) && !_rolling.ContainsKey(unit):
+                    int home = command.TargetUnitId;
+                    if (home < 0 || !IsAlive(home) || !IsAirbase(home) || _owner[home] != command.PlayerId || _buildLeft[home] > 0)
+                    {
+                        home = NearestAirbase(unit, out _);
+                    }
+
+                    if (home >= 0)
+                    {
+                        _returnTo.Remove(unit);
+                        _target[unit] = -1;
+                        _circling.Remove(unit);
+                        _flyingHome[unit] = home;
+                        HeadForApproach(unit, home);
+                    }
+
+                    break;
+                case CommandType.KeepAircraft when IsAirbase(unit):
+                    if (command.TargetUnitId != 0)
+                    {
+                        _keepsAircraft.Add(unit);
+                    }
+                    else
+                    {
+                        _keepsAircraft.Remove(unit);
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Every aircraft for one tick: hangars, runways, fuel, going home, circling.</summary>
     private void StepAircraft()
     {
         if (_aircraftFuel.Count == 0)
@@ -80,9 +235,10 @@ public sealed partial class SimWorld
             return;
         }
 
+        StepRunways();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
-            if (!_alive[unit] || !IsAircraft(unit))
+            if (!_alive[unit] || !IsAircraft(unit) || _rolling.ContainsKey(unit))
             {
                 continue;
             }
@@ -95,19 +251,8 @@ public sealed partial class SimWorld
 
             if (_landedAt.TryGetValue(unit, out int airbase))
             {
-                if (!_alive[airbase] || IsMoving(unit) || _target[unit] >= 0)
-                {
-                    // Sent somewhere, or the airport is gone: up it goes.
-                    _landedAt.Remove(unit);
-                    _circling.Remove(unit);
-                }
-                else
-                {
-                    _fuelLeft[unit] = Math.Min(full, _fuelLeft[unit] + Math.Max(1, full / (RefuelSeconds * TicksPerSecond)));
-                    _x[unit] = _x[airbase];
-                    _y[unit] = _y[airbase];
-                    continue;
-                }
+                StepStowed(unit, airbase, full);
+                continue;
             }
 
             if (full > 0)
@@ -121,73 +266,345 @@ public sealed partial class SimWorld
                     continue;
                 }
 
-                if (FlyHomeIfLow(unit))
+                if (FlyHome(unit))
                 {
                     continue;
                 }
             }
 
-            if (!IsMoving(unit) && _target[unit] < 0)
+            if (full > 0 && !IsMoving(unit) && _target[unit] < 0)
             {
                 CircleOn(unit);
             }
         }
     }
 
-    /// <summary>Turns an aircraft for home when it has just enough fuel to get there, and lands it on arrival. True while it heads home.</summary>
-    private bool FlyHomeIfLow(int unit)
+    /// <summary>A stored aircraft: dies with its hangar, fills up, and takes off when sent and the runway is free.</summary>
+    private void StepStowed(int unit, int airbase, int full)
     {
-        int home = NearestAirbase(unit, out Fix64 distance);
-        if (_flyingHome.Contains(unit))
+        if (!_alive[airbase])
         {
-            if (home < 0)
+            // Caught in the hangar when it fell.
+            _landedAt.Remove(unit);
+            _launchAsked.Remove(unit);
+            _returnTo.Remove(unit);
+            _hitter = -1;
+            _hitPoints[unit] = 0;
+            _alive[unit] = false;
+            _target[unit] = -1;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            OnKilled(unit);
+            return;
+        }
+
+        _x[unit] = _x[airbase];
+        _y[unit] = _y[airbase];
+        int fillTicks = RefuelSeconds * TicksPerSecond;
+        if (full > 0)
+        {
+            _fuelLeft[unit] = Math.Min(full, _fuelLeft[unit] + Math.Max(1, full / fillTicks));
+        }
+
+        // The airport repairs what is inside.
+        _hitPoints[unit] = Math.Min(_maxHitPoints[unit], _hitPoints[unit] + Math.Max(1, _maxHitPoints[unit] / fillTicks));
+        bool ready = (full <= 0 || _fuelLeft[unit] >= full) && _hitPoints[unit] >= _maxHitPoints[unit];
+        if (ready && _returnTo.TryGetValue(unit, out FixVector2 back))
+        {
+            // Full again: back out where it was, or where the airport's rally point says, unless the airport keeps it.
+            _returnTo.Remove(unit);
+            if (!_keepsAircraft.Contains(airbase))
             {
-                // Nowhere left to land: it flies on until the tank is empty.
-                _flyingHome.Remove(unit);
-                return false;
+                FixVector2 to = _hasRally[airbase] ? _rally[airbase] : back;
+                FlyStraightTo(unit, to.X, to.Y);
+            }
+        }
+
+        if (IsMoving(unit) || _target[unit] >= 0)
+        {
+            _launchAsked.TryAdd(unit, Tick);
+        }
+    }
+
+    /// <summary>Moves planes along runways, and lets the next one waiting at each free airport go.</summary>
+    private void StepRunways()
+    {
+        var finished = new List<int>();
+        foreach (int unit in new List<int>(_rolling.Keys))
+        {
+            RunwayRoll roll = _rolling[unit];
+            if (!_alive[unit])
+            {
+                _rolling.Remove(unit);
+                continue;
             }
 
-            if (distance <= LandingReach)
+            if (!_alive[roll.Airbase])
             {
+                // The airport is gone: a plane taking off gets away, one landing goes round.
+                _rolling.Remove(unit);
+                if (roll.Landing)
+                {
+                    _flyingHome.Remove(unit);
+                }
+
+                continue;
+            }
+
+            Runway runway = _airbaseTypes[_typeId[roll.Airbase]];
+            FixVector2 start = RunwayPoint(roll.Airbase, runway.Start);
+            FixVector2 end = RunwayPoint(roll.Airbase, runway.End);
+            int left = roll.Left - 1;
+            int total = roll.Landing ? LandingTicks : TakeOffTicks;
+            Fix64 done = Fix64.FromRatio(total - left, total);
+            FixVector2 along = new(end.X - start.X, end.Y - start.Y);
+            if (roll.Landing)
+            {
+                // Down over the far end and along the runway to the hangar: the first half to the
+                // runway's end, the second half rolling to its start.
+                Fix64 half = Fix64.FromRatio(1, 2);
+                FixVector2 here = done < half
+                    ? Lerp(roll.From, end, done / half)
+                    : Lerp(end, start, (done - half) / half);
+                _facingX[unit] = -along.X;
+                _facingY[unit] = -along.Y;
+                _x[unit] = here.X;
+                _y[unit] = here.Y;
+            }
+            else
+            {
+                // Rolling faster and faster from the hangar end and off past the far end.
+                FixVector2 past = Lerp(start, end, Fix64.FromRatio(5, 4));
+                FixVector2 here = Lerp(start, past, done * done);
+                _facingX[unit] = along.X;
+                _facingY[unit] = along.Y;
+                _x[unit] = here.X;
+                _y[unit] = here.Y;
+            }
+
+            if (left > 0)
+            {
+                _rolling[unit] = roll with { Left = left };
+                continue;
+            }
+
+            _rolling.Remove(unit);
+            finished.Add(unit);
+            if (roll.Landing)
+            {
+                _landedAt[unit] = roll.Airbase;
                 _flyingHome.Remove(unit);
-                _landedAt[unit] = home;
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+                _target[unit] = -1;
+                _x[unit] = _x[roll.Airbase];
+                _y[unit] = _y[roll.Airbase];
+            }
+            else if (!IsMoving(unit) && _target[unit] < 0)
+            {
+                // Launched with nowhere to go: it circles out beyond the runway.
+                _circling[unit] = (Clamp(_x[unit] + along.X, Fix64.Zero, MapEdgeX), Clamp(_y[unit] + along.Y, Fix64.Zero, MapEdgeY), 0);
+            }
+        }
+
+        // The next aircraft waiting in each hangar whose runway is clear takes off: first asked, first out.
+        if (_launchAsked.Count == 0)
+        {
+            return;
+        }
+
+        var leaving = new SortedDictionary<int, (int Unit, int Asked)>();
+        foreach ((int unit, int asked) in _launchAsked)
+        {
+            if (!_alive[unit] || !_landedAt.TryGetValue(unit, out int airbase))
+            {
+                continue;
+            }
+
+            if (RunwayBusy(airbase) || finished.Contains(unit))
+            {
+                continue;
+            }
+
+            if (!leaving.TryGetValue(airbase, out (int Unit, int Asked) first) || asked < first.Asked)
+            {
+                leaving[airbase] = (unit, asked);
+            }
+        }
+
+        foreach ((int airbase, (int unit, _)) in leaving)
+        {
+            _launchAsked.Remove(unit);
+            _landedAt.Remove(unit);
+            _circling.Remove(unit);
+            Runway runway = _airbaseTypes[_typeId[airbase]];
+            FixVector2 start = RunwayPoint(airbase, runway.Start);
+            _x[unit] = start.X;
+            _y[unit] = start.Y;
+            _rolling[unit] = new RunwayRoll(airbase, TakeOffTicks, false, start);
+        }
+
+        foreach (int unit in new List<int>(_launchAsked.Keys))
+        {
+            if (!_alive[unit] || !_landedAt.ContainsKey(unit))
+            {
+                _launchAsked.Remove(unit);
+            }
+        }
+    }
+
+    private bool RunwayBusy(int airbase)
+    {
+        foreach (RunwayRoll roll in _rolling.Values)
+        {
+            if (roll.Airbase == airbase)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private FixVector2 RunwayPoint(int airbase, FixVector2 offset) =>
+        new(Clamp(_x[airbase] + offset.X, Fix64.Zero, MapEdgeX), Clamp(_y[airbase] + offset.Y, Fix64.Zero, MapEdgeY));
+
+    private static FixVector2 Lerp(FixVector2 from, FixVector2 to, Fix64 share) =>
+        new(from.X + ((to.X - from.X) * share), from.Y + ((to.Y - from.Y) * share));
+
+    private Fix64 MapEdgeX => Fix64.FromInt(Grid.Width) - Fix64.FromRatio(1, 100);
+
+    private Fix64 MapEdgeY => Fix64.FromInt(Grid.Height) - Fix64.FromRatio(1, 100);
+
+    /// <summary>Where a plane lines up to land at an airport: out beyond the runway's far end.</summary>
+    private FixVector2 ApproachPoint(int airbase)
+    {
+        Runway runway = _airbaseTypes[_typeId[airbase]];
+        FixVector2 start = RunwayPoint(airbase, runway.Start);
+        FixVector2 end = RunwayPoint(airbase, runway.End);
+        var along = new FixVector2(end.X - start.X, end.Y - start.Y);
+        Fix64 length = along.Length;
+        if (length <= Fix64.Zero)
+        {
+            return end;
+        }
+
+        return new FixVector2(
+            Clamp(end.X + (along.X / length * ApproachDistance), Fix64.Zero, MapEdgeX),
+            Clamp(end.Y + (along.Y / length * ApproachDistance), Fix64.Zero, MapEdgeY));
+    }
+
+    private void HeadForApproach(int unit, int airbase)
+    {
+        FixVector2 approach = ApproachPoint(airbase);
+        FlyStraightTo(unit, approach.X, approach.Y);
+    }
+
+    /// <summary>
+    /// Turns a plane for home when it has just enough fuel to get there (remembering where it was so
+    /// it can go back), brings it in, and lands it when the runway is free. True while it heads home.
+    /// </summary>
+    private bool FlyHome(int unit)
+    {
+        if (_flyingHome.TryGetValue(unit, out int home))
+        {
+            if (!_alive[home] || !HasRoom(home, unit))
+            {
+                // That airport is gone or full: the nearest other with room, if any.
+                home = NearestAirbase(unit, out _);
+                if (home < 0)
+                {
+                    // Nowhere left to land: it flies on until the tank is empty.
+                    _flyingHome.Remove(unit);
+                    return false;
+                }
+
+                _flyingHome[unit] = home;
+            }
+
+            FixVector2 approach = ApproachPoint(home);
+            Fix64 distance = new FixVector2(approach.X - _x[unit], approach.Y - _y[unit]).Length;
+            if (distance <= ApproachReach && !RunwayBusy(home))
+            {
                 _circling.Remove(unit);
                 _waypoints[unit].Clear();
                 _waypointIndex[unit] = 0;
                 _target[unit] = -1;
+                _rolling[unit] = new RunwayRoll(home, LandingTicks, true, new FixVector2(_x[unit], _y[unit]));
                 return true;
             }
 
-            FlyStraightTo(unit, _x[home], _y[home]);
+            if (distance <= ApproachReach)
+            {
+                // The runway is in use: wait in a holding circle off its end.
+                if (!_circling.ContainsKey(unit))
+                {
+                    _circling[unit] = (approach.X, approach.Y, 0);
+                }
+
+                if (!IsMoving(unit))
+                {
+                    CircleOn(unit);
+                }
+
+                return true;
+            }
+
+            _circling.Remove(unit);
+            FlyStraightTo(unit, approach.X, approach.Y);
             return true;
         }
 
-        if (home < 0 || _speedPerTick[unit] <= Fix64.Zero)
+        int nearest = NearestAirbase(unit, out Fix64 way);
+        if (nearest < 0 || _speedPerTick[unit] <= Fix64.Zero)
         {
             return false;
         }
 
-        int ticksHome = (distance / _speedPerTick[unit]).FloorToInt() + FuelMarginTicks;
+        int ticksHome = (way / (_speedPerTick[unit] * PlaneSpeedFactor)).FloorToInt() + FuelMarginTicks;
         if (_fuelLeft[unit] > ticksHome)
         {
             return false;
         }
 
-        _flyingHome.Add(unit);
+        // Remember where it was going (or where it was), to go back there once it is full.
+        List<FixVector2> waypoints = _waypoints[unit];
+        FixVector2 back = _target[unit] >= 0 && _alive[_target[unit]]
+            ? new FixVector2(_x[_target[unit]], _y[_target[unit]])
+            : _waypointIndex[unit] < waypoints.Count && !_circling.ContainsKey(unit)
+                ? waypoints[^1]
+                : _circling.TryGetValue(unit, out (Fix64 X, Fix64 Y, int Step) circle) ? new FixVector2(circle.X, circle.Y) : new FixVector2(_x[unit], _y[unit]);
+        _returnTo[unit] = back;
+        _flyingHome[unit] = nearest;
         _target[unit] = -1;
         _circling.Remove(unit);
-        FlyStraightTo(unit, _x[home], _y[home]);
+        HeadForApproach(unit, nearest);
         return true;
     }
 
-    /// <summary>The nearest finished airport of the aircraft's owner; -1 when there is none.</summary>
+    /// <summary>True when an airport has room in its hangar for one more plane (counting those already landing there).</summary>
+    private bool HasRoom(int airbase, int unit)
+    {
+        int count = GetStowedAircraft(airbase).Count;
+        foreach ((int other, RunwayRoll roll) in _rolling)
+        {
+            if (other != unit && roll.Airbase == airbase && roll.Landing)
+            {
+                count++;
+            }
+        }
+
+        return count < HangarCapacity;
+    }
+
+    /// <summary>The nearest finished airport of the aircraft's owner with room in its hangar; -1 when there is none.</summary>
     private int NearestAirbase(int unit, out Fix64 distance)
     {
         distance = Fix64.Zero;
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || _owner[other] != _owner[unit] || _buildLeft[other] > 0 || !_airbaseTypes.Contains(_typeId[other]))
+            if (!_alive[other] || _owner[other] != _owner[unit] || _buildLeft[other] > 0 || !_airbaseTypes.ContainsKey(_typeId[other]) || !HasRoom(other, unit))
             {
                 continue;
             }
@@ -203,7 +620,7 @@ public sealed partial class SimWorld
         return found;
     }
 
-    /// <summary>An idle aircraft flies a circle around the spot where it was left.</summary>
+    /// <summary>An idle plane flies a circle around the spot where it was left.</summary>
     private void CircleOn(int unit)
     {
         if (!_circling.TryGetValue(unit, out (Fix64 X, Fix64 Y, int Step) circle))
@@ -211,7 +628,7 @@ public sealed partial class SimWorld
             circle = (_x[unit], _y[unit], 0);
         }
 
-        // Eight points around the circle, a quarter turn at a time feels like a lazy loop.
+        // Eight points around the circle; with the plane's turning that makes a smooth loop.
         int step = (circle.Step + 1) % 8;
         Fix64 diagonal = CircleRadius * Fix64.FromRatio(707, 1000);
         (Fix64 dx, Fix64 dy) = step switch
@@ -226,10 +643,8 @@ public sealed partial class SimWorld
             _ => (diagonal, -diagonal),
         };
         _circling[unit] = (circle.X, circle.Y, step);
-        Fix64 x = Clamp(circle.X + dx, Fix64.Zero, Fix64.FromInt(Grid.Width) - Fix64.FromRatio(1, 100));
-        Fix64 y = Clamp(circle.Y + dy, Fix64.Zero, Fix64.FromInt(Grid.Height) - Fix64.FromRatio(1, 100));
         _waypoints[unit].Clear();
-        _waypoints[unit].Add(new FixVector2(x, y));
+        _waypoints[unit].Add(new FixVector2(Clamp(circle.X + dx, Fix64.Zero, MapEdgeX), Clamp(circle.Y + dy, Fix64.Zero, MapEdgeY)));
         _waypointIndex[unit] = 0;
     }
 
@@ -239,10 +654,103 @@ public sealed partial class SimWorld
     private void FlyStraightTo(int unit, Fix64 x, Fix64 y)
     {
         _waypoints[unit].Clear();
-        _waypoints[unit].Add(new FixVector2(
-            Clamp(x, Fix64.Zero, Fix64.FromInt(Grid.Width) - Fix64.FromRatio(1, 100)),
-            Clamp(y, Fix64.Zero, Fix64.FromInt(Grid.Height) - Fix64.FromRatio(1, 100))));
+        _waypoints[unit].Add(new FixVector2(Clamp(x, Fix64.Zero, MapEdgeX), Clamp(y, Fix64.Zero, MapEdgeY)));
         _waypointIndex[unit] = 0;
+    }
+
+    /// <summary>
+    /// One tick of a plane's flight: it always flies forward at full speed, turning toward its next
+    /// waypoint no tighter than <see cref="TurnRadius"/>. A waypoint inside the turning circle counts
+    /// as reached once the plane passes within that radius of it.
+    /// </summary>
+    private void FlyPlane(int unit)
+    {
+        Fix64 step = StepOf(unit) * PlaneSpeedFactor;
+        if (step <= Fix64.Zero)
+        {
+            return;
+        }
+
+        var heading = new FixVector2(_facingX[unit], _facingY[unit]);
+        Fix64 length = heading.Length;
+        heading = length > Fix64.Zero ? new FixVector2(heading.X / length, heading.Y / length) : new FixVector2(Fix64.Zero, Fix64.One);
+        List<FixVector2> waypoints = _waypoints[unit];
+        if (_waypointIndex[unit] < waypoints.Count)
+        {
+            FixVector2 goal = waypoints[_waypointIndex[unit]];
+            var want = new FixVector2(goal.X - _x[unit], goal.Y - _y[unit]);
+            Fix64 distance = want.Length;
+            if (distance > Fix64.Zero)
+            {
+                heading = TurnToward(heading, new FixVector2(want.X / distance, want.Y / distance), step / TurnRadius);
+            }
+
+            // A plane cannot always fly over a point inside its turning circle, so passing within
+            // that radius counts as getting there.
+            if (distance <= Fix64.Max(step, TurnRadius))
+            {
+                _waypointIndex[unit]++;
+                if (_waypointIndex[unit] >= waypoints.Count && !_circling.ContainsKey(unit) && _target[unit] < 0 && !_flyingHome.ContainsKey(unit))
+                {
+                    // Arrived where it was sent: it circles there.
+                    _circling[unit] = (goal.X, goal.Y, 0);
+                }
+            }
+        }
+
+        _x[unit] = Clamp(_x[unit] + (heading.X * step), Fix64.Zero, MapEdgeX);
+        _y[unit] = Clamp(_y[unit] + (heading.Y * step), Fix64.Zero, MapEdgeY);
+        _facingX[unit] = heading.X;
+        _facingY[unit] = heading.Y;
+    }
+
+    /// <summary>Turns a unit vector toward another by at most <paramref name="angle"/> radians (small angles, by series).</summary>
+    private static FixVector2 TurnToward(FixVector2 from, FixVector2 to, Fix64 angle)
+    {
+        Fix64 dot = (from.X * to.X) + (from.Y * to.Y);
+        Fix64 squared = angle * angle;
+        Fix64 cos = Fix64.One - (squared / Fix64.FromInt(2)) + (squared * squared / Fix64.FromInt(24));
+        if (dot >= cos)
+        {
+            return to;
+        }
+
+        Fix64 sin = angle - (squared * angle / Fix64.FromInt(6));
+        Fix64 cross = (from.X * to.Y) - (from.Y * to.X);
+        if (cross < Fix64.Zero)
+        {
+            sin = -sin;
+        }
+
+        Fix64 x = (from.X * cos) - (from.Y * sin);
+        Fix64 y = (from.X * sin) + (from.Y * cos);
+        Fix64 norm = new FixVector2(x, y).Length;
+        return norm > Fix64.Zero ? new FixVector2(x / norm, y / norm) : to;
+    }
+
+    /// <summary>
+    /// A plane in reach of its target keeps flying at it and fires when the target is ahead; it
+    /// overshoots and comes round again for another pass.
+    /// </summary>
+    private void StrafeRun(int unit, int target, FixVector2 delta, Fix64 gap)
+    {
+        FlyStraightTo(unit, _x[target], _y[target]);
+        _circling.Remove(unit);
+        if (_cooldownLeft[unit] > 0)
+        {
+            return;
+        }
+
+        Fix64 length = delta.Length;
+        var heading = new FixVector2(_facingX[unit], _facingY[unit]);
+        Fix64 headingLength = heading.Length;
+        bool ahead = length <= _radius[target] + Fix64.FromRatio(1, 2) || headingLength <= Fix64.Zero
+            || ((heading.X * delta.X) + (heading.Y * delta.Y)) / (length * headingLength) >= StrafeCos;
+        if (ahead)
+        {
+            _lastAttackTick[unit] = Tick;
+            Strike(unit, target, gap);
+        }
     }
 
     private void MixAirState(Action<long> mix)
@@ -259,6 +767,28 @@ public sealed partial class SimWorld
             mix(airbase);
         }
 
+        foreach ((int unit, RunwayRoll roll) in _rolling)
+        {
+            mix(unit);
+            mix(roll.Airbase);
+            mix(roll.Left);
+            mix(roll.Landing ? 1 : 0);
+        }
+
+        foreach ((int unit, int asked) in _launchAsked)
+        {
+            mix(unit);
+            mix(asked);
+        }
+
+        foreach ((int unit, FixVector2 back) in _returnTo)
+        {
+            mix(unit);
+            mix(back.X.Raw);
+            mix(back.Y.Raw);
+        }
+
         mix(_flyingHome.Count);
+        mix(_keepsAircraft.Count);
     }
 }

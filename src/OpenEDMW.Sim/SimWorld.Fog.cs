@@ -108,6 +108,12 @@ public sealed partial class SimWorld
             return true;
         }
 
+        if (IsStowed(unit))
+        {
+            // Aircraft in a hangar are out of sight.
+            return false;
+        }
+
         if (_owner[unit] != NeutralPlayer
             && (_buildingTypes.ContainsKey(_typeId[unit]) ? IsSpyingOnBuildings(player) : IsSpyingOnUnits(player)))
         {

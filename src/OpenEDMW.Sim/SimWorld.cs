@@ -972,6 +972,9 @@ public sealed partial class SimWorld
                 case CommandType.Flare:
                     FireFlare(command);
                     break;
+                case CommandType.LaunchAircraft or CommandType.LandAircraft or CommandType.KeepAircraft:
+                    RunAirOrder(command);
+                    break;
                 case CommandType.AttackMove or CommandType.Patrol or CommandType.SetStance or CommandType.ChangeMode or CommandType.Explore:
                     RunStandingOrder(command);
                     break;
@@ -1258,9 +1261,9 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
-        if (_attackDamage[unit] <= 0 || (_landedAt.ContainsKey(unit) && _target[unit] < 0) || _flyingHome.Contains(unit))
+        if (_attackDamage[unit] <= 0 || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
-            // Aircraft on the ground look for nothing; those going home for fuel fight no more.
+            // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
             return;
         }
 
@@ -1297,7 +1300,7 @@ public sealed partial class SimWorld
         if (target < 0 && MayAcquire(unit) && _gatherPhase[unit] == GatherIdle && (Tick + unit) % AcquireIntervalTicks == 0)
         {
             target = FindEnemyInSight(unit);
-            if (target >= 0 && IsMoving(unit))
+            if (target >= 0 && IsMoving(unit) && !IsPlane(unit))
             {
                 // A marching unit stops to fight what it meets.
                 _waypoints[unit].Clear();
@@ -1341,6 +1344,12 @@ public sealed partial class SimWorld
         {
             Fix64 drift = _speedPerTick[target] * Fix64.FromInt(_windupTicks[unit] + EngageDelayTicks);
             engage = Fix64.Max(engage / Fix64.FromInt(2), engage - drift);
+        }
+
+        if (IsPlane(unit) && gap <= _attackRange[unit])
+        {
+            StrafeRun(unit, target, delta, gap);
+            return;
         }
 
         if (gap <= engage || (gap <= _attackRange[unit] && !IsMoving(target)))
@@ -1481,7 +1490,7 @@ public sealed partial class SimWorld
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused))
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other))
             {
                 continue;
             }
@@ -1511,6 +1520,12 @@ public sealed partial class SimWorld
 
     private void Damage(int unit, int amount)
     {
+        if (_landedAt.ContainsKey(unit))
+        {
+            // Aircraft in a hangar cannot be hurt; they die only with it.
+            return;
+        }
+
         amount = DamageTaken(unit, amount);
         _hitPoints[unit] = Math.Max(0, _hitPoints[unit] - amount);
         if (_hitPoints[unit] > 0 && _hitter >= 0 && _carryCapacity[unit] > 0 && IsIdleWorker(unit))
@@ -2401,6 +2416,18 @@ public sealed partial class SimWorld
 
     private void MoveUnit(int unit)
     {
+        if (_landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit))
+        {
+            // In a hangar, or on a runway where the airport moves it.
+            return;
+        }
+
+        if (IsPlane(unit))
+        {
+            FlyPlane(unit);
+            return;
+        }
+
         List<FixVector2> waypoints = _waypoints[unit];
         if (_waypointIndex[unit] >= waypoints.Count)
         {

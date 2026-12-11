@@ -108,6 +108,18 @@ public enum CommandType
     /// <summary>The units walk off to the nearest ground their player has not seen, again and again.</summary>
     Explore = 23,
 
+    /// <summary>The aircraft stored in an airport's hangar roll out and take off, one at a time down the runway.</summary>
+    LaunchAircraft = 24,
+
+    /// <summary>The aircraft fly back to an airport (<c>TargetUnitId</c>, or -1 for the nearest with room) and land.</summary>
+    LandAircraft = 25,
+
+    /// <summary>
+    /// The airports keep aircraft that came home for fuel in the hangar (<c>TargetUnitId</c> 1), or
+    /// send them back out once they are full again (0, the default).
+    /// </summary>
+    KeepAircraft = 26,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.

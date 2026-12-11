@@ -29,7 +29,7 @@ public sealed partial class SimWorld
         _typeRadius.TryGetValue(_typeId[unitId], out Fix64 radius) ? radius : DefaultUnitRadius;
 
     private bool TakesRoom(int unit) =>
-        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]) && !_packed.Contains(unit) && !IsFlying(unit);
+        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]) && !_packed.Contains(unit) && !IsAircraft(unit);
 
     private bool IsWalking(int unit) => _waypointIndex[unit] < _waypoints[unit].Count;
 
