@@ -17,6 +17,28 @@ public class AirAndCrowdTests
     }
 
     [Fact]
+    public void Two_walkers_meeting_head_on_step_aside_and_pass()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineUnitRadius(Tank, Fix64.FromRatio(3, 10));
+        int east = world.SpawnUnit(1, Tank, NavGrid.CellCenter(5, 20), Fix64.FromRatio(12, 10));
+        int west = world.SpawnUnit(1, Tank, NavGrid.CellCenter(30, 20), Fix64.FromRatio(12, 10));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { east }, NavGrid.CellCenter(30, 20)));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { west }, NavGrid.CellCenter(5, 20)));
+        Fix64 widest = Fix64.Zero;
+        for (int tick = 0; tick < 1000; tick++)
+        {
+            world.Step();
+            widest = Fix64.Max(widest, Fix64.Abs(world.GetPosition(east).Y - world.GetPosition(west).Y));
+        }
+
+        // They stepped apart sideways to pass, rather than shoving through each other.
+        Assert.True(widest > Fix64.FromRatio(4, 10));
+        Assert.True(world.GetPosition(east).X > Fix64.FromInt(28));
+        Assert.True(world.GetPosition(west).X < Fix64.FromInt(7));
+    }
+
+    [Fact]
     public void Units_sent_one_by_one_to_the_same_spot_spread_out_instead_of_stacking()
     {
         SimWorld world = OpenWorld();
