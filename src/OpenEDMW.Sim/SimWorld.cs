@@ -281,6 +281,33 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
+    /// How far a player's age advance is, in thousandths: 0 while it waits its turn in a queue,
+    /// -1 when no advance is under way.
+    /// </summary>
+    public int GetAdvanceProgressPermille(int player)
+    {
+        int found = -1;
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (!_alive[unit] || _owner[unit] != player)
+            {
+                continue;
+            }
+
+            List<int> queue = _trainQueue[unit];
+            for (int place = 0; place < queue.Count; place++)
+            {
+                if (queue[place] < 0 && _researches.TryGetValue(-queue[place], out ResearchType? research) && research.Effect is null)
+                {
+                    found = Math.Max(found, place == 0 ? GetTrainProgressPermille(unit) : 0);
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
     /// Makes a player's units and buildings of the listed types into other types, as when a
     /// nation becomes another one. Hit points keep their share of the new full value.
     /// </summary>

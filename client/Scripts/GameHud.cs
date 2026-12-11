@@ -1334,15 +1334,25 @@ public sealed partial class GameHud : Control
 
         if (Find("SRMTitle") is { } title && EpochName?.Invoke(source.HudEpoch) is { Length: > 0 } epoch)
         {
-            // The bar at the top of the screen names the epoch the player is in.
+            // The bar at the top of the screen names the epoch the player is in. While the player
+            // advances, a red bar fills it from the left as the advance goes on.
+            int advance = source.HudAdvancePermille;
+            if (advance >= 0)
+            {
+                Rect2 bar = Place(title.Rect);
+                var filled = new Rect2(bar.Position, new Vector2(bar.Size.X * Math.Clamp(advance, 0, 1000) / 1000f, bar.Size.Y));
+                DrawRect(filled, new Color(0.75f, 0.05f, 0.05f, 0.85f));
+            }
+
             DrawText(title, epoch, Colors.White, 2);
         }
 
         // The clock and the speed under it sit in a small copy of the epoch bar's frame, in the
         // nation's own art (wood, bamboo, painted beams).
         Rect2 clockPlace = Place(clock.Rect);
-        var box = new Rect2(clockPlace.Position.X - (clockPlace.Size.Y * 0.4f), clockPlace.Position.Y,
-            clockPlace.Size.X + (clockPlace.Size.Y * 0.4f), clockPlace.Size.Y * 2.15f);
+        // A little below the form's own place and a little taller, so the speed line clears the frame.
+        var box = new Rect2(clockPlace.Position.X - (clockPlace.Size.Y * 0.4f), clockPlace.Position.Y + (clockPlace.Size.Y * 0.3f),
+            clockPlace.Size.X + (clockPlace.Size.Y * 0.4f), clockPlace.Size.Y * 2.4f);
         if (_titleArt is { } art)
         {
             DrawFramed(art.Texture, art.Source, box, art.Source.Size.Y * 0.22f, Mathf.Max(3f, box.Size.Y * 0.16f));

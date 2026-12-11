@@ -71,6 +71,9 @@ public interface IHudSource
     /// <summary>The epoch the human player is in.</summary>
     int HudEpoch { get; }
 
+    /// <summary>How far the player's age advance is, in thousandths; -1 when none is under way.</summary>
+    int HudAdvancePermille { get; }
+
     /// <summary>Name of the speed the match runs at.</summary>
     string HudSpeed { get; }
 
@@ -216,6 +219,9 @@ public partial class TerrainView : IHudSource
 
     /// <inheritdoc />
     public int HudEpoch => _world is null || _humanPlayer < 0 ? 0 : _world.GetEpoch(_humanPlayer);
+
+    /// <inheritdoc/>
+    public int HudAdvancePermille => _world is null || _humanPlayer <= 0 ? -1 : _world.GetAdvanceProgressPermille(_humanPlayer);
 
     /// <inheritdoc />
     public string HudSpeed => GameSpeeds[_gameSpeed].Name;
