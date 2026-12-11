@@ -48,4 +48,21 @@ public class CheatTests
         Assert.False(world.IsTileVisible(1, 30, 30));
         Assert.NotEqual(with, world.ComputeChecksum());
     }
+
+    [Fact]
+    public void Gooch_lifts_the_population_limit()
+    {
+        var walkable = new bool[32 * 32];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(32, 32, walkable));
+        world.DefineHousing(House, 10);
+        world.SpawnUnit(1, Citizen, NavGrid.CellCenter(13, 10), Fix64.FromInt(3));
+        int before = world.GetPopulationCapacity(1);
+        Assert.True(before < int.MaxValue);
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)CheatCode.Gooch));
+        world.Step();
+        Assert.Equal(int.MaxValue, world.GetPopulationCapacity(1));
+        Assert.Equal(before, world.GetPopulationCapacity(2));
+    }
 }

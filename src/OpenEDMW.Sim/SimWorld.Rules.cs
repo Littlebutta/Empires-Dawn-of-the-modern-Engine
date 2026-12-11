@@ -276,10 +276,16 @@ public sealed partial class SimWorld
     /// <summary>
     /// How many people a player has room for: houses and the starting room, or the limit itself
     /// for nations that need no houses; never more than the player's share of the world limit.
-    /// int.MaxValue when there is neither a limit nor any housing in the game.
+    /// int.MaxValue when there is neither a limit nor any housing in the game, or with "/gooch" on.
     /// </summary>
     public int GetPopulationCapacity(int player)
     {
+        if (HasCheat(player, CheatCode.Gooch))
+        {
+            // "/gooch" lifts every population limit.
+            return int.MaxValue;
+        }
+
         int limit = PopulationLimitPerPlayer > 0 ? PopulationLimitPerPlayer : int.MaxValue;
         if (_housing.Count == 0 || _noHousesNeeded.Contains(player))
         {

@@ -55,4 +55,14 @@ public partial class TerrainView
         float most = TurretTurnRate * delta;
         unit.TurretYaw = Mathf.Wrap(unit.TurretYaw + Math.Clamp(gap, -most, most), -Mathf.Pi, Mathf.Pi);
     }
+
+    /// <summary>How quickly a drawn vehicle catches up with its simulated place, per second.</summary>
+    private const float VehicleFollowRate = 10f;
+
+    /// <summary>How fast a vehicle's hull turns, in radians per second.</summary>
+    private const float VehicleTurnRate = 3f;
+
+    /// <summary>Tanks, guns and other wheeled or turreted units.</summary>
+    private static bool IsHeavyVehicle(PlacedGroup group) =>
+        group.HasTurret || (group.PartKinds is { } kinds && Array.IndexOf(kinds, MovingPart.Wheel) >= 0);
 }

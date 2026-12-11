@@ -102,6 +102,18 @@ public partial class TerrainView
         /// <summary>When the unit's moving sound ends (seconds of the engine clock); a new one starts after it while it moves.</summary>
         public double MoveSoundEnds { get; set; }
 
+        /// <summary>The voice playing the unit's moving sound, to stop it when the unit stops.</summary>
+        public AudioStreamPlayer? MoveVoice { get; set; }
+
+        /// <summary>The sound <see cref="MoveVoice"/> was given, so that a voice taken over by another sound is left alone.</summary>
+        public AudioStream? MoveStream { get; set; }
+
+        /// <summary>Where a tank or gun is drawn, following its simulated place smoothly.</summary>
+        public Vector2 Smoothed { get; set; }
+
+        /// <summary>True once <see cref="Smoothed"/> holds a place.</summary>
+        public bool SmoothedSet { get; set; }
+
         public bool WasMoving { get; set; }
 
         /// <summary>One node per model part, used while the play test runs so each unit can animate on its own.</summary>
@@ -1242,12 +1254,14 @@ public partial class TerrainView
 
             if (!_world.IsAlive(id))
             {
+                StopMoveSound(unit);
                 DrawDying(unit, id, delta);
                 continue;
             }
 
             if (HideInFog(unit, id))
             {
+                StopMoveSound(unit);
                 continue;
             }
 
@@ -1261,12 +1275,28 @@ public partial class TerrainView
             }
 
             unit.WasMoving = moving || fighting;
+            if (!moving)
+            {
+                StopMoveSound(unit);
+            }
+
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             Vector2 step = unit.Current - unit.Previous;
-            if (fighting)
+            bool heavy = IsHeavyVehicle(unit.Group) && !aircraft;
+            if (fighting || (heavy && moving))
             {
-                // A unit that stands and fights turns to face its target.
+                // A unit that stands and fights turns to face its target; a tank or gun on the move
+                // faces where it is heading, not the little shoves of a crowd.
                 step = ToVector(_world.GetFacing(id));
+            }
+
+            if (heavy)
+            {
+                // Tanks and guns glide over the small back-and-forth pushes of a crowd.
+                float follow = 1f - MathF.Exp(-(float)delta * VehicleFollowRate);
+                unit.Smoothed = unit.SmoothedSet && unit.Smoothed.DistanceSquaredTo(position) < 4f ? unit.Smoothed.Lerp(position, follow) : position;
+                unit.SmoothedSet = true;
+                position = unit.Smoothed;
             }
 
             if (step.LengthSquared() > 1e-8f)
@@ -1278,6 +1308,13 @@ public partial class TerrainView
                 {
                     // A tank keeps its hull still and swings its turret onto the target.
                     unit.TurretWanted = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                }
+                else if (heavy)
+                {
+                    // A vehicle turns at a steady rate instead of snapping.
+                    float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                    float most = VehicleTurnRate * (float)delta;
+                    unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(turn, -most, most), -Mathf.Pi, Mathf.Pi);
                 }
                 else
                 {

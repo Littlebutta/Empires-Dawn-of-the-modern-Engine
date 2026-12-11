@@ -192,6 +192,13 @@ public sealed partial class SimWorld
     /// <summary>How far a unit sees: Watchmen let Frankish citizens see half as far again.</summary>
     private Fix64 SightOf(int unit)
     {
+        if (_buildLeft[unit] > 0)
+        {
+            // A building site sees only its own ground until it is finished (a surveillance post
+            // or tower gives its full view once built).
+            return Fix64.Zero;
+        }
+
         Fix64 sight = _sightRange[unit];
         if (_carryCapacity[unit] > 0 && HasPower(_owner[unit], CivPowers.Watchmen))
         {

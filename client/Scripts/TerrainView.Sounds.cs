@@ -170,7 +170,7 @@ public partial class TerrainView
             return;
         }
 
-        float loudness = Loudness(unit.Current) * 0.6f;
+        float loudness = Loudness(unit.Current) * MoveSoundGain;
         int voice = Array.FindIndex(_moveVoiceEnds, end => end <= now);
         if (loudness < 0.05f || voice < 0)
         {
@@ -181,7 +181,39 @@ public partial class TerrainView
 
         double length = Sounds.PlayAnyTimed(sounds, loudness);
         unit.MoveSoundEnds = now + (length > 0 ? length : 5.0);
+        unit.MoveVoice = length > 0 ? Sounds.LastVoice : null;
+        unit.MoveStream = unit.MoveVoice?.Stream;
         _moveVoiceEnds[voice] = length > 0 ? unit.MoveSoundEnds : now;
+    }
+
+    /// <summary>How loud moving sounds are against the other sounds (Devin: they were far too loud at 0.6).</summary>
+    private const float MoveSoundGain = 0.18f;
+
+    /// <summary>Cuts a unit's moving sound off when it stops, and frees its voice.</summary>
+    private void StopMoveSound(PlayUnit unit)
+    {
+        if (unit.MoveVoice is not { } voice)
+        {
+            return;
+        }
+
+        if (IsInstanceValid(voice) && voice.Playing && voice.Stream == unit.MoveStream)
+        {
+            voice.Stop();
+        }
+
+        double now = Time.GetTicksMsec() / 1000.0;
+        for (int i = 0; i < _moveVoiceEnds.Length; i++)
+        {
+            if (Math.Abs(_moveVoiceEnds[i] - unit.MoveSoundEnds) < 1e-6)
+            {
+                _moveVoiceEnds[i] = now;
+                break;
+            }
+        }
+
+        unit.MoveVoice = null;
+        unit.MoveSoundEnds = 0;
     }
 
     /// <summary>The weapon sound of a unit's unit file (sword, bow, gun), once per attack.</summary>

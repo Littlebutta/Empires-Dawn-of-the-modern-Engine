@@ -32,15 +32,21 @@ public partial class TerrainView
     private const string MoveEffect = "sfx_xcommandlocation";
 
     /// <summary>Size of the arrows on the ground; the effect's own size numbers are not decoded, so this is by eye.</summary>
-    private const float MoveArrowScale = 0.26f;
+    private const float MoveArrowScale = 0.15f;
 
     /// <summary>Frames of the arrow model played: the dive into the ground, without the run on beneath it.</summary>
     private const int ArrowFramesShown = 5;
 
     /// <summary>Length of the effect in seconds, as in the effect file (1000 ms).</summary>
-    private const double MoveArrowSeconds = 0.8;
+    private const double MoveArrowSeconds = 1.0;
+
+    /// <summary>Share of the effect in which each arrow draws itself from the outer edge in to the spot, before it dives.</summary>
+    private const double ArrowDrawShare = 0.45;
 
     private readonly List<(Node3D Root, List<MeshInstance3D> Nodes, List<List<(ArrayMesh Mesh, Transform3D Local)>> Frames)> _moveArrows = new();
+
+    /// <summary>For each arrow, the node that stretches it from its tail while it draws itself, and where the tail is.</summary>
+    private readonly List<(Node3D Grow, float Tail)> _arrowGrowth = new();
     private bool _moveArrowsLooked;
     private double _moveArrowTime = -1.0;
 
@@ -323,16 +329,20 @@ public partial class TerrainView
                 // As the model plays, its arrow runs away from where it stands and dives into the
                 // ground head first. Turned about, each arrow stands off on its own side and runs
                 // in, so the four come from the four sides and dive into the ground on the spot.
-                var holder = new Node3D { Basis = new Basis(Vector3.Up, Mathf.Pi), Position = ArrowHead(frames) };
+                var holder = new Node3D { Basis = new Basis(Vector3.Up, Mathf.Pi), Position = ArrowHead(frames, out float tail) };
                 root.AddChild(holder);
+                // The arrow first draws itself from its tail at the outer edge in to the spot.
+                var grow = new Node3D();
+                holder.AddChild(grow);
                 for (int i = 0; i < most; i++)
                 {
                     var node = new MeshInstance3D { CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
-                    holder.AddChild(node);
+                    grow.AddChild(node);
                     nodes.Add(node);
                 }
 
                 _moveArrows.Add((root, nodes, frames));
+                _arrowGrowth.Add((grow, tail));
             }
         }
 
@@ -356,8 +366,9 @@ public partial class TerrainView
     /// Where an arrow is put, before it is turned about, so that its head lands on the spot: the
     /// head is the +X end of its first frame (the end that runs ahead and dives first).
     /// </summary>
-    private static Vector3 ArrowHead(List<List<(ArrayMesh Mesh, Transform3D Local)>> frames)
+    private static Vector3 ArrowHead(List<List<(ArrayMesh Mesh, Transform3D Local)>> frames, out float tail)
     {
+        tail = 0f;
         static Aabb Box(List<(ArrayMesh Mesh, Transform3D Local)> parts)
         {
             if (parts.Count == 0)
@@ -382,6 +393,7 @@ public partial class TerrainView
         // Turned about, the head at (x, z) moves to (-x, -z); setting the arrow off by (x, z)
         // brings it back onto the spot.
         Aabb first = Box(frames[0]);
+        tail = first.Position.X;
         return new Vector3(first.End.X, 0f, first.GetCenter().Z);
     }
 
@@ -413,18 +425,26 @@ public partial class TerrainView
 
         _moveArrowTime += delta;
         bool done = _moveArrowTime >= MoveArrowSeconds;
-        foreach ((Node3D root, List<MeshInstance3D> nodes, List<List<(ArrayMesh Mesh, Transform3D Local)>> frames) in _moveArrows)
+        double share = _moveArrowTime / MoveArrowSeconds;
+        for (int arrow = 0; arrow < _moveArrows.Count; arrow++)
         {
+            (Node3D root, List<MeshInstance3D> nodes, List<List<(ArrayMesh Mesh, Transform3D Local)>> frames) = _moveArrows[arrow];
             root.Visible = !done;
             if (done)
             {
                 continue;
             }
 
-            // The last frames only carry the tail on under the ground, away from the spot; the
-            // marker ends once the arrows have dived in.
+            // First the arrow draws itself in from the edge, flat on its first frame; then it
+            // dives head first into the spot. The last frames only carry the tail on under the
+            // ground, away from the spot; the marker ends once the arrows have dived in.
+            (Node3D grow, float tail) = _arrowGrowth[arrow];
+            float drawn = (float)Math.Clamp(share / ArrowDrawShare, 0.04, 1.0);
+            drawn = 1f - ((1f - drawn) * (1f - drawn));
+            grow.Transform = new Transform3D(Basis.FromScale(new Vector3(drawn, 1f, 1f)), new Vector3(tail * (1f - drawn), 0f, 0f));
             int shown = Math.Min(frames.Count, ArrowFramesShown);
-            int frame = Math.Min(shown - 1, (int)(_moveArrowTime / MoveArrowSeconds * shown));
+            double diving = Math.Max(0.0, (share - ArrowDrawShare) / (1.0 - ArrowDrawShare));
+            int frame = Math.Min(shown - 1, (int)(diving * shown));
             List<(ArrayMesh Mesh, Transform3D Local)> parts = frames[frame];
             for (int i = 0; i < nodes.Count; i++)
             {
