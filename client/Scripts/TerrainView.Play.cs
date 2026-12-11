@@ -365,6 +365,14 @@ public partial class TerrainView
             }
         }
 
+        if (column < 0f && _selected.Count > 0)
+        {
+            // A negative column moves the group that many tiles east of where its first unit stands.
+            Vector2 from = _playUnits[_selected[0]].Current;
+            column = from.X - column;
+            row = from.Y + row;
+        }
+
         OrderMove(new Vector2(column, row));
         return $"Play test: {_playUnits.Count} movable units, {_selected.Count} of player {playerIndex} ordered to {column},{row}";
     }
@@ -1093,13 +1101,9 @@ public partial class TerrainView
     private void BuildPlayNodes()
     {
         var ring = new TorusMesh { InnerRadius = 0.36f, OuterRadius = 0.44f, Rings = 24, RingSegments = 6 };
-        var ringMaterial = new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = Colors.White,
-            VertexColorUseAsAlbedo = true,
-            NoDepthTest = true,
-        };
+        // Rings and outlines lie on the ground under what is selected: the unit or building covers
+        // the part of its ring that is behind it, as in the original.
+        var ringMaterial = new ShaderMaterial { Shader = new Shader { Code = SelectionShader } };
         ring.SurfaceSetMaterial(0, ringMaterial);
 
         // Each ring is drawn in its owner's colour.
@@ -1121,13 +1125,7 @@ public partial class TerrainView
         // A selected building gets a thin square outline: four bars per building.
         // Drawn in the owner's team colour.
         var edge = new BoxMesh { Size = new Vector3(1f, 0.02f, 1f) };
-        edge.SurfaceSetMaterial(0, new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            AlbedoColor = Colors.White,
-            VertexColorUseAsAlbedo = true,
-            NoDepthTest = true,
-        });
+        edge.SurfaceSetMaterial(0, ringMaterial);
         _selectionEdges = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
@@ -1710,6 +1708,26 @@ public partial class TerrainView
     }
 
     private const float RingMeshRadius = 0.4f;
+
+    /// <summary>
+    /// Selection rings and building outlines: drawn in their instance colour, tested against
+    /// depth so models in front hide them, and pulled a little toward the camera so the ground
+    /// they lie on does not.
+    /// </summary>
+    private const string SelectionShader = @"
+shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled;
+
+void vertex() {
+    vec4 view = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+    view.xyz += normalize(-view.xyz) * 0.12;
+    POSITION = PROJECTION_MATRIX * view;
+}
+
+void fragment() {
+    ALBEDO = COLOR.rgb;
+}
+";
 
     private readonly Dictionary<SceneryModel, float> _footprints = new();
 

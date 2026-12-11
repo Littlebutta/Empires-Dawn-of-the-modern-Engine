@@ -1389,6 +1389,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunMissileTest(int.TryParse(missilePlayer, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rocketPlayer) ? rocketPlayer : 0));
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--gooch"))
+        {
+            OnChatCommand("gooch");
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-air"))
         {
             GD.Print(_terrainView.RunAirTest());
