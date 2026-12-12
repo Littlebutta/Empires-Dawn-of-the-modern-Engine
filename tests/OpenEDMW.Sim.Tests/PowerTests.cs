@@ -45,6 +45,20 @@ public class PowerTests
     }
 
     [Fact]
+    public void AnEnglishBuildingGoesUpWithNobodyWorkingOnIt()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.MasonsGuild);
+        int builder = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(2, 28), Fix64.FromInt(3));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        world.Step();
+        int house = 1;
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { builder }, default, -1));
+        Run(world, 400 * 3);
+        Assert.False(world.IsUnderConstruction(house));
+    }
+
+    [Fact]
     public void BondservantsBringACitizenForEachEnemyCitizenKilled()
     {
         SimWorld world = World();

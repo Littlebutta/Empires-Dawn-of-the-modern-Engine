@@ -48,6 +48,9 @@ public partial class TerrainView
     // amount held +416). These stand in only for objects whose record has none: the base citizen
     // carries 10, and the amounts are those of the game's plain tree, forage bush and gold mine.
     private const int CarryCapacity = 10;
+
+    /// <summary>English citizens are stronger and carry 15 (StrategyWiki's civilization page).</summary>
+    private const int EnglishCarryCapacity = 15;
     private const int TicksPerResource = 20;
     private const int TreeAmount = 500;
     private const int BushAmount = 2000;
@@ -948,7 +951,8 @@ public partial class TerrainView
     /// table's +428 value of 30 is not their load), otherwise its dbobjects value (+428), or 10.
     /// </summary>
     private static int CarryFor(SceneryModel model) =>
-        model.FamilyId == CitizenFamily ? CarryCapacity
+        model.FamilyId == CitizenFamily
+            ? (model.Name.Contains("(English)", StringComparison.OrdinalIgnoreCase) ? EnglishCarryCapacity : CarryCapacity)
         : model.CarryCapacity is >= 1f and <= 1000f ? (int)model.CarryCapacity : CarryCapacity;
 
     /// <summary>
