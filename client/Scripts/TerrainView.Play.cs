@@ -1888,7 +1888,7 @@ public partial class TerrainView
             Transform3D local = kind switch
             {
                 // Turrets turn about their own base; wheels roll about their axle (the model's X).
-                MovingPart.Turret => parts[i].Local * new Transform3D(new Basis(Vector3.Up, unit.TurretYaw), Vector3.Zero),
+                MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
                 MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, unit.WheelSpin), Vector3.Zero),
                 _ => parts[i].Local,
             };
