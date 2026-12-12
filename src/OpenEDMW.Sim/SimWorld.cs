@@ -199,6 +199,23 @@ public sealed partial class SimWorld
     /// <summary>Tells the world about a kind of building that units can put up.</summary>
     public void DefineBuildingType(BuildingType type) => _buildingTypes[type.TypeId] = type;
 
+    /// <summary>Other unit types (besides the one the building type names) that may put it up, by building type.</summary>
+    private readonly SortedDictionary<int, SortedSet<int>> _otherBuilders = new();
+
+    /// <summary>Lets one more unit type put up a building type (the game lists some buildings under several nations' citizens).</summary>
+    public void AllowBuilder(int buildingTypeId, int builderTypeId)
+    {
+        if (!_otherBuilders.TryGetValue(buildingTypeId, out SortedSet<int>? builders))
+        {
+            _otherBuilders[buildingTypeId] = builders = new SortedSet<int>();
+        }
+
+        builders.Add(builderTypeId);
+    }
+
+    private bool MayBuild(int unitTypeId, BuildingType type) =>
+        unitTypeId == type.BuiltByTypeId || (_otherBuilders.TryGetValue(type.TypeId, out SortedSet<int>? builders) && builders.Contains(unitTypeId));
+
     /// <summary>
     /// Makes every finished building of a type add to its owner's stockpile on its own, for example
     /// England's food warehouse. A later definition for the same type replaces the earlier one.
@@ -1827,7 +1844,7 @@ public sealed partial class SimWorld
         bool hasBuilder = false;
         foreach (int unit in command.UnitIds)
         {
-            hasBuilder |= IsAlive(unit) && _owner[unit] == command.PlayerId && _typeId[unit] == type.BuiltByTypeId;
+            hasBuilder |= IsAlive(unit) && _owner[unit] == command.PlayerId && MayBuild(_typeId[unit], type);
         }
 
         FixVector2 position = SnapBuildingPosition(type.TypeId, command.Target);
@@ -1906,7 +1923,7 @@ public sealed partial class SimWorld
 
         foreach (int unit in command.UnitIds)
         {
-            if (IsAlive(unit) && _owner[unit] == command.PlayerId && _typeId[unit] == type.BuiltByTypeId)
+            if (IsAlive(unit) && _owner[unit] == command.PlayerId && MayBuild(_typeId[unit], type))
             {
                 _target[unit] = -1;
                 _gatherPhase[unit] = GatherIdle;

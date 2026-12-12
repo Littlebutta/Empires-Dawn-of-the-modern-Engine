@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Sim;
@@ -559,17 +560,28 @@ public partial class TerrainView
                     continue;
                 }
 
+                if (ForeignBuilding(model.Name, maker))
+                {
+                    // The game lists some nations' buildings under every citizen (Russia's airport);
+                    // each nation builds only its own.
+                    continue;
+                }
+
                 if (_buildingFootprints.ContainsKey(item.TypeId))
                 {
-                    // Already another citizen's to build.
+                    // Already defined for another citizen: this one may build it too.
+                    world.AllowBuilder(item.TypeId, maker);
+                    items.Add(item);
                     continue;
                 }
 
                 bool trap = model.Name.Contains("Booby Trap", StringComparison.OrdinalIgnoreCase);
-                if (trap && model.Attack <= 0)
+                SceneryModel armed = model;
+                if (trap && model.Attack <= 0 && _resolveScenery(ArmedEnglishTrap) is { Attack: > 0 } spikes)
                 {
-                    // The tables list England's spike pit twice; the copy without a weapon is unused.
-                    continue;
+                    // The button builds "Booby Trap Building (ENG)", which has no weapon of its own;
+                    // the finished pit strikes as the table's "Booby Trap (ENG)" does.
+                    armed = spikes;
                 }
 
                 (int wide, int deep) = item.IsWall ? (1, 1) : FootprintCells(model);
@@ -592,14 +604,14 @@ public partial class TerrainView
                 {
                     Width = wide,
                     Depth = deep,
-                    Weapon = model.Attack > 0 && model.AttackRange > 0f ? StatsFor(model) : null,
+                    Weapon = armed.Attack > 0 && armed.AttackRange > 0f ? StatsFor(armed) : null,
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
                 if (trap)
                 {
                     // Spike pits set themselves again after their reload; mines go off once.
-                    world.DefineTrapType(item.TypeId, oneShot: model.ReloadSeconds <= 0f);
+                    world.DefineTrapType(item.TypeId, oneShot: armed.ReloadSeconds <= 0f);
                 }
 
                 if (item.IsWall)
@@ -1541,10 +1553,54 @@ public partial class TerrainView
     /// <summary>The object table's family of aircraft carriers.</summary>
     private const int CarrierFamily = 50;
 
+    /// <summary>dbobjects "b  Booby Trap (ENG)": the armed spike pit (attack 1200, reload 50 s).</summary>
+    private const int ArmedEnglishTrap = 670;
+
     /// <summary>dbfamily "Submarine".</summary>
     private const int SubmarineFamily = 7;
 
     /// <summary>Ships are named "s06 - ..." in the object table.</summary>
+    /// <summary>
+    /// True when a building is marked as another nation's: its name ends in "(Nation)" where the
+    /// maker's name ends in a different "(Nation)" and some citizen of that other nation exists.
+    /// </summary>
+    private bool ForeignBuilding(string buildingName, int maker)
+    {
+        string? theirs = NationSuffix(buildingName);
+        string? mine = _resolveScenery?.Invoke(maker) is { } builder ? NationSuffix(builder.Name) : null;
+        if (theirs is null || mine is null || string.Equals(theirs, mine, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        _citizenSuffixes ??= CitizenSuffixes();
+        return _citizenSuffixes.Contains(theirs);
+    }
+
+    private HashSet<string>? _citizenSuffixes;
+
+    /// <summary>The "(Nation)" endings of the citizens' names: Russia, USA, German, ...</summary>
+    private HashSet<string> CitizenSuffixes()
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Nation nation in new[] { Nation.Medieval, Nation.Modern }.SelectMany(list => list))
+        {
+            if (NationSuffix(nation.CitizenEntry) is { } suffix)
+            {
+                found.Add(suffix);
+            }
+        }
+
+        return found;
+    }
+
+    private static string? NationSuffix(string name)
+    {
+        int open = name.LastIndexOf('(');
+        int close = name.LastIndexOf(')');
+        return open >= 0 && close > open + 1 && close == name.TrimEnd().Length - 1 ? name[(open + 1)..close].Trim() : null;
+    }
+
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);
 
