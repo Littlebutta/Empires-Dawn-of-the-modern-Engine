@@ -432,6 +432,12 @@ public partial class TerrainView
             {
                 // Ships sail only on water; transports carry land units and carriers take planes.
                 world.DefineShipType(item.TypeId);
+                if (model.FamilyId == SubmarineFamily)
+                {
+                    // Submarines run under water, heard only by ships and aircraft close by.
+                    world.DefineSubmarine(item.TypeId);
+                }
+
                 if (model.Name.Contains("Transport", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineTransport(item.TypeId, TransportCapacity);
@@ -1534,6 +1540,9 @@ public partial class TerrainView
 
     /// <summary>The object table's family of aircraft carriers.</summary>
     private const int CarrierFamily = 50;
+
+    /// <summary>dbfamily "Submarine".</summary>
+    private const int SubmarineFamily = 7;
 
     /// <summary>Ships are named "s06 - ..." in the object table.</summary>
     private static bool IsShipModel(SceneryModel model) =>

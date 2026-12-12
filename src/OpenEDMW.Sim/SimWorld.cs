@@ -960,6 +960,7 @@ public sealed partial class SimWorld
         MixResearchState(Mix);
         MixMobileState(Mix);
         MixTraps(Mix);
+        MixSubmarines(Mix);
         MixMomentumState(Mix);
         MixNavalState(Mix);
 
@@ -1438,6 +1439,13 @@ public sealed partial class SimWorld
             _repathLeft[unit] = 0;
         }
 
+        if (target >= 0 && HiddenFrom(target, _owner[unit]))
+        {
+            // It slipped out of sight (a submarine dived away, a trap hid again).
+            target = -1;
+            _target[unit] = -1;
+        }
+
         if (target >= 0 && !CanHarm(unit, target))
         {
             // The tables say this weapon cannot hurt that kind of unit (a tank against a plane).
@@ -1563,6 +1571,7 @@ public sealed partial class SimWorld
     private void Strike(int unit, int target, Fix64 gap)
     {
         _cooldownLeft[unit] = _cooldownTicks[unit];
+        OnSubmarineFired(unit);
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         if (weapon is { Bomber: true } && IsAircraft(unit))
         {
@@ -1681,7 +1690,7 @@ public sealed partial class SimWorld
         for (int other = 0; other < _alive.Count; other++)
         {
             if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other)
-                || !CanHarm(unit, other) || TrapHiddenFrom(other, owner))
+                || !CanHarm(unit, other) || HiddenFrom(other, owner))
             {
                 continue;
             }

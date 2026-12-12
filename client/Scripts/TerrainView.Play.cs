@@ -1761,12 +1761,26 @@ public partial class TerrainView
     private readonly Dictionary<int, float> _altitude = new();
 
     /// <summary>The height a unit is drawn at: on the ground, or for an aircraft up in the air, climbing and sinking smoothly.</summary>
+    /// <summary>How much of a submarine's height lies under the water while it runs submerged.</summary>
+    private const float SubmergedShare = 0.75f;
+
     private float UnitHeight(int id, Vector2 position, float delta)
     {
         float ground = GroundHeight(position.X, position.Y);
         if (_world is not null && _world.IsMissile(id))
         {
             return MissileHeight(id, position, _playUnits[id]);
+        }
+
+        if (_world is not null && _world.IsSubmarine(id))
+        {
+            // Under way a submarine shows only its tower above the water; it comes up after it fires.
+            float depth = _world.IsSubmarineSurfaced(id) ? 0f
+                : (TryGroundBox(_playUnits[id], out _, out Vector3 top) ? top.Y : 0.5f * GridSpacing) * SubmergedShare;
+            float sunk = _altitude.TryGetValue(id, out float was) ? was : -depth;
+            sunk = Mathf.MoveToward(sunk, -depth, GridSpacing * 0.5f * delta);
+            _altitude[id] = sunk;
+            return ground + sunk;
         }
 
         if (_world is null || !_world.IsAircraft(id))

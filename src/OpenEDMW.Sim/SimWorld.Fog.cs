@@ -110,9 +110,9 @@ public sealed partial class SimWorld
             return true;
         }
 
-        if (TrapHiddenFrom(unit, player))
+        if (HiddenFrom(unit, player))
         {
-            // A trap lying in wait shows only to its own side.
+            // A trap lying in wait, or a submarine nobody of theirs hears, shows only to its own side.
             return false;
         }
 
