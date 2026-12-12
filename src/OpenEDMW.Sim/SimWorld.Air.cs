@@ -139,6 +139,27 @@ public sealed partial class SimWorld
         return stowed;
     }
 
+    /// <summary>Airbases that take only some aircraft (a carrier takes the planes it launches), by type.</summary>
+    private readonly SortedDictionary<int, SortedSet<int>> _airbaseServes = new();
+
+    /// <summary>
+    /// Lets an airbase type take one more aircraft type. An airbase type given any is limited to
+    /// those (a carrier serves only the planes made for it); others take every aircraft.
+    /// </summary>
+    public void DefineAirbaseServes(int airbaseTypeId, int aircraftTypeId)
+    {
+        if (!_airbaseServes.TryGetValue(airbaseTypeId, out SortedSet<int>? types))
+        {
+            _airbaseServes[airbaseTypeId] = types = new SortedSet<int>();
+        }
+
+        types.Add(aircraftTypeId);
+    }
+
+    /// <summary>True when an airbase may take an aircraft at all.</summary>
+    private bool Serves(int airbase, int unit) =>
+        !_airbaseServes.TryGetValue(_typeId[airbase], out SortedSet<int>? types) || types.Contains(_typeId[unit]);
+
     /// <summary>True for a building where aircraft land.</summary>
     public bool IsAirbase(int unitId) => unitId >= 0 && unitId < _typeId.Count && _airbaseTypes.ContainsKey(_typeId[unitId]);
 
@@ -211,7 +232,7 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.LandAircraft when IsAircraft(unit) && !IsStowed(unit) && !_rolling.ContainsKey(unit):
                     int home = command.TargetUnitId;
-                    if (home < 0 || !IsAlive(home) || !IsAirbase(home) || _owner[home] != command.PlayerId || _buildLeft[home] > 0)
+                    if (home < 0 || !IsAlive(home) || !IsAirbase(home) || _owner[home] != command.PlayerId || _buildLeft[home] > 0 || !Serves(home, unit))
                     {
                         home = NearestAirbase(unit, out _);
                     }
@@ -611,6 +632,11 @@ public sealed partial class SimWorld
     /// <summary>True when an airport has room in its hangar for one more plane (counting those already landing there).</summary>
     private bool HasRoom(int airbase, int unit)
     {
+        if (!Serves(airbase, unit))
+        {
+            return false;
+        }
+
         int count = GetStowedAircraft(airbase).Count;
         foreach ((int other, RunwayRoll roll) in _rolling)
         {

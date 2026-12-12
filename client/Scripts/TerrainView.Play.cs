@@ -48,6 +48,9 @@ public partial class TerrainView
     // amount held +416). These stand in only for objects whose record has none: the base citizen
     // carries 10, and the amounts are those of the game's plain tree, forage bush and gold mine.
     private const int CarryCapacity = 10;
+
+    /// <summary>English citizens are stronger and carry 15 (StrategyWiki's civilization page).</summary>
+    private const int EnglishCarryCapacity = 15;
     private const int TicksPerResource = 20;
     private const int TreeAmount = 500;
     private const int BushAmount = 2000;
@@ -943,9 +946,14 @@ public partial class TerrainView
             ? (int)model.YieldAmount
             : fallback;
 
-    /// <summary>How much a gatherer carries back at once: its dbobjects value (+428), or 10.</summary>
+    /// <summary>
+    /// How much a gatherer carries back at once: 10 for citizens (as in the original game; the
+    /// table's +428 value of 30 is not their load), otherwise its dbobjects value (+428), or 10.
+    /// </summary>
     private static int CarryFor(SceneryModel model) =>
-        model.CarryCapacity is >= 1f and <= 1000f ? (int)model.CarryCapacity : CarryCapacity;
+        model.FamilyId == CitizenFamily
+            ? (model.Name.Contains("(English)", StringComparison.OrdinalIgnoreCase) ? EnglishCarryCapacity : CarryCapacity)
+        : model.CarryCapacity is >= 1f and <= 1000f ? (int)model.CarryCapacity : CarryCapacity;
 
     /// <summary>
     /// Gives the simulation the type's work time per unit of each resource, from its dbobjects
@@ -1615,13 +1623,26 @@ public partial class TerrainView
                 step = ToVector(_world.GetFacing(id));
             }
 
-            if (heavy)
+            bool walking = _world.IsMoving(id);
+            if (!heavy && !walking && !fighting)
             {
-                // Tanks and guns glide over the small back-and-forth pushes of a crowd.
+                // A soldier standing in a crowd is only shoved about: it does not turn to each shove.
+                step = Vector2.Zero;
+            }
+
+            if (heavy || (!walking && !aircraft))
+            {
+                // Tanks and guns, and anyone shoved about in a crowd, glide over the small back-and-forth pushes.
                 float follow = 1f - MathF.Exp(-(float)delta * VehicleFollowRate);
                 unit.Smoothed = unit.SmoothedSet && unit.Smoothed.DistanceSquaredTo(position) < 4f ? unit.Smoothed.Lerp(position, follow) : position;
                 unit.SmoothedSet = true;
                 position = unit.Smoothed;
+            }
+            else
+            {
+                // Walking: the drawn place is the true one, and smoothing starts from here when it stops.
+                unit.Smoothed = position;
+                unit.SmoothedSet = true;
             }
 
             if (step.LengthSquared() > 1e-8f)
@@ -1643,6 +1664,14 @@ public partial class TerrainView
                     // A vehicle turns at a steady rate instead of snapping.
                     float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
                     float most = VehicleTurnRate * (float)delta;
+                    unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(turn, -most, most), -Mathf.Pi, Mathf.Pi);
+                }
+                else if (fighting)
+                {
+                    // In a melee the target changes often; the fighter turns at a steady pace
+                    // instead of snapping from side to side.
+                    float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                    float most = FighterTurnRate * (float)delta;
                     unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(turn, -most, most), -Mathf.Pi, Mathf.Pi);
                 }
                 else
@@ -1753,12 +1782,29 @@ public partial class TerrainView
     private readonly Dictionary<int, float> _altitude = new();
 
     /// <summary>The height a unit is drawn at: on the ground, or for an aircraft up in the air, climbing and sinking smoothly.</summary>
+    /// <summary>How much of a submarine's height lies under the water while it runs submerged.</summary>
+    private const float SubmergedShare = 0.75f;
+
+    /// <summary>How fast a fighter on foot turns, in radians per second (a half turn in about 0.6 s).</summary>
+    private const float FighterTurnRate = 5f;
+
     private float UnitHeight(int id, Vector2 position, float delta)
     {
         float ground = GroundHeight(position.X, position.Y);
         if (_world is not null && _world.IsMissile(id))
         {
             return MissileHeight(id, position, _playUnits[id]);
+        }
+
+        if (_world is not null && _world.IsSubmarine(id))
+        {
+            // Under way a submarine shows only its tower above the water; it comes up after it fires.
+            float depth = _world.IsSubmarineSurfaced(id) ? 0f
+                : (TryGroundBox(_playUnits[id], out _, out Vector3 top) ? top.Y : 0.5f * GridSpacing) * SubmergedShare;
+            float sunk = _altitude.TryGetValue(id, out float was) ? was : -depth;
+            sunk = Mathf.MoveToward(sunk, -depth, GridSpacing * 0.5f * delta);
+            _altitude[id] = sunk;
+            return ground + sunk;
         }
 
         if (_world is null || !_world.IsAircraft(id))
@@ -1866,7 +1912,7 @@ public partial class TerrainView
             Transform3D local = kind switch
             {
                 // Turrets turn about their own base; wheels roll about their axle (the model's X).
-                MovingPart.Turret => parts[i].Local * new Transform3D(new Basis(Vector3.Up, unit.TurretYaw), Vector3.Zero),
+                MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
                 MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, unit.WheelSpin), Vector3.Zero),
                 _ => parts[i].Local,
             };
@@ -2268,6 +2314,12 @@ void fragment() {
         }
         else if (button.ButtonIndex == MouseButton.Right && button.Pressed)
         {
+            if (SelectionIsOthers())
+            {
+                // Someone else's unit on show takes no orders.
+                return;
+            }
+
             if (OnlyBuildingsSelected())
             {
                 // A building cannot walk: a right-click sets where its new units gather.
@@ -2406,10 +2458,14 @@ void fragment() {
         return true;
     }
 
+    /// <summary>True when what is selected belongs to another player (shown to be read, not commanded).</summary>
+    private bool SelectionIsOthers() =>
+        _world is not null && _selected.Count > 0 && _selected[0] < _world.UnitCount && _world.GetOwner(_selected[0]) != _humanPlayer;
+
     private void SelectUnits(Rect2 box, bool addToSelection)
     {
         _selectedNode = -1;
-        if (!addToSelection)
+        if (!addToSelection || SelectionIsOthers())
         {
             _selected.Clear();
         }
@@ -2418,9 +2474,22 @@ void fragment() {
         if (box.Size.X <= ClickSlackPixels && box.Size.Y <= ClickSlackPixels)
         {
             int picked = PickUnit(box.GetCenter(), ownOnly: true);
+            int others = picked < 0 ? PickUnit(box.GetCenter(), ownOnly: false, othersOnly: true) : -1;
             if (picked >= 0 && !_selected.Contains(picked))
             {
+                if (SelectionIsOthers())
+                {
+                    _selected.Clear();
+                }
+
                 _selected.Add(picked);
+            }
+            else if (others >= 0)
+            {
+                // Another player's unit or building is shown on its own, to read what it is, its
+                // stats and its upgrades; it takes no orders.
+                _selected.Clear();
+                _selected.Add(others);
             }
             else if (picked < 0 && _selected.Count == 0)
             {

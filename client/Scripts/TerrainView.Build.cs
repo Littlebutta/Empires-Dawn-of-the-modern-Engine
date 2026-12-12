@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Sim;
@@ -432,6 +433,12 @@ public partial class TerrainView
             {
                 // Ships sail only on water; transports carry land units and carriers take planes.
                 world.DefineShipType(item.TypeId);
+                if (model.FamilyId == SubmarineFamily)
+                {
+                    // Submarines run under water, heard only by ships and aircraft close by.
+                    world.DefineSubmarine(item.TypeId);
+                }
+
                 if (model.Name.Contains("Transport", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineTransport(item.TypeId, TransportCapacity);
@@ -526,6 +533,12 @@ public partial class TerrainView
                     continue;
                 }
 
+                if (moves && model.Flies && _resolveScenery(maker) is { FamilyId: CarrierFamily })
+                {
+                    // A carrier is an airbase only for the planes it launches.
+                    world.DefineAirbaseServes(maker, item.TypeId);
+                }
+
                 if (moves)
                 {
                     // A unit type has one home: the first building that lists it.
@@ -547,10 +560,28 @@ public partial class TerrainView
                     continue;
                 }
 
+                if (ForeignBuilding(model.Name, maker))
+                {
+                    // The game lists some nations' buildings under every citizen (Russia's airport);
+                    // each nation builds only its own.
+                    continue;
+                }
+
                 if (_buildingFootprints.ContainsKey(item.TypeId))
                 {
-                    // Already another citizen's to build.
+                    // Already defined for another citizen: this one may build it too.
+                    world.AllowBuilder(item.TypeId, maker);
+                    items.Add(item);
                     continue;
+                }
+
+                bool trap = model.Name.Contains("Booby Trap", StringComparison.OrdinalIgnoreCase);
+                SceneryModel armed = model;
+                if (trap && model.Attack <= 0 && _resolveScenery(ArmedEnglishTrap) is { Attack: > 0 } spikes)
+                {
+                    // The button builds "Booby Trap Building (ENG)", which has no weapon of its own;
+                    // the finished pit strikes as the table's "Booby Trap (ENG)" does.
+                    armed = spikes;
                 }
 
                 (int wide, int deep) = item.IsWall ? (1, 1) : FootprintCells(model);
@@ -573,10 +604,16 @@ public partial class TerrainView
                 {
                     Width = wide,
                     Depth = deep,
-                    Weapon = model.Attack > 0 && model.AttackRange > 0f ? StatsFor(model) : null,
+                    Weapon = armed.Attack > 0 && armed.AttackRange > 0f ? StatsFor(armed) : null,
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
+                if (trap)
+                {
+                    // Spike pits set themselves again after their reload; mines go off once.
+                    world.DefineTrapType(item.TypeId, oneShot: armed.ReloadSeconds <= 0f);
+                }
+
                 if (item.IsWall)
                 {
                     DefineWall(world, item, model);
@@ -817,6 +854,13 @@ public partial class TerrainView
                 continue;
             }
 
+            if (unit.Building && unit.Trained && !unit.Gone && _world.IsAlive(id) && _world.IsTrap(id))
+            {
+                // Traps lie flat: their spikes come up only when they spring.
+                ShowTrap(id, unit);
+                continue;
+            }
+
             if (!unit.Building || !unit.Trained || unit.Gone || !_world.IsAlive(id))
             {
                 if (_scaffolds.ContainsKey(id))
@@ -943,9 +987,9 @@ public partial class TerrainView
     /// ground patch, a little wider than the building and laid over the ground's bumps. It goes
     /// with the scaffold when the building is finished.
     /// </summary>
-    private MeshInstance3D? DirtPatch(Node3D site, System.Numerics.Vector3 buildLow, System.Numerics.Vector3 buildHigh)
+    private MeshInstance3D? DirtPatch(Node3D site, System.Numerics.Vector3 buildLow, System.Numerics.Vector3 buildHigh, StandardMaterial3D? material = null)
     {
-        if (_dirtMaterial is null)
+        if (material is null && _dirtMaterial is null)
         {
             if (_textureLoader?.Invoke("sfx_xtowergrounding_square") is not { } dirt)
             {
@@ -997,7 +1041,7 @@ public partial class TerrainView
         return new MeshInstance3D
         {
             Mesh = tool.Commit(),
-            MaterialOverride = _dirtMaterial,
+            MaterialOverride = material ?? _dirtMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
     }
@@ -1175,6 +1219,7 @@ public partial class TerrainView
         {
             // The Ox's bar is full with its animals, which the order buttons would cover.
             AddUnitActionButtons();
+            AddShipActionButtons();
         }
         else
         {
@@ -1508,7 +1553,54 @@ public partial class TerrainView
     /// <summary>The object table's family of aircraft carriers.</summary>
     private const int CarrierFamily = 50;
 
+    /// <summary>dbobjects "b  Booby Trap (ENG)": the armed spike pit (attack 1200, reload 50 s).</summary>
+    private const int ArmedEnglishTrap = 670;
+
+    /// <summary>dbfamily "Submarine".</summary>
+    private const int SubmarineFamily = 7;
+
     /// <summary>Ships are named "s06 - ..." in the object table.</summary>
+    /// <summary>
+    /// True when a building is marked as another nation's: its name ends in "(Nation)" where the
+    /// maker's name ends in a different "(Nation)" and some citizen of that other nation exists.
+    /// </summary>
+    private bool ForeignBuilding(string buildingName, int maker)
+    {
+        string? theirs = NationSuffix(buildingName);
+        string? mine = _resolveScenery?.Invoke(maker) is { } builder ? NationSuffix(builder.Name) : null;
+        if (theirs is null || mine is null || string.Equals(theirs, mine, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        _citizenSuffixes ??= CitizenSuffixes();
+        return _citizenSuffixes.Contains(theirs);
+    }
+
+    private HashSet<string>? _citizenSuffixes;
+
+    /// <summary>The "(Nation)" endings of the citizens' names: Russia, USA, German, ...</summary>
+    private HashSet<string> CitizenSuffixes()
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Nation nation in new[] { Nation.Medieval, Nation.Modern }.SelectMany(list => list))
+        {
+            if (NationSuffix(nation.CitizenEntry) is { } suffix)
+            {
+                found.Add(suffix);
+            }
+        }
+
+        return found;
+    }
+
+    private static string? NationSuffix(string name)
+    {
+        int open = name.LastIndexOf('(');
+        int close = name.LastIndexOf(')');
+        return open >= 0 && close > open + 1 && close == name.TrimEnd().Length - 1 ? name[(open + 1)..close].Trim() : null;
+    }
+
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);
 

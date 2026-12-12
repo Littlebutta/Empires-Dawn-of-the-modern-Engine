@@ -144,7 +144,7 @@ public partial class TerrainView
         Transform3D local = muzzle.PartLocal;
         if (muzzle.OnTurret)
         {
-            local *= new Transform3D(new Basis(Vector3.Up, unit.TurretYaw), Vector3.Zero);
+            local *= new Transform3D(TurretTurn(unit, muzzle.PartLocal.Basis), Vector3.Zero);
         }
 
         return placement * local * muzzle.Point;

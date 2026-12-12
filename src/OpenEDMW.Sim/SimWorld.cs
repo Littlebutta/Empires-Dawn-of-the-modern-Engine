@@ -199,6 +199,23 @@ public sealed partial class SimWorld
     /// <summary>Tells the world about a kind of building that units can put up.</summary>
     public void DefineBuildingType(BuildingType type) => _buildingTypes[type.TypeId] = type;
 
+    /// <summary>Other unit types (besides the one the building type names) that may put it up, by building type.</summary>
+    private readonly SortedDictionary<int, SortedSet<int>> _otherBuilders = new();
+
+    /// <summary>Lets one more unit type put up a building type (the game lists some buildings under several nations' citizens).</summary>
+    public void AllowBuilder(int buildingTypeId, int builderTypeId)
+    {
+        if (!_otherBuilders.TryGetValue(buildingTypeId, out SortedSet<int>? builders))
+        {
+            _otherBuilders[buildingTypeId] = builders = new SortedSet<int>();
+        }
+
+        builders.Add(builderTypeId);
+    }
+
+    private bool MayBuild(int unitTypeId, BuildingType type) =>
+        unitTypeId == type.BuiltByTypeId || (_otherBuilders.TryGetValue(type.TypeId, out SortedSet<int>? builders) && builders.Contains(unitTypeId));
+
     /// <summary>
     /// Makes every finished building of a type add to its owner's stockpile on its own, for example
     /// England's food warehouse. A later definition for the same type replaces the earlier one.
@@ -409,6 +426,11 @@ public sealed partial class SimWorld
         {
             // A dock stands with a foot on land and a foot in the water.
             return FitsOnShore(type, left, top);
+        }
+
+        if (_trapTypes.ContainsKey(typeId) && TrapAlreadyThere(left, top, type.CellsWide, type.CellsDeep))
+        {
+            return false;
         }
 
         for (int y = top; y < top + type.CellsDeep; y++)
@@ -954,6 +976,8 @@ public sealed partial class SimWorld
         }
         MixResearchState(Mix);
         MixMobileState(Mix);
+        MixTraps(Mix);
+        MixSubmarines(Mix);
         MixMomentumState(Mix);
         MixNavalState(Mix);
 
@@ -1381,6 +1405,13 @@ public sealed partial class SimWorld
             return;
         }
 
+        if (_trapTypes.ContainsKey(_typeId[unit]))
+        {
+            // Traps wait for an enemy to step on them.
+            TrapStep(unit);
+            return;
+        }
+
         if (_buildLeft[unit] > 0 && _buildingTypes.ContainsKey(_typeId[unit]))
         {
             // A tower shoots once it is finished.
@@ -1423,6 +1454,13 @@ public sealed partial class SimWorld
 
             _target[unit] = target;
             _repathLeft[unit] = 0;
+        }
+
+        if (target >= 0 && HiddenFrom(target, _owner[unit]))
+        {
+            // It slipped out of sight (a submarine dived away, a trap hid again).
+            target = -1;
+            _target[unit] = -1;
         }
 
         if (target >= 0 && !CanHarm(unit, target))
@@ -1550,6 +1588,7 @@ public sealed partial class SimWorld
     private void Strike(int unit, int target, Fix64 gap)
     {
         _cooldownLeft[unit] = _cooldownTicks[unit];
+        OnSubmarineFired(unit);
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         if (weapon is { Bomber: true } && IsAircraft(unit))
         {
@@ -1668,7 +1707,7 @@ public sealed partial class SimWorld
         for (int other = 0; other < _alive.Count; other++)
         {
             if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other)
-                || !CanHarm(unit, other))
+                || !CanHarm(unit, other) || HiddenFrom(other, owner))
             {
                 continue;
             }
@@ -1805,7 +1844,7 @@ public sealed partial class SimWorld
         bool hasBuilder = false;
         foreach (int unit in command.UnitIds)
         {
-            hasBuilder |= IsAlive(unit) && _owner[unit] == command.PlayerId && _typeId[unit] == type.BuiltByTypeId;
+            hasBuilder |= IsAlive(unit) && _owner[unit] == command.PlayerId && MayBuild(_typeId[unit], type);
         }
 
         FixVector2 position = SnapBuildingPosition(type.TypeId, command.Target);
@@ -1835,9 +1874,13 @@ public sealed partial class SimWorld
             }
         }
 
-        _heldCells[building] = Grid.BlockCells(cells);
-        HoldWaterCells(building, cells);
-        StepAside(building, left, top, type.CellsWide, type.CellsDeep);
+        if (!_trapTypes.ContainsKey(type.TypeId))
+        {
+            // A trap lies flat on the ground: people walk over it (that is the point).
+            _heldCells[building] = Grid.BlockCells(cells);
+            HoldWaterCells(building, cells);
+            StepAside(building, left, top, type.CellsWide, type.CellsDeep);
+        }
         if (sendBuilders)
         {
             SendBuilders(command, building);
@@ -1880,7 +1923,7 @@ public sealed partial class SimWorld
 
         foreach (int unit in command.UnitIds)
         {
-            if (IsAlive(unit) && _owner[unit] == command.PlayerId && _typeId[unit] == type.BuiltByTypeId)
+            if (IsAlive(unit) && _owner[unit] == command.PlayerId && MayBuild(_typeId[unit], type))
             {
                 _target[unit] = -1;
                 _gatherPhase[unit] = GatherIdle;

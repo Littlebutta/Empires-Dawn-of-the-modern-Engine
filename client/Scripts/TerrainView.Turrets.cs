@@ -40,6 +40,18 @@ public partial class TerrainView
             : MovingPart.Fixed;
     }
 
+    /// <summary>
+    /// The turn to give one turret part so that it points where the unit aims. The models set
+    /// some turrets facing aft (a battleship's rear guns have their part turned half round), so
+    /// the part's own resting heading is taken off.
+    /// </summary>
+    private static Basis TurretTurn(PlayUnit unit, Basis partRest)
+    {
+        Vector3 ahead = partRest * Vector3.Forward;
+        float rest = MathF.Atan2(-ahead.X, -ahead.Z);
+        return new Basis(Vector3.Up, Mathf.Wrap(unit.TurretYaw - rest, -Mathf.Pi, Mathf.Pi));
+    }
+
     /// <summary>Swings the turret toward where it should point: the target while fighting, straight ahead on the move.</summary>
     private void TurnTurret(PlayUnit unit, int id, bool moving, float delta)
     {

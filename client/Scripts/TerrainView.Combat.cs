@@ -150,6 +150,13 @@ public partial class TerrainView
         _shotsNow.Clear();
         foreach (Projectile shot in shots)
         {
+            if (shot.Shooter >= 0 && shot.Shooter < _playUnits.Count && !shot.Dropped)
+            {
+                // Every shot is heard as it leaves: towers and ships included, which have no
+                // fighting animation of their own to carry the sound.
+                PlayShotSound(_playUnits[shot.Shooter], shot);
+            }
+
             List<(ArrayMesh Mesh, Transform3D Local)>? parts = ShotMeshes(shot.Type);
             if (parts is null && !_shotMeshes.ContainsKey(-shot.Type))
             {

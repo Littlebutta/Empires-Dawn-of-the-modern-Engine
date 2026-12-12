@@ -360,7 +360,8 @@ public partial class TerrainView
             Transform3D local = found.PartLocal;
             if (found.OnTurret)
             {
-                local *= new Transform3D(new Basis(Vector3.Up, unit.TurretYaw), Vector3.Zero);
+                Basis turret = TurretTurn(unit, found.PartLocal.Basis);
+                local *= new Transform3D(turret, Vector3.Zero);
                 turn *= new Basis(Vector3.Up, unit.TurretYaw);
             }
 

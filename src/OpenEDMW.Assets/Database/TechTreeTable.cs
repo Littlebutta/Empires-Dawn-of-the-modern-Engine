@@ -18,6 +18,9 @@ public enum TechKind
     /// <summary>A command button such as move or stop.</summary>
     Action = 3,
 
+    /// <summary>A wonder: a modern nation's great building ("b  Wonder (USA)").</summary>
+    Wonder = 4,
+
     /// <summary>A calamity.</summary>
     Calamity = 5,
 

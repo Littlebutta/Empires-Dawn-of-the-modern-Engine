@@ -220,6 +220,51 @@ public partial class TerrainView
         unit.MoveSoundEnds = 0;
     }
 
+    private static readonly string[] ArrowSounds = { "gun-arrow 1", "gun-arrow 2", "gun-arrow 3", "gun-arrow 4", "gun-arrow 5" };
+    private static readonly string[] CrossbowSounds = { "gun-crossbow 1", "gun-crossbow 2", "gun-crossbow 3" };
+    private static readonly string[] CannonSounds = { "gun-cannon 1", "gun-cannon 2", "gun-cannon 3", "gun-cannon 4", "gun-cannon 5", "gun-cannon 6" };
+    private static readonly string[] StoneSounds = { "gun-catapult fire 1", "gun-catapult fire 2", "gun-catapult fire 3" };
+    private static readonly string[] ShipGunSounds = { "Ship Turret Blast2", "Cannon Fire1" };
+
+    /// <summary>
+    /// The sound of a shot leaving, once per shot: the shooter's own weapon sound when its unit file
+    /// names one, otherwise one that fits what flies (arrow, bolt, stone, cannon ball or shell).
+    /// </summary>
+    private void PlayShotSound(PlayUnit shooter, Projectile shot)
+    {
+        IReadOnlyList<string> sounds = shooter.Group.Model.AttackSounds;
+        bool ship = IsShipModel(shooter.Group.Model);
+        bool known = sounds.Count > 0 && System.Linq.Enumerable.Any(sounds, name => Sounds?.Has(name) == true);
+        if (Sounds is null || shot.LaunchTick <= shooter.AttackSoundTick || (known && !shooter.Building && !ship))
+        {
+            // Soldiers with a weapon sound of their own are heard as they swing (PlayAttackSound).
+            return;
+        }
+
+        shooter.AttackSoundTick = shot.LaunchTick;
+        float loudness = Loudness(ToVector(shot.From));
+        if (loudness <= 0.01f)
+        {
+            return;
+        }
+
+        if (!known)
+        {
+            string shotName = _resolveScenery?.Invoke(shot.Type)?.Name ?? string.Empty;
+            sounds = shotName.Contains("Crossbow", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Bolt", StringComparison.OrdinalIgnoreCase) ? CrossbowSounds
+                : shotName.Contains("Arrow", StringComparison.OrdinalIgnoreCase) ? ArrowSounds
+                : shotName.Contains("Stone", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Rock", StringComparison.OrdinalIgnoreCase) ? StoneSounds
+                : ship ? ShipGunSounds
+                : shotName.Contains("Cannon", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Shell", StringComparison.OrdinalIgnoreCase) ? CannonSounds
+                : Array.Empty<string>();
+        }
+
+        if (sounds.Count > 0)
+        {
+            Sounds.PlayAny(sounds, loudness);
+        }
+    }
+
     /// <summary>The weapon sound of a unit's unit file (sword, bow, gun), once per attack.</summary>
     private void PlayAttackSound(PlayUnit unit, int id)
     {

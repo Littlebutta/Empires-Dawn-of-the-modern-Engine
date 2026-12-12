@@ -71,6 +71,9 @@ public sealed partial class SimWorld
     /// <summary>Most people one player may have: the world's limit shared evenly; 0 for no limit.</summary>
     public int PopulationLimitPerPlayer { get; private set; }
 
+    /// <summary>The least room a player's share of the world limit gives (never more than the whole limit).</summary>
+    public const int MinimumPopulationShare = 100;
+
     /// <summary>
     /// Puts the lobby's settings in place: teams, the shared population limit, the variant, the
     /// last epoch, a deathmatch's stockpiles and a revealed map. Call once, after the players'
@@ -83,7 +86,10 @@ public sealed partial class SimWorld
         Rules = rules;
         _playerCount = players;
         TeamsLocked = rules.LockTeams;
-        PopulationLimitPerPlayer = rules.PopulationLimit > 0 ? Math.Max(1, rules.PopulationLimit / Math.Max(1, players)) : 0;
+        // Shared evenly, but never so thin that houses stop counting in a crowded match.
+        PopulationLimitPerPlayer = rules.PopulationLimit > 0
+            ? Math.Max(rules.PopulationLimit / Math.Max(1, players), Math.Min(rules.PopulationLimit, MinimumPopulationShare))
+            : 0;
         for (int player = 1; player <= players; player++)
         {
             if (rules.Teams is not null && player <= rules.Teams.Count)
