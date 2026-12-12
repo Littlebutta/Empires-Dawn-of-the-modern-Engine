@@ -316,7 +316,9 @@ public partial class GameSounds : Node
             try
             {
                 SoundDefinition definition = SoundDefinition.Read(_fileSystem.ReadAllBytes(file));
-                AudioStream? stream = definition.Files.Count > 0 ? LoadStream(definition.Files[0], definition.Loop) : null;
+                // Every sound here is played once and left to end: a sound the game marks as looping
+                // (fire, a weapon's rattle) would otherwise never stop. Ambience loops on its own player.
+                AudioStream? stream = definition.Files.Count > 0 ? LoadStream(definition.Files[0], loop: false) : null;
                 found = (definition, stream);
             }
             catch (Exception exception) when (exception is System.IO.InvalidDataException or System.IO.IOException)

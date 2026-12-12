@@ -943,9 +943,13 @@ public partial class TerrainView
             ? (int)model.YieldAmount
             : fallback;
 
-    /// <summary>How much a gatherer carries back at once: its dbobjects value (+428), or 10.</summary>
+    /// <summary>
+    /// How much a gatherer carries back at once: 10 for citizens (as in the original game; the
+    /// table's +428 value of 30 is not their load), otherwise its dbobjects value (+428), or 10.
+    /// </summary>
     private static int CarryFor(SceneryModel model) =>
-        model.CarryCapacity is >= 1f and <= 1000f ? (int)model.CarryCapacity : CarryCapacity;
+        model.FamilyId == CitizenFamily ? CarryCapacity
+        : model.CarryCapacity is >= 1f and <= 1000f ? (int)model.CarryCapacity : CarryCapacity;
 
     /// <summary>
     /// Gives the simulation the type's work time per unit of each resource, from its dbobjects

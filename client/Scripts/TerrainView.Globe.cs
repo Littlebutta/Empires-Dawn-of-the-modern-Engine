@@ -13,7 +13,7 @@ namespace OpenEDMW.Client;
 public partial class TerrainView
 {
     /// <summary>Pieces per side that a map-sized mesh (the ground, the water) is cut into on a globe.</summary>
-    private const int GlobePieces = 8;
+    private const int GlobePieces = 16;
 
     /// <summary>Frames between two passes that bring every instance of the instanced meshes round to the camera.</summary>
     private const int InstanceWrapFrames = 10;
@@ -56,6 +56,41 @@ public partial class TerrainView
     /// <summary>The copy of a grid position nearest another one, so a step between them goes the short way round.</summary>
     private Vector2 NearTile(Vector2 tile, Vector2 reference) =>
         new(NearAlong(tile.X, reference.X), NearAlong(tile.Y, reference.Y));
+
+    /// <summary>
+    /// How far a world point is moved to be drawn round the camera on a globe: the step that brings
+    /// the middle of its square of the map (one of <see cref="GlobePieces"/> by <see cref="GlobePieces"/>)
+    /// to the copy nearest the camera's focus. Ground, instances and single objects all use it, so
+    /// whatever stands on a piece of ground is always drawn on that same copy of it.
+    /// </summary>
+    private Vector3 GlobeShiftAt(Vector3 world)
+    {
+        float size = GlobeSize;
+        if (size <= 0f)
+        {
+            return Vector3.Zero;
+        }
+
+        float step = size / GlobePieces;
+        float column = Math.Clamp(MathF.Floor(Mathf.PosMod(world.X, size) / step), 0f, GlobePieces - 1);
+        float row = Math.Clamp(MathF.Floor(Mathf.PosMod(-world.Z, size) / step), 0f, GlobePieces - 1);
+        float centreX = world.X - Mathf.PosMod(world.X, size) + ((column + 0.5f) * step);
+        float centreZ = world.Z + Mathf.PosMod(-world.Z, size) - ((row + 0.5f) * step);
+        return new Vector3(NearAlong(centreX, _target.X) - centreX, 0f, NearAlong(centreZ, _target.Z) - centreZ);
+    }
+
+    /// <summary>A world point brought onto the map's own copy and then round the camera with its piece of ground.</summary>
+    private Vector3 PlaceRoundCamera(Vector3 world)
+    {
+        float size = GlobeSize;
+        if (size <= 0f)
+        {
+            return world;
+        }
+
+        var home = new Vector3(Mathf.PosMod(world.X, size), world.Y, -Mathf.PosMod(-world.Z, size));
+        return home + GlobeShiftAt(home);
+    }
 
     /// <summary>The copy of a world point nearest the camera's focus.</summary>
     private Vector3 NearCamera(Vector3 world) =>
@@ -175,7 +210,7 @@ public partial class TerrainView
             return;
         }
 
-        spatial.Position = NearCamera(spatial.Position);
+        spatial.Position = PlaceRoundCamera(spatial.Position);
     }
 
     /// <summary>True for a mesh that covers much of the map from the origin (tracks, roads, overlays drawn in map coordinates).</summary>
@@ -254,8 +289,7 @@ public partial class TerrainView
                 piece.CastShadow = shadow;
             }
 
-            Vector3 near = NearCamera(centre);
-            var wanted = new Vector3(near.X - centre.X, 0f, near.Z - centre.Z);
+            Vector3 wanted = GlobeShiftAt(centre);
             if (piece.Position != wanted)
             {
                 piece.Position = wanted;
@@ -392,6 +426,16 @@ public partial class TerrainView
     /// it again is harmless (the nearest copy of a moved instance is where it already is), so the
     /// game's own updates to the placements are simply brought round on the next pass.
     /// </summary>
+    /// <summary>
+    /// Which way every piece of the map is shifted for a camera focus: the pieces' shifts change only
+    /// when the focus crosses a half-piece line, so two foci with the same key draw the map alike.
+    /// </summary>
+    private (int, int) PieceShiftKey(Vector3 target)
+    {
+        float step = GlobeSize / GlobePieces;
+        return step <= 0f ? (0, 0) : ((int)MathF.Floor((target.X / step) - 0.5f), (int)MathF.Floor((target.Z / step) - 0.5f));
+    }
+
     private void WrapInstances(MultiMeshInstance3D node)
     {
         MultiMesh? instances = node.Multimesh;
@@ -403,7 +447,7 @@ public partial class TerrainView
         ulong frame = Engine.GetProcessFrames();
         if (_wrappedInstances.TryGetValue(node, out (MultiMesh Source, int Count, Vector3 Target, ulong Frame) last)
             && last.Source == instances && last.Count == instances.InstanceCount && frame < last.Frame + InstanceWrapFrames
-            && new Vector2(last.Target.X - _target.X, last.Target.Z - _target.Z).LengthSquared() < 4f)
+            && PieceShiftKey(last.Target) == PieceShiftKey(_target))
         {
             return;
         }
@@ -417,8 +461,9 @@ public partial class TerrainView
             // Transform3D rows: x at +3, z at +11 (the placement's origin, in the node's frame).
             float x = buffer[at + 3];
             float z = buffer[at + 11];
-            float nearX = NearAlong(x + offset.X, _target.X) - offset.X;
-            float nearZ = NearAlong(z + offset.Z, _target.Z) - offset.Z;
+            Vector3 placed = PlaceRoundCamera(new Vector3(x + offset.X, 0f, z + offset.Z));
+            float nearX = placed.X - offset.X;
+            float nearZ = placed.Z - offset.Z;
             if (nearX != x || nearZ != z)
             {
                 buffer[at + 3] = nearX;
