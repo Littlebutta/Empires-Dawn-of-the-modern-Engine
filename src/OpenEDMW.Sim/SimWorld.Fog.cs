@@ -110,6 +110,12 @@ public sealed partial class SimWorld
             return true;
         }
 
+        if (TrapHiddenFrom(unit, player))
+        {
+            // A trap lying in wait shows only to its own side.
+            return false;
+        }
+
         if (IsStowed(unit))
         {
             // Aircraft in a hangar are out of sight.

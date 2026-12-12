@@ -411,6 +411,11 @@ public sealed partial class SimWorld
             return FitsOnShore(type, left, top);
         }
 
+        if (_trapTypes.ContainsKey(typeId) && TrapAlreadyThere(left, top, type.CellsWide, type.CellsDeep))
+        {
+            return false;
+        }
+
         for (int y = top; y < top + type.CellsDeep; y++)
         {
             for (int x = left; x < left + type.CellsWide; x++)
@@ -954,6 +959,7 @@ public sealed partial class SimWorld
         }
         MixResearchState(Mix);
         MixMobileState(Mix);
+        MixTraps(Mix);
         MixMomentumState(Mix);
         MixNavalState(Mix);
 
@@ -1381,6 +1387,13 @@ public sealed partial class SimWorld
             return;
         }
 
+        if (_trapTypes.ContainsKey(_typeId[unit]))
+        {
+            // Traps wait for an enemy to step on them.
+            TrapStep(unit);
+            return;
+        }
+
         if (_buildLeft[unit] > 0 && _buildingTypes.ContainsKey(_typeId[unit]))
         {
             // A tower shoots once it is finished.
@@ -1668,7 +1681,7 @@ public sealed partial class SimWorld
         for (int other = 0; other < _alive.Count; other++)
         {
             if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other)
-                || !CanHarm(unit, other))
+                || !CanHarm(unit, other) || TrapHiddenFrom(other, owner))
             {
                 continue;
             }
@@ -1835,9 +1848,13 @@ public sealed partial class SimWorld
             }
         }
 
-        _heldCells[building] = Grid.BlockCells(cells);
-        HoldWaterCells(building, cells);
-        StepAside(building, left, top, type.CellsWide, type.CellsDeep);
+        if (!_trapTypes.ContainsKey(type.TypeId))
+        {
+            // A trap lies flat on the ground: people walk over it (that is the point).
+            _heldCells[building] = Grid.BlockCells(cells);
+            HoldWaterCells(building, cells);
+            StepAside(building, left, top, type.CellsWide, type.CellsDeep);
+        }
         if (sendBuilders)
         {
             SendBuilders(command, building);

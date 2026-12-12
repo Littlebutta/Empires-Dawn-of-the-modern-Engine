@@ -226,7 +226,13 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         }
 
         bool hidden;
-        if (unit.Building)
+        if (unit.Building && _world.IsTrap(id))
+        {
+            // A trap is never remembered: out of sight, or lying in wait, it is simply not there.
+            hidden = IsFogged(id);
+            unit.FogFrozen = false;
+        }
+        else if (unit.Building)
         {
             bool fogged = IsFogged(id);
             if (!fogged)

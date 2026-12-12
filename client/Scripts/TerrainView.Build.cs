@@ -553,6 +553,13 @@ public partial class TerrainView
                     continue;
                 }
 
+                bool trap = model.Name.Contains("Booby Trap", StringComparison.OrdinalIgnoreCase);
+                if (trap && model.Attack <= 0)
+                {
+                    // The tables list England's spike pit twice; the copy without a weapon is unused.
+                    continue;
+                }
+
                 (int wide, int deep) = item.IsWall ? (1, 1) : FootprintCells(model);
                 bool dropSite = model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase)
                     || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
@@ -577,6 +584,12 @@ public partial class TerrainView
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
+                if (trap)
+                {
+                    // Spike pits set themselves again after their reload; mines go off once.
+                    world.DefineTrapType(item.TypeId, oneShot: model.ReloadSeconds <= 0f);
+                }
+
                 if (item.IsWall)
                 {
                     DefineWall(world, item, model);
@@ -817,6 +830,13 @@ public partial class TerrainView
                 continue;
             }
 
+            if (unit.Building && unit.Trained && !unit.Gone && _world.IsAlive(id) && _world.IsTrap(id))
+            {
+                // Traps lie flat: their spikes come up only when they spring.
+                ShowTrap(id, unit);
+                continue;
+            }
+
             if (!unit.Building || !unit.Trained || unit.Gone || !_world.IsAlive(id))
             {
                 if (_scaffolds.ContainsKey(id))
@@ -943,9 +963,9 @@ public partial class TerrainView
     /// ground patch, a little wider than the building and laid over the ground's bumps. It goes
     /// with the scaffold when the building is finished.
     /// </summary>
-    private MeshInstance3D? DirtPatch(Node3D site, System.Numerics.Vector3 buildLow, System.Numerics.Vector3 buildHigh)
+    private MeshInstance3D? DirtPatch(Node3D site, System.Numerics.Vector3 buildLow, System.Numerics.Vector3 buildHigh, StandardMaterial3D? material = null)
     {
-        if (_dirtMaterial is null)
+        if (material is null && _dirtMaterial is null)
         {
             if (_textureLoader?.Invoke("sfx_xtowergrounding_square") is not { } dirt)
             {
@@ -997,7 +1017,7 @@ public partial class TerrainView
         return new MeshInstance3D
         {
             Mesh = tool.Commit(),
-            MaterialOverride = _dirtMaterial,
+            MaterialOverride = material ?? _dirtMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
     }
