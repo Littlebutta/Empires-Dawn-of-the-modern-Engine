@@ -150,6 +150,86 @@ public sealed partial class SkirmishMap
         return (500 + (Radius * SineThousandths(degrees + 90) / 1000), 500 + (Radius * SineThousandths(degrees) / 1000));
     }
 
+    /// <summary>Tries at each spacing before the spacing between starts is eased.</summary>
+    private const int StartTries = 400;
+
+    /// <summary>
+    /// Puts the players' starts at random places, each at least a fair distance from every other
+    /// (about as far apart as the map allows for that many players, eased a little at a time when
+    /// no place is left) and, on a map with edges, kept off the edge.
+    /// </summary>
+    private void ScatterStarts(int players, SimRandom random)
+    {
+        int margin = Wraps ? 0 : Math.Max(StartClearRadius + 4, Tiles * 12 / 100);
+        int span = Math.Max(1, Tiles - (2 * margin));
+
+        // Spacing for the players spread evenly: the side over the square root of the count, a bit under.
+        long area = (long)span * span;
+        int spacing = IntegerRoot(area / Math.Max(1, players)) * 4 / 5;
+        while (true)
+        {
+            var placed = new List<(int X, int Y)>();
+            for (int player = 0; player < players; player++)
+            {
+                bool found = false;
+                for (int attempt = 0; attempt < StartTries && !found; attempt++)
+                {
+                    int x = margin + random.Next(span);
+                    int y = margin + random.Next(span);
+                    if (placed.TrueForAll(other => StartGapSquared(x, y, other.X, other.Y) >= (long)spacing * spacing))
+                    {
+                        placed.Add((x, y));
+                        found = true;
+                    }
+                }
+
+                if (!found)
+                {
+                    break;
+                }
+            }
+
+            if (placed.Count == players || spacing <= 1)
+            {
+                while (placed.Count < players)
+                {
+                    placed.Add((margin + random.Next(span), margin + random.Next(span)));
+                }
+
+                _starts.AddRange(placed);
+                return;
+            }
+
+            spacing = spacing * 9 / 10;
+        }
+    }
+
+    /// <summary>The whole-number square root, rounded down (integers only, so every machine agrees).</summary>
+    private static int IntegerRoot(long value)
+    {
+        long root = 0;
+        while ((root + 1) * (root + 1) <= value)
+        {
+            root++;
+        }
+
+        return (int)root;
+    }
+
+    /// <summary>Squared distance between two starts, the short way round on a globe.</summary>
+    private long StartGapSquared(int x1, int y1, int x2, int y2)
+    {
+        long dx = Math.Abs(x1 - x2);
+        long dy = Math.Abs(y1 - y2);
+        if (Wraps)
+        {
+            dx = Math.Min(dx, Tiles - dx);
+            dy = Math.Min(dy, Tiles - dy);
+        }
+
+        return (dx * dx) + (dy * dy);
+    }
+
     /// <summary>Sine of an angle in degrees, times 1000, by Bhaskara's whole-number formula (off by under 2 in 1000).</summary>
     private static int SineThousandths(int degrees)
     {
@@ -240,15 +320,23 @@ public sealed partial class SkirmishMap
         int hillSeed = random.Next(1 << 20);
         int sandSeed = random.Next(1 << 20);
 
-        for (int player = 0; player < players; player++)
+        if (type == SkirmishMapType.TeamIslands)
         {
-            (int x, int y) = players <= StartSpots.Length ? StartSpots[player] : RingSpot(player, players);
-            map._starts.Add((tiles * x / 1000, tiles * y / 1000));
-        }
+            // Team Islands has its own rule: the players stand round a ring, team mates together.
+            for (int player = 0; player < players; player++)
+            {
+                (int x, int y) = players <= StartSpots.Length ? StartSpots[player] : RingSpot(player, players);
+                map._starts.Add((tiles * x / 1000, tiles * y / 1000));
+            }
 
-        if (type == SkirmishMapType.TeamIslands && teams is not null)
+            if (teams is not null)
+            {
+                map.SeatTeamsTogether(teams);
+            }
+        }
+        else
         {
-            map.SeatTeamsTogether(teams);
+            map.ScatterStarts(players, new SimRandom(seed ^ 0x3C6EF372));
         }
 
         map.ShapeGround(hillSeed, sandSeed);

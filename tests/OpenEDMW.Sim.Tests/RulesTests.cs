@@ -40,7 +40,8 @@ public class RulesTests
     public void Training_waits_for_room_and_houses_give_room_up_to_the_shared_limit()
     {
         SimWorld world = World(out int hall);
-        world.ApplyRules(new MatchRules(PopulationLimit: 80, Variant: GameVariant.Action), 2);
+        // 40 for the world: half of it would be 20, but a share is never under 100 or the whole limit.
+        world.ApplyRules(new MatchRules(PopulationLimit: 40, Variant: GameVariant.Action), 2);
         Assert.Equal(40, world.PopulationLimitPerPlayer);
 
         // Action's starting room and the hall's ten, as the game's town centres give.
@@ -66,7 +67,7 @@ public class RulesTests
     public void Nations_without_houses_have_room_up_to_the_limit()
     {
         SimWorld world = World(out int hall);
-        world.ApplyRules(new MatchRules(PopulationLimit: 50), 2);
+        world.ApplyRules(new MatchRules(PopulationLimit: 25), 2);
         world.SetNoHousesNeeded(1, true);
         Train(world, hall, 26);
         Assert.Equal(25, world.GetPopulation(1));
