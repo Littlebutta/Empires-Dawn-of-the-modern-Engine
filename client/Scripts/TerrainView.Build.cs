@@ -526,6 +526,12 @@ public partial class TerrainView
                     continue;
                 }
 
+                if (moves && model.Flies && _resolveScenery(maker) is { FamilyId: CarrierFamily })
+                {
+                    // A carrier is an airbase only for the planes it launches.
+                    world.DefineAirbaseServes(maker, item.TypeId);
+                }
+
                 if (moves)
                 {
                     // A unit type has one home: the first building that lists it.
