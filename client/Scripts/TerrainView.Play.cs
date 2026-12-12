@@ -2272,6 +2272,12 @@ void fragment() {
         }
         else if (button.ButtonIndex == MouseButton.Right && button.Pressed)
         {
+            if (SelectionIsOthers())
+            {
+                // Someone else's unit on show takes no orders.
+                return;
+            }
+
             if (OnlyBuildingsSelected())
             {
                 // A building cannot walk: a right-click sets where its new units gather.
@@ -2410,10 +2416,14 @@ void fragment() {
         return true;
     }
 
+    /// <summary>True when what is selected belongs to another player (shown to be read, not commanded).</summary>
+    private bool SelectionIsOthers() =>
+        _world is not null && _selected.Count > 0 && _selected[0] < _world.UnitCount && _world.GetOwner(_selected[0]) != _humanPlayer;
+
     private void SelectUnits(Rect2 box, bool addToSelection)
     {
         _selectedNode = -1;
-        if (!addToSelection)
+        if (!addToSelection || SelectionIsOthers())
         {
             _selected.Clear();
         }
@@ -2422,9 +2432,22 @@ void fragment() {
         if (box.Size.X <= ClickSlackPixels && box.Size.Y <= ClickSlackPixels)
         {
             int picked = PickUnit(box.GetCenter(), ownOnly: true);
+            int others = picked < 0 ? PickUnit(box.GetCenter(), ownOnly: false, othersOnly: true) : -1;
             if (picked >= 0 && !_selected.Contains(picked))
             {
+                if (SelectionIsOthers())
+                {
+                    _selected.Clear();
+                }
+
                 _selected.Add(picked);
+            }
+            else if (others >= 0)
+            {
+                // Another player's unit or building is shown on its own, to read what it is, its
+                // stats and its upgrades; it takes no orders.
+                _selected.Clear();
+                _selected.Add(others);
             }
             else if (picked < 0 && _selected.Count == 0)
             {
