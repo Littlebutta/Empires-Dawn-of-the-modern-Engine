@@ -837,24 +837,9 @@ void fog() {
                 _blasts.RemoveAt(0);
             }
 
-            if (_smoke.Count >= MaxSmoke)
-            {
-                _smoke[0].Node.QueueFree();
-                _smoke.RemoveAt(0);
-            }
-
-            _smokeShader ??= new Shader { Code = SmokeShader };
-            var material = new ShaderMaterial { Shader = _smokeShader };
-            material.SetShaderParameter("life", 5f);
-            var node = new FogVolume
-            {
-                Shape = RenderingServer.FogVolumeShape.Ellipsoid,
-                Material = material,
-                Size = new Vector3(1.4f, 1.2f, 1.4f) * size,
-                Position = at + new Vector3(0f, 0.5f * size, 0f),
-            };
-            _viewport.AddChild(node);
-            _smoke.Add(new Smoke { Node = node, Material = material, Life = 5f, Size = size });
+            // The blast only stirs the mist. A smoke volume of its own showed the fog's coarse
+            // cells as squares inside the fireball and hung about too long (Devin); the
+            // billboard smoke of the burst is enough.
         }
     }
 
