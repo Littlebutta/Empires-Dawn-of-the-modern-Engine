@@ -129,6 +129,29 @@ public partial class TerrainView
             keeps ? "Send refuelled aircraft back out" : "Keep refuelled aircraft in the hangar", 0, -1f);
     }
 
+    /// <summary>
+    /// One selected ship's actions: a transport with people aboard puts them ashore at the nearest
+    /// land; a carrier with planes aboard sends them all out.
+    /// </summary>
+    private void AddShipActionButtons()
+    {
+        if (_world is null || _selected.Count != 1 || !_world.IsAlive(_selected[0]) || _world.GetOwner(_selected[0]) != _humanPlayer)
+        {
+            return;
+        }
+
+        int ship = _selected[0];
+        if (_world.GetTransportCapacity(ship) > 0 && _world.GetPassengers(ship).Count > 0)
+        {
+            AddActionButton(6, 'U', ship, "ACTION - Unload Transport",
+                $"Unload here ({_world.GetPassengers(ship).Count}/{_world.GetTransportCapacity(ship)} aboard)", 0, -1f);
+        }
+        else if (_world.IsAirbase(ship) && _world.GetStowedAircraft(ship).Count > 0)
+        {
+            AddActionButton(6, 'L', ship, "ACTION - Unload Transport", "Launch all aircraft", 0, -1f);
+        }
+    }
+
     private void AddActionButton(int place, char kind, int value, string actionName, string label, int helpId, float progress)
     {
         (string? icon, _) = ActionButtonLookup?.Invoke(actionName) ?? (null, 0);
@@ -240,6 +263,11 @@ public partial class TerrainView
                 return PressMissileButton(value);
             case 'L':
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchAircraft, new[] { value }, FixVector2.Zero));
+                PlayOrderSound();
+                return true;
+            case 'U':
+                // Ashore at the land nearest where the ship lies now.
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Unload, new[] { value }, _world.GetPosition(value)));
                 PlayOrderSound();
                 return true;
             case 'K' when SelectedAirbase() is var airbase and >= 0:

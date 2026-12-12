@@ -1195,6 +1195,7 @@ public partial class TerrainView
         {
             // The Ox's bar is full with its animals, which the order buttons would cover.
             AddUnitActionButtons();
+            AddShipActionButtons();
         }
         else
         {
