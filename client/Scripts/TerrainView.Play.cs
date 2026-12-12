@@ -1623,13 +1623,26 @@ public partial class TerrainView
                 step = ToVector(_world.GetFacing(id));
             }
 
-            if (heavy)
+            bool walking = _world.IsMoving(id);
+            if (!heavy && !walking && !fighting)
             {
-                // Tanks and guns glide over the small back-and-forth pushes of a crowd.
+                // A soldier standing in a crowd is only shoved about: it does not turn to each shove.
+                step = Vector2.Zero;
+            }
+
+            if (heavy || (!walking && !aircraft))
+            {
+                // Tanks and guns, and anyone shoved about in a crowd, glide over the small back-and-forth pushes.
                 float follow = 1f - MathF.Exp(-(float)delta * VehicleFollowRate);
                 unit.Smoothed = unit.SmoothedSet && unit.Smoothed.DistanceSquaredTo(position) < 4f ? unit.Smoothed.Lerp(position, follow) : position;
                 unit.SmoothedSet = true;
                 position = unit.Smoothed;
+            }
+            else
+            {
+                // Walking: the drawn place is the true one, and smoothing starts from here when it stops.
+                unit.Smoothed = position;
+                unit.SmoothedSet = true;
             }
 
             if (step.LengthSquared() > 1e-8f)
@@ -1651,6 +1664,14 @@ public partial class TerrainView
                     // A vehicle turns at a steady rate instead of snapping.
                     float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
                     float most = VehicleTurnRate * (float)delta;
+                    unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(turn, -most, most), -Mathf.Pi, Mathf.Pi);
+                }
+                else if (fighting)
+                {
+                    // In a melee the target changes often; the fighter turns at a steady pace
+                    // instead of snapping from side to side.
+                    float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                    float most = FighterTurnRate * (float)delta;
                     unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(turn, -most, most), -Mathf.Pi, Mathf.Pi);
                 }
                 else
@@ -1763,6 +1784,9 @@ public partial class TerrainView
     /// <summary>The height a unit is drawn at: on the ground, or for an aircraft up in the air, climbing and sinking smoothly.</summary>
     /// <summary>How much of a submarine's height lies under the water while it runs submerged.</summary>
     private const float SubmergedShare = 0.75f;
+
+    /// <summary>How fast a fighter on foot turns, in radians per second (a half turn in about 0.6 s).</summary>
+    private const float FighterTurnRate = 5f;
 
     private float UnitHeight(int id, Vector2 position, float delta)
     {
