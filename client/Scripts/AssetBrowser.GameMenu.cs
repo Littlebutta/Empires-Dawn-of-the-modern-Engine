@@ -66,6 +66,14 @@ public partial class AssetBrowser
         menu.SetAnchorsPreset(LayoutPreset.FullRect);
         AddChild(menu);
         menu.ControlPressed += OnGameMenuPressed;
+        menu.HostedChange += () =>
+        {
+            // The alliance window's player list scrolled (wheel or scroll bar): show the rows again.
+            if (_diplomacy is { } diplomacy && _gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy) == true)
+            {
+                _gameMenu.FadeWhenMouseAway = true;
+            }
+        };
         _gameMenu = menu;
         BuildHud(menu);
     }
