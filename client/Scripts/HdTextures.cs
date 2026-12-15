@@ -33,7 +33,7 @@ public static class HdTextures
 
     private static readonly string[] InterfacePrefixes =
     {
-        "but_", "cur_", "ui_", "uib_", "int_", "gui", "menu", "mapfull", "scenfull", "popup", "civbuilder", "civtranny", "border", "camped",
+        "but_", "cur_", "ui_", "3du_", "uib_", "int_", "gui", "menu", "mapfull", "scenfull", "popup", "civbuilder", "civtranny", "border", "camped",
     };
 
     private static readonly List<Entry> Entries = new();
