@@ -1250,6 +1250,25 @@ public partial class AssetBrowser : Control
                 null,
                 TestNations(),
                 globe: (GetArgument("--globe") is not null));
+        if (skirmishRequested && GetArgument("--second-skirmish=") is { } second)
+        {
+            // Check of leaving a match and starting another: tiles,players,seed,type,seconds[,globe].
+            string[] next = second.Split(',');
+            if (next.Length >= 5 && int.TryParse(next[0], out int nextTiles) && int.TryParse(next[1], out int nextPlayers)
+                && int.TryParse(next[2], out int nextSeed) && Enum.TryParse(next[3], ignoreCase: true, out SkirmishMapType nextType)
+                && double.TryParse(next[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double after))
+            {
+                bool nextGlobe = next.Length > 5 && next[5] == "globe";
+                GetTree().CreateTimer(after).Timeout += () =>
+                {
+                    LeaveMultiplayer();
+                    ShowMenu();
+                    _originalMenu?.ShowForm("Main Menu Screen");
+                    GD.Print($"Second skirmish: {StartSkirmish(nextGlobe ? SkirmishMap.GlobeSide(nextTiles) : nextTiles, nextPlayers, nextSeed, nextType, null, TestNations(), globe: nextGlobe)}");
+                };
+            }
+        }
+
         if (select is null && screenshot is null && !skirmishRequested)
         {
             return;

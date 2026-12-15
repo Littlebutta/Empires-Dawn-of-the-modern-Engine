@@ -447,6 +447,18 @@ void fragment() {
             _scenery.RemoveChild(child);
             child.QueueFree();
         }
+
+        // The holders of shots, flashes and effects went with the scenery: their pools of nodes are
+        // gone too. Kept, the next match drew into freed nodes and every frame stopped short with
+        // an error (Devin: a new world showed the old one, globe pieces and units out of step).
+        ClearEffects();
+        _effectRoot = null;
+        _effectSprites.Clear();
+        _effectModels.Clear();
+        _flashRoot = null;
+        _flashes.Clear();
+        _shotRoot = null;
+        _shotNodes.Clear();
     }
 
     private void CollectParts(
