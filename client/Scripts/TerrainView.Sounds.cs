@@ -279,8 +279,14 @@ public partial class TerrainView
             return;
         }
 
-        unit.AttackSoundTick = started;
         IReadOnlyList<string> sounds = unit.Group.Model.AttackSounds;
+        if (!System.Linq.Enumerable.Any(sounds, name => Sounds.Has(name)))
+        {
+            // No weapon sound of its own in the install (a ship's guns): the shot's sound is heard as it leaves.
+            return;
+        }
+
+        unit.AttackSoundTick = started;
         float loudness = Loudness(unit.Current);
         if (sounds.Count > 0 && loudness > 0.01f)
         {

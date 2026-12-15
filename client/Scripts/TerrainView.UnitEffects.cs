@@ -429,7 +429,7 @@ public partial class TerrainView
     /// and its "death" ones), true when it had any. The B-29's atomic bomb brings its mushroom cloud
     /// this way, with the game's own sound.
     /// </summary>
-    private bool PlayImpactEffects(int typeId, Vector3 at, float blastSize)
+    private bool PlayImpactEffects(int typeId, Vector3 at, float blastSize, bool onDeck = false)
     {
         if (_resolveScenery?.Invoke(typeId) is not { } model || model.Effects.Count == 0)
         {
@@ -442,13 +442,13 @@ public partial class TerrainView
             return true;
         }
 
-        bool water = InWater(tile);
+        bool water = InWater(tile) && !onDeck;
         int surface = water ? FxWater : FxLand;
         var played = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool any = false;
         bool nuke = false;
         bool sounded = false;
-        float ground = GroundHeight(tile.X, tile.Y);
+        float ground = GroundHeight(tile.X, tile.Y) + (onDeck ? DeckHeight : 0f);
         var floor = new Vector3(at.X, ground, at.Z);
         foreach (UnitEffect effect in model.Effects)
         {
@@ -522,6 +522,9 @@ public partial class TerrainView
         _largestPicture[effectName] = largest;
         return largest;
     }
+
+    /// <summary>How far above the water a shot bursts on a ship's deck.</summary>
+    private const float DeckHeight = 0.4f;
 
     private readonly Dictionary<string, float> _largestPicture = new(StringComparer.OrdinalIgnoreCase);
 

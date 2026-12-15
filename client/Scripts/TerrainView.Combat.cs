@@ -256,10 +256,13 @@ public partial class TerrainView
                 continue;
             }
 
-            Vector3 at = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing ? landed.Aimed : landed.End;
+            bool missed = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing;
+            Vector3 at = missed ? landed.Aimed : landed.End;
+            // A shot that strikes a ship bursts on its deck, not as a splash.
+            bool onDeck = !missed && landed.Target >= 0 && landed.Target < _playUnits.Count && _world.IsShip(landed.Target);
             // The shot's own impact effects from its unit file (an arrow's puff of dust, a bomb's
             // blast, the atomic bomb's mushroom cloud); the hand-made burst for shells without any.
-            if (!PlayImpactEffects(landed.Type, at, landed.Size) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
+            if (!PlayImpactEffects(landed.Type, at, landed.Size, onDeck) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
             {
                 float size = landed.Size > 0f ? landed.Size : landed.Type is DirectShellType or LobbedShellType ? 1f : 0.75f;
                 ShowExplosion(at, size);
@@ -392,6 +395,36 @@ public partial class TerrainView
 
         var mine = new List<int>();
         var theirs = new List<int>();
+        if (order == "sea")
+        {
+            // Ships: the nearest stretch of open water about twenty tiles long, both sides afloat.
+            Vector2 start = home;
+            float best = float.MaxValue;
+            for (int row = 4; row < _world.Grid.Height - 8; row += 2)
+            {
+                for (int column = 0; column < _world.Grid.Width - 26; column += 2)
+                {
+                    float far = new Vector2(column, row).DistanceSquaredTo(start);
+                    if (far >= best)
+                    {
+                        continue;
+                    }
+
+                    bool open = true;
+                    for (int x = 2; x <= 24 && open; x += 2)
+                    {
+                        open = IsWaterCell(column + x, row) && IsWaterCell(column + x, row + 4);
+                    }
+
+                    if (open)
+                    {
+                        best = far;
+                        home = new Vector2(column, row);
+                    }
+                }
+            }
+        }
+
         for (int i = 0; i < count; i++)
         {
             var near = new FixVector2(Fix64.FromFloatData(home.X + 6f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));
