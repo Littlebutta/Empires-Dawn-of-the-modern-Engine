@@ -527,12 +527,27 @@ public partial class TerrainView
         copy.Sprite.Material.AlbedoColor = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
         if (copy.Flat)
         {
-            // On the ground, turned as the effect is, a hair above the terrain so it is not cut by it.
-            float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
-            float lift = 0.03f + (copy.Seed * 0.02f);
+            // On the ground, turned as the effect is, tilted to the slope it lies on (a crater on
+            // a hillside would otherwise sink into it on one side and hang in the air on the other),
+            // a hair above the terrain so it is not cut by it.
+            float column = at.X / GridSpacing;
+            float row = -at.Z / GridSpacing;
+            float ground = GroundHeight(column, row);
+            float reach = Math.Max(0.25f, size * 0.5f) / GridSpacing;
+            float east = GroundHeight(column + reach, row);
+            float west = GroundHeight(column - reach, row);
+            float north = GroundHeight(column, row + reach);
+            float south = GroundHeight(column, row - reach);
+            float slopeX = (east - west) / (2f * reach * GridSpacing);
+            float slopeZ = -(north - south) / (2f * reach * GridSpacing);
+            Vector3 normal = new Vector3(-slopeX, 1f, -slopeZ).Normalized();
+            // Where the ground bulges under the middle or dips at the edges, the picture rides on the higher.
+            float rest = Math.Max(ground, (east + west + north + south) * 0.25f);
+            float lift = 0.03f + (copy.Seed * 0.02f) + (Math.Abs(((east + west + north + south) * 0.25f) - ground) * 0.5f);
             float turn = copy.Frame.GetEuler().Y + (node.Spin * copy.Age);
-            sprite.Transform = new Transform3D(new Basis(Vector3.Up, turn) * new Basis(Vector3.Right, -Mathf.Pi / 2f) * Basis.FromScale(new Vector3(size, size, 1f)),
-                new Vector3(at.X, Math.Max(at.Y, ground) + lift, at.Z));
+            Basis tilt = new Basis(new Quaternion(Vector3.Up, normal));
+            sprite.Transform = new Transform3D(tilt * new Basis(Vector3.Up, turn) * new Basis(Vector3.Right, -Mathf.Pi / 2f) * Basis.FromScale(new Vector3(size, size, 1f)),
+                new Vector3(at.X, Math.Max(at.Y, rest) + lift, at.Z));
         }
         else
         {

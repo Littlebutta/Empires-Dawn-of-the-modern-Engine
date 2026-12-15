@@ -186,7 +186,8 @@ public partial class TerrainView
     {
         IReadOnlyList<UnitEffect> effects = unit.Group.Model.Effects;
         bool water = InWater(unit.Current);
-        bool falls = !unit.Building && _world!.IsAircraft(id);
+        // A plane's crash plays where it comes down (DrawFallingPlane); a falcon or a balloon falls where it is.
+        bool falls = !unit.Building && _world!.IsAircraft(id) && (!_world.IsPlane(id) || IsFalconModel(unit.Group.Model));
         foreach (UnitEffect effect in effects)
         {
             bool play = effect.Event == FxDeath
@@ -197,6 +198,37 @@ public partial class TerrainView
                 (Vector3 at, Basis facing) = EffectPlace(unit, effect.TagPoint, upright: true);
                 PlayEffect(effect.Name, at, facing, EffectScale(unit, effect));
             }
+        }
+    }
+
+    /// <summary>A shot-down plane meets the ground or the sea: its unit file's crash effect there, and the blast's light.</summary>
+    private void PlayCrashEffects(PlayUnit unit, Vector3 at, bool water)
+    {
+        bool any = false;
+        foreach (UnitEffect effect in unit.Group.Model.Effects)
+        {
+            if (effect.Event == (water ? FxWater : FxLand))
+            {
+                any |= PlayEffect(effect.Name, at, new Basis(Vector3.Up, unit.Yaw), Math.Max(effect.Scale, 0.5f));
+            }
+        }
+
+        if (!any && !water)
+        {
+            ShowExplosion(at, 1.5f);
+        }
+        else if (!water)
+        {
+            HdExplosion(at, 2f);
+        }
+
+        if (!water && Sounds is not null && Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)) is > 0.01f and float loud)
+        {
+            Sounds.PlayAny(MediumBlastSounds, loud);
+        }
+        else if (water)
+        {
+            Sounds?.Play("exp-water", Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)));
         }
     }
 

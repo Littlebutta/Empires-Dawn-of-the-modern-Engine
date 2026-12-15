@@ -119,6 +119,9 @@ public partial class TerrainView
         /// <summary>How far a plane's nose is up, in radians.</summary>
         public float Pitch { get; set; }
 
+        /// <summary>The height a shot-down plane started falling from; NaN while it has not.</summary>
+        public float FallFrom { get; set; } = float.NaN;
+
         /// <summary>The height a plane was drawn at last frame, to tip its nose as it climbs or sinks.</summary>
         public float LastAltitude { get; set; } = float.NaN;
 
@@ -1957,6 +1960,12 @@ public partial class TerrainView
 
         unit.DeadFor += delta;
         SceneryModel model = unit.Group.Model;
+        if (_world is not null && _world.IsPlane(id) && !IsFalconModel(model))
+        {
+            DrawFallingPlane(unit, id);
+            return;
+        }
+
         if (unit.DeadFor > CorpseSeconds || !IsUsable(model.Death, model))
         {
             unit.Gone = true;
@@ -1979,6 +1988,47 @@ public partial class TerrainView
     {
         Basis basis = new Basis(Vector3.Up, yaw).Scaled(new Vector3(scale, scale, scale));
         return new Transform3D(basis, ToWorld(column, row, height));
+    }
+
+    /// <summary>Seconds a shot-down plane takes to fall from its flying height.</summary>
+    private const float PlaneFallSeconds = 1.8f;
+
+    /// <summary>
+    /// A shot-down plane trails smoke as it falls, nose down and rolling, gliding on along its
+    /// course, and crashes where it meets the ground or the sea: the crash effect of its unit file
+    /// (wreckage, a fireball, smoke) and, in HD, the light of the blast.
+    /// </summary>
+    private void DrawFallingPlane(PlayUnit unit, int id)
+    {
+        if (float.IsNaN(unit.FallFrom))
+        {
+            unit.FallFrom = unit.ShownHeight;
+        }
+
+        float share = Math.Min(1f, (float)unit.DeadFor / PlaneFallSeconds);
+        var heading = new Vector2(-MathF.Sin(unit.Yaw), MathF.Cos(unit.Yaw));
+        Vector2 spot = unit.Current + (heading * share * PlaneFallSeconds * 1.5f);
+        float ground = GroundHeight(spot.X, spot.Y);
+        float height = Mathf.Lerp(Math.Max(unit.FallFrom, ground), ground, share * share);
+        if (share >= 1f)
+        {
+            unit.Gone = true;
+            foreach (MeshInstance3D node in unit.Nodes)
+            {
+                node.Visible = false;
+            }
+
+            if (SeenAt(spot))
+            {
+                PlayCrashEffects(unit, ToWorld(spot.X, spot.Y, ground), InWater(spot));
+            }
+
+            return;
+        }
+
+        unit.Pitch = -0.7f * share;
+        unit.Bank += 0.06f;
+        PlaceUnit(unit, spot.X, spot.Y, height, unit.Yaw);
     }
 
     private void PlaceUnit(PlayUnit unit, float column, float row, float height, float yaw)
