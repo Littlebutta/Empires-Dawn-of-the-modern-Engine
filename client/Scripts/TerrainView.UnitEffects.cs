@@ -51,7 +51,13 @@ public partial class TerrainView
 
         /// <summary>Lasting effects running for the unit: entry index in its list to the loop's handle.</summary>
         public readonly Dictionary<int, int> Loops = new();
+
+        /// <summary>When each lasting effect last made its sound (effect clock), so a loop that stops and starts again is not heard each time.</summary>
+        public readonly Dictionary<int, float> Heard = new();
     }
+
+    /// <summary>Seconds before a lasting effect of a unit may be heard again when it starts anew.</summary>
+    private const float LastingSoundRest = 30f;
 
     private readonly Dictionary<int, UnitFx> _unitFx = new();
     private readonly Dictionary<(CemModel Model, string Tag), (Transform3D PartLocal, Vector3 Point, bool OnTurret)?> _tagPoints = new();
@@ -226,10 +232,15 @@ public partial class TerrainView
             if (want && !running)
             {
                 (Vector3 at, Basis facing) = EffectPlace(unit, effect.TagPoint, upright: true);
-                int started = StartEffectLoop(effect.Name, at, facing, EffectScale(unit, effect));
+                bool heard = fx.Heard.TryGetValue(i, out float when) && _effectClock - when < LastingSoundRest;
+                int started = StartEffectLoop(effect.Name, at, facing, EffectScale(unit, effect), silent: heard);
                 if (started > 0)
                 {
                     fx.Loops[i] = started;
+                    if (!heard)
+                    {
+                        fx.Heard[i] = _effectClock;
+                    }
                 }
             }
             else if (!want && running)

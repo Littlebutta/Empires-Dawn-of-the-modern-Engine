@@ -103,6 +103,12 @@ public partial class TerrainView
         public float Every { get; init; }
 
         public float Next { get; set; }
+
+        /// <summary>Times the loop has sent its effect out; only the first burst is heard.</summary>
+        public int Bursts { get; set; }
+
+        /// <summary>True when even the first burst stays quiet (the unit's loop was heard a moment ago).</summary>
+        public bool Silent { get; init; }
     }
 
     private readonly List<EffectCopy> _effectCopies = new();
@@ -150,7 +156,7 @@ public partial class TerrainView
     }
 
     /// <summary>Starts an effect that plays again each time its root has run its course; returns a handle for <see cref="StopEffectLoop"/>, 0 when there is no such effect.</summary>
-    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale)
+    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale, bool silent = false)
     {
         EffectDefinition? effect = EffectFile(name);
         if (effect?.Root is null)
@@ -167,7 +173,7 @@ public partial class TerrainView
             : Math.Max(0.25f, Math.Max(root.LifeMs, root.PeriodMs) / 1000f);
         int handle = _nextEffectLoop++;
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
-        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock };
+        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent };
         return handle;
     }
 
@@ -275,6 +281,7 @@ public partial class TerrainView
                 EffectDefinition? effect = EffectFile(loop.Name);
                 if (effect?.Root is not null && NearView(loop.At))
                 {
+                    loop.Bursts++;
                     Spawn(effect.Root, loop.At, loop.Facing, loop.Scale, Vector3.Zero, handle);
                 }
             }
@@ -331,7 +338,13 @@ public partial class TerrainView
         if (!copy.Sounded)
         {
             copy.Sounded = true;
-            PlayEffectSound(node.SoundName, copy.Position);
+            // A lasting effect (a building's smoke, its broken windows, a forge at work) is heard
+            // when it starts, not again with every burst it sends out while it lasts.
+            bool quiet = copy.Loop > 0 && _effectLoops.TryGetValue(copy.Loop, out EffectLoop? from) && (from.Silent || from.Bursts > 1);
+            if (!quiet)
+            {
+                PlayEffectSound(node.SoundName, copy.Position);
+            }
         }
 
         float share = float.IsPositiveInfinity(copy.Life) ? 0f : Math.Clamp(copy.Age / copy.Life, 0f, 1f);
