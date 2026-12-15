@@ -146,6 +146,7 @@ public partial class AssetBrowser : Control
         _music.Action = _terrainView.BattleIntensity();
         UpdateMenuMusic();
         PollNetwork();
+        HdTextures.Poll();
     }
 
     public override void _ExitTree()
@@ -346,6 +347,7 @@ public partial class AssetBrowser : Control
         _objectsById = null;
         _graphics = null;
         _textureCache.Clear();
+        HdTextures.Clear();
         _fileSystem?.Dispose();
         _fileSystem = fileSystem;
         _install = install;
@@ -870,7 +872,13 @@ public partial class AssetBrowser : Control
                 DecodedImage image = candidate.EndsWith(".sst", StringComparison.Ordinal)
                     ? SstTexture.Read(data).Image
                     : TgaDecoder.Decode(data);
-                result = GodotAssetConverter.ToTexture(image);
+                Image original = Image.CreateFromData(image.Width, image.Height, false, Image.Format.Rgba8, image.Rgba);
+                original.GenerateMipmaps();
+                ImageTexture texture = ImageTexture.CreateFromImage(original);
+                // World textures get an enlarged copy for the HD look (made on this computer from the install).
+                HdTextures.Track(name, texture, original);
+
+                result = texture;
                 break;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException)
