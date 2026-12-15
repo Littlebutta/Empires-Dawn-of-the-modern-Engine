@@ -16,6 +16,8 @@ namespace OpenEDMW.Client;
 /// <param name="AmbientOcclusion">True darkens creases and the ground under buildings and units.</param>
 /// <param name="Bloom">True lets bright light (fire, explosions, the sun on water) glow.</param>
 /// <param name="ExplosionLights">True makes explosions and gunfire light up what is around them.</param>
+/// <param name="Upscaler">0 sharpened enlarging only, 1 AI upscaling (Real-ESRGAN on the graphics card, cached on disk).</param>
+/// <param name="ModelDetail">0 the original models, 1 smooth (rounded silhouettes), 2 smoother (finer still, more triangles).</param>
 public sealed record HdOptions(
     int Lighting,
     int Shadows,
@@ -24,7 +26,9 @@ public sealed record HdOptions(
     int Fog,
     bool AmbientOcclusion,
     bool Bloom,
-    bool ExplosionLights)
+    bool ExplosionLights,
+    int Upscaler = 1,
+    int ModelDetail = 1)
 {
     /// <summary>What a new player gets: everything on, global illumination by ray tracing.</summary>
     public static HdOptions Default => new(2, 1, true, 1, 1, true, true, true);
@@ -44,6 +48,12 @@ public sealed record HdOptions(
     /// <inheritdoc cref="LightingNames"/>
     public static readonly string[] OnOffNames = { "Off", "On" };
 
+    /// <inheritdoc cref="LightingNames"/>
+    public static readonly string[] UpscalerNames = { "Sharpened", "AI (Real-ESRGAN)" };
+
+    /// <inheritdoc cref="LightingNames"/>
+    public static readonly string[] ModelDetailNames = { "Original", "Smooth", "Smoother" };
+
     /// <summary>Reads the choices kept in the settings file.</summary>
     public static HdOptions Read(ConfigFile file, HdOptions fallback) => new(
         Math.Clamp((int)file.GetValue("hd", "lighting", fallback.Lighting), 0, 2),
@@ -53,7 +63,9 @@ public sealed record HdOptions(
         Math.Clamp((int)file.GetValue("hd", "fog", fallback.Fog), 0, 2),
         (bool)file.GetValue("hd", "ambient_occlusion", fallback.AmbientOcclusion),
         (bool)file.GetValue("hd", "bloom", fallback.Bloom),
-        (bool)file.GetValue("hd", "explosion_lights", fallback.ExplosionLights));
+        (bool)file.GetValue("hd", "explosion_lights", fallback.ExplosionLights),
+        Math.Clamp((int)file.GetValue("hd", "upscaler", fallback.Upscaler), 0, 1),
+        Math.Clamp((int)file.GetValue("hd", "model_detail", fallback.ModelDetail), 0, 2));
 
     /// <summary>Keeps the choices in the settings file.</summary>
     public void Write(ConfigFile file)
@@ -66,6 +78,8 @@ public sealed record HdOptions(
         file.SetValue("hd", "ambient_occlusion", AmbientOcclusion);
         file.SetValue("hd", "bloom", Bloom);
         file.SetValue("hd", "explosion_lights", ExplosionLights);
+        file.SetValue("hd", "upscaler", Upscaler);
+        file.SetValue("hd", "model_detail", ModelDetail);
     }
 
     /// <summary>How tall the waves are, in map units, for a choice of <see cref="Waves"/>.</summary>

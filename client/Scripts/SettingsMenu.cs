@@ -39,7 +39,7 @@ public sealed class SettingsMenu : IMenuFormHost
     /// <summary>The rows of graphics choices on the Video tab: the HD switch (also F2) and the finer HD choices.</summary>
     private static readonly string[] GraphicsRows =
     {
-        "Graphics (F2)", "Lighting", "Shadows", "Reflections", "Water", "Mist and smoke", "Ambient occlusion", "Bloom", "Explosion lights",
+        "Graphics (F2)", "Lighting", "Shadows", "Reflections", "Water", "Mist and smoke", "Ambient occlusion", "Bloom", "Explosion lights", "Texture upscale", "Model detail",
     };
 
     private static string RowTitle(int row) => $"GS HD Title {row}";
@@ -180,8 +180,8 @@ public sealed class SettingsMenu : IMenuFormHost
     private static IEnumerable<UiControl> GraphicsCopies(UiControl caption)
     {
         const float top = 0.2f;
-        const float pitch = 0.062f;
-        const float height = 0.045f;
+        const float pitch = 0.052f;
+        const float height = 0.042f;
         for (int row = 0; row < GraphicsRows.Length; row++)
         {
             float y = top + (row * pitch) + (row > 0 ? 0.02f : 0f);
@@ -315,6 +315,8 @@ public sealed class SettingsMenu : IMenuFormHost
             6 => (HdOptions.OnOffNames, _hdChoices.AmbientOcclusion ? 1 : 0),
             7 => (HdOptions.OnOffNames, _hdChoices.Bloom ? 1 : 0),
             8 => (HdOptions.OnOffNames, _hdChoices.ExplosionLights ? 1 : 0),
+            9 => (HdOptions.UpscalerNames, _hdChoices.Upscaler),
+            10 => (HdOptions.ModelDetailNames, _hdChoices.ModelDetail),
             _ => ((string[]?)null, 0),
         };
         return names;
@@ -351,6 +353,12 @@ public sealed class SettingsMenu : IMenuFormHost
                 break;
             case 8:
                 _hdChoices = _hdChoices with { ExplosionLights = index == 1 };
+                break;
+            case 9:
+                _hdChoices = _hdChoices with { Upscaler = index };
+                break;
+            case 10:
+                _hdChoices = _hdChoices with { ModelDetail = index };
                 break;
         }
     }

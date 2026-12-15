@@ -14,6 +14,9 @@ namespace OpenEDMW.Client;
 /// so F2 switches the whole map between the original pictures and the sharper ones.
 /// The enlarging is a premultiplied Catmull-Rom resample (no dark fringes round see-through
 /// edges) followed by an unsharp mask, so edges and fine detail stay crisp at the larger size.
+/// With the AI upscaler chosen (the default), Real-ESRGAN then redraws each texture at four times
+/// its size on the graphics card (see <see cref="AiUpscaler"/>); the sharpened copy shows until the
+/// AI copy is ready, and AI copies are kept on disk so later matches show them at once.
 /// Interface pictures (buttons, cursors, menu backgrounds) are drawn at their own size and are
 /// never enlarged.
 /// </summary>
@@ -34,12 +37,25 @@ public static class HdTextures
     };
 
     private static readonly List<Entry> Entries = new();
-    private static readonly ConcurrentQueue<(Entry Entry, Image Image)> Finished = new();
+    private static readonly ConcurrentQueue<(Entry Entry, Image Image, bool Ai)> Finished = new();
     private static readonly SemaphoreSlim Workers = new(Math.Max(1, System.Environment.ProcessorCount - 1));
     private static bool _wanted;
+    private static volatile bool _useAi = true;
+    private static int _groundReady;
 
     /// <summary>Raised on the main thread each time enlarged pictures were put in place.</summary>
     public static event Action? Swapped;
+
+    /// <summary>Raised on the main thread when AI copies of ground layers are ready, so the ground can be packed again.</summary>
+    public static event Action? GroundReady;
+
+    /// <summary>True when HD uses the AI upscaler (Real-ESRGAN) and not only the sharpened enlarging.</summary>
+    public static bool UseAi => _useAi;
+
+    /// <summary>A line for the screen while AI textures are being made, or empty.</summary>
+    public static string Progress => _wanted && _useAi && AiUpscaler.Left > 0
+        ? $"AI upscaling textures on your graphics card: {AiUpscaler.Left} left"
+        : string.Empty;
 
     /// <summary>True for textures that are worth enlarging: world textures under 512 pixels on a side.</summary>
     public static bool Enlarges(string name, int width, int height)
@@ -96,10 +112,14 @@ public static class HdTextures
         }
     }
 
-    /// <summary>Switches every tracked texture to the HD picture (made in the background if needed) or back to the original.</summary>
-    public static void Apply(bool hd)
+    /// <summary>
+    /// Switches every tracked texture to the HD picture (made in the background if needed) or back
+    /// to the original. <paramref name="ai"/> picks the AI copies over the sharpened ones.
+    /// </summary>
+    public static void Apply(bool hd, bool ai = true)
     {
         _wanted = hd;
+        _useAi = ai;
         Entry[] entries;
         lock (Entries)
         {
@@ -108,23 +128,17 @@ public static class HdTextures
 
         foreach (Entry entry in entries)
         {
-            if (!hd)
+            Image? want = hd ? entry.Best(ai) : entry.Original;
+            if (want is not null)
             {
-                if (entry.Showing)
+                if (!ReferenceEquals(entry.Shown, want))
                 {
-                    entry.Texture.SetImage(entry.Original);
-                    entry.Showing = false;
+                    entry.Texture.SetImage(want);
+                    entry.Shown = want;
                 }
             }
-            else if (entry.Enlarged is { } enlarged)
-            {
-                if (!entry.Showing)
-                {
-                    entry.Texture.SetImage(enlarged);
-                    entry.Showing = true;
-                }
-            }
-            else
+
+            if (hd && (entry.Classic is null || (ai && entry.Ai is null)))
             {
                 StartEnlarging(entry);
             }
@@ -136,28 +150,53 @@ public static class HdTextures
     {
         bool any = false;
         int budget = 24;
-        while (budget-- > 0 && Finished.TryDequeue(out (Entry Entry, Image Image) done))
+        while (budget-- > 0 && Finished.TryDequeue(out (Entry Entry, Image Image, bool Ai) done))
         {
-            done.Entry.Enlarged = done.Image;
-            if (_wanted && GodotObject.IsInstanceValid(done.Entry.Texture))
+            if (done.Ai)
             {
-                done.Entry.Texture.SetImage(done.Image);
-                done.Entry.Showing = true;
+                done.Entry.Ai = done.Image;
+            }
+            else
+            {
+                done.Entry.Classic = done.Image;
+            }
+
+            Image? want = done.Entry.Best(_useAi);
+            if (_wanted && want is not null && !ReferenceEquals(done.Entry.Shown, want) && GodotObject.IsInstanceValid(done.Entry.Texture))
+            {
+                done.Entry.Texture.SetImage(want);
+                done.Entry.Shown = want;
                 any = true;
             }
+        }
+
+        if (Interlocked.Exchange(ref _groundReady, 0) != 0 && _wanted && _useAi)
+        {
+            GroundReady?.Invoke();
         }
 
         if (any)
         {
             if (Finished.IsEmpty)
             {
-                int shown;
+                int classic = 0;
+                int ai = 0;
                 lock (Entries)
                 {
-                    shown = Entries.FindAll(entry => entry.Showing).Count;
+                    foreach (Entry entry in Entries)
+                    {
+                        if (entry.Shown is not null && ReferenceEquals(entry.Shown, entry.Ai))
+                        {
+                            ai++;
+                        }
+                        else if (entry.Shown is not null && ReferenceEquals(entry.Shown, entry.Classic))
+                        {
+                            classic++;
+                        }
+                    }
                 }
 
-                GD.Print($"HD textures: {shown} enlarged pictures in place");
+                GD.Print($"HD textures: {ai} AI and {classic} sharpened pictures in place");
             }
 
             Swapped?.Invoke();
@@ -169,7 +208,7 @@ public static class HdTextures
     /// which are packed into one array texture, use this. Returns the picture unchanged when it
     /// is already large enough.
     /// </summary>
-    public static Image EnlargeNow(Image image, int side)
+    public static Image EnlargeNow(Image image, int side, string name = "")
     {
         if (image.GetFormat() != Image.Format.Rgba8 || image.HasMipmaps())
         {
@@ -178,18 +217,37 @@ public static class HdTextures
             image.Convert(Image.Format.Rgba8);
         }
 
-        byte[] pixels = Enlarge(image.GetData(), image.GetWidth(), image.GetHeight(), side, side, true, out int width, out int height);
+        byte[] source = image.GetData();
+        int sourceWidth = image.GetWidth();
+        int sourceHeight = image.GetHeight();
+        if (_useAi && name.Length > 0 && Math.Max(sourceWidth, sourceHeight) < side && !AiUpscaler.Unavailable)
+        {
+            int wantWidth = Math.Min(sourceWidth * 4, side);
+            int wantHeight = Math.Min(sourceHeight * 4, side);
+            string key = AiUpscaler.KeyOf(name, source, sourceWidth, sourceHeight, true);
+            if (AiUpscaler.Cached(key) is { } cached && cached.GetWidth() == wantWidth && cached.GetHeight() == wantHeight)
+            {
+                return cached;
+            }
+
+            AiUpscaler.Request(key, source, sourceWidth, sourceHeight, true, wantWidth, wantHeight, _ => Interlocked.Exchange(ref _groundReady, 1));
+        }
+
+        byte[] pixels = Enlarge(source, sourceWidth, sourceHeight, side, side, true, out int width, out int height);
         return Image.CreateFromData(width, height, false, Image.Format.Rgba8, pixels);
     }
 
     private static void StartEnlarging(Entry entry)
     {
-        if (entry.Started)
+        bool ai = _useAi && !AiUpscaler.Unavailable;
+        if (entry.Started && (!ai || entry.AiAsked))
         {
             return;
         }
 
+        bool classicToo = !entry.Started;
         entry.Started = true;
+        entry.AiAsked |= ai;
         Image source = entry.Original;
         if (source.GetFormat() != Image.Format.Rgba8 || source.HasMipmaps())
         {
@@ -204,20 +262,55 @@ public static class HdTextures
         int factor = Math.Max(width, height) <= 128 ? 4 : 2;
         int wantWidth = Math.Min(width * factor, LargestResult);
         int wantHeight = Math.Min(height * factor, LargestResult);
+        int aiWidth = Math.Min(width * 4, LargestResult);
+        int aiHeight = Math.Min(height * 4, LargestResult);
         bool mipmaps = entry.Original.HasMipmaps();
         Task.Run(async () =>
         {
             await Workers.WaitAsync().ConfigureAwait(false);
             try
             {
-                byte[] pixels = Enlarge(data, width, height, wantWidth, wantHeight, false, out int newWidth, out int newHeight);
-                Image image = Image.CreateFromData(newWidth, newHeight, false, Image.Format.Rgba8, pixels);
-                if (mipmaps)
+                if (ai)
                 {
-                    image.GenerateMipmaps();
+                    string key = AiUpscaler.KeyOf(entry.Name, data, width, height, false);
+                    if (AiUpscaler.Cached(key) is { } cached && cached.GetWidth() == aiWidth && cached.GetHeight() == aiHeight)
+                    {
+                        if (mipmaps)
+                        {
+                            cached.GenerateMipmaps();
+                        }
+
+                        Finished.Enqueue((entry, cached, true));
+                        if (!classicToo || entry.Classic is not null)
+                        {
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        AiUpscaler.Request(key, data, width, height, false, aiWidth, aiHeight, image =>
+                        {
+                            if (mipmaps)
+                            {
+                                image.GenerateMipmaps();
+                            }
+
+                            Finished.Enqueue((entry, image, true));
+                        });
+                    }
                 }
 
-                Finished.Enqueue((entry, image));
+                if (classicToo)
+                {
+                    byte[] pixels = Enlarge(data, width, height, wantWidth, wantHeight, false, out int newWidth, out int newHeight);
+                    Image image = Image.CreateFromData(newWidth, newHeight, false, Image.Format.Rgba8, pixels);
+                    if (mipmaps)
+                    {
+                        image.GenerateMipmaps();
+                    }
+
+                    Finished.Enqueue((entry, image, false));
+                }
             }
             catch (Exception ex)
             {
@@ -379,6 +472,7 @@ public static class HdTextures
             Name = name;
             Texture = texture;
             Original = original;
+            Shown = original;
         }
 
         public string Name { get; }
@@ -387,10 +481,20 @@ public static class HdTextures
 
         public Image Original { get; }
 
-        public Image? Enlarged { get; set; }
+        /// <summary>The sharpened enlarged copy.</summary>
+        public Image? Classic { get; set; }
+
+        /// <summary>The copy Real-ESRGAN made.</summary>
+        public Image? Ai { get; set; }
+
+        /// <summary>The picture the texture holds now.</summary>
+        public Image? Shown { get; set; }
 
         public bool Started { get; set; }
 
-        public bool Showing { get; set; }
+        public bool AiAsked { get; set; }
+
+        /// <summary>The best HD picture there is so far: the AI copy when wanted and ready, else the sharpened one.</summary>
+        public Image? Best(bool ai) => ai && Ai is not null ? Ai : Classic;
     }
 }

@@ -147,6 +147,7 @@ public partial class AssetBrowser : Control
         UpdateMenuMusic();
         PollNetwork();
         HdTextures.Poll();
+        HdModels.Poll();
     }
 
     public override void _ExitTree()
@@ -348,6 +349,7 @@ public partial class AssetBrowser : Control
         _graphics = null;
         _textureCache.Clear();
         HdTextures.Clear();
+        HdModels.Clear();
         _fileSystem?.Dispose();
         _fileSystem = fileSystem;
         _install = install;
@@ -1222,6 +1224,16 @@ public partial class AssetBrowser : Control
     {
         string? select = GetArgument("--select=");
         string? screenshot = GetArgument("--screenshot=");
+        if (int.TryParse(GetArgument("--model-detail="), out int modelDetail))
+        {
+            ModelView.Detail = Math.Clamp(modelDetail, 0, 2);
+            if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--wireframe"))
+            {
+                RenderingServer.SetDebugGenerateWireframes(true);
+                GetViewport().DebugDraw = Viewport.DebugDrawEnum.Wireframe;
+            }
+        }
+
         ApplyRulesArgument();
         _terrainView.PrintChecksums = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--checksums");
         string? replay = GetArgument("--replay=");

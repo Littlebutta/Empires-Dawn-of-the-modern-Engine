@@ -42,11 +42,15 @@ public static class GodotAssetConverter
     /// <summary>
     /// Builds one mesh surface per material for a frame and level of detail.
     /// Returns the surface index to material index mapping (empty materials are skipped).
+    /// With <paramref name="hdDetail"/>, the mesh is a world model that the HD look may draw finer
+    /// (see <see cref="HdModels"/>): it is tracked so F2 can switch it. <paramref name="refine"/>
+    /// draws an untracked mesh finer straight away (the model viewer's check of the HD detail).
     /// </summary>
-    public static List<int> BuildMesh(CemModel model, int frame, int lod, ArrayMesh mesh, int nextFrame = -1)
+    public static List<int> BuildMesh(CemModel model, int frame, int lod, ArrayMesh mesh, int nextFrame = -1, bool hdDetail = false, int refine = 0)
     {
         mesh.ClearSurfaces();
         var surfaceMaterials = new List<int>();
+        var surfaces = new List<MeshSurface>();
         if (model.Frames.Count == 0 || model.LodTriangles.Count == 0)
         {
             return surfaceMaterials;
@@ -112,26 +116,16 @@ public static class GodotAssetConverter
                 continue;
             }
 
-            var arrays = new Godot.Collections.Array();
-            arrays.Resize((int)Mesh.ArrayType.Max);
-            arrays[(int)Mesh.ArrayType.Vertex] = positions;
-            arrays[(int)Mesh.ArrayType.Normal] = normals;
-            arrays[(int)Mesh.ArrayType.TexUV] = uvs;
-            arrays[(int)Mesh.ArrayType.Index] = indices;
-            if (nextData is null)
-            {
-                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-            }
-            else
-            {
-                // The next keyframe rides along in two custom streams; the shader blends toward it.
-                arrays[(int)Mesh.ArrayType.Custom0] = nextPositions!;
-                arrays[(int)Mesh.ArrayType.Custom1] = nextNormals!;
-                var flags = (Mesh.ArrayFormat)(((long)Mesh.ArrayCustomFormat.RgbFloat << (int)Mesh.ArrayFormat.FormatCustom0Shift)
-                    | ((long)Mesh.ArrayCustomFormat.RgbFloat << (int)Mesh.ArrayFormat.FormatCustom1Shift));
-                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, null, null, flags);
-            }
+            // The next keyframe rides along in two custom streams; the shader blends toward it.
+            surfaces.Add(new MeshSurface(positions, normals, uvs, indices, nextPositions, nextNormals));
             surfaceMaterials.Add(m);
+        }
+
+        MeshSurface[] shown = hdDetail ? HdModels.Track(mesh, surfaces.ToArray())
+            : refine > 0 ? HdModels.Refine(surfaces.ToArray(), refine) : surfaces.ToArray();
+        foreach (MeshSurface surface in shown)
+        {
+            surface.AddTo(mesh);
         }
 
         return surfaceMaterials;

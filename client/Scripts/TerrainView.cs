@@ -232,6 +232,7 @@ void fragment() {
         var images = new Godot.Collections.Array<Image>();
         var layerOfTexture = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var names = new List<string>();
+        var layerTextures = new List<string>();
         int missing = 0;
 
         foreach (byte id in usedIds)
@@ -242,6 +243,7 @@ void fragment() {
             if (!layerOfTexture.TryGetValue(key, out int layer))
             {
                 Image? image = textureName.Length > 0 ? imageLoader(textureName) : null;
+                bool found = image is not null;
                 if (image is null)
                 {
                     missing++;
@@ -253,12 +255,14 @@ void fragment() {
                 images.Add(image);
                 layerOfTexture[key] = layer;
                 names.Add(textureName.Length > 0 ? textureName : $"type {id}");
+                layerTextures.Add(found ? textureName : string.Empty);
             }
 
             layerOfId[id] = layer;
         }
 
         _groundLayers = images;
+        _groundLayerNames = layerTextures;
         _groundLayersHd = null;
         var material = new ShaderMaterial { Shader = _shader };
         material.SetShaderParameter("ground_textures", MakeGroundTextures(GameSettings.Hd));
@@ -508,7 +512,7 @@ void fragment() {
             int partFrame = Math.Clamp(frame, 0, model.Frames.Count - 1);
             var mesh = new ArrayMesh();
             int partNext = nextFrame < 0 ? -1 : Math.Clamp(nextFrame, 0, model.Frames.Count - 1);
-            List<int> surfaces = GodotAssetConverter.BuildMesh(model, partFrame, 0, mesh, partNext);
+            List<int> surfaces = GodotAssetConverter.BuildMesh(model, partFrame, 0, mesh, partNext, true);
             for (int s = 0; s < surfaces.Count; s++)
             {
                 CemMaterial material = model.Materials[surfaces[s]];
@@ -611,29 +615,40 @@ void fragment() {
     /// <summary>The ground pictures as read, one per layer, kept so F2 can rebuild the ground at the other size.</summary>
     private Godot.Collections.Array<Image>? _groundLayers;
 
+    /// <summary>The texture name of each ground layer (empty for a plain fallback colour), for the AI upscaler's cache.</summary>
+    private List<string> _groundLayerNames = new();
+
     /// <summary>True when the ground now shows the enlarged HD pictures; null before the first build.</summary>
     private bool? _groundLayersHd;
+
+    /// <summary>Which upscaler the packed HD ground used, so a change of choice or new AI layers pack it again.</summary>
+    private bool _groundLayersAi;
 
     /// <summary>Packs the ground pictures into one array texture: as the original has them, or enlarged for HD.</summary>
     private Texture2DArray MakeGroundTextures(bool hd)
     {
         var prepared = new Godot.Collections.Array<Image>();
         int side = hd ? HdTextureSize : TextureSize;
-        foreach (Image image in _groundLayers ?? new Godot.Collections.Array<Image>())
+        Godot.Collections.Array<Image> layers = _groundLayers ?? new Godot.Collections.Array<Image>();
+        for (int layer = 0; layer < layers.Count; layer++)
         {
-            prepared.Add(PrepareLayer(hd ? HdTextures.EnlargeNow(image, side) : (Image)image.Duplicate(), side));
+            Image image = layers[layer];
+            string name = layer < _groundLayerNames.Count ? _groundLayerNames[layer] : string.Empty;
+            prepared.Add(PrepareLayer(hd ? HdTextures.EnlargeNow(image, side, name) : (Image)image.Duplicate(), side));
         }
 
         _groundLayersHd = hd;
+        _groundLayersAi = HdTextures.UseAi;
         var textures = new Texture2DArray();
         textures.CreateFromImages(prepared);
         return textures;
     }
 
     /// <summary>After F2: puts the ground pictures of the other look in place.</summary>
-    private void RebuildGroundTextures()
+    private void RebuildGroundTextures(bool force = false)
     {
-        if (_groundLayers is null || _groundLayersHd == GameSettings.Hd || _ground.MaterialOverride is not ShaderMaterial material)
+        bool same = _groundLayersHd == GameSettings.Hd && (!GameSettings.Hd || _groundLayersAi == HdTextures.UseAi);
+        if (_groundLayers is null || (same && !force) || _ground.MaterialOverride is not ShaderMaterial material)
         {
             return;
         }
