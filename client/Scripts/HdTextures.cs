@@ -31,6 +31,24 @@ public static class HdTextures
     /// <summary>How strongly the unsharp mask brings back detail after enlarging.</summary>
     private const float SharpenAmount = 0.55f;
 
+    /// <summary>
+    /// How much of the sharpened enlargement is always mixed into the AI copy. Real-ESRGAN redraws
+    /// painted detail (metal, wood, faces, trim) beautifully, but it smooths fine grain (grass,
+    /// gravel) and turns tiny repeating patterns (chain mail) into stripes. Where the AI copy strays
+    /// far from the plain enlargement (it is inventing, not sharpening), the plain one takes over;
+    /// elsewhere this share keeps a little of the original's grain.
+    /// </summary>
+    private const float ClassicShareModels = 0.2f;
+
+    /// <inheritdoc cref="ClassicShareModels"/>
+    private const float ClassicShareGround = 0.35f;
+
+    /// <summary>Average colour difference (0-255) below which the AI copy is trusted fully, and above which the plain one wins.</summary>
+    private const float TrustBelow = 12f;
+
+    /// <inheritdoc cref="TrustBelow"/>
+    private const float DistrustAbove = 30f;
+
     private static readonly string[] InterfacePrefixes =
     {
         "but_", "cur_", "ui_", "3du_", "uib_", "int_", "gui", "menu", "mapfull", "scenfull", "popup", "civbuilder", "civtranny", "border", "camped",
@@ -227,7 +245,7 @@ public static class HdTextures
             string key = AiUpscaler.KeyOf(name, source, sourceWidth, sourceHeight, true);
             if (AiUpscaler.Cached(key) is { } cached && cached.GetWidth() == wantWidth && cached.GetHeight() == wantHeight)
             {
-                return cached;
+                return Mixed(cached, source, sourceWidth, sourceHeight, true, ClassicShareGround);
             }
 
             AiUpscaler.Request(key, source, sourceWidth, sourceHeight, true, wantWidth, wantHeight, _ => Interlocked.Exchange(ref _groundReady, 1));
@@ -273,8 +291,9 @@ public static class HdTextures
                 if (ai)
                 {
                     string key = AiUpscaler.KeyOf(entry.Name, data, width, height, false);
-                    if (AiUpscaler.Cached(key) is { } cached && cached.GetWidth() == aiWidth && cached.GetHeight() == aiHeight)
+                    if (AiUpscaler.Cached(key) is { } stored && stored.GetWidth() == aiWidth && stored.GetHeight() == aiHeight)
                     {
+                        Image cached = Mixed(stored, data, width, height, false, ClassicShareModels);
                         if (mipmaps)
                         {
                             cached.GenerateMipmaps();
@@ -288,8 +307,9 @@ public static class HdTextures
                     }
                     else
                     {
-                        AiUpscaler.Request(key, data, width, height, false, aiWidth, aiHeight, image =>
+                        AiUpscaler.Request(key, data, width, height, false, aiWidth, aiHeight, made =>
                         {
+                            Image image = Mixed(made, data, width, height, false, ClassicShareModels);
                             if (mipmaps)
                             {
                                 image.GenerateMipmaps();
@@ -321,6 +341,84 @@ public static class HdTextures
                 Workers.Release();
             }
         });
+    }
+
+    /// <summary>
+    /// Mixes the sharpened enlargement into an AI copy of the same picture: at least
+    /// <paramref name="classicShare"/>, and all of it where the AI copy strays far from it.
+    /// </summary>
+    internal static Image Mixed(Image ai, byte[] source, int width, int height, bool tiles, float classicShare)
+    {
+        int w = ai.GetWidth();
+        int h = ai.GetHeight();
+        byte[] classic = Enlarge(source, width, height, w, h, tiles, out int classicWidth, out int classicHeight);
+        if (classicWidth != w || classicHeight != h)
+        {
+            Image resized = Image.CreateFromData(classicWidth, classicHeight, false, Image.Format.Rgba8, classic);
+            resized.Resize(w, h, Image.Interpolation.Lanczos);
+            classic = resized.GetData();
+        }
+
+        byte[] pixels = ai.GetData();
+        MixPixels(pixels, classic, w, h, tiles, classicShare);
+        return Image.CreateFromData(w, h, false, Image.Format.Rgba8, pixels);
+    }
+
+    /// <summary>The mixing itself, on RGBA bytes; <paramref name="ai"/> is overwritten with the result.</summary>
+    internal static void MixPixels(byte[] ai, byte[] classic, int w, int h, bool tiles, float classicShare)
+    {
+        // How far apart the two are at each texel, then averaged over a small square so the
+        // choice follows regions (a patch of chain mail), not single texels.
+        var difference = new float[w * h];
+        for (int i = 0; i < w * h; i++)
+        {
+            int o = i * 4;
+            difference[i] = (Math.Abs(ai[o] - classic[o]) + Math.Abs(ai[o + 1] - classic[o + 1]) + Math.Abs(ai[o + 2] - classic[o + 2])) / 3f;
+        }
+
+        int radius = Math.Max(2, Math.Max(w, h) / 170);
+        float[] smooth = BoxBlur(BoxBlur(difference, w, h, radius, tiles, true), w, h, radius, tiles, false);
+        for (int i = 0; i < w * h; i++)
+        {
+            float t = Math.Clamp((smooth[i] - TrustBelow) / (DistrustAbove - TrustBelow), 0f, 1f);
+            float share = Math.Max(classicShare, t * t * (3f - (2f * t)));
+            int o = i * 4;
+            for (int c = 0; c < 4; c++)
+            {
+                ai[o + c] = (byte)Math.Clamp((int)((ai[o + c] * (1f - share)) + (classic[o + c] * share) + 0.5f), 0, 255);
+            }
+        }
+    }
+
+    private static float[] BoxBlur(float[] values, int w, int h, int radius, bool tiles, bool across)
+    {
+        var result = new float[values.Length];
+        int length = across ? w : h;
+        int lines = across ? h : w;
+        float scale = 1f / ((radius * 2) + 1);
+        for (int line = 0; line < lines; line++)
+        {
+            for (int k = 0; k < length; k++)
+            {
+                float sum = 0f;
+                for (int d = -radius; d <= radius; d++)
+                {
+                    int at = Edge(k + d, length, tiles);
+                    sum += across ? values[(line * w) + at] : values[(at * w) + line];
+                }
+
+                if (across)
+                {
+                    result[(line * w) + k] = sum * scale;
+                }
+                else
+                {
+                    result[(k * w) + line] = sum * scale;
+                }
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Enlarges RGBA pixels by whole doublings up to the wanted size, then sharpens.</summary>
