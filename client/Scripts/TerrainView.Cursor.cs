@@ -101,7 +101,7 @@ public partial class TerrainView
             return aiming switch
             {
                 PowerKind.SecretService => "cur_xpointercalamity",
-                PowerKind.Paratroopers => "cur_xparatrooperdrop",
+                PowerKind.Paratroopers or PowerKind.WonderDrop => "cur_xparatrooperdrop",
                 _ => "cur_xmove",
             };
         }

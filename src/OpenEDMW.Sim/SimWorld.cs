@@ -852,6 +852,7 @@ public sealed partial class SimWorld
         LandProjectiles();
         StepStorms();
         StepPowers();
+        StepWonders();
         PayIncomes();
         StepGates();
         SettleArrivedBuildings();
@@ -905,6 +906,7 @@ public sealed partial class SimWorld
         MixWeaponState(Mix);
         MixParatrooperState(Mix);
         MixHealerState(Mix);
+        MixWonderState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -2380,7 +2382,7 @@ public sealed partial class SimWorld
         }
 
         UnitType type = _unitTypes[queue[0]];
-        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? Math.Max(1, type.TrainTicks) : _trainProgress[unit] + 1;
+        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? Math.Max(1, type.TrainTicks) : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
         if (_trainProgress[unit] < type.TrainTicks)
         {
             return;

@@ -110,6 +110,12 @@ public sealed partial class SimWorld
     {
         int player = command.PlayerId;
         var power = (PowerKind)command.TargetUnitId;
+        if (power == PowerKind.WonderDrop)
+        {
+            UseWonderDrop(command);
+            return;
+        }
+
         if (!Enum.IsDefined(power) || !HasPower(player, PowerFlag(power)) || GetPowerRest(player, power) > 0)
         {
             return;
@@ -339,6 +345,7 @@ public sealed partial class SimWorld
     private void OnKilled(int unit)
     {
         ReleaseWallCells(unit);
+        OnWonderOwnerLost(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];
         OnHerdKill(killer, unit);

@@ -721,6 +721,7 @@ public partial class TerrainView
                 if (model.Name.Contains("Wonder", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineWonder(item.TypeId);
+                    DefineWonderPower(world, item.TypeId, model);
                 }
 
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
@@ -1666,6 +1667,35 @@ public partial class TerrainView
         int open = name.LastIndexOf('(');
         int close = name.LastIndexOf(')');
         return open >= 0 && close > open + 1 && close == name.TrimEnd().Length - 1 ? name[(open + 1)..close].Trim() : null;
+    }
+
+    /// <summary>"Paratrooper Bomber (Wonder USA)": the plane the Lincoln Memorial calls in.</summary>
+    private const int WonderPlaneType = 979;
+
+    /// <summary>What each modern nation's wonder does, by the nation in its name ("b  Wonder (USA)").</summary>
+    private void DefineWonderPower(SimWorld world, int typeId, SceneryModel model)
+    {
+        WonderKind kind = model.Name switch
+        {
+            string name when name.Contains("(USA)", StringComparison.Ordinal) => WonderKind.LincolnMemorial,
+            string name when name.Contains("(UK)", StringComparison.Ordinal) => WonderKind.TrafalgarSquare,
+            string name when name.Contains("(RUS)", StringComparison.Ordinal) => WonderKind.Kremlin,
+            string name when name.Contains("(GER)", StringComparison.Ordinal) => WonderKind.BrandenburgGate,
+            string name when name.Contains("(FRE)", StringComparison.Ordinal) => WonderKind.NotreDame,
+            _ => WonderKind.None,
+        };
+        if (kind == WonderKind.None)
+        {
+            return;
+        }
+
+        world.DefineWonderPower(typeId, kind);
+        if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
+        {
+            world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);
+            world.DefineParatroopers(WonderPlaneType, plane.ShotsPerAttack);
+            world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
+        }
     }
 
     /// <summary>A plane whose "shot" is a soldier under a parachute: the C-47 Skytrain and its like.</summary>

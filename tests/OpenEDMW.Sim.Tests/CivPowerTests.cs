@@ -220,6 +220,41 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void WondersMakeGoldAndReplaceLostSoldiers()
+    {
+        const int Gate = 270;
+        const int Kremlin = 245;
+        SimWorld world = World();
+        world.DefineBuildingType(new BuildingType(Gate, 2000, Fix64.One, Fix64.FromInt(4), Citizen, 0, 0, 0, 0, 10, 1, 1, false));
+        world.DefineBuildingType(new BuildingType(Kremlin, 2000, Fix64.One, Fix64.FromInt(4), Citizen, 0, 0, 0, 0, 10, 1, 1, false));
+        world.DefineWonderPower(Gate, WonderKind.BrandenburgGate);
+        world.DefineWonderPower(Kremlin, WonderKind.Kremlin);
+        world.SpawnUnit(1, Gate, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(2000, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SpawnUnit(2, Kremlin, NavGrid.CellCenter(30, 30), Fix64.Zero, new UnitStats(2000, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        long gold = world.GetStockpile(1, ResourceKind.Gold);
+        Run(world, 10 * SimWorld.TicksPerSecond + 1);
+        Assert.True(world.HoldsWonder(1, WonderKind.BrandenburgGate));
+        Assert.True(world.GetStockpile(1, ResourceKind.Gold) >= gold + (9 * SimWorld.WonderGoldPerSecond));
+
+        // A Russian soldier falls; the Kremlin sends another.
+        world.SetEpoch(2, 1);
+        int doomed = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 20), Fix64.Zero, SoldierStats with { HitPoints = 5 });
+        int killer = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(21, 20), Fix64.Zero, SoldierStats);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { killer }, default, doomed));
+        Run(world, 3 * SimWorld.TicksPerSecond);
+        Assert.False(world.IsAlive(doomed));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { killer }, default));
+        Run(world, 3 * SimWorld.TicksPerSecond);
+        int russians = 0;
+        for (int id = 0; id < 10; id++)
+        {
+            russians += world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 2 ? 1 : 0;
+        }
+
+        Assert.Equal(1, russians);
+    }
+
+    [Fact]
     public void AMonkConvertsAnEnemyAndBuddhismMakesItInstant()
     {
         SimWorld world = World();

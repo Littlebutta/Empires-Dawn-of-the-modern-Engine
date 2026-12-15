@@ -43,7 +43,8 @@ public partial class TerrainView
             string tip = rest > 0
                 ? $"{name}: ready again in {(rest + SimWorld.TicksPerSecond - 1) / SimWorld.TicksPerSecond} s"
                 : _aimingPower == power ? $"{name}: now click on the map (right click to cancel)" : $"{name}: {use}";
-            float progress = rest > 0 ? 1f - (rest / (float)SimWorld.PowerRestTicks) : _aimingPower == power ? 1f : -1f;
+            float total = power == PowerKind.WonderDrop ? SimWorld.WonderDropRestTicks : SimWorld.PowerRestTicks;
+            float progress = rest > 0 ? Math.Max(0f, 1f - (rest / total)) : _aimingPower == power ? 1f : -1f;
             _hudButtons.Add(new HudButton(slot, icon, name, tip, rest == 0 && enabled, 0, progress));
             _hudActions.Add(('w', (int)power));
         }
@@ -88,6 +89,11 @@ public partial class TerrainView
             Add(PowerKind.Colonialism, Icon("Colonialism"), "Colonialism", "the chosen units at one of your fortresses come out of another (click, then click near the fortress)");
         }
 
+        if (building && !_world.IsUnderConstruction(first) && _world.GetWonderKind(first) == WonderKind.LincolnMemorial && _world.GetOwner(first) == _humanPlayer)
+        {
+            Add(PowerKind.WonderDrop, "but_xdropparatrooperst", "Paratroop Drop", "a plane flies in and drops paratroopers anywhere on the map you can see (click, then click on the map)");
+        }
+
         if (!building && _selected.Exists(id => _world.HasParatroopers(id) && _world.GetOwner(id) == _humanPlayer))
         {
             Add(PowerKind.Paratroopers, "but_xdropparatrooperst", "Drop Paratroopers", "the plane flies to the place you choose and its soldiers jump, once (click, then click on the map)");
@@ -109,7 +115,7 @@ public partial class TerrainView
             return;
         }
 
-        if (power is PowerKind.SecretService or PowerKind.Colonialism or PowerKind.Paratroopers)
+        if (power is PowerKind.SecretService or PowerKind.Colonialism or PowerKind.Paratroopers or PowerKind.WonderDrop)
         {
             // These go where the player clicks next.
             _aimingPower = _aimingPower == power ? null : power;

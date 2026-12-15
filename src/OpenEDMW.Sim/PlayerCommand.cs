@@ -259,6 +259,31 @@ public enum PowerKind
     /// the client then orders <see cref="CommandType.DropTroops"/> there.
     /// </summary>
     Paratroopers = 7,
+
+    /// <summary>The Lincoln Memorial calls in a paratroop drop at <c>Target</c>; <c>UnitIds</c> hold the wonder.</summary>
+    WonderDrop = 8,
+}
+
+/// <summary>What a modern nation's wonder does for its owner (the help text of each wonder's tech entry).</summary>
+public enum WonderKind
+{
+    /// <summary>No wonder power.</summary>
+    None = 0,
+
+    /// <summary>USA, Lincoln Memorial: call in a paratroop drop anywhere on the map that is visible.</summary>
+    LincolnMemorial = 1,
+
+    /// <summary>UK, Trafalgar Square: full map visibility and reduced training time for all units.</summary>
+    TrafalgarSquare = 2,
+
+    /// <summary>Russia, the Kremlin: recruits new troops or manufactures new weapons to replace those lost in battle.</summary>
+    Kremlin = 3,
+
+    /// <summary>Germany, Brandenburg Gate: automatically generates gold over time.</summary>
+    BrandenburgGate = 4,
+
+    /// <summary>France, Notre Dame: periodically generates classified projects.</summary>
+    NotreDame = 5,
 }
 
 /// <summary>What a classified project does when it is used.</summary>
