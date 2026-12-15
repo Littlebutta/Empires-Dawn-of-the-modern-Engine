@@ -418,7 +418,14 @@ public sealed partial class SkirmishMap
                 {
                     int row = WrapPoint(rawRow);
                     int column = WrapPoint(rawColumn);
-                    int distance = Math.Max(Math.Abs(rawColumn - startX), Math.Abs(rawRow - startY));
+                    int dx = rawColumn - startX;
+                    int dy = rawRow - startY;
+                    int distance = (int)IntegerSqrt((dx * dx) + (dy * dy));
+                    if (distance > StartClearRadius)
+                    {
+                        continue;
+                    }
+
                     int index = (row * PointsPerSide) + column;
                     if (distance <= StartFlatRadius)
                     {
@@ -443,10 +450,13 @@ public sealed partial class SkirmishMap
         int nearest = int.MaxValue;
         foreach ((int startX, int startY) in _starts)
         {
-            nearest = Math.Min(nearest, Math.Max(Apart(column, startX), Apart(row, startY)));
+            // Round, not square: a square fade left boxes of flat land in the hills.
+            int dx = Apart(column, startX);
+            int dy = Apart(row, startY);
+            nearest = Math.Min(nearest, (dx * dx) + (dy * dy));
         }
 
-        return nearest;
+        return nearest == int.MaxValue ? nearest : (int)IntegerSqrt(nearest);
     }
 
     /// <summary>Adds ridges of high, steep ground away from the starts.</summary>
@@ -593,23 +603,29 @@ public sealed partial class SkirmishMap
                 _sand[(row * PointsPerSide) + column] = DistanceToStart(column, row) > StartClearRadius
                     && Noise(sandSeed, column, row, 14) > sandLevel;
                 int landness = int.MaxValue;
+                // Every water feature is looked up a little aside by a broad noise, so shores and
+                // rivers wander instead of running straight or following the noise lattice in rings.
+                int bend = Math.Max(3, Tiles / 14);
+                int x = column + ((Noise(coastSeed + 31, column, row, Math.Max(10, Tiles / 6)) - 512) * bend / 512);
+                int y = row + ((Noise(coastSeed + 32, column, row, Math.Max(10, Tiles / 6)) - 512) * bend / 512);
                 if (coast)
                 {
-                    int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
-                    landness = Math.Min(landness, (edge * 1024) - 1024 - (Noise(coastSeed, column, row, 18) * Math.Max(3, Tiles / 9)));
+                    // The sea along the map's edges, its shore pushed in and out a long way.
+                    int edge = Math.Min(Math.Min(x, y), Math.Min(Tiles - x, Tiles - y));
+                    landness = Math.Min(landness, (edge * 1024) - 1024 - (Fractal(coastSeed, column, row, 18) * Math.Max(4, Tiles / 7)));
                 }
 
                 if (lakes)
                 {
                     // Low ground of broad noise fills with water: ponds, lakes or inland seas.
-                    landness = Math.Min(landness, (lakeLevel - Noise(lakeSeed, column, row, 30)) * 12);
+                    landness = Math.Min(landness, (lakeLevel - Fractal(lakeSeed, x, y, 30)) * 12);
                 }
 
                 if (rivers && Noise(fordSeed, column, row, 16) < 800)
                 {
                     // A river winds along the middle value of a noise field; fords break it where a
                     // second noise runs high, so no river shuts a player in.
-                    int fromMiddle = Math.Abs(Noise(riverSeed, column, row, riverSpacing) - 512);
+                    int fromMiddle = Math.Abs(Fractal(riverSeed, x, y, riverSpacing) - 512);
                     landness = Math.Min(landness, (fromMiddle - riverWidth) * 20);
                 }
 

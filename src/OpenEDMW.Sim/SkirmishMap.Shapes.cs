@@ -143,10 +143,15 @@ public sealed partial class SkirmishMap
                 int spacing = Math.Max(24, Tiles / 3);
                 ForEachPoint((column, row) =>
                 {
-                    // Two systems of rivers wind along the middle values of two noise fields.
-                    int a = Math.Abs(Noise(riverSeed, column, row, spacing) - 512);
-                    int b = Math.Abs(Noise(bendSeed, column, row, spacing * 4 / 3) - 512);
-                    int landness = (Math.Min(a, b + 10) - 26) * 110;
+                    // Two systems of rivers wind along the middle values of two noise fields. The
+                    // points are looked up a little aside by a third field, so the rivers meander
+                    // instead of following the lattice of the noise in arcs and rings.
+                    int warp = Math.Max(3, Tiles / 16);
+                    int x = column + ((Noise(bendSeed + 5, column, row, Math.Max(10, spacing / 2)) - 512) * warp / 512);
+                    int y = row + ((Noise(bendSeed + 6, column, row, Math.Max(10, spacing / 2)) - 512) * warp / 512);
+                    int a = Math.Abs(Fractal(riverSeed, x, y, spacing) - 512);
+                    int b = Math.Abs(Fractal(bendSeed, x, y, spacing * 4 / 3) - 512);
+                    int landness = (Math.Min(a, b + 10) - 30) * 100;
                     if (landness < 0 && Noise(fordSeed, column, row, 11) > 720)
                     {
                         // A ford: wadeable shallows across the river.
@@ -179,14 +184,26 @@ public sealed partial class SkirmishMap
                 }
 
                 int fordSeed = random.Next(1 << 20);
+                int bendSeed = random.Next(1 << 20);
                 int island = Math.Max(5, Tiles * 7 / 100);
+                // The channels wind like rivers instead of running out from the middle in straight
+                // spokes (Devin: "star-shaped water streaks"): each point is looked up a little
+                // aside, by a broad, smooth noise, and the channels swell and narrow along their way.
+                int bendSpacing = Math.Max(8, Tiles / 6);
+                int bend = Math.Max(3, Tiles / 10);
                 RaiseMountains(ridgeSeed, rangeSeed);
                 ForEachPoint((column, row) =>
                 {
+                    // Broad bends, then smaller wiggles on top, so no stretch runs straight.
+                    int bentColumn = column + ((Noise(bendSeed, column, row, bendSpacing) - 512) * bend / 512)
+                        + ((Noise(bendSeed + 3, column, row, Math.Max(5, bendSpacing / 3)) - 512) * bend / 1536);
+                    int bentRow = row + ((Noise(bendSeed + 1, column, row, bendSpacing) - 512) * bend / 512)
+                        + ((Noise(bendSeed + 4, column, row, Math.Max(5, bendSpacing / 3)) - 512) * bend / 1536);
+                    int swell = (Noise(bendSeed + 2, column, row, Math.Max(6, bendSpacing / 2)) - 512) * 2;
                     int water = int.MaxValue;
                     foreach (Ridge channel in channels)
                     {
-                        water = Math.Min(water, RidgeDistance1024(column, row, channel) - (channel.HalfWidth * 1024));
+                        water = Math.Min(water, RidgeDistance1024(bentColumn, bentRow, channel) - (channel.HalfWidth * 1024) - swell);
                     }
 
                     // Wobble the banks; the island where the channels meet stands in the water.
