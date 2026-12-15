@@ -739,6 +739,8 @@ public partial class TerrainView
         }
 
         _playUnits.Clear();
+        _altitude.Clear();
+        _flightLevel.Clear();
         ClearUnitEffects();
         _selected.Clear();
         foreach (PlacedGroup group in _placedGroups)
@@ -1357,7 +1359,7 @@ public partial class TerrainView
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             UseCustomData = true,
             Mesh = bar,
-            InstanceCount = Math.Max(1, _playUnits.Count) + MaxTrainedUnits,
+            InstanceCount = Math.Max(1, _playUnits.Count) + MaxTrainedUnits + MaxFuelGauges,
             VisibleInstanceCount = 0,
         };
         _healthNode = new MultiMeshInstance3D
@@ -1868,14 +1870,53 @@ public partial class TerrainView
             wanted = Mathf.Lerp(0.05f * GridSpacing, cruise, lift * lift * (3f - (2f * lift)));
             now = Mathf.MoveToward(now, wanted, GridSpacing * 4f * delta);
         }
+        else if (_world.IsFlying(id))
+        {
+            // In flight the plane holds a height of its own, not one glued to the ground under it:
+            // it looks a few tiles ahead, starts climbing before a hill and glides back down after,
+            // easing toward its level as a glider would instead of jumping with every bump.
+            PlayUnit plane = _playUnits[id];
+            Vector2 travel = plane.Current - plane.Previous;
+            float highest = ground;
+            if (travel.LengthSquared() > 1e-6f)
+            {
+                Vector2 ahead = travel.Normalized();
+                for (int step = 1; step <= FlightLookAheadTiles; step++)
+                {
+                    Vector2 at = position + (ahead * step);
+                    highest = MathF.Max(highest, GroundHeight(at.X, at.Y));
+                }
+            }
+
+            float level = _flightLevel.TryGetValue(id, out float was) ? was : ground + now;
+            float target = highest + cruise;
+            float eased = level + ((target - level) * (1f - MathF.Exp(-delta * FlightEase)));
+            level = Mathf.MoveToward(level, eased, GridSpacing * FlightClimbRate * delta);
+            // Never into the hillside.
+            level = MathF.Max(level, ground + (FlightFloorTiles * GridSpacing));
+            _flightLevel[id] = level;
+            _altitude[id] = level - ground;
+            return level;
+        }
         else
         {
             now = Mathf.MoveToward(now, wanted, GridSpacing * 1.5f * delta);
         }
 
+        _flightLevel.Remove(id);
         _altitude[id] = now;
         return ground + now;
     }
+
+    // Plane flight: tiles of ground looked at ahead, how quickly the height eases toward its
+    // level (per second), the fastest climb or dive (tiles per second), and the least height
+    // over the ground under it.
+    private const int FlightLookAheadTiles = 4;
+    private const float FlightEase = 1.1f;
+    private const float FlightClimbRate = 1.2f;
+    private const float FlightFloorTiles = 0.6f;
+
+    private readonly Dictionary<int, float> _flightLevel = new();
 
     /// <summary>The citizen animation that fits the resource being worked: axe, pickaxe or picking by hand.</summary>
     private AnimationRange WorkAnimation(SceneryModel model, int node)
@@ -2015,6 +2056,9 @@ void fragment() {
     }
 
     private const int MaxOutlinedBuildings = 64;
+
+    // Fuel gauges drawn under the health bars of aircraft, at most.
+    private const int MaxFuelGauges = 256;
 
     /// <summary>A player's colour from the lobby; the world's grey for player 0 or unknown players.</summary>
     private Color TeamColor(int owner) =>
@@ -2156,13 +2200,17 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, depth_test_disabled, cull_disabled, shadows_disabled;
 varying float share;
+varying float fuel;
 void vertex() {
     share = INSTANCE_CUSTOM.r;
+    fuel = INSTANCE_CUSTOM.a;
     vec3 centre = (MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     POSITION = PROJECTION_MATRIX * vec4(centre + vec3(VERTEX.x * INSTANCE_CUSTOM.g, VERTEX.y * INSTANCE_CUSTOM.b, 0.0), 1.0);
 }
 void fragment() {
-    ALBEDO = UV.x <= share ? vec3(0.85, 0.04, 0.04) : vec3(0.1, 0.02, 0.02);
+    vec3 full = fuel > 0.5 ? vec3(0.95, 0.82, 0.08) : vec3(0.85, 0.04, 0.04);
+    vec3 empty = fuel > 0.5 ? vec3(0.12, 0.1, 0.02) : vec3(0.1, 0.02, 0.02);
+    ALBEDO = UV.x <= share ? full : empty;
 }
 ";
 
@@ -2202,10 +2250,21 @@ void fragment() {
                 width = Mathf.Clamp((high.X - low.X) * 0.35f, 0.5f, 1.2f);
             }
 
-            Vector3 world = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y) + lift);
+            // An aircraft's bar flies with it, over the plane and not on the ground below.
+            float? air = AirHeight(id);
+            Vector3 world = ToWorld(position.X, position.Y, (air ?? GroundHeight(position.X, position.Y)) + lift);
             _healthBars.SetInstanceTransform(shown, new Transform3D(Basis.Identity, world));
             _healthBars.SetInstanceCustomData(shown, new Color(share, width, 0.035f, 0f));
             shown++;
+
+            if (air is not null && _world.IsPlane(id) && shown < _healthBars.InstanceCount)
+            {
+                // A yellow fuel gauge just under the health bar.
+                float fuel = Mathf.Clamp(_world.GetFuelPermille(id) / 1000f, 0f, 1f);
+                _healthBars.SetInstanceTransform(shown, new Transform3D(Basis.Identity, world - new Vector3(0f, 0.06f, 0f)));
+                _healthBars.SetInstanceCustomData(shown, new Color(fuel, width, 0.03f, 1f));
+                shown++;
+            }
         }
 
         _healthBars.VisibleInstanceCount = shown;
@@ -2645,6 +2704,11 @@ void fragment() {
 
             // Distance as a share of the unit's own size, so a small unit in front of a big one can still be picked.
             float score = screen.DistanceTo(screenPoint) / radius;
+            if (buildings && score >= 0.9f && ClickIsOnBuilding(id, screenPoint))
+            {
+                // A long building (an airport's hangar at one end of its strip) is picked anywhere on its body.
+                score = 0.9f;
+            }
             if (score < nearestScore)
             {
                 nearestScore = score;
@@ -2654,6 +2718,54 @@ void fragment() {
 
         return nearest;
     }
+
+    /// <summary>
+    /// Whether a click falls on a building's body: the ray under the mouse passes through the box
+    /// round its model (low, middle or high up), turned and placed as the building is drawn.
+    /// </summary>
+    private bool ClickIsOnBuilding(int id, Vector2 screenPoint)
+    {
+        PlayUnit unit = _playUnits[id];
+        if (!TryGroundBox(unit, out Vector3 low, out Vector3 high))
+        {
+            return false;
+        }
+
+        Vector2 position = unit.Current;
+        if (_world is not null && _levelledTypes.Contains(_world.GetTypeId(id)))
+        {
+            position += ModelCentreOffset(unit.Group.Model);
+        }
+
+        Vector3 origin = _camera.ProjectRayOrigin(screenPoint);
+        Vector3 direction = _camera.ProjectRayNormal(screenPoint);
+        if (MathF.Abs(direction.Y) < 1e-4f)
+        {
+            return false;
+        }
+
+        Vector3 foot = ToWorld(position.X, position.Y, GroundHeight(position.X, position.Y));
+        var unturn = new Basis(Vector3.Up, -unit.Yaw);
+        foreach (float share in BuildingClickLevels)
+        {
+            float level = foot.Y + low.Y + ((high.Y - low.Y) * share);
+            float along = (level - origin.Y) / direction.Y;
+            if (along <= 0f)
+            {
+                continue;
+            }
+
+            Vector3 local = unturn * (origin + (direction * along) - foot);
+            if (local.X >= low.X && local.X <= high.X && local.Z >= low.Z && local.Z <= high.Z)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly float[] BuildingClickLevels = { 0.05f, 0.35f, 0.65f, 0.95f };
 
     /// <summary>The resource node with something left nearest to a point of the view, or -1.</summary>
     private int PickNode(Vector2 screenPoint)
