@@ -52,9 +52,9 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
         .Where(sound => sound.Kind == 1 || (sound.Kind == 0 && !sound.Name.StartsWith("cit-", StringComparison.OrdinalIgnoreCase)))
         .Select(sound => sound.Name);
 
-    /// <summary>The sounds of the unit on the move (kind 14: a tank's engine, a horse's trot); those for water are left out.</summary>
+    /// <summary>The sounds of the unit on the move (kind 14: a tank's engine, a horse's trot; kind 13: an aircraft's engine drone); those for water are left out.</summary>
     public IEnumerable<string> MoveSounds => Sounds
-        .Where(sound => sound.Kind == 14 && !sound.Name.EndsWith("-Water", StringComparison.OrdinalIgnoreCase))
+        .Where(sound => (sound.Kind == 14 || sound.Kind == 13) && !sound.Name.EndsWith("-Water", StringComparison.OrdinalIgnoreCase))
         .Select(sound => sound.Name);
 
     /// <summary>Frames of the attack.</summary>
