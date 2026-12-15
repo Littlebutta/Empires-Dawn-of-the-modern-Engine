@@ -428,6 +428,7 @@ public partial class TerrainView
         StepFlashes((float)delta);
         ProfileEnd("StepFlashes");
         ProfileStart();
+        ShowProjects();
         StepEffects((float)delta);
         ProfileEnd("StepEffects");
         ProfileStart();
@@ -741,6 +742,7 @@ public partial class TerrainView
         _playUnits.Clear();
         _altitude.Clear();
         _flightLevel.Clear();
+        ResetProjectLooks();
         ClearUnitEffects();
         _selected.Clear();
         foreach (PlacedGroup group in _placedGroups)
