@@ -54,6 +54,7 @@ public partial class TerrainView
     private const int TicksPerResource = 20;
     private const int TreeAmount = 500;
     private const int BushAmount = 2000;
+    private const int FishAmount = 1000;
     private const int MineAmount = 3600;
     private const int ResourceFamily = 1;
     private const int BuildingFamily = 3;
@@ -759,7 +760,7 @@ public partial class TerrainView
                 UnitStats stats = StatsFor(model);
                 DefineGunHandling(_world, item.TypeId, model);
                 int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
-                if (model.FamilyId == CitizenFamily)
+                if (model.FamilyId == CitizenFamily || IsFishingBoat(model))
                 {
                     _world.MakeGatherer(unitId, CarryFor(model), TicksPerResource);
                     DefineWorkTimes(_world, item.TypeId, model);
@@ -870,6 +871,7 @@ public partial class TerrainView
         ResourceKind kind;
         int amount;
         bool dropSite = false;
+        bool fish = false;
         if (model.FamilyId == TreeFamily)
         {
             (kind, amount) = (ResourceKind.Wood, AmountHeld(model, TreeAmount));
@@ -889,6 +891,10 @@ public partial class TerrainView
         else if (model.FamilyId == ResourceFamily && model.Name.Contains("Forage", StringComparison.OrdinalIgnoreCase))
         {
             (kind, amount) = (ResourceKind.Food, AmountHeld(model, BushAmount));
+        }
+        else if (model.YieldKind == 2 && model.Speed <= 0f && model.Name.StartsWith("Res - Fish", StringComparison.OrdinalIgnoreCase))
+        {
+            (kind, amount, fish) = (ResourceKind.Food, AmountHeld(model, FishAmount), true);
         }
         else if (model.FamilyId == BuildingFamily && Array.Exists(DropSiteNames, name => model.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
         {
@@ -919,7 +925,15 @@ public partial class TerrainView
             }
             else
             {
-                world.AddResourceNode(kind, position, Fix64.FromFloatData(reach), amount);
+                if (fish)
+                {
+                    world.AddFishNode(position, Fix64.FromFloatData(reach), amount);
+                }
+                else
+                {
+                    world.AddResourceNode(kind, position, Fix64.FromFloatData(reach), amount);
+                }
+
                 _nodeObjects.Add((group, i));
                 _nodeShown.Add(true);
             }
@@ -950,6 +964,13 @@ public partial class TerrainView
     /// How much a gatherer carries back at once: 10 for citizens (as in the original game; the
     /// table's +428 value of 30 is not their load), otherwise its dbobjects value (+428), or 10.
     /// </summary>
+    /// <summary>A boat that fishes: it has a work time for fish (slot 6) and none for wood, unlike citizens.</summary>
+    private static bool IsFishingBoat(SceneryModel model) =>
+        model.FamilyId != CitizenFamily
+        && model.WorkMilliseconds.Count >= 8
+        && model.WorkMilliseconds[6] >= 1f
+        && model.WorkMilliseconds[2] < 1f;
+
     private static int CarryFor(SceneryModel model) =>
         model.FamilyId == CitizenFamily
             ? (model.Name.Contains("(English)", StringComparison.OrdinalIgnoreCase) ? EnglishCarryCapacity : CarryCapacity)

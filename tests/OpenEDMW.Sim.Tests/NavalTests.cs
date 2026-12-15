@@ -108,4 +108,30 @@ public class NavalTests
         Assert.False(world.IsAboard(builder));
         Assert.True(world.GetPosition(builder).X >= Fix64.FromInt(34));
     }
+
+    [Fact]
+    public void A_fishing_boat_fishes_at_sea_and_brings_the_catch_to_its_dock()
+    {
+        const int FishingBoat = 830;
+        SimWorld world = Coast(out int builder);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(20, 10), Dock));
+        Run(world, 400);
+        Assert.False(world.IsUnderConstruction(1));
+
+        world.DefineShipType(FishingBoat);
+        int boat = world.SpawnUnit(1, FishingBoat, NavGrid.CellCenter(23, 12), Fix64.FromInt(2));
+        world.MakeGatherer(boat, 30, 10);
+        int fish = world.AddFishNode(NavGrid.CellCenter(28, 20), Fix64.FromRatio(8, 5), 1000);
+
+        // A citizen on the shore cannot fish; the boat can.
+        Assert.False(world.MayGather(builder, fish));
+        Assert.True(world.MayGather(boat, fish));
+        Assert.Equal(GatherGroup.Fish, world.GetGatherGroup(fish));
+
+        int foodBefore = world.GetStockpile(1, ResourceKind.Food);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Gather, new[] { boat }, default, fish));
+        Run(world, 1500);
+        Assert.True(world.GetNodeAmount(fish) < 1000, $"boat at {world.GetPosition(boat)}");
+        Assert.True(world.GetStockpile(1, ResourceKind.Food) > foodBefore, $"boat at {world.GetPosition(boat)} carrying");
+    }
 }

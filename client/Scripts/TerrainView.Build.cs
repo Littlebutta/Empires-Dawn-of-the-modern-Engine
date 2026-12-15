@@ -551,7 +551,7 @@ public partial class TerrainView
                         continue;
                     }
 
-                    bool gathers = model.FamilyId == CitizenFamily;
+                    bool gathers = model.FamilyId == CitizenFamily || IsFishingBoat(model);
                     DefineMovingUnit(item, model, maker, gathers);
 
                     items.Add(item);

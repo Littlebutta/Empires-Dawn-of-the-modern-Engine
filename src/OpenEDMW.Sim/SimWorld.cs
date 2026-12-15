@@ -526,6 +526,7 @@ public sealed partial class SimWorld
         _nodeLimit.Add(0);
         _nodeClaim.Add(-1);
         _nodeHome.Add(-1);
+        _nodeWater.Add(false);
         return _nodeKind.Count - 1;
     }
 
@@ -585,7 +586,8 @@ public sealed partial class SimWorld
         && (_nodeHome[node] < 0 || _alive[_nodeHome[node]])
         && (_nodeOwner[node] < 0 || _nodeOwner[node] == _owner[unit])
         && (_nodeLimit[node] == 0 || !HasValidClaim(node, unit))
-        && !IsNodeBlocked(node);
+        && !IsNodeBlocked(node)
+        && _nodeWater[node] == IsShip(unit);
 
     /// <summary>
     /// Plants the plots of a finished granary that are missing or used up. The first planting
@@ -708,6 +710,7 @@ public sealed partial class SimWorld
     {
         _siteKind.Add(onlyKind);
         _siteBuilding.Add(building);
+        _siteWater.Add(false);
         _siteOwner.Add(owner);
         position = WrapPoint(position);
         _siteX.Add(position.X);
@@ -2583,9 +2586,10 @@ public sealed partial class SimWorld
         int cellX = Grid.WrapX(spotX.FloorToInt());
         int cellY = Grid.WrapY(spotY.FloorToInt());
         FixVector2 centre = NavGrid.CellCenter(cellX, cellY);
-        bool spotUsable = Grid.IsWalkable(cellX, cellY)
+        NavGrid grid = GridOf(unit);
+        bool spotUsable = grid.IsWalkable(cellX, cellY)
             && new FixVector2(DeltaX(x, centre.X), DeltaY(y, centre.Y)).Length <= reach
-            && Grid.GetRegion(cellX, cellY) == Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+            && grid.GetRegion(cellX, cellY) == grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         if (!spotUsable)
         {
             return WalkWithin(unit, x, y, reach);
@@ -2681,6 +2685,7 @@ public sealed partial class SimWorld
     /// <summary>True when a drop-off site belongs to the unit's owner, takes what it carries and still stands.</summary>
     private bool IsOpenDropSite(int site, int unit) =>
         _siteOwner[site] == _owner[unit]
+        && _siteWater[site] == IsShip(unit)
         && (_siteKind[site] < 0 || _siteKind[site] == _carryKind[unit])
         && (_siteBuilding[site] < 0 || (_alive[_siteBuilding[site]] && _buildLeft[_siteBuilding[site]] == 0));
 
@@ -2692,6 +2697,11 @@ public sealed partial class SimWorld
             if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _carryAmount[unit] <= 0)
             {
                 continue;
+            }
+
+            if (IsShip(unit))
+            {
+                OpenDocks(_owner[unit]);
             }
 
             for (int site = 0; site < _siteOwner.Count; site++)
@@ -2732,11 +2742,17 @@ public sealed partial class SimWorld
 
     private int FindDropSite(int unit)
     {
+        if (IsShip(unit))
+        {
+            OpenDocks(_owner[unit]);
+        }
+
         Fix64 best = Fix64.Zero;
         int found = -1;
         for (int site = 0; site < _siteOwner.Count; site++)
         {
             if (_siteOwner[site] != _owner[unit]
+                || _siteWater[site] != IsShip(unit)
                 || (_siteKind[site] >= 0 && _siteKind[site] != _carryKind[unit])
                 || (_siteBuilding[site] >= 0 && !_alive[_siteBuilding[site]]))
             {
