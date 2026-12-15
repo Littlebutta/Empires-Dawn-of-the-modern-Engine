@@ -83,6 +83,46 @@ public partial class GameSounds : Node
             return true;
         }
 
+        PlayStream(sound.Value.Stream, volume);
+        return true;
+    }
+
+    private readonly Dictionary<string, AudioStream?> _waves = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Plays a wave file of the install by its own name (the game's announcements, such as
+    /// "e_civadvanced.wav", have no sound definition of their own). False when there is none.
+    /// </summary>
+    public bool PlayWave(string fileName, float gain = 1f)
+    {
+        if (!_waves.TryGetValue(fileName, out AudioStream? stream))
+        {
+            stream = LoadStream(fileName, loop: false);
+            _waves[fileName] = stream;
+        }
+
+        if (stream is null)
+        {
+            return false;
+        }
+
+        Played++;
+        if (LogPlays)
+        {
+            GD.Print($"Sound: {fileName}");
+        }
+
+        LastVoice = null;
+        if (Enabled && gain > 0.003f)
+        {
+            PlayStream(stream, gain);
+        }
+
+        return true;
+    }
+
+    private void PlayStream(AudioStream stream, float volume)
+    {
         if (_players.Count < Voices)
         {
             var created = new AudioStreamPlayer { Bus = GameSettings.SoundBus };
@@ -98,11 +138,10 @@ public partial class GameSounds : Node
             _next = (_next + 1) % _players.Count;
         }
 
-        player.Stream = sound.Value.Stream;
+        player.Stream = stream;
         player.VolumeDb = Mathf.LinearToDb(Math.Clamp(volume, 0f, 1f));
         player.Play();
         LastVoice = player;
-        return true;
     }
 
     /// <summary>Plays one of these sounds, like <see cref="PlayAny"/>; returns how long it lasts in seconds, 0 when none was played.</summary>

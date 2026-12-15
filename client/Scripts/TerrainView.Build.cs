@@ -120,6 +120,22 @@ public partial class TerrainView
     /// <summary>Old looks that were replaced when their owner became another nation.</summary>
     private readonly HashSet<(PlacedGroup Group, int Index)> _retired = new();
 
+    private Nation? _humanNation;
+
+    /// <summary>The wave file of a nation's epoch-up announcement (the game's "Q Epoch Up (...)" sounds).</summary>
+    private static string AdvancedAnnouncement(Nation? nation) => (nation?.Name switch
+    {
+        "Franks" => "fr",
+        "China" => "c",
+        "Korea" => "k",
+        "United Kingdom" => "b",
+        "United States" => "us",
+        "France" => "f",
+        "Germany" => "g",
+        "Russia" => "r",
+        _ => "e",
+    }) + "_civadvanced.wav";
+
     /// <summary>Tells the owner when the human player has moved on to another epoch.</summary>
     private void WatchEpoch()
     {
@@ -135,19 +151,25 @@ public partial class TerrainView
             _shownEpoch = epoch;
             if (!first)
             {
+                Nation? now = PlayerNations is not null && PlayerNations.TryGetValue(_humanPlayer, out Nation? begun) ? begun : null;
                 if (_humanAdvance is { Becomes: { } nation } advance && advance.FromEpoch + 1 == epoch)
                 {
                     NationChanged?.Invoke(nation);
+                    _humanNation = nation;
                 }
                 else if (_startNation is { } started)
                 {
                     NationChanged?.Invoke(started);
+                    _humanNation = started;
                 }
 
                 _startNation = null;
 
                 _humanAdvance = null;
                 EpochChanged?.Invoke(epoch);
+
+                // The nation's own herald: "We have advanced to a new epoch!" (dbsounds "Q Epoch Up").
+                Sounds?.PlayWave(AdvancedAnnouncement(_humanNation ?? now));
             }
         }
     }
@@ -373,6 +395,7 @@ public partial class TerrainView
         _wallSets.Clear();
         _wallSetOfGate.Clear();
         _shownEpoch = -1;
+        _humanNation = null;
         _humanAdvance = null;
         if (ProductionLookup is null || _resolveScenery is null)
         {
