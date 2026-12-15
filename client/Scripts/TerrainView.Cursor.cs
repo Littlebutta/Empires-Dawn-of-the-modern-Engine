@@ -95,6 +95,12 @@ public partial class TerrainView
             return "cur_xpointerbuild";
         }
 
+        if (_aimingPower is { } aiming)
+        {
+            // A power that goes where the player clicks: the game's own pointer for it.
+            return aiming == PowerKind.SecretService ? "cur_xpointercalamity" : "cur_xmove";
+        }
+
         if (_selected.Count == 0 || !_world.IsAlive(_selected[0]) || _world.GetOwner(_selected[0]) != _humanPlayer)
         {
             return PlainPointer;

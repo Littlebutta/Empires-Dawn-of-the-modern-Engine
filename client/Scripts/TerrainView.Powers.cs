@@ -70,7 +70,7 @@ public partial class TerrainView
         if (building && _world.HasPower(_humanPlayer, CivPowers.SecretService) && !_world.IsUnderConstruction(first)
             && _playUnits[first].Group.Model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase))
         {
-            Add(PowerKind.SecretService, Icon("Secret Service"), "Secret Service", "an agent of the Crown lifts the fog of war over a place you choose for a while (click, then click on the map)");
+            Add(PowerKind.SecretService, Icon("Secret Service", "but_xsecretservice"), "Secret Service", "an agent of the Crown lifts the fog of war over a place you choose for a while (click, then click on the map)");
         }
 
         if (!building && _world.HasPower(_humanPlayer, CivPowers.Bombardment) && _world.IsFieldWeapon(first))
@@ -78,7 +78,7 @@ public partial class TerrainView
             bool dug = _world.IsBombarding(first);
             Add(
                 PowerKind.Bombardment,
-                Icon("Bombard"),
+                Icon("Bombard", dug ? "but_xbombardmentup" : "but_xbombardmentdown"),
                 dug ? "Limber Up" : "Bombardment",
                 dug ? "the guns limber up and can move again" : "the guns dig in and fire in a high arc: stronger shot over a wider area, farther, but they cannot move");
         }
@@ -93,7 +93,7 @@ public partial class TerrainView
             TrainPrice price = _world.MilitiaPrice(_humanPlayer);
             var cost = new TrainCost(price.Wood, price.Stone, price.Food, price.Gold, 0);
             string becomes = _typeNames.GetValueOrDefault(soldier.TypeId, "infantry");
-            Add(PowerKind.Militia, Icon("Militia"), "Militia", $"the chosen peasants join the militia and become {becomes} for good ({CostText(cost)} each)", CanAfford(_humanPlayer, cost));
+            Add(PowerKind.Militia, Icon("Militia", "but_xmilitiat"), "Militia", $"the chosen peasants join the militia and become {becomes} for good ({CostText(cost)} each)", CanAfford(_humanPlayer, cost));
         }
     }
 
