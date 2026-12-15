@@ -258,10 +258,10 @@ public sealed partial class SimWorld
             bool building = _buildingTypes.ContainsKey(_typeId[unit]);
             if (building && _buildLeft[unit] > 0)
             {
-                // English buildings go up on their own once placed (more slowly than with builders, who
-                // still speed them up); planners speed up the work in hand.
+                // English buildings go up on their own once a worker has started them (Devin: like the
+                // Protoss); builders still speed them up. Planners speed up the work in hand.
                 bool started = _buildLeft[unit] < _buildTotal[unit];
-                if ((powers & CivPowers.MasonsGuild) != 0 && (Tick + unit) % MasonsGuildEvery == 0)
+                if ((powers & CivPowers.MasonsGuild) != 0 && started && (Tick + unit) % MasonsGuildEvery == 0)
                 {
                     AdvanceBuild(unit);
                 }

@@ -45,7 +45,7 @@ public class PowerTests
     }
 
     [Fact]
-    public void AnEnglishBuildingGoesUpWithNobodyWorkingOnIt()
+    public void AnEnglishBuildingNobodyStartedWaitsForAWorker()
     {
         SimWorld world = World();
         world.SetCivPowers(1, CivPowers.MasonsGuild);
@@ -55,7 +55,8 @@ public class PowerTests
         int house = 1;
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { builder }, default, -1));
         Run(world, 400 * 3);
-        Assert.False(world.IsUnderConstruction(house));
+        Assert.True(world.IsUnderConstruction(house));
+        Assert.Equal(0, world.GetBuildProgressPermille(house));
     }
 
     [Fact]

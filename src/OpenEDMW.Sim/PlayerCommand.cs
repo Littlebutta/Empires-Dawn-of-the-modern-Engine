@@ -166,7 +166,7 @@ public enum CivPowers
     /// <summary>No powers.</summary>
     None = 0,
 
-    /// <summary>England, Masons Guild: placed buildings go up on their own, more slowly than with builders.</summary>
+    /// <summary>England, Masons Guild: buildings a worker has started go up on their own, more slowly than with builders.</summary>
     MasonsGuild = 1 << 0,
 
     /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own.</summary>
