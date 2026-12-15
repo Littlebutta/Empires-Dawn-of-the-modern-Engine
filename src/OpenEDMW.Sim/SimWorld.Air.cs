@@ -347,7 +347,7 @@ public sealed partial class SimWorld
         if (ready)
         {
             // Bombs are loaded while it fills up.
-            _outOfBombs.Remove(unit);
+            LoadBombs(unit);
         }
 
         if (ready && _returnTo.TryGetValue(unit, out FixVector2 back))
@@ -604,7 +604,7 @@ public sealed partial class SimWorld
         if (nearest < 0 || _speedPerTick[unit] <= Fix64.Zero)
         {
             // With no airport to load more bombs at, a bomber makes do with what it is given.
-            _outOfBombs.Remove(unit);
+            LoadBombs(unit);
             return false;
         }
 

@@ -73,7 +73,7 @@ public partial class TerrainView
             }
         }
 
-        GD.Print($"Match rules: {Rules.Variant}, ages {Rules.StartEpoch}-{Rules.EndEpoch}, limit {Rules.PopulationLimit}, deathmatch {Rules.Deathmatch}, reveal {Rules.RevealMap}, lock {Rules.LockTeams}, wonders {Rules.WondersForVictory}. " + string.Join("; ", told));
+        GD.Print($"Match rules: {Rules.Variant}, ages {Rules.StartEpoch}-{Rules.EndEpoch}, limit {Rules.PopulationLimit}, deathmatch {Rules.Deathmatch}, reveal {Rules.RevealMap}, lock {Rules.LockTeams}, wonders {Rules.WondersForVictory}, day cycle {Rules.DayCycleMinutes} min. " + string.Join("; ", told));
         if (Rules.StartEpoch > FirstEpoch && _humanPlayer > 0)
         {
             // The next look at the epoch tells the bar, music and nation art about the jump.

@@ -1596,7 +1596,7 @@ public sealed partial class SimWorld
         if (weapon is { Bomber: true } && IsAircraft(unit))
         {
             // Bombers let go of a stick of bombs that fall on whatever lies below.
-            if (!_bombRuns.ContainsKey(unit) && !_outOfBombs.Contains(unit))
+            if (!_bombRuns.ContainsKey(unit) && !_outOfBombs.Contains(unit) && MayStartBombPass(unit))
             {
                 StartBombRun(unit, target);
             }

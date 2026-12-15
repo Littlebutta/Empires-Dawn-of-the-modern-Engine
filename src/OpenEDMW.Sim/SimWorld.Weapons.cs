@@ -19,6 +19,17 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, (int Left, int Next, int Target)> _bombRuns = new();
     private readonly SortedSet<int> _outOfBombs = new();
 
+    /// <summary>Bombs a bomber lets go of on one pass over its target, at most (Devin: one to three, as in the original).</summary>
+    public const int MaxBombsPerPass = 3;
+
+    /// <summary>Ticks after a pass before a bomber may bomb again: time to fly on, turn and come back round.</summary>
+    public const int BombPassGapTicks = 5 * TicksPerSecond;
+
+    // Bombs still aboard (absent: a full load of the type's bombs, dbobjects +ShotsPerAttack), and
+    // the tick from which the next pass may start.
+    private readonly SortedDictionary<int, int> _bombsLeft = new();
+    private readonly SortedDictionary<int, int> _nextBombPass = new();
+
     /// <summary>
     /// The family damage table: percent of an attack's damage that a weapon class (second index)
     /// deals to a family (first index); 0 means the weapon cannot hurt that family at all.
@@ -96,7 +107,7 @@ public sealed partial class SimWorld
     {
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         Fix64 speed = _speedPerTick[unit] * PlaneSpeedFactor;
-        int shots = Math.Max(1, weapon?.ShotsPerAttack ?? 1);
+        int shots = Math.Clamp(weapon?.ShotsPerAttack ?? 1, 1, MaxBombsPerPass);
         // The middle of the stick lands on the target.
         return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks * (shots - 1) / 2));
     }
@@ -108,7 +119,20 @@ public sealed partial class SimWorld
     private void StartBombRun(int unit, int target)
     {
         WeaponInfo weapon = GetWeapon(_typeId[unit]) ?? default;
-        _bombRuns[unit] = (Math.Max(1, weapon.ShotsPerAttack), Tick, target);
+        int left = _bombsLeft.TryGetValue(unit, out int aboard) ? aboard : Math.Max(1, weapon.ShotsPerAttack);
+        int drop = Math.Clamp(left, 1, MaxBombsPerPass);
+        _bombsLeft[unit] = left - drop;
+        _bombRuns[unit] = (drop, Tick, target);
+    }
+
+    /// <summary>Whether a bomber may start a pass now: it has come round since its last one.</summary>
+    private bool MayStartBombPass(int unit) => !_nextBombPass.TryGetValue(unit, out int next) || Tick >= next;
+
+    /// <summary>A bomber has taken on a full load of bombs again.</summary>
+    private void LoadBombs(int unit)
+    {
+        _outOfBombs.Remove(unit);
+        _bombsLeft.Remove(unit);
     }
 
     /// <summary>Bombers on a run let go of their next bomb; a bomber that has dropped them all goes home for more, unless it can make several runs.</summary>
@@ -141,7 +165,19 @@ public sealed partial class SimWorld
             }
 
             _bombRuns.Remove(unit);
-            if (GetWeapon(_typeId[unit]) is not { MultipleRuns: true } && IsPlane(unit))
+            _nextBombPass[unit] = Tick + BombPassGapTicks;
+            if (_bombsLeft.TryGetValue(unit, out int aboard) && aboard > 0)
+            {
+                // Bombs left for another pass.
+                continue;
+            }
+
+            if (GetWeapon(_typeId[unit]) is { MultipleRuns: true } || !IsPlane(unit))
+            {
+                // The B-17 (and a Zeppelin-like craft) loads again in the air: it keeps making passes.
+                _bombsLeft.Remove(unit);
+            }
+            else
             {
                 _outOfBombs.Add(unit);
             }
@@ -263,6 +299,18 @@ public sealed partial class SimWorld
         foreach (int unit in _outOfBombs)
         {
             mix(unit);
+        }
+
+        foreach ((int unit, int left) in _bombsLeft)
+        {
+            mix(unit);
+            mix(left);
+        }
+
+        foreach ((int unit, int next) in _nextBombPass)
+        {
+            mix(unit);
+            mix(next);
         }
     }
 }

@@ -225,6 +225,8 @@ public partial class TerrainView
     private MultiMeshInstance3D? _selectionNode;
     private MultiMesh? _selectionEdges;
     private MultiMeshInstance3D? _selectionEdgeNode;
+    private MultiMesh? _nodeRing;
+    private MultiMeshInstance3D? _nodeRingNode;
     private MultiMesh? _healthBars;
     private MultiMeshInstance3D? _healthNode;
     private MeshInstance3D? _orderMarker;
@@ -848,6 +850,9 @@ public partial class TerrainView
         _selectionEdgeNode?.QueueFree();
         _selectionEdgeNode = null;
         _selectionEdges = null;
+        _nodeRingNode?.QueueFree();
+        _nodeRingNode = null;
+        _nodeRing = null;
         StopTracks();
         _healthNode?.QueueFree();
         _healthNode = null;
@@ -1306,6 +1311,24 @@ public partial class TerrainView
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         };
         _viewport.AddChild(_selectionNode);
+
+        // A selected tree, mine or bush gets a fine ring that hugs it, thinner than a unit's.
+        var fineRing = new TorusMesh { InnerRadius = RingMeshRadius - 0.012f, OuterRadius = RingMeshRadius + 0.012f, Rings = 48, RingSegments = 4 };
+        fineRing.SurfaceSetMaterial(0, ringMaterial);
+        _nodeRing = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseColors = true,
+            Mesh = fineRing,
+            InstanceCount = 1,
+            VisibleInstanceCount = 0,
+        };
+        _nodeRingNode = new MultiMeshInstance3D
+        {
+            Multimesh = _nodeRing,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        _viewport.AddChild(_nodeRingNode);
 
         // A selected building gets a thin square outline: four bars per building.
         // Drawn in the owner's team colour.
@@ -1979,6 +2002,18 @@ void fragment() {
         return unit.Building ? Math.Clamp(radius * 1.05f, 0.5f, 6f) : Math.Clamp(radius * 0.8f, 0.08f, 1.5f);
     }
 
+    /// <summary>Radius of the ring round a selected resource: just outside its trunk, rock or bush.</summary>
+    private float NodeRingRadius(PlacedGroup group)
+    {
+        if (!_footprints.TryGetValue(group.Model, out float footprint))
+        {
+            footprint = CemGait.MeasureFootprint(group.Model.Model);
+            _footprints[group.Model] = footprint;
+        }
+
+        return Math.Clamp(footprint * group.Scale * 0.85f, 0.25f, 2.5f);
+    }
+
     private const int MaxOutlinedBuildings = 64;
 
     /// <summary>A player's colour from the lobby; the world's grey for player 0 or unknown players.</summary>
@@ -2030,13 +2065,22 @@ void fragment() {
             Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
             Outline(ref edges, ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.06f), 0f, plotLow, plotHigh, TeamColor(_world.GetNodeOwner(_selectedNode)));
         }
-        else if (_selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
-            && _world.GetNodeAmount(_selectedNode) > 0 && rings < _selectionRings.InstanceCount)
+        bool nodeRing = false;
+        if (_nodeRing is not null && _selected.Count == 0 && _selectedNode >= 0 && _world is not null && _selectedNode < _world.ResourceNodeCount
+            && _selectedNode < _nodeObjects.Count && !_world.IsFarmPlot(_selectedNode) && _world.GetNodeAmount(_selectedNode) > 0)
         {
+            // Close round the tree, mine or bush itself, not out at the gatherers' reach.
             Vector2 at = ToVector(_world.GetNodePosition(_selectedNode));
-            float size = Math.Clamp(_world.GetNodeReach(_selectedNode).ToFloat() * 0.6f, 0.3f, 3f) / RingMeshRadius;
-            _selectionRings.SetInstanceColor(rings, new Color(0.95f, 0.85f, 0.3f));
-            _selectionRings.SetInstanceTransform(rings++, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.06f)));
+            float size = NodeRingRadius(_nodeObjects[_selectedNode].Group) / RingMeshRadius;
+            float ground = _world.IsWaterNode(_selectedNode) ? Math.Max(GroundHeight(at.X, at.Y), 0f) : GroundHeight(at.X, at.Y);
+            _nodeRing.SetInstanceColor(0, new Color(0.95f, 0.85f, 0.3f));
+            _nodeRing.SetInstanceTransform(0, new Transform3D(Basis.Identity.Scaled(new Vector3(size, 0.2f, size)), ToWorld(at.X, at.Y, ground + 0.06f)));
+            nodeRing = true;
+        }
+
+        if (_nodeRing is not null)
+        {
+            _nodeRing.VisibleInstanceCount = nodeRing ? 1 : 0;
         }
 
         _selectionRings.VisibleInstanceCount = rings;

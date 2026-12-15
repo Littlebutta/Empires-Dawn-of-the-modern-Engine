@@ -508,7 +508,10 @@ public partial class TerrainView
 
         MeshInstance3D sprite = copy.Sprite.Node;
         sprite.Visible = true;
-        copy.Sprite.Material.AlbedoColor = new Color(color.R, color.G, color.B, Math.Clamp(opacity, 0f, 1f));
+        // Pictures laid over by their alpha are lit things (stone, dust, smoke) and darken at
+        // night; added ones are glows and fire, which keep their brightness.
+        Color shade = copy.Sprite.Material.BlendMode == BaseMaterial3D.BlendModeEnum.Mix ? _pictureShade : Colors.White;
+        copy.Sprite.Material.AlbedoColor = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
         if (copy.Flat)
         {
             // On the ground, turned as the effect is, a hair above the terrain so it is not cut by it.
