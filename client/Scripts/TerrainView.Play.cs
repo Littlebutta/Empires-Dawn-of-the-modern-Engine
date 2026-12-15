@@ -2563,6 +2563,18 @@ void fragment() {
                 return;
             }
 
+            if (site >= 0 && !_playUnits[site].Building && _world is not null && _world.GetHitPoints(site) < _world.GetMaxHitPoints(site))
+            {
+                // Healers sent to a wounded unit of their own tend it.
+                int[] healers = _selected.FindAll(id => id != site && _world.IsHealer(id) && _world.GetOwner(id) == _humanPlayer).ToArray();
+                if (healers.Length > 0)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Attack, healers, FixVector2.Zero, site));
+                    PlayOrderSound();
+                    return;
+                }
+            }
+
             int enemy = PickUnit(button.Position, ownOnly: false, othersOnly: true);
             if (enemy >= 0 && OrderAttack(enemy))
             {

@@ -482,10 +482,22 @@ public partial class TerrainView
             }
 
             DefineOtherMode(world, item, model, unitTypes);
-            if (model.Name.Contains("Monk", StringComparison.OrdinalIgnoreCase))
+            if (IsPriestModel(model))
+            {
+                // Priests (England's Vicar among them) heal their side's wounded and preach to
+                // enemies to win them over, carrying no weapon.
+                world.DefineHealerType(item.TypeId);
+                world.DefineConverterType(item.TypeId);
+            }
+            else if (model.Name.Contains("Monk", StringComparison.OrdinalIgnoreCase) && model.Attack <= 0)
             {
                 // Monks convert enemies instead of fighting them (the manual's Korean Monk).
                 world.DefineConverterType(item.TypeId);
+            }
+            else if (IsMedicModel(model))
+            {
+                // Medics and doctors tend the wounded.
+                world.DefineHealerType(item.TypeId);
             }
         }
 
@@ -1660,6 +1672,16 @@ public partial class TerrainView
     private bool IsParatrooperPlane(SceneryModel model) =>
         model.Flies && model.ProjectileId > 0 && _resolveScenery?.Invoke(model.ProjectileId) is { } shot
         && shot.Name.Contains("Parachute", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A priest: the "Pri" units of the table and England's Vicar.</summary>
+    private static bool IsPriestModel(SceneryModel model) =>
+        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
+        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A medic or doctor: heals, does not convert.</summary>
+    private static bool IsMedicModel(SceneryModel model) =>
+        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
+        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);

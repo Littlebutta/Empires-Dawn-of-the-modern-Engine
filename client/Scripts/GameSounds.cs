@@ -48,6 +48,46 @@ public partial class GameSounds : Node
         StopAll();
     }
 
+    /// <summary>
+    /// The unit names that have voice lines for a nation's voice letters ("ve" gives "citizen",
+    /// "longbow", "priest" ...), read once from the sound files' names.
+    /// </summary>
+    public IReadOnlyList<string> VoiceStems(string voice)
+    {
+        _voiceStems ??= new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (_voiceStems.TryGetValue(voice, out List<string>? known))
+        {
+            return known;
+        }
+
+        var stems = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_fileSystem is not null)
+        {
+            string start = $"sounds/{voice}_";
+            foreach (GameFile file in _fileSystem.Files)
+            {
+                string path = file.Path;
+                if (!path.StartsWith(start, StringComparison.OrdinalIgnoreCase) || !path.EndsWith(".sdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string rest = path[start.Length..^4];
+                int cut = rest.LastIndexOf('_');
+                if (cut > 0)
+                {
+                    stems.Add(rest[..cut].ToLowerInvariant());
+                }
+            }
+        }
+
+        known = new List<string>(stems);
+        _voiceStems[voice] = known;
+        return known;
+    }
+
+    private Dictionary<string, List<string>>? _voiceStems;
+
     /// <summary>True when the install has a sound of this name.</summary>
     public bool Has(string name) => Find(name) is not null;
 

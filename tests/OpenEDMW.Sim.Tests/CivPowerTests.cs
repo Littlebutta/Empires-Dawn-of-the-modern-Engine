@@ -192,6 +192,34 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void APriestHealsAWoundedSoldierOfItsSide()
+    {
+        int HealthAfterFight(bool withPriest)
+        {
+            SimWorld world = World();
+            world.DefineHealerType(Monk);
+            int soldier = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats with { HitPoints = 1000 });
+            int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(11, 10), Fix64.Zero, SoldierStats);
+            if (withPriest)
+            {
+                world.SpawnUnit(1, Monk, NavGrid.CellCenter(10, 14), Fix64.FromInt(2), MonkStats);
+            }
+
+            world.Enqueue(new PlayerCommand(0, 2, CommandType.Attack, new[] { enemy }, default, soldier));
+            Run(world, 3 * SimWorld.TicksPerSecond);
+            world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Stop, new[] { enemy }, default));
+            world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Move, new[] { enemy }, NavGrid.CellCenter(30, 30)));
+            Run(world, 10 * SimWorld.TicksPerSecond);
+            return world.GetHitPoints(soldier);
+        }
+
+        int alone = HealthAfterFight(withPriest: false);
+        int tended = HealthAfterFight(withPriest: true);
+        Assert.True(alone < 1000, $"alone {alone}");
+        Assert.True(tended > alone + 20, $"tended {tended}, alone {alone}");
+    }
+
+    [Fact]
     public void AMonkConvertsAnEnemyAndBuddhismMakesItInstant()
     {
         SimWorld world = World();

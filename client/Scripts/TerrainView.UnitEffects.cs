@@ -19,6 +19,7 @@ public partial class TerrainView
     // Event numbers in the unit files (the effect list of a .udf).
     private const int FxAnimation = 0;
     private const int FxFire = 1;
+    private const int FxConverting = 3;
     private const int FxLand = 4;
     private const int FxWater = 5;
     private const int FxAlways = 6;
@@ -250,6 +251,8 @@ public partial class TerrainView
                 FxGrounding => unit.Building && !building,
                 FxFinished => !building,
                 FxWorking => world.Working,
+                // A priest or monk preaching to win an enemy over.
+                FxConverting => !unit.Building && _world!.GetConvertProgressPermille(id) > 0,
                 FxMoveLand => moving && !water && !IsDrawnTrack(effect.Name),
                 FxMoveWater => moving && water,
                 // A building catches fire window by window as it is knocked down.

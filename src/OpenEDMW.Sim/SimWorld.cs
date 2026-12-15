@@ -904,6 +904,7 @@ public sealed partial class SimWorld
         MixHerdState(Mix);
         MixWeaponState(Mix);
         MixParatrooperState(Mix);
+        MixHealerState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1114,7 +1115,13 @@ public sealed partial class SimWorld
                 case CommandType.Attack:
                     foreach (int unit in command.UnitIds)
                     {
-                        if (IsAlive(unit)
+                        if (IsAlive(unit) && _owner[unit] == command.PlayerId && unit != command.TargetUnitId && IsAlive(command.TargetUnitId)
+                            && (_converterTypes.Contains(_typeId[unit]) || _healerTypes.Contains(_typeId[unit])) && _attackDamage[unit] <= 0)
+                        {
+                            // A priest sent at an enemy preaches to it; a healer sent to a friend tends it.
+                            OrderPriest(unit, command.TargetUnitId);
+                        }
+                        else if (IsAlive(unit)
                             && _owner[unit] == command.PlayerId
                             && _attackDamage[unit] > 0
                             && unit != command.TargetUnitId
@@ -1406,10 +1413,21 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
+        if (_healerTypes.Contains(_typeId[unit]) && HealStep(unit))
+        {
+            // Priests and medics tend the wounded first.
+            return;
+        }
+
         if (_converterTypes.Contains(_typeId[unit]))
         {
             // Monks preach instead of fighting.
             ConvertStep(unit);
+            return;
+        }
+
+        if (_healerTypes.Contains(_typeId[unit]))
+        {
             return;
         }
 
