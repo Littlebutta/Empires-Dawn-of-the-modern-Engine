@@ -119,6 +119,9 @@ public partial class TerrainView
         /// <summary>How far a plane's nose is up, in radians.</summary>
         public float Pitch { get; set; }
 
+        /// <summary>The walking pace the legs are drawn at, in tiles a second, easing after the true one.</summary>
+        public float ShownPace { get; set; }
+
         /// <summary>The height a shot-down plane started falling from; NaN while it has not.</summary>
         public float FallFrom { get; set; } = float.NaN;
 
@@ -1691,9 +1694,12 @@ public partial class TerrainView
             }
             else
             {
-                // Walking: the drawn place is the true one, and smoothing starts from here when it stops.
-                unit.Smoothed = position;
+                // Walking: the drawn place eases after the true one (a few hundredths of a second
+                // behind), so the small corrections of the path and the crowd do not jerk the walk.
+                float follow = 1f - MathF.Exp(-(float)delta * WalkFollowRate);
+                unit.Smoothed = unit.SmoothedSet && unit.Smoothed.DistanceSquaredTo(position) < 4f ? unit.Smoothed.Lerp(position, follow) : position;
                 unit.SmoothedSet = true;
+                position = unit.Smoothed;
             }
 
             if (step.LengthSquared() > 1e-8f)
@@ -1727,7 +1733,11 @@ public partial class TerrainView
                 }
                 else
                 {
-                    unit.Yaw = Mathf.LerpAngle(unit.Yaw, wanted, 0.25f);
+                    // Turns ease in and are held to a brisk pace, the same at any frame rate.
+                    float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
+                    float eased = turn * (1f - MathF.Exp(-(float)delta * WalkTurnEase));
+                    float most = WalkTurnRate * (float)delta;
+                    unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(eased, -most, most), -Mathf.Pi, Mathf.Pi);
                 }
             }
 
@@ -1769,8 +1779,10 @@ public partial class TerrainView
             if (moving)
             {
                 // The legs follow the ground actually covered, so they neither slide nor race on slopes.
+                // The pace eases up and down with the unit, so the legs slow before it stops.
                 float speed = step.Length() / (float)TickSeconds;
-                unit.AnimationTime += delta * WalkRate(unit, model.Walk, speed);
+                unit.ShownPace = Mathf.Lerp(unit.ShownPace, speed, 1f - MathF.Exp(-(float)delta * PaceEase));
+                unit.AnimationTime += delta * WalkRate(unit, model.Walk, unit.ShownPace);
                 ShowAnimation(unit, action, unit.AnimationTime);
             }
             else if (IsUsable(action, model))
@@ -1795,6 +1807,16 @@ public partial class TerrainView
             }
         }
     }
+
+    /// <summary>How fast a walker's drawn place catches up with the true one (per second).</summary>
+    private const float WalkFollowRate = 14f;
+
+    /// <summary>How fast a walker's turn eases toward the way it goes (per second), and the fastest it turns (radians a second).</summary>
+    private const float WalkTurnEase = 10f;
+    private const float WalkTurnRate = 7f;
+
+    /// <summary>How fast the drawn walking pace follows the true one (per second).</summary>
+    private const float PaceEase = 6f;
 
     /// <summary>Largest lean of a plane in a turn, in radians.</summary>
     private const float MostBank = 0.9f;
