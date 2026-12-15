@@ -179,6 +179,23 @@ public partial class TerrainView
         return model.Frames.Count == 0 ? 0f : Math.Max(0f, model.Frames[0].BoundsMax.Z * group.Scale);
     }
 
+    /// <summary>True for a building that trains units (or launches aircraft): only those have a rally point.</summary>
+    private bool TrainsUnits(int id)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        if (_world.IsAirbase(id))
+        {
+            return true;
+        }
+
+        return _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? made)
+            && made.Exists(item => !_buildingFootprints.ContainsKey(item.TypeId));
+    }
+
     /// <summary>Gives the selected buildings a rally point: the units they train walk there.</summary>
     private void OrderRally(Vector2 tile, float lift = 0f)
     {
@@ -191,7 +208,7 @@ public partial class TerrainView
         foreach (int id in _selected)
         {
             int owner = _world.GetOwner(id);
-            if (_playUnits[id].Building && (_humanPlayer < 0 || owner == _humanPlayer))
+            if (_playUnits[id].Building && TrainsUnits(id) && (_humanPlayer < 0 || owner == _humanPlayer))
             {
                 if (!byOwner.TryGetValue(owner, out List<int>? list))
                 {
@@ -222,7 +239,7 @@ public partial class TerrainView
         int building = -1;
         foreach (int id in _selected)
         {
-            if (_world is not null && _playUnits[id].Building && _world.HasRallyPoint(id))
+            if (_world is not null && _playUnits[id].Building && TrainsUnits(id) && _world.HasRallyPoint(id))
             {
                 building = id;
                 break;
