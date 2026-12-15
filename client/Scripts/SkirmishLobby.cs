@@ -85,8 +85,19 @@ public sealed class SkirmishLobby : IMenuFormHost
         "M-SS Epoch End Title", EndAgeCombo, "M-SS World Pop Limit Title", PopulationCombo, "M-SS Game Speed Title", SpeedCombo,
         "M-SS Game Variant Title", VariantButton, VariantPicture,
         LockTeamsBox, WondersBox, DeathmatchBox, RevealMapBox, RecordGameBox,
-        DayCycleTitle, DayCycleCombo,
+        DayCycleTitle, DayCycleCombo, AddBotButton, RemoveBotButton,
     };
+
+    /// <summary>Opens the next closed seat as a computer player.</summary>
+    public const string AddBotButton = "OpenEDMW Add Bot Button";
+
+    /// <summary>Closes the last computer player's seat.</summary>
+    public const string RemoveBotButton = "OpenEDMW Remove Bot Button";
+
+    // How far the colour and team columns move right (share of the screen), so the "Color"
+    // heading no longer runs into the "Team" heading.
+    private const float ColorColumnShift = 0.012f;
+    private const float TeamColumnShift = 0.026f;
 
     /// <summary>The game type drop-down; a single player match is always a random map.</summary>
     public const string GameTypeCombo = "M-SS Game Type Combo";
@@ -269,6 +280,39 @@ public sealed class SkirmishLobby : IMenuFormHost
             return true;
         }
 
+        if (control.Name == AddBotButton)
+        {
+            // The first closed seat after the two that are always taken.
+            for (int seat = 3; seat <= Seats; seat++)
+            {
+                if (_closed[seat])
+                {
+                    _closed[seat] = false;
+                    TakeFreeColor(seat);
+                    // Scroll so the new computer player is on show.
+                    _scroll = Math.Clamp(Math.Max(_scroll, seat - VisibleRows), 0, Seats - VisibleRows);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (control.Name == RemoveBotButton)
+        {
+            for (int seat = Seats; seat >= 3; seat--)
+            {
+                if (!_closed[seat])
+                {
+                    _closed[seat] = true;
+                    _scroll = Math.Clamp(Math.Min(_scroll, seat - 1), 0, Seats - VisibleRows);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         return false;
     }
 
@@ -436,10 +480,38 @@ public sealed class SkirmishLobby : IMenuFormHost
         }
 
         Dictionary<string, UiRect> optionPlaces = PackOptionRows(controls);
+        UiRect? difficultyTitle = null;
+        foreach (UiControl control in controls)
+        {
+            if (control.Name == "M-SS Difficulty Title")
+            {
+                difficultyTitle = control.Rect;
+            }
+        }
         var arranged = new List<UiControl>(controls.Count + 32);
         foreach (UiControl control in controls)
         {
             int seat = SeatOf(control.Name);
+            if (control.Name == "M-SS Start Game Button" && difficultyTitle is { } nextTo)
+            {
+                // Add Bot and Remove Bot: buttons in the form's own style, left of the difficulty row.
+                float width = nextTo.Right - nextTo.Left;
+                float gap = width * 0.06f;
+                // Tall enough for the menu to give them the game's framed button look.
+                float bottom = Math.Max(nextTo.Bottom, nextTo.Top + 0.036f);
+                var remove = new UiRect(nextTo.Left - gap - width, nextTo.Top, nextTo.Left - gap, bottom);
+                var add = new UiRect(remove.Left - gap - width, nextTo.Top, remove.Left - gap, bottom);
+                arranged.Add(control with { Name = AddBotButton, Id = control.Id + 900010, Rect = add, TooltipId = 0, TextId = 0 });
+                arranged.Add(control with { Name = RemoveBotButton, Id = control.Id + 900011, Rect = remove, TooltipId = 0, TextId = 0 });
+            }
+
+            if (control.Name is "M-SS Colors Label" or "M-SS Team Label")
+            {
+                float shift = control.Name == "M-SS Colors Label" ? ColorColumnShift : TeamColumnShift;
+                arranged.Add(control with { Rect = Shifted(control.Rect, shift) });
+                continue;
+            }
+
             if (seat < 1)
             {
                 if (optionPlaces.TryGetValue(control.Name, out UiRect packed))
@@ -470,6 +542,15 @@ public sealed class SkirmishLobby : IMenuFormHost
                 // The form stops at seat 16; the seats after it are copies of that row.
                 if (places.TryGetValue((kind, each - _scroll), out UiRect place))
                 {
+                    if (kind.Contains("Color Button", StringComparison.Ordinal))
+                    {
+                        place = Shifted(place, ColorColumnShift);
+                    }
+                    else if (kind.Contains("Team Button", StringComparison.Ordinal))
+                    {
+                        place = Shifted(place, TeamColumnShift);
+                    }
+
                     string name = each == seat ? control.Name : kind + each.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
                     arranged.Add(control with { Name = name, Rect = place });
                 }
@@ -478,6 +559,8 @@ public sealed class SkirmishLobby : IMenuFormHost
 
         return arranged;
     }
+
+    private static UiRect Shifted(UiRect rect, float right) => new(rect.Left + right, rect.Top, rect.Right + right, rect.Bottom);
 
     /// <summary>The option rows of the map panel, top to bottom; the day and night row goes after the map size.</summary>
     private static readonly (string Title, string Combo)[] OptionRows =
@@ -610,6 +693,16 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <inheritdoc/>
     public string? TextOf(UiControl control)
     {
+        if (control.Name == AddBotButton)
+        {
+            return "Add Bot";
+        }
+
+        if (control.Name == RemoveBotButton)
+        {
+            return "Remove Bot";
+        }
+
         if (control.Name == DayCycleTitle)
         {
             return "Day/Night";
