@@ -254,7 +254,7 @@ public partial class TerrainView
             sounds = shotName.Contains("Crossbow", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Bolt", StringComparison.OrdinalIgnoreCase) ? CrossbowSounds
                 : shotName.Contains("Arrow", StringComparison.OrdinalIgnoreCase) ? ArrowSounds
                 : shotName.Contains("Stone", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Rock", StringComparison.OrdinalIgnoreCase) ? StoneSounds
-                : ship ? ShipGunSounds
+                : ship && !shotName.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase) && System.Linq.Enumerable.Any(ShipGunSounds, name => Sounds.Has(name)) ? ShipGunSounds
                 : shotName.Contains("Cannon", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Shell", StringComparison.OrdinalIgnoreCase) ? CannonSounds
                 : Array.Empty<string>();
         }

@@ -13,6 +13,7 @@ public sealed partial class SimWorld
 {
     private readonly SortedDictionary<int, AimingGun> _aimingTypes = new();
     private readonly SortedDictionary<int, (Fix64 X, Fix64 Y)> _aim = new();
+    private readonly SortedSet<int> _broadsideTypes = new();
 
     /// <summary>How a type's gun turns: the cosine and sine of its turn in one tick, and of the widest miss it still fires at.</summary>
     private readonly record struct AimingGun(Fix64 StepCos, Fix64 StepSin, Fix64 FireCos);
@@ -29,6 +30,19 @@ public sealed partial class SimWorld
             Fix64.FromFloatData(MathF.Sin(step)),
             Fix64.FromFloatData(MathF.Cos(Math.Clamp(toleranceRadians, 0.01f, 1.5f))));
     }
+
+    /// <summary>
+    /// Makes a sailing warship fire broadsides: it turns side-on to its target (whichever side is
+    /// nearer) before its row of cannon fires. Its aim is then the way the hull points.
+    /// </summary>
+    public void DefineBroadside(int typeId, float radiansPerSecond, float toleranceRadians)
+    {
+        DefineAimingGun(typeId, radiansPerSecond, toleranceRadians);
+        _broadsideTypes.Add(typeId);
+    }
+
+    /// <summary>True when a unit's type fires broadsides (turns side-on to fire).</summary>
+    public bool FiresBroadside(int unitId) => unitId >= 0 && unitId < _typeId.Count && _broadsideTypes.Contains(_typeId[unitId]);
 
     /// <summary>True when a unit's type aims its gun before firing.</summary>
     public bool AimsGun(int unitId) => unitId >= 0 && unitId < _typeId.Count && _aimingTypes.ContainsKey(_typeId[unitId]);
@@ -61,6 +75,12 @@ public sealed partial class SimWorld
             return true;
         }
 
+        if (IsMoving(unit) && _broadsideTypes.Contains(_typeId[unit]))
+        {
+            // Under way the hull points where the ship sails; the broadside starts from there.
+            _aim.Remove(unit);
+        }
+
         Fix64 wantX = toTarget.X / length;
         Fix64 wantY = toTarget.Y / length;
         if (!_aim.TryGetValue(unit, out (Fix64 X, Fix64 Y) aim))
@@ -69,6 +89,16 @@ public sealed partial class SimWorld
             Fix64 facingLength = facing.Length;
             // Units face their own +Y until they first turn.
             aim = facingLength > Fix64.Zero ? (facing.X / facingLength, facing.Y / facingLength) : (Fix64.Zero, Fix64.One);
+        }
+
+        if (_broadsideTypes.Contains(_typeId[unit]))
+        {
+            // The hull turns side-on: of the two ways at right angles to the target, the nearer one.
+            Fix64 leftX = -wantY;
+            Fix64 leftY = wantX;
+            bool left = (aim.X * leftX) + (aim.Y * leftY) >= Fix64.Zero;
+            wantX = left ? leftX : -leftX;
+            wantY = left ? leftY : -leftY;
         }
 
         Fix64 dot = (aim.X * wantX) + (aim.Y * wantY);

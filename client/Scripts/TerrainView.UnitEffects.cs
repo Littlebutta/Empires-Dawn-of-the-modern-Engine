@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using OpenEDMW.Assets.Effects;
 using OpenEDMW.Assets.Models;
 using OpenEDMW.Assets.Units;
 
@@ -446,25 +447,25 @@ public partial class TerrainView
         var played = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool any = false;
         bool nuke = false;
+        bool sounded = false;
         float ground = GroundHeight(tile.X, tile.Y);
         var floor = new Vector3(at.X, ground, at.Z);
         foreach (UnitEffect effect in model.Effects)
         {
-            if (effect.Event == surface && played.Add(effect.Name))
+            // Land or water first, then the death effects, unless the same one already played.
+            if ((effect.Event == surface || effect.Event == FxDeath) && played.Add(effect.Name))
             {
-                any |= PlayEffect(effect.Name, floor, Basis.Identity, effect.Scale);
-                nuke |= effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
+                bool atomic = effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
+                float scale = atomic ? effect.Scale : ImpactScale(effect.Name, effect.Scale, blastSize);
+                any |= PlayEffect(effect.Name, floor, Basis.Identity, scale);
+                nuke |= atomic;
+                sounded |= EffectHasSound(effect.Name);
             }
         }
 
-        foreach (UnitEffect effect in model.Effects)
+        if (any && !sounded && !nuke)
         {
-            // Death effects too, unless the same one already played for the ground or the water.
-            if (effect.Event == FxDeath && played.Add(effect.Name))
-            {
-                any |= PlayEffect(effect.Name, floor, Basis.Identity, effect.Scale);
-                nuke |= effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
-            }
+            PlayImpactSound(model.Name, water, blastSize, at);
         }
 
         if (any && blastSize > 0f)
@@ -478,6 +479,103 @@ public partial class TerrainView
         }
 
         return any;
+    }
+
+    /// <summary>
+    /// The scale an impact effect is drawn at. The unit files' numbers (a trebuchet stone's dust at
+    /// 80, a tower's cannon ball at 10) would spread their smoke over the whole screen as this
+    /// player draws them, so the effect is held to the size of the shot's blast: its largest
+    /// picture spans at most about twice the blast (at least a tile and a half).
+    /// </summary>
+    private float ImpactScale(string effectName, float fileScale, float blastSize)
+    {
+        float largest = LargestPicture(effectName);
+        if (largest <= 0f)
+        {
+            return fileScale;
+        }
+
+        float span = Math.Max(1.5f, 2f * Math.Max(blastSize, 0.6f));
+        return Math.Min(fileScale, span / largest);
+    }
+
+    /// <summary>The largest size any picture of an effect grows to at scale 1; 0 when it draws nothing.</summary>
+    private float LargestPicture(string effectName)
+    {
+        if (_largestPicture.TryGetValue(effectName, out float known))
+        {
+            return known;
+        }
+
+        float largest = 0f;
+        if (EffectFile(effectName)?.Root is { } root)
+        {
+            foreach (EffectNode node in root.Descendants())
+            {
+                if (node.Draws)
+                {
+                    largest = Math.Max(largest, Math.Max(node.SizeStart, node.SizeEnd));
+                }
+            }
+        }
+
+        _largestPicture[effectName] = largest;
+        return largest;
+    }
+
+    private readonly Dictionary<string, float> _largestPicture = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when some part of an effect names a sound of its own (the atomic bomb's "Exp-Nuke").</summary>
+    private bool EffectHasSound(string effectName)
+    {
+        if (EffectFile(effectName)?.Root is not { } root)
+        {
+            return false;
+        }
+
+        foreach (EffectNode node in root.Descendants())
+        {
+            if (node.SoundName.Length > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly string[] SmallBlastSounds = { "exp-small 1", "exp-small 2" };
+    private static readonly string[] MediumBlastSounds = { "exp-medium 1", "exp-medium 2", "exp-medium 3", "exp-medium 4", "exp-medium 5" };
+    private static readonly string[] LargeBlastSounds = { "exp-large 1", "exp-large 2", "exp-large 3", "exp-large 4", "exp-large 5", "exp-large 6", "exp-large 7", "exp-large 8", "exp-large 9", "exp-large 10" };
+    private static readonly string[] RockBlastSounds = { "exp-rock 1", "exp-rock 2" };
+
+    /// <summary>
+    /// The bang of a shot landing whose effect has no sound of its own: a splash in the water, the
+    /// crash of a stone, or a small, medium or large explosion by the size of its blast.
+    /// </summary>
+    private void PlayImpactSound(string shotName, bool water, float blastSize, Vector3 at)
+    {
+        float loudness = Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing));
+        if (Sounds is null || loudness <= 0.01f)
+        {
+            return;
+        }
+
+        if (water)
+        {
+            Sounds.Play("exp-water", loudness);
+            return;
+        }
+
+        IReadOnlyList<string> sounds = shotName.Contains("Stone", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Rock", StringComparison.OrdinalIgnoreCase) ? RockBlastSounds
+            : shotName.Contains("Arrow", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Bolt", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Bullet", StringComparison.OrdinalIgnoreCase) ? Array.Empty<string>()
+            : blastSize >= 2f ? LargeBlastSounds
+            : blastSize >= 1f ? MediumBlastSounds
+            : SmallBlastSounds;
+        if (sounds.Count > 0)
+        {
+            Sounds.PlayAny(sounds, loudness);
+        }
     }
 
     private static readonly string[] NukeEffects = { "sfx_xnuketrail2", "sfx_xnukewater" };

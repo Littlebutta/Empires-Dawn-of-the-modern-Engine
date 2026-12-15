@@ -1466,6 +1466,7 @@ public partial class AssetBrowser : Control
         int frames = int.TryParse(frameText, out int parsed) ? parsed : 20;
         string[] blast = (GetArgument("--hd-blast=") ?? string.Empty).Split(',');
         string[] effectTest = (GetArgument("--play-effect=") ?? string.Empty).Split(',');
+        int burstEvery = int.TryParse(GetArgument("--burst-every="), out int every) ? every : 0;
         for (int i = 0; i < frames; i++)
         {
             if (blast.Length >= 3 && i == Math.Max(0, frames - (blast.Length > 3 && int.TryParse(blast[3], out int before) ? before : 15))
@@ -1486,6 +1487,13 @@ public partial class AssetBrowser : Control
             }
 
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (screenshot is not null && burstEvery > 0 && i > 0 && i % burstEvery == 0)
+            {
+                // A row of pictures while the check runs (shots in flight, blasts as they grow and fade).
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                string burstPath = screenshot.Replace(".png", $"_{i:0000}.png", StringComparison.OrdinalIgnoreCase);
+                GetViewport().GetTexture().GetImage().SavePng(burstPath);
+            }
         }
 
         if (gatherTest || playTest.Length == 3 || skirmishRequested)

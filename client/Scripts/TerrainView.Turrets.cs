@@ -150,6 +150,23 @@ public partial class TerrainView
             || texture.StartsWith("tnk_", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>How fast a sailing warship swings round to bring its guns to bear, in radians a second.</summary>
+    private const float BroadsideTurnRate = 0.7f;
+
+    /// <summary>How far off side-on a broadside may still fire, in radians.</summary>
+    private const float BroadsideTolerance = 0.2f;
+
+    /// <summary>
+    /// A warship (family 21) with no turret in its model and cannon balls for shots: the Mary
+    /// Rose, the Victory, the galleons and ships of the line, which fire from their sides.
+    /// </summary>
+    private bool IsBroadsideShip(SceneryModel model) =>
+        model.FamilyId == WarshipFamily && model.Attack > 0 && !HasTurretPart(model.Model)
+        && _resolveScenery?.Invoke(StatsFor(model).ProjectileType) is { } shot
+        && (shot.Name.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Stone Ball", StringComparison.OrdinalIgnoreCase));
+
+    private const int WarshipFamily = 21;
+
     /// <summary>The shell a cannon with no shot of its own in the tables fires: lobbed for indirect guns, else straight.</summary>
     private static int ShellFor(SceneryModel model)
     {
@@ -177,7 +194,12 @@ public partial class TerrainView
             world.DefineBurstingShot(shot);
         }
 
-        if (IsCannon(model))
+        if (IsBroadsideShip(model))
+        {
+            // A sailing warship's cannon line its sides: the hull itself turns side-on to fire.
+            world.DefineBroadside(typeId, BroadsideTurnRate, BroadsideTolerance);
+        }
+        else if (IsCannon(model))
         {
             world.DefineAimingGun(typeId, HasTurretPart(model.Model) ? TurretAimRate : GunAimRate, AimTolerance);
         }

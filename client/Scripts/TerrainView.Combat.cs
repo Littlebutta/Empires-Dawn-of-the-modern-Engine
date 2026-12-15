@@ -283,7 +283,48 @@ public partial class TerrainView
         return radius <= 0f ? 0f : Math.Clamp(radius * 1.25f, 0.75f, 6f);
     }
 
-    private float ShotScale(int type) => _resolveScenery?.Invoke(type) is { Scale: > 0f } model ? model.Scale : 1f;
+    private float ShotScale(int type)
+    {
+        if (_shotScales.TryGetValue(type, out float known))
+        {
+            return known;
+        }
+
+        SceneryModel? model = _resolveScenery?.Invoke(type);
+        float scale = model is { Scale: > 0f } ? model.Scale : 1f;
+        if (model is not null && IsBall(model.Name) && ShotMeshes(type) is { } parts)
+        {
+            // Cannon balls and trebuchet stones are drawn true to size in the tables, a few
+            // pixels from where the game is played: they are drawn at least a fifth of a tile
+            // across, so a shot can be followed from the gun to where it lands.
+            Aabb box = default;
+            bool first = true;
+            foreach ((ArrayMesh mesh, Transform3D local) in parts)
+            {
+                Aabb placed = local * mesh.GetAabb();
+                box = first ? placed : box.Merge(placed);
+                first = false;
+            }
+
+            float across = Math.Max(box.Size.X, Math.Max(box.Size.Y, box.Size.Z)) * scale;
+            if (across > 1e-5f && across < MinBallAcross)
+            {
+                scale *= MinBallAcross / across;
+            }
+        }
+
+        _shotScales[type] = scale;
+        return scale;
+    }
+
+    private readonly Dictionary<int, float> _shotScales = new();
+
+    /// <summary>The smallest a cannon ball or stone is drawn across, in tiles.</summary>
+    private const float MinBallAcross = 0.2f;
+
+    private static bool IsBall(string name) =>
+        name.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase) || name.Contains("Stone Ball", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("Cannonball", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The meshes of a shot's model, built once per type; null when the install has no model for it.</summary>
     /// <summary>"Cannon Ball Small", drawn for shells that have no model of their own.</summary>
