@@ -1727,11 +1727,13 @@ public partial class TerrainView
             {
                 _retired.Add((old.Group, old.Index));
                 resized.Add(old.Group);
-                group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, before.X, before.Y, before.Z, before.Angle, true, owner));
+                // A building that rolled about as a wagon (China's) settles square to the map.
+                float angle = _world.IsMobileBuilding(id) || IsMobileBuildingModel(old.Group.Model) ? 0f : before.Angle;
+                group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, before.X, before.Y, before.Z, angle, true, owner));
                 resized.Add(group);
                 _playUnits[id] = new PlayUnit
                 {
-                    Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Building = true, Trained = true, TypeId = typeId, Owner = owner,
+                    Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = angle, Building = true, Trained = true, TypeId = typeId, Owner = owner,
                 };
                 continue;
             }
