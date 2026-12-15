@@ -43,7 +43,8 @@ public partial class TerrainView
             string tip = rest > 0
                 ? $"{name}: ready again in {(rest + SimWorld.TicksPerSecond - 1) / SimWorld.TicksPerSecond} s"
                 : _aimingPower == power ? $"{name}: now click on the map (right click to cancel)" : $"{name}: {use}";
-            float progress = rest > 0 ? 1f - (rest / (float)SimWorld.PowerRestTicks) : _aimingPower == power ? 1f : -1f;
+            float total = power == PowerKind.WonderDrop ? SimWorld.WonderDropRestTicks : SimWorld.PowerRestTicks;
+            float progress = rest > 0 ? Math.Max(0f, 1f - (rest / total)) : _aimingPower == power ? 1f : -1f;
             _hudButtons.Add(new HudButton(slot, icon, name, tip, rest == 0 && enabled, 0, progress));
             _hudActions.Add(('w', (int)power));
         }
@@ -70,7 +71,7 @@ public partial class TerrainView
         if (building && _world.HasPower(_humanPlayer, CivPowers.SecretService) && !_world.IsUnderConstruction(first)
             && _playUnits[first].Group.Model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase))
         {
-            Add(PowerKind.SecretService, Icon("Secret Service"), "Secret Service", "an agent of the Crown lifts the fog of war over a place you choose for a while (click, then click on the map)");
+            Add(PowerKind.SecretService, Icon("Secret Service", "but_xsecretservice"), "Secret Service", "an agent of the Crown lifts the fog of war over a place you choose for a while (click, then click on the map)");
         }
 
         if (!building && _world.HasPower(_humanPlayer, CivPowers.Bombardment) && _world.IsFieldWeapon(first))
@@ -78,7 +79,7 @@ public partial class TerrainView
             bool dug = _world.IsBombarding(first);
             Add(
                 PowerKind.Bombardment,
-                Icon("Bombard"),
+                Icon("Bombard", dug ? "but_xbombardmentup" : "but_xbombardmentdown"),
                 dug ? "Limber Up" : "Bombardment",
                 dug ? "the guns limber up and can move again" : "the guns dig in and fire in a high arc: stronger shot over a wider area, farther, but they cannot move");
         }
@@ -88,12 +89,22 @@ public partial class TerrainView
             Add(PowerKind.Colonialism, Icon("Colonialism"), "Colonialism", "the chosen units at one of your fortresses come out of another (click, then click near the fortress)");
         }
 
+        if (building && !_world.IsUnderConstruction(first) && _world.GetWonderKind(first) == WonderKind.LincolnMemorial && _world.GetOwner(first) == _humanPlayer)
+        {
+            Add(PowerKind.WonderDrop, "but_xdropparatrooperst", "Paratroop Drop", "a plane flies in and drops paratroopers anywhere on the map you can see (click, then click on the map)");
+        }
+
+        if (!building && _selected.Exists(id => _world.HasParatroopers(id) && _world.GetOwner(id) == _humanPlayer))
+        {
+            Add(PowerKind.Paratroopers, "but_xdropparatrooperst", "Drop Paratroopers", "the plane flies to the place you choose and its soldiers jump, once (click, then click on the map)");
+        }
+
         if (!building && gatherer && _world.HasPower(_humanPlayer, CivPowers.Militia) && _world.MilitiaTypeFor(_humanPlayer) is { } soldier)
         {
             TrainPrice price = _world.MilitiaPrice(_humanPlayer);
             var cost = new TrainCost(price.Wood, price.Stone, price.Food, price.Gold, 0);
             string becomes = _typeNames.GetValueOrDefault(soldier.TypeId, "infantry");
-            Add(PowerKind.Militia, Icon("Militia"), "Militia", $"the chosen peasants join the militia and become {becomes} for good ({CostText(cost)} each)", CanAfford(_humanPlayer, cost));
+            Add(PowerKind.Militia, Icon("Militia", "but_xmilitiat"), "Militia", $"the chosen peasants join the militia and become {becomes} for good ({CostText(cost)} each)", CanAfford(_humanPlayer, cost));
         }
     }
 
@@ -104,7 +115,7 @@ public partial class TerrainView
             return;
         }
 
-        if (power is PowerKind.SecretService or PowerKind.Colonialism)
+        if (power is PowerKind.SecretService or PowerKind.Colonialism or PowerKind.Paratroopers or PowerKind.WonderDrop)
         {
             // These go where the player clicks next.
             _aimingPower = _aimingPower == power ? null : power;
@@ -131,6 +142,14 @@ public partial class TerrainView
         }
 
         var place = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
+        if (power == PowerKind.Paratroopers)
+        {
+            int[] planes = _selected.FindAll(id => _world.HasParatroopers(id) && _world.GetOwner(id) == _humanPlayer).ToArray();
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.DropTroops, planes, place));
+            Sounds?.Play("game-rally point");
+            return true;
+        }
+
         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UsePower, _selected.ToArray(), place, (int)power));
         Sounds?.Play("game-rally point");
         return true;

@@ -46,6 +46,32 @@ public class AimTests
     }
 
     [Fact]
+    public void A_broadside_ship_turns_side_on_to_its_target_before_firing()
+    {
+        // The ship faces +Y; the target lies straight ahead, so it must swing a quarter turn either way.
+        SimWorld world = OpenWorld();
+        world.DefineBroadside(Tank, radiansPerSecond: 1f, toleranceRadians: 0.05f);
+        int ship = world.SpawnUnit(1, Tank, NavGrid.CellCenter(10, 10), Fix64.Zero, TankGun);
+        int target = world.SpawnUnit(2, Rifleman, NavGrid.CellCenter(10, 14), Fix64.Zero, Rifle);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { ship }, default, target));
+
+        int firstShot = -1;
+        for (int tick = 0; tick < 10 * SimWorld.TicksPerSecond && firstShot < 0; tick++)
+        {
+            world.Step();
+            if (world.GetLastAttackTick(ship) >= 0)
+            {
+                firstShot = world.Tick;
+            }
+        }
+
+        Assert.True(world.FiresBroadside(ship));
+        Assert.True(firstShot >= 28, $"fired at tick {firstShot}");
+        FixVector2 aim = world.GetAim(ship);
+        Assert.True(Fix64.Abs(aim.Y) < Fix64.FromRatio(1, 10) && Fix64.Abs(aim.X) > Fix64.FromRatio(9, 10), $"aim {aim.X.ToFloat()},{aim.Y.ToFloat()}");
+    }
+
+    [Fact]
     public void A_shell_that_misses_a_moving_target_still_hurts_it_when_it_lands_close()
     {
         SimWorld world = OpenWorld();

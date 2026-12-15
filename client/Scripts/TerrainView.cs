@@ -84,6 +84,9 @@ public sealed record SceneryModel(
     /// <summary>The type the Change Mode action turns this one into; 0 when none.</summary>
     public int ModeChangeId { get; init; }
 
+    /// <summary>Shots let go on one attack (dbobjects): bombs on a pass, soldiers a paratrooper plane carries.</summary>
+    public int ShotsPerAttack { get; init; } = 1;
+
     /// <summary>The effects its unit file attaches to events (firing, hits, death, moving, burning).</summary>
     public IReadOnlyList<OpenEDMW.Assets.Units.UnitEffect> Effects { get; init; } = Array.Empty<OpenEDMW.Assets.Units.UnitEffect>();
 }
@@ -98,6 +101,9 @@ public partial class TerrainView : VBoxContainer
     public const float GridSpacing = 1f;
 
     private const int TextureSize = 512;
+
+    /// <summary>Side of each ground picture in the HD look: the original pictures enlarged.</summary>
+    private const int HdTextureSize = 1024;
 
     private const string TerrainShaderCode = @"
 shader_type spatial;
@@ -244,7 +250,7 @@ void fragment() {
                 }
 
                 layer = images.Count;
-                images.Add(PrepareLayer(image));
+                images.Add(image);
                 layerOfTexture[key] = layer;
                 names.Add(textureName.Length > 0 ? textureName : $"type {id}");
             }
@@ -252,11 +258,10 @@ void fragment() {
             layerOfId[id] = layer;
         }
 
-        var textures = new Texture2DArray();
-        textures.CreateFromImages(images);
-
+        _groundLayers = images;
+        _groundLayersHd = null;
         var material = new ShaderMaterial { Shader = _shader };
-        material.SetShaderParameter("ground_textures", textures);
+        material.SetShaderParameter("ground_textures", MakeGroundTextures(GameSettings.Hd));
         material.SetShaderParameter("noise_period", Globe ? (terrain.GridSize - 1) * 2f : 0f);
         _layerOfId = layerOfId;
         _ground.Mesh = BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater);
@@ -447,6 +452,18 @@ void fragment() {
             _scenery.RemoveChild(child);
             child.QueueFree();
         }
+
+        // The holders of shots, flashes and effects went with the scenery: their pools of nodes are
+        // gone too. Kept, the next match drew into freed nodes and every frame stopped short with
+        // an error (Devin: a new world showed the old one, globe pieces and units out of step).
+        ClearEffects();
+        _effectRoot = null;
+        _effectSprites.Clear();
+        _effectModels.Clear();
+        _flashRoot = null;
+        _flashes.Clear();
+        _shotRoot = null;
+        _shotNodes.Clear();
     }
 
     private void CollectParts(
@@ -584,21 +601,56 @@ void fragment() {
     {
         _terrain = null;
         _ground.Mesh = null;
+        _groundLayers = null;
+        _groundLayersHd = null;
         _water.Visible = false;
         ClearScenery();
         _infoLabel.Text = string.Empty;
     }
 
-    private static Image PrepareLayer(Image image)
+    /// <summary>The ground pictures as read, one per layer, kept so F2 can rebuild the ground at the other size.</summary>
+    private Godot.Collections.Array<Image>? _groundLayers;
+
+    /// <summary>True when the ground now shows the enlarged HD pictures; null before the first build.</summary>
+    private bool? _groundLayersHd;
+
+    /// <summary>Packs the ground pictures into one array texture: as the original has them, or enlarged for HD.</summary>
+    private Texture2DArray MakeGroundTextures(bool hd)
+    {
+        var prepared = new Godot.Collections.Array<Image>();
+        int side = hd ? HdTextureSize : TextureSize;
+        foreach (Image image in _groundLayers ?? new Godot.Collections.Array<Image>())
+        {
+            prepared.Add(PrepareLayer(hd ? HdTextures.EnlargeNow(image, side) : (Image)image.Duplicate(), side));
+        }
+
+        _groundLayersHd = hd;
+        var textures = new Texture2DArray();
+        textures.CreateFromImages(prepared);
+        return textures;
+    }
+
+    /// <summary>After F2: puts the ground pictures of the other look in place.</summary>
+    private void RebuildGroundTextures()
+    {
+        if (_groundLayers is null || _groundLayersHd == GameSettings.Hd || _ground.MaterialOverride is not ShaderMaterial material)
+        {
+            return;
+        }
+
+        material.SetShaderParameter("ground_textures", MakeGroundTextures(GameSettings.Hd));
+    }
+
+    private static Image PrepareLayer(Image image, int side)
     {
         if (image.GetFormat() != Image.Format.Rgba8)
         {
             image.Convert(Image.Format.Rgba8);
         }
 
-        if (image.GetWidth() != TextureSize || image.GetHeight() != TextureSize)
+        if (image.GetWidth() != side || image.GetHeight() != side)
         {
-            image.Resize(TextureSize, TextureSize, Image.Interpolation.Lanczos);
+            image.Resize(side, side, Image.Interpolation.Lanczos);
         }
 
         image.GenerateMipmaps();

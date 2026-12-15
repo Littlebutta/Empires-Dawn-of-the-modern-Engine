@@ -473,6 +473,8 @@ void fog() {
         HdOptions choices = GameSettings.HdChoices;
         _hdOn = hd;
         EnsureHdGlobals();
+        HdTextures.Apply(hd);
+        RebuildGroundTextures();
 
         if (_environment is { } environment)
         {

@@ -109,17 +109,20 @@ public sealed partial class SkirmishMap
         int seaSeed = random.Next(1 << 20);
         int roll = random.Next(100);
         IsDesertMap = !Wraps && (roll < 30 || Type == SkirmishMapType.CaspianSea && roll < 70);
-        int baseTemperature = IsDesertMap ? 900 : 450;
+        int baseTemperature = IsDesertMap ? 960 : 450;
         _ground = new byte[PointsPerSide * PointsPerSide];
         _climate = new byte[PointsPerSide * PointsPerSide];
+        int points = PointsPerSide * PointsPerSide;
+        var temperatures = new int[points];
+        var moistures = new int[points];
         for (int row = 0; row < PointsPerSide; row++)
         {
             for (int column = 0; column < PointsPerSide; column++)
             {
                 int c = WrapPoint(column);
                 int r = WrapPoint(row);
-                // Climate borders wander: the field is warped and rough at several sizes, and a fine
-                // grain on top frays the border into tongues and islands rather than a line.
+                // Climate borders wander: the field is warped and rough at several sizes, and a
+                // light grain on top frays the border a little.
                 int temperature;
                 if (Wraps)
                 {
@@ -131,19 +134,38 @@ public sealed partial class SkirmishMap
                 else
                 {
                     // A normal map keeps one climate: green land with drier and lusher parts, or a desert.
-                    // Sand turning up in odd places away from the coast looked wrong.
+                    // Sand turning up in odd places away from the coast looked wrong, so a green map
+                    // never gets hot enough for sand (Devin: "little desert pockets").
                     temperature = baseTemperature + ((Fractal(temperatureSeed, c, r, 40) - 512) * 2 / 5);
                 }
 
-                temperature += (Noise(temperatureSeed + 13, c, r, 3) - 512) / 6;
-                int moisture = Fractal(moistureSeed, c, r, 26) + ((Noise(moistureSeed + 13, c, r, 3) - 512) / 6);
-                MapClimate climate = temperature < 250 ? MapClimate.Cold
-                    : temperature > 790 && moisture < 600 ? MapClimate.Desert
-                    : temperature > 640 ? MapClimate.Dry
-                    : MapClimate.Temperate;
+                temperature += (Noise(temperatureSeed + 13, c, r, 3) - 512) / 12;
+                if (!Wraps && !IsDesertMap)
+                {
+                    temperature = Math.Min(temperature, GreenMapHottest);
+                }
 
+                int index = (row * PointsPerSide) + column;
+                temperatures[index] = temperature;
+                moistures[index] = Fractal(moistureSeed, c, r, 26) + ((Noise(moistureSeed + 13, c, r, 3) - 512) / 12);
+                _climate[index] = (byte)ClimateOf(temperature, moistures[index]);
+            }
+        }
+
+        SmoothClimate();
+        for (int row = 0; row < PointsPerSide; row++)
+        {
+            for (int column = 0; column < PointsPerSide; column++)
+            {
+                int c = WrapPoint(column);
+                int r = WrapPoint(row);
+                int index = (row * PointsPerSide) + column;
+                var climate = (MapClimate)_climate[index];
+                int temperature = temperatures[index];
+                int moisture = moistures[index];
                 // Near a border the ground is in between: faded grass, or sand with grass in it.
-                MapGround? fringe = climate switch
+                // A point the smoothing moved into another climate takes that climate's middle ground.
+                MapGround? fringe = ClimateOf(temperature, moisture) != climate ? null : climate switch
                 {
                     MapClimate.Cold => temperature > 180 ? MapGround.GrassDying : null,
                     MapClimate.Temperate => temperature < 320 || temperature > 570 ? MapGround.GrassDying : null,
@@ -151,8 +173,6 @@ public sealed partial class SkirmishMap
                         : temperature > 720 && moisture < 680 ? MapGround.SandGrassy : null,
                     _ => temperature < 860 || moisture > 530 ? MapGround.SandGrassy : null,
                 };
-                int index = (row * PointsPerSide) + column;
-                _climate[index] = (byte)climate;
                 _ground[index] = (byte)PaintPoint(column, row, c, r, climate, fringe, paintSeed, detailSeed, seaSeed);
             }
         }
@@ -247,13 +267,14 @@ public sealed partial class SkirmishMap
             return MapGround.Shallows;
         }
 
-        if (height < WetSandTop)
+        bool shore = height < BeachTop && NearWater(column, row);
+        if (height < WetSandTop && shore)
         {
             // The strip the water laps: sand in every climate, so no sea-bed texture shows on dry land.
             return MapGround.SandWet;
         }
 
-        if (height < BeachTop)
+        if (shore)
         {
             return dry ? MapGround.SandWet : Noise(detailSeed, c, r, 7) > 512 ? MapGround.GrassBeach2 : MapGround.GrassBeach;
         }
@@ -263,9 +284,9 @@ public sealed partial class SkirmishMap
             return climate == MapClimate.Desert ? MapGround.SandBase : Noise(detailSeed, c, r, 5) > 560 ? MapGround.GrassBase2 : MapGround.GrassBase;
         }
 
-        if (height > 1500)
+        if (height > 1500 && DistanceToStart(column, row) > StartClearRadius)
         {
-            // Mountains are earth and rock, never sand, whatever the climate below.
+            // Mountains are earth and rock (a start levelled high up keeps its own ground), never sand, whatever the climate below.
             return climate is MapClimate.Desert or MapClimate.Dry || Noise(detailSeed + 29, c, r, 5) > 560
                 ? MapGround.GrassDirt
                 : height > 2200 ? MapGround.GrassRocks : MapGround.GrassDying;
@@ -304,6 +325,80 @@ public sealed partial class SkirmishMap
         };
         int value = Fractal(paintSeed, c, r, 14);
         return bases[Math.Clamp((value - 256) * bases.Length / 512, 0, bases.Length - 1)];
+    }
+
+    /// <summary>True when there is water within a few tiles: only there is low ground a beach (a dip inland stays grass).</summary>
+    private bool NearWater(int column, int row)
+    {
+        for (int reach = 1; reach <= 5; reach += 2)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int x = Wraps ? WrapPoint(column + (dx * reach)) : column + (dx * reach);
+                    int y = Wraps ? WrapPoint(row + (dy * reach)) : row + (dy * reach);
+                    if (x >= 0 && y >= 0 && x < PointsPerSide && y < PointsPerSide && GetHeight(x, y) < WaterSurface)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The hottest a green (not desert) map gets: dry grass, never sand.</summary>
+    private const int GreenMapHottest = 700;
+
+    private MapClimate ClimateOf(int temperature, int moisture) =>
+        temperature < 250 ? MapClimate.Cold
+        : temperature > 790 && moisture < (IsDesertMap ? 820 : 600) ? MapClimate.Desert
+        : temperature > 640 ? MapClimate.Dry
+        : MapClimate.Temperate;
+
+    /// <summary>
+    /// Blends the climates: each point takes the climate most of the points round it have, a few
+    /// times over, so no lone pocket of one climate is left inside another and borders run smooth.
+    /// </summary>
+    private void SmoothClimate()
+    {
+        var next = new byte[_climate.Length];
+        var counts = new int[8];
+        for (int pass = 0; pass < 3; pass++)
+        {
+            for (int row = 0; row < PointsPerSide; row++)
+            {
+                for (int column = 0; column < PointsPerSide; column++)
+                {
+                    Array.Clear(counts);
+                    for (int dy = -2; dy <= 2; dy++)
+                    {
+                        for (int dx = -2; dx <= 2; dx++)
+                        {
+                            int x = Wraps ? WrapPoint(column + dx) : Math.Clamp(column + dx, 0, PointsPerSide - 1);
+                            int y = Wraps ? WrapPoint(row + dy) : Math.Clamp(row + dy, 0, PointsPerSide - 1);
+                            counts[_climate[(y * PointsPerSide) + x] & 7]++;
+                        }
+                    }
+
+                    int index = (row * PointsPerSide) + column;
+                    int best = _climate[index];
+                    for (int kind = 0; kind < counts.Length; kind++)
+                    {
+                        if (counts[kind] > counts[best])
+                        {
+                            best = kind;
+                        }
+                    }
+
+                    next[index] = (byte)best;
+                }
+            }
+
+            Array.Copy(next, _climate, next.Length);
+        }
     }
 
     /// <summary>Rougher noise: three sizes of <see cref="Noise"/> added, the largest strongest.</summary>

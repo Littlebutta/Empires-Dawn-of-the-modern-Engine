@@ -526,6 +526,7 @@ public sealed partial class SimWorld
         _nodeLimit.Add(0);
         _nodeClaim.Add(-1);
         _nodeHome.Add(-1);
+        _nodeWater.Add(false);
         return _nodeKind.Count - 1;
     }
 
@@ -585,7 +586,8 @@ public sealed partial class SimWorld
         && (_nodeHome[node] < 0 || _alive[_nodeHome[node]])
         && (_nodeOwner[node] < 0 || _nodeOwner[node] == _owner[unit])
         && (_nodeLimit[node] == 0 || !HasValidClaim(node, unit))
-        && !IsNodeBlocked(node);
+        && !IsNodeBlocked(node)
+        && _nodeWater[node] == IsShip(unit);
 
     /// <summary>
     /// Plants the plots of a finished granary that are missing or used up. The first planting
@@ -708,6 +710,7 @@ public sealed partial class SimWorld
     {
         _siteKind.Add(onlyKind);
         _siteBuilding.Add(building);
+        _siteWater.Add(false);
         _siteOwner.Add(owner);
         position = WrapPoint(position);
         _siteX.Add(position.X);
@@ -845,9 +848,11 @@ public sealed partial class SimWorld
 
         StepMissiles();
         StepBombRuns();
+        StepTroopDrops();
         LandProjectiles();
         StepStorms();
         StepPowers();
+        StepWonders();
         PayIncomes();
         StepGates();
         SettleArrivedBuildings();
@@ -899,6 +904,9 @@ public sealed partial class SimWorld
         MixMissileState(Mix);
         MixHerdState(Mix);
         MixWeaponState(Mix);
+        MixParatrooperState(Mix);
+        MixHealerState(Mix);
+        MixWonderState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1059,6 +1067,9 @@ public sealed partial class SimWorld
                 case CommandType.Unload:
                     RunUnload(command);
                     break;
+                case CommandType.DropTroops:
+                    RunDropTroops(command);
+                    break;
                 case CommandType.DropOff:
                     OrderDropOff(command);
                     break;
@@ -1106,7 +1117,13 @@ public sealed partial class SimWorld
                 case CommandType.Attack:
                     foreach (int unit in command.UnitIds)
                     {
-                        if (IsAlive(unit)
+                        if (IsAlive(unit) && _owner[unit] == command.PlayerId && unit != command.TargetUnitId && IsAlive(command.TargetUnitId)
+                            && (_converterTypes.Contains(_typeId[unit]) || _healerTypes.Contains(_typeId[unit])) && _attackDamage[unit] <= 0)
+                        {
+                            // A priest sent at an enemy preaches to it; a healer sent to a friend tends it.
+                            OrderPriest(unit, command.TargetUnitId);
+                        }
+                        else if (IsAlive(unit)
                             && _owner[unit] == command.PlayerId
                             && _attackDamage[unit] > 0
                             && unit != command.TargetUnitId
@@ -1398,10 +1415,21 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
+        if (_healerTypes.Contains(_typeId[unit]) && HealStep(unit))
+        {
+            // Priests and medics tend the wounded first.
+            return;
+        }
+
         if (_converterTypes.Contains(_typeId[unit]))
         {
             // Monks preach instead of fighting.
             ConvertStep(unit);
+            return;
+        }
+
+        if (_healerTypes.Contains(_typeId[unit]))
+        {
             return;
         }
 
@@ -1593,7 +1621,7 @@ public sealed partial class SimWorld
         if (weapon is { Bomber: true } && IsAircraft(unit))
         {
             // Bombers let go of a stick of bombs that fall on whatever lies below.
-            if (!_bombRuns.ContainsKey(unit) && !_outOfBombs.Contains(unit))
+            if (!_bombRuns.ContainsKey(unit) && !_outOfBombs.Contains(unit) && MayStartBombPass(unit))
             {
                 StartBombRun(unit, target);
             }
@@ -1658,7 +1686,12 @@ public sealed partial class SimWorld
             Projectile shot = _projectiles[i];
             if (shot.ArriveTick <= Tick)
             {
-                if (shot.Dropped || shot.BlastRadius > Fix64.Zero)
+                if (shot.TroopType > 0)
+                {
+                    // A paratrooper touches down.
+                    LandTrooper(shot);
+                }
+                else if (shot.Dropped || shot.BlastRadius > Fix64.Zero)
                 {
                     // Bombs burst where they fall; shells with a blast burst on their target, or where it stood.
                     bool hit = !shot.Dropped && _alive[shot.Target] && !Misses(shot);
@@ -2349,7 +2382,7 @@ public sealed partial class SimWorld
         }
 
         UnitType type = _unitTypes[queue[0]];
-        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? Math.Max(1, type.TrainTicks) : _trainProgress[unit] + 1;
+        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? Math.Max(1, type.TrainTicks) : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
         if (_trainProgress[unit] < type.TrainTicks)
         {
             return;
@@ -2583,9 +2616,10 @@ public sealed partial class SimWorld
         int cellX = Grid.WrapX(spotX.FloorToInt());
         int cellY = Grid.WrapY(spotY.FloorToInt());
         FixVector2 centre = NavGrid.CellCenter(cellX, cellY);
-        bool spotUsable = Grid.IsWalkable(cellX, cellY)
+        NavGrid grid = GridOf(unit);
+        bool spotUsable = grid.IsWalkable(cellX, cellY)
             && new FixVector2(DeltaX(x, centre.X), DeltaY(y, centre.Y)).Length <= reach
-            && Grid.GetRegion(cellX, cellY) == Grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+            && grid.GetRegion(cellX, cellY) == grid.GetRegion(_x[unit].FloorToInt(), _y[unit].FloorToInt());
         if (!spotUsable)
         {
             return WalkWithin(unit, x, y, reach);
@@ -2681,6 +2715,7 @@ public sealed partial class SimWorld
     /// <summary>True when a drop-off site belongs to the unit's owner, takes what it carries and still stands.</summary>
     private bool IsOpenDropSite(int site, int unit) =>
         _siteOwner[site] == _owner[unit]
+        && _siteWater[site] == IsShip(unit)
         && (_siteKind[site] < 0 || _siteKind[site] == _carryKind[unit])
         && (_siteBuilding[site] < 0 || (_alive[_siteBuilding[site]] && _buildLeft[_siteBuilding[site]] == 0));
 
@@ -2692,6 +2727,11 @@ public sealed partial class SimWorld
             if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _carryAmount[unit] <= 0)
             {
                 continue;
+            }
+
+            if (IsShip(unit))
+            {
+                OpenDocks(_owner[unit]);
             }
 
             for (int site = 0; site < _siteOwner.Count; site++)
@@ -2732,11 +2772,17 @@ public sealed partial class SimWorld
 
     private int FindDropSite(int unit)
     {
+        if (IsShip(unit))
+        {
+            OpenDocks(_owner[unit]);
+        }
+
         Fix64 best = Fix64.Zero;
         int found = -1;
         for (int site = 0; site < _siteOwner.Count; site++)
         {
             if (_siteOwner[site] != _owner[unit]
+                || _siteWater[site] != IsShip(unit)
                 || (_siteKind[site] >= 0 && _siteKind[site] != _carryKind[unit])
                 || (_siteBuilding[site] >= 0 && !_alive[_siteBuilding[site]]))
             {

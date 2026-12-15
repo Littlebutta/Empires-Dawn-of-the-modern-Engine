@@ -35,7 +35,7 @@ public partial class TerrainView
     public GameSounds? Sounds { get; set; }
 
     /// <summary>The names a unit's voice lines may have, for "s" (selected), "c" (ordered) or "d" (dying).</summary>
-    private static List<string> VoiceNames(SceneryModel model, string kind)
+    private List<string> VoiceNames(SceneryModel model, string kind)
     {
         var names = new List<string>();
         foreach ((string tag, string voice) in NationVoices)
@@ -45,13 +45,69 @@ public partial class TerrainView
                 continue;
             }
 
-            string unit = model.Name[..model.Name.IndexOf('(', StringComparison.Ordinal)].Trim().Replace(" ", string.Empty).ToLowerInvariant();
-            names.Add($"{voice}_{unit}_{kind}1");
-            names.Add($"{voice}_{unit}_{kind}2");
+            if (VoiceStem(model.Name, voice) is { } stem)
+            {
+                for (int i = 1; i <= 3; i++)
+                {
+                    names.Add($"{voice}_{stem}_{kind}{i}");
+                }
+
+                if (kind == "c")
+                {
+                    names.Add($"{voice}_{stem}_sp");
+                }
+
+                names.RemoveAll(name => Sounds?.Has(name) != true);
+            }
+
             break;
         }
 
         return names;
+    }
+
+    private readonly Dictionary<string, string?> _voiceStemOf = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Which voice lines a unit speaks: the longest unit name among the nation's voice files that
+    /// its own name holds ("Inf06 - Longbowman (English)" speaks the "longbow" lines, "Pri06 -
+    /// Priest (English)" the "priest" ones); null when none fits.
+    /// </summary>
+    private string? VoiceStem(string unitName, string voice)
+    {
+        string key = voice + "|" + unitName;
+        if (_voiceStemOf.TryGetValue(key, out string? known))
+        {
+            return known;
+        }
+
+        int dash = unitName.IndexOf(" - ", StringComparison.Ordinal);
+        int bracket = unitName.IndexOf('(', StringComparison.Ordinal);
+        string core = unitName[(dash >= 0 ? dash + 3 : 0)..(bracket > dash + 3 ? bracket : unitName.Length)];
+        var letters = new System.Text.StringBuilder();
+        foreach (char c in core)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                letters.Append(char.ToLowerInvariant(c));
+            }
+        }
+
+        string plain = letters.ToString();
+        string? best = null;
+        if (Sounds is not null && plain.Length > 0)
+        {
+            foreach (string stem in Sounds.VoiceStems(voice))
+            {
+                if (stem.Length >= 3 && plain.Contains(stem, StringComparison.Ordinal) && (best is null || stem.Length > best.Length))
+                {
+                    best = stem;
+                }
+            }
+        }
+
+        _voiceStemOf[key] = best;
+        return best;
     }
 
     /// <summary>How loud something at a tile is for the camera: 1 at the centre of the view, 0 out of earshot.</summary>
@@ -254,7 +310,7 @@ public partial class TerrainView
             sounds = shotName.Contains("Crossbow", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Bolt", StringComparison.OrdinalIgnoreCase) ? CrossbowSounds
                 : shotName.Contains("Arrow", StringComparison.OrdinalIgnoreCase) ? ArrowSounds
                 : shotName.Contains("Stone", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Rock", StringComparison.OrdinalIgnoreCase) ? StoneSounds
-                : ship ? ShipGunSounds
+                : ship && !shotName.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase) && System.Linq.Enumerable.Any(ShipGunSounds, name => Sounds.Has(name)) ? ShipGunSounds
                 : shotName.Contains("Cannon", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Shell", StringComparison.OrdinalIgnoreCase) ? CannonSounds
                 : Array.Empty<string>();
         }
@@ -279,8 +335,14 @@ public partial class TerrainView
             return;
         }
 
-        unit.AttackSoundTick = started;
         IReadOnlyList<string> sounds = unit.Group.Model.AttackSounds;
+        if (!System.Linq.Enumerable.Any(sounds, name => Sounds.Has(name)))
+        {
+            // No weapon sound of its own in the install (a ship's guns): the shot's sound is heard as it leaves.
+            return;
+        }
+
+        unit.AttackSoundTick = started;
         float loudness = Loudness(unit.Current);
         if (sounds.Count > 0 && loudness > 0.01f)
         {

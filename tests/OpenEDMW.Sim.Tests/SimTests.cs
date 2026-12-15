@@ -393,11 +393,17 @@ public class SimTests
             Assert.False(map.IsCliff(x, y));
         }
 
-        // Nothing is placed in the sea or on a cliff.
+        // Nothing but fish is placed in the sea, fish only there, and nothing on a cliff.
         foreach (MapObject item in map.Objects)
         {
             int column = item.X.FloorToInt();
             int row = item.Y.FloorToInt();
+            if (item.Kind == MapObjectKind.Fish)
+            {
+                Assert.True(map.GetHeight(column, row) < 0, $"Fish at {column},{row} is on land");
+                continue;
+            }
+
             Assert.True(map.GetHeight(column, row) > 0, $"{item.Kind} at {column},{row} is under water");
             Assert.False(map.IsCliff(column, row));
         }
@@ -442,7 +448,8 @@ public class SimTests
 
             foreach (MapObject item in map.Objects)
             {
-                Assert.True(map.GetHeight(item.X.FloorToInt(), item.Y.FloorToInt()) > 0, $"seed {seed}: {item.Kind} under water");
+                int height = map.GetHeight(item.X.FloorToInt(), item.Y.FloorToInt());
+                Assert.True(item.Kind == MapObjectKind.Fish ? height < 0 : height > 0, $"seed {seed}: {item.Kind} on the wrong side of the shore");
             }
 
             Assert.Equal(4, map.Objects.Count(o => o.Kind == MapObjectKind.TownCenter));

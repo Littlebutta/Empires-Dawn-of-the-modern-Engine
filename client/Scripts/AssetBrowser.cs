@@ -146,6 +146,7 @@ public partial class AssetBrowser : Control
         _music.Action = _terrainView.BattleIntensity();
         UpdateMenuMusic();
         PollNetwork();
+        HdTextures.Poll();
     }
 
     public override void _ExitTree()
@@ -346,6 +347,7 @@ public partial class AssetBrowser : Control
         _objectsById = null;
         _graphics = null;
         _textureCache.Clear();
+        HdTextures.Clear();
         _fileSystem?.Dispose();
         _fileSystem = fileSystem;
         _install = install;
@@ -689,6 +691,7 @@ public partial class AssetBrowser : Control
                         Housing = item.Housing,
                         Flies = item.Flies,
                         FuelSeconds = item.FuelSeconds,
+                        ShotsPerAttack = Math.Max(1, item.ShotsPerAttack),
                         ModeChangeId = item.ModeChangeId,
                         ModelFile = System.IO.Path.GetFileNameWithoutExtension(modelPath),
                     };
@@ -869,7 +872,13 @@ public partial class AssetBrowser : Control
                 DecodedImage image = candidate.EndsWith(".sst", StringComparison.Ordinal)
                     ? SstTexture.Read(data).Image
                     : TgaDecoder.Decode(data);
-                result = GodotAssetConverter.ToTexture(image);
+                Image original = Image.CreateFromData(image.Width, image.Height, false, Image.Format.Rgba8, image.Rgba);
+                original.GenerateMipmaps();
+                ImageTexture texture = ImageTexture.CreateFromImage(original);
+                // World textures get an enlarged copy for the HD look (made on this computer from the install).
+                HdTextures.Track(name, texture, original);
+
+                result = texture;
                 break;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException)
@@ -1250,6 +1259,25 @@ public partial class AssetBrowser : Control
                 null,
                 TestNations(),
                 globe: (GetArgument("--globe") is not null));
+        if (skirmishRequested && GetArgument("--second-skirmish=") is { } second)
+        {
+            // Check of leaving a match and starting another: tiles,players,seed,type,seconds[,globe].
+            string[] next = second.Split(',');
+            if (next.Length >= 5 && int.TryParse(next[0], out int nextTiles) && int.TryParse(next[1], out int nextPlayers)
+                && int.TryParse(next[2], out int nextSeed) && Enum.TryParse(next[3], ignoreCase: true, out SkirmishMapType nextType)
+                && double.TryParse(next[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double after))
+            {
+                bool nextGlobe = next.Length > 5 && next[5] == "globe";
+                GetTree().CreateTimer(after).Timeout += () =>
+                {
+                    LeaveMultiplayer();
+                    ShowMenu();
+                    _originalMenu?.ShowForm("Main Menu Screen");
+                    GD.Print($"Second skirmish: {StartSkirmish(nextGlobe ? SkirmishMap.GlobeSide(nextTiles) : nextTiles, nextPlayers, nextSeed, nextType, null, TestNations(), globe: nextGlobe)}");
+                };
+            }
+        }
+
         if (select is null && screenshot is null && !skirmishRequested)
         {
             return;
@@ -1447,6 +1475,7 @@ public partial class AssetBrowser : Control
         int frames = int.TryParse(frameText, out int parsed) ? parsed : 20;
         string[] blast = (GetArgument("--hd-blast=") ?? string.Empty).Split(',');
         string[] effectTest = (GetArgument("--play-effect=") ?? string.Empty).Split(',');
+        int burstEvery = int.TryParse(GetArgument("--burst-every="), out int every) ? every : 0;
         for (int i = 0; i < frames; i++)
         {
             if (blast.Length >= 3 && i == Math.Max(0, frames - (blast.Length > 3 && int.TryParse(blast[3], out int before) ? before : 15))
@@ -1467,6 +1496,13 @@ public partial class AssetBrowser : Control
             }
 
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (screenshot is not null && burstEvery > 0 && i > 0 && i % burstEvery == 0)
+            {
+                // A row of pictures while the check runs (shots in flight, blasts as they grow and fade).
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                string burstPath = screenshot.Replace(".png", $"_{i:0000}.png", StringComparison.OrdinalIgnoreCase);
+                GetViewport().GetTexture().GetImage().SavePng(burstPath);
+            }
         }
 
         if (gatherTest || playTest.Length == 3 || skirmishRequested)

@@ -142,6 +142,9 @@ public enum CommandType
     /// <summary>Sail transports to the shore nearest the target point and put their passengers on land there.</summary>
     Unload = 32,
 
+    /// <summary>Paratrooper planes fly to the target point and drop their soldiers there, once.</summary>
+    DropTroops = 33,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
@@ -166,7 +169,7 @@ public enum CivPowers
     /// <summary>No powers.</summary>
     None = 0,
 
-    /// <summary>England, Masons Guild: placed buildings go up on their own, more slowly than with builders.</summary>
+    /// <summary>England, Masons Guild: buildings a worker has started go up on their own, more slowly than with builders.</summary>
     MasonsGuild = 1 << 0,
 
     /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own.</summary>
@@ -250,6 +253,37 @@ public enum PowerKind
 
     /// <summary>Franks: the chosen peasants join the militia and become infantrymen.</summary>
     Militia = 6,
+
+    /// <summary>
+    /// Paratrooper planes (not a nation power): the button that waits for a click on the map;
+    /// the client then orders <see cref="CommandType.DropTroops"/> there.
+    /// </summary>
+    Paratroopers = 7,
+
+    /// <summary>The Lincoln Memorial calls in a paratroop drop at <c>Target</c>; <c>UnitIds</c> hold the wonder.</summary>
+    WonderDrop = 8,
+}
+
+/// <summary>What a modern nation's wonder does for its owner (the help text of each wonder's tech entry).</summary>
+public enum WonderKind
+{
+    /// <summary>No wonder power.</summary>
+    None = 0,
+
+    /// <summary>USA, Lincoln Memorial: call in a paratroop drop anywhere on the map that is visible.</summary>
+    LincolnMemorial = 1,
+
+    /// <summary>UK, Trafalgar Square: full map visibility and reduced training time for all units.</summary>
+    TrafalgarSquare = 2,
+
+    /// <summary>Russia, the Kremlin: recruits new troops or manufactures new weapons to replace those lost in battle.</summary>
+    Kremlin = 3,
+
+    /// <summary>Germany, Brandenburg Gate: automatically generates gold over time.</summary>
+    BrandenburgGate = 4,
+
+    /// <summary>France, Notre Dame: periodically generates classified projects.</summary>
+    NotreDame = 5,
 }
 
 /// <summary>What a classified project does when it is used.</summary>
@@ -638,6 +672,9 @@ public readonly record struct Projectile(int Shooter, int Target, int Type, FixV
 
     /// <summary>Player who fired it; the blast spares that player and its allies.</summary>
     public int Owner { get; init; }
+
+    /// <summary>For a paratrooper under his parachute: the unit type that lands; 0 for any other shot.</summary>
+    public int TroopType { get; init; }
 }
 
 /// <summary>

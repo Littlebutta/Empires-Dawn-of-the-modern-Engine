@@ -64,7 +64,7 @@ public sealed partial class SimWorld
         _innovated.TryGetValue((player, typeId), out int kind) ? (InnovationKind)kind : null;
 
     /// <summary>The group a node's gatherers belong to for gather-rate technologies.</summary>
-    public GatherGroup GetGatherGroup(int nodeId) => (ResourceKind)_nodeKind[nodeId] switch
+    public GatherGroup GetGatherGroup(int nodeId) => _nodeWater[nodeId] ? GatherGroup.Fish : (ResourceKind)_nodeKind[nodeId] switch
     {
         ResourceKind.Wood => GatherGroup.Wood,
         ResourceKind.Gold => GatherGroup.Gold,

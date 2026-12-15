@@ -120,6 +120,22 @@ public partial class TerrainView
     /// <summary>Old looks that were replaced when their owner became another nation.</summary>
     private readonly HashSet<(PlacedGroup Group, int Index)> _retired = new();
 
+    private Nation? _humanNation;
+
+    /// <summary>The wave file of a nation's epoch-up announcement (the game's "Q Epoch Up (...)" sounds).</summary>
+    private static string AdvancedAnnouncement(Nation? nation) => (nation?.Name switch
+    {
+        "Franks" => "fr",
+        "China" => "c",
+        "Korea" => "k",
+        "United Kingdom" => "b",
+        "United States" => "us",
+        "France" => "f",
+        "Germany" => "g",
+        "Russia" => "r",
+        _ => "e",
+    }) + "_civadvanced.wav";
+
     /// <summary>Tells the owner when the human player has moved on to another epoch.</summary>
     private void WatchEpoch()
     {
@@ -135,24 +151,33 @@ public partial class TerrainView
             _shownEpoch = epoch;
             if (!first)
             {
+                Nation? now = PlayerNations is not null && PlayerNations.TryGetValue(_humanPlayer, out Nation? begun) ? begun : null;
                 if (_humanAdvance is { Becomes: { } nation } advance && advance.FromEpoch + 1 == epoch)
                 {
                     NationChanged?.Invoke(nation);
+                    _humanNation = nation;
                 }
                 else if (_startNation is { } started)
                 {
                     NationChanged?.Invoke(started);
+                    _humanNation = started;
                 }
 
                 _startNation = null;
 
                 _humanAdvance = null;
                 EpochChanged?.Invoke(epoch);
+
+                // The nation's own herald: "We have advanced to a new epoch!" (dbsounds "Q Epoch Up").
+                Sounds?.PlayWave(AdvancedAnnouncement(_humanNation ?? now));
             }
         }
     }
     private Func<int, SceneryModel?>? _resolveScenery;
     private int _placingType = -1;
+
+    /// <summary>How many sites were laid with Shift held since this placing began.</summary>
+    private int _queuedPlacements;
     private MeshInstance3D? _ghost;
     private StandardMaterial3D? _ghostMaterial;
     private Node3D? _ghostModel;
@@ -338,6 +363,7 @@ public partial class TerrainView
     {
         bool was = _placingType >= 0;
         _placingType = -1;
+        _queuedPlacements = 0;
         if (_ghost is not null && IsInstanceValid(_ghost))
         {
             _ghost.QueueFree();
@@ -369,6 +395,7 @@ public partial class TerrainView
         _wallSets.Clear();
         _wallSetOfGate.Clear();
         _shownEpoch = -1;
+        _humanNation = null;
         _humanAdvance = null;
         if (ProductionLookup is null || _resolveScenery is null)
         {
@@ -427,6 +454,11 @@ public partial class TerrainView
                     // The Korean Falcon flies like a plane but never tires or lands.
                     world.DefineTirelessFlyer(item.TypeId);
                 }
+
+                if (IsParatrooperPlane(model))
+                {
+                    world.DefineParatroopers(item.TypeId, model.ShotsPerAttack);
+                }
             }
 
             if (IsShipModel(model))
@@ -450,10 +482,22 @@ public partial class TerrainView
             }
 
             DefineOtherMode(world, item, model, unitTypes);
-            if (model.Name.Contains("Monk", StringComparison.OrdinalIgnoreCase))
+            if (IsPriestModel(model))
+            {
+                // Priests (England's Vicar among them) heal their side's wounded and preach to
+                // enemies to win them over, carrying no weapon.
+                world.DefineHealerType(item.TypeId);
+                world.DefineConverterType(item.TypeId);
+            }
+            else if (model.Name.Contains("Monk", StringComparison.OrdinalIgnoreCase) && model.Attack <= 0)
             {
                 // Monks convert enemies instead of fighting them (the manual's Korean Monk).
                 world.DefineConverterType(item.TypeId);
+            }
+            else if (IsMedicModel(model))
+            {
+                // Medics and doctors tend the wounded.
+                world.DefineHealerType(item.TypeId);
             }
         }
 
@@ -547,7 +591,7 @@ public partial class TerrainView
                         continue;
                     }
 
-                    bool gathers = model.FamilyId == CitizenFamily;
+                    bool gathers = model.FamilyId == CitizenFamily || IsFishingBoat(model);
                     DefineMovingUnit(item, model, maker, gathers);
 
                     items.Add(item);
@@ -677,6 +721,7 @@ public partial class TerrainView
                 if (model.Name.Contains("Wonder", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineWonder(item.TypeId);
+                    DefineWonderPower(world, item.TypeId, model);
                 }
 
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
@@ -1374,6 +1419,14 @@ public partial class TerrainView
         }
 
         int[] builders = SelectedBuilders();
+        if (!button.ShiftPressed && _queuedPlacements > 0)
+        {
+            // After a row of Shift-placed sites a plain click lays no more: the workers are let go
+            // to work through their list.
+            LetBuildersGo(builders);
+            return true;
+        }
+
         if (builders.Length == 0 || !TryPickGround(button.Position, out Vector2 tile))
         {
             CancelPlacing();
@@ -1389,12 +1442,27 @@ public partial class TerrainView
         // With Shift held the builders take the new site after the ones they already have.
         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, button.ShiftPressed ? CommandType.QueueBuild : CommandType.Build, builders, spot, _placingType));
         PlayOrderSound();
-        if (!button.ShiftPressed)
+        if (button.ShiftPressed)
         {
-            CancelPlacing();
+            _queuedPlacements++;
+        }
+        else
+        {
+            // One site placed: the worker is left to it and the selection cleared (Devin).
+            LetBuildersGo(builders);
         }
 
         return true;
+    }
+
+    /// <summary>Ends placing and takes the builders out of the selection, so they are left to their work.</summary>
+    private void LetBuildersGo(int[] builders)
+    {
+        CancelPlacing();
+        foreach (int builder in builders)
+        {
+            _selected.Remove(builder);
+        }
     }
 
     /// <summary>
@@ -1601,6 +1669,50 @@ public partial class TerrainView
         return open >= 0 && close > open + 1 && close == name.TrimEnd().Length - 1 ? name[(open + 1)..close].Trim() : null;
     }
 
+    /// <summary>"Paratrooper Bomber (Wonder USA)": the plane the Lincoln Memorial calls in.</summary>
+    private const int WonderPlaneType = 979;
+
+    /// <summary>What each modern nation's wonder does, by the nation in its name ("b  Wonder (USA)").</summary>
+    private void DefineWonderPower(SimWorld world, int typeId, SceneryModel model)
+    {
+        WonderKind kind = model.Name switch
+        {
+            string name when name.Contains("(USA)", StringComparison.Ordinal) => WonderKind.LincolnMemorial,
+            string name when name.Contains("(UK)", StringComparison.Ordinal) => WonderKind.TrafalgarSquare,
+            string name when name.Contains("(RUS)", StringComparison.Ordinal) => WonderKind.Kremlin,
+            string name when name.Contains("(GER)", StringComparison.Ordinal) => WonderKind.BrandenburgGate,
+            string name when name.Contains("(FRE)", StringComparison.Ordinal) => WonderKind.NotreDame,
+            _ => WonderKind.None,
+        };
+        if (kind == WonderKind.None)
+        {
+            return;
+        }
+
+        world.DefineWonderPower(typeId, kind);
+        if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
+        {
+            world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);
+            world.DefineParatroopers(WonderPlaneType, plane.ShotsPerAttack);
+            world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
+        }
+    }
+
+    /// <summary>A plane whose "shot" is a soldier under a parachute: the C-47 Skytrain and its like.</summary>
+    private bool IsParatrooperPlane(SceneryModel model) =>
+        model.Flies && model.ProjectileId > 0 && _resolveScenery?.Invoke(model.ProjectileId) is { } shot
+        && shot.Name.Contains("Parachute", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A priest: the "Pri" units of the table and England's Vicar.</summary>
+    private static bool IsPriestModel(SceneryModel model) =>
+        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
+        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A medic or doctor: heals, does not convert.</summary>
+    private static bool IsMedicModel(SceneryModel model) =>
+        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
+        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase));
+
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);
 
@@ -1667,11 +1779,13 @@ public partial class TerrainView
             {
                 _retired.Add((old.Group, old.Index));
                 resized.Add(old.Group);
-                group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, before.X, before.Y, before.Z, before.Angle, true, owner));
+                // A building that rolled about as a wagon (China's) settles square to the map.
+                float angle = _world.IsMobileBuilding(id) || IsMobileBuildingModel(old.Group.Model) ? 0f : before.Angle;
+                group.Items.Add(new ScenarioObject(typeId, 1_000_000 + id, before.X, before.Y, before.Z, angle, true, owner));
                 resized.Add(group);
                 _playUnits[id] = new PlayUnit
                 {
-                    Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = old.Yaw, Building = true, Trained = true, TypeId = typeId, Owner = owner,
+                    Group = group, Index = group.Items.Count - 1, Previous = old.Previous, Current = at, Yaw = angle, Building = true, Trained = true, TypeId = typeId, Owner = owner,
                 };
                 continue;
             }

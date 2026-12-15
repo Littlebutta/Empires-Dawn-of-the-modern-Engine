@@ -95,6 +95,17 @@ public partial class TerrainView
             return "cur_xpointerbuild";
         }
 
+        if (_aimingPower is { } aiming)
+        {
+            // A power that goes where the player clicks: the game's own pointer for it.
+            return aiming switch
+            {
+                PowerKind.SecretService => "cur_xpointercalamity",
+                PowerKind.Paratroopers or PowerKind.WonderDrop => "cur_xparatrooperdrop",
+                _ => "cur_xmove",
+            };
+        }
+
         if (_selected.Count == 0 || !_world.IsAlive(_selected[0]) || _world.GetOwner(_selected[0]) != _humanPlayer)
         {
             return PlainPointer;
@@ -123,14 +134,37 @@ public partial class TerrainView
             return "cur_xpointerbuild";
         }
 
+        if (own >= 0 && _world.GetTransportCapacity(own) > 0
+            && _selected.Exists(id => id != own && !_playUnits[id].Building && !_world.IsShip(id) && !_world.IsAircraft(id)))
+        {
+            // Land units over their own transport: a right-click puts them on board.
+            return "cur_xtransportload";
+        }
+
+        if (own >= 0 && _world.IsAirbase(own) && !_world.IsUnderConstruction(own) && _selected.Exists(_world.IsAircraft))
+        {
+            // Planes over their own airport (or carrier): a right-click lands them there.
+            return "cur_xgarrison";
+        }
+
         if (fighter && PickUnit(mouse, ownOnly: false, othersOnly: true) >= 0)
         {
             return "cur_xpointerattack";
         }
 
         int node = gatherer && own < 0 ? PickNode(mouse) : -1;
-        if (node >= 0)
+        if (node >= 0 && _selected.Exists(id => _world.MayGather(id, node)))
         {
+            if (_world.IsWaterNode(node))
+            {
+                return "cur_xpointerfishing";
+            }
+
+            if (_world.IsFarmPlot(node))
+            {
+                return "cur_xpointerfarm";
+            }
+
             return _world.GetNodeKind(node) switch
             {
                 ResourceKind.Wood => "cur_xpointerwood",
@@ -139,8 +173,24 @@ public partial class TerrainView
             };
         }
 
+        if (own < 0 && TransportsCanUnloadAt(mouse))
+        {
+            return "cur_xtransportunload";
+        }
+
         return PlainPointer;
     }
+    /// <summary>Whether selected transports of the player carry someone and the mouse is on land they could put them on.</summary>
+    private bool TransportsCanUnloadAt(Vector2 mouse)
+    {
+        if (_world is null || !_selected.Exists(id => _world.GetTransportCapacity(id) > 0 && _world.GetPassengers(id).Count > 0))
+        {
+            return false;
+        }
+
+        return TryPickGround(mouse, out Vector2 tile) && _world.Grid.IsWalkable(Mathf.FloorToInt(tile.X), Mathf.FloorToInt(tile.Y));
+    }
+
     /// <summary>
     /// The pop-up for what is under the mouse on the map, as in the original: a tree, mine or
     /// bush gives its name and what is left in it; a unit or building its name and health.

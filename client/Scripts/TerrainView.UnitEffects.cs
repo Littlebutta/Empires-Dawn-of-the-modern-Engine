@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using OpenEDMW.Assets.Effects;
 using OpenEDMW.Assets.Models;
 using OpenEDMW.Assets.Units;
 
@@ -18,6 +19,7 @@ public partial class TerrainView
     // Event numbers in the unit files (the effect list of a .udf).
     private const int FxAnimation = 0;
     private const int FxFire = 1;
+    private const int FxConverting = 3;
     private const int FxLand = 4;
     private const int FxWater = 5;
     private const int FxAlways = 6;
@@ -51,7 +53,13 @@ public partial class TerrainView
 
         /// <summary>Lasting effects running for the unit: entry index in its list to the loop's handle.</summary>
         public readonly Dictionary<int, int> Loops = new();
+
+        /// <summary>When each lasting effect last made its sound (effect clock), so a loop that stops and starts again is not heard each time.</summary>
+        public readonly Dictionary<int, float> Heard = new();
     }
+
+    /// <summary>Seconds before a lasting effect of a unit may be heard again when it starts anew.</summary>
+    private const float LastingSoundRest = 30f;
 
     private readonly Dictionary<int, UnitFx> _unitFx = new();
     private readonly Dictionary<(CemModel Model, string Tag), (Transform3D PartLocal, Vector3 Point, bool OnTurret)?> _tagPoints = new();
@@ -179,7 +187,8 @@ public partial class TerrainView
     {
         IReadOnlyList<UnitEffect> effects = unit.Group.Model.Effects;
         bool water = InWater(unit.Current);
-        bool falls = !unit.Building && _world!.IsAircraft(id);
+        // A plane's crash plays where it comes down (DrawFallingPlane); a falcon or a balloon falls where it is.
+        bool falls = !unit.Building && _world!.IsAircraft(id) && (!_world.IsPlane(id) || IsFalconModel(unit.Group.Model));
         foreach (UnitEffect effect in effects)
         {
             bool play = effect.Event == FxDeath
@@ -190,6 +199,37 @@ public partial class TerrainView
                 (Vector3 at, Basis facing) = EffectPlace(unit, effect.TagPoint, upright: true);
                 PlayEffect(effect.Name, at, facing, EffectScale(unit, effect));
             }
+        }
+    }
+
+    /// <summary>A shot-down plane meets the ground or the sea: its unit file's crash effect there, and the blast's light.</summary>
+    private void PlayCrashEffects(PlayUnit unit, Vector3 at, bool water)
+    {
+        bool any = false;
+        foreach (UnitEffect effect in unit.Group.Model.Effects)
+        {
+            if (effect.Event == (water ? FxWater : FxLand))
+            {
+                any |= PlayEffect(effect.Name, at, new Basis(Vector3.Up, unit.Yaw), Math.Max(effect.Scale, 0.5f));
+            }
+        }
+
+        if (!any && !water)
+        {
+            ShowExplosion(at, 1.5f);
+        }
+        else if (!water)
+        {
+            HdExplosion(at, 2f);
+        }
+
+        if (!water && Sounds is not null && Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)) is > 0.01f and float loud)
+        {
+            Sounds.PlayAny(MediumBlastSounds, loud);
+        }
+        else if (water)
+        {
+            Sounds?.Play("exp-water", Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)));
         }
     }
 
@@ -211,6 +251,8 @@ public partial class TerrainView
                 FxGrounding => unit.Building && !building,
                 FxFinished => !building,
                 FxWorking => world.Working,
+                // A priest or monk preaching to win an enemy over.
+                FxConverting => !unit.Building && _world!.GetConvertProgressPermille(id) > 0,
                 FxMoveLand => moving && !water && !IsDrawnTrack(effect.Name),
                 FxMoveWater => moving && water,
                 // A building catches fire window by window as it is knocked down.
@@ -226,10 +268,15 @@ public partial class TerrainView
             if (want && !running)
             {
                 (Vector3 at, Basis facing) = EffectPlace(unit, effect.TagPoint, upright: true);
-                int started = StartEffectLoop(effect.Name, at, facing, EffectScale(unit, effect));
+                bool heard = fx.Heard.TryGetValue(i, out float when) && _effectClock - when < LastingSoundRest;
+                int started = StartEffectLoop(effect.Name, at, facing, EffectScale(unit, effect), silent: heard);
                 if (started > 0)
                 {
                     fx.Loops[i] = started;
+                    if (!heard)
+                    {
+                        fx.Heard[i] = _effectClock;
+                    }
                 }
             }
             else if (!want && running)
@@ -417,7 +464,7 @@ public partial class TerrainView
     /// and its "death" ones), true when it had any. The B-29's atomic bomb brings its mushroom cloud
     /// this way, with the game's own sound.
     /// </summary>
-    private bool PlayImpactEffects(int typeId, Vector3 at, float blastSize)
+    private bool PlayImpactEffects(int typeId, Vector3 at, float blastSize, bool onDeck = false)
     {
         if (_resolveScenery?.Invoke(typeId) is not { } model || model.Effects.Count == 0)
         {
@@ -430,30 +477,30 @@ public partial class TerrainView
             return true;
         }
 
-        bool water = InWater(tile);
+        bool water = InWater(tile) && !onDeck;
         int surface = water ? FxWater : FxLand;
         var played = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool any = false;
         bool nuke = false;
-        float ground = GroundHeight(tile.X, tile.Y);
+        bool sounded = false;
+        float ground = GroundHeight(tile.X, tile.Y) + (onDeck ? DeckHeight : 0f);
         var floor = new Vector3(at.X, ground, at.Z);
         foreach (UnitEffect effect in model.Effects)
         {
-            if (effect.Event == surface && played.Add(effect.Name))
+            // Land or water first, then the death effects, unless the same one already played.
+            if ((effect.Event == surface || effect.Event == FxDeath) && played.Add(effect.Name))
             {
-                any |= PlayEffect(effect.Name, floor, Basis.Identity, effect.Scale);
-                nuke |= effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
+                bool atomic = effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
+                float scale = atomic ? effect.Scale : ImpactScale(effect.Name, effect.Scale, blastSize);
+                any |= PlayEffect(effect.Name, floor, Basis.Identity, scale);
+                nuke |= atomic;
+                sounded |= EffectHasSound(effect.Name);
             }
         }
 
-        foreach (UnitEffect effect in model.Effects)
+        if (any && !sounded && !nuke)
         {
-            // Death effects too, unless the same one already played for the ground or the water.
-            if (effect.Event == FxDeath && played.Add(effect.Name))
-            {
-                any |= PlayEffect(effect.Name, floor, Basis.Identity, effect.Scale);
-                nuke |= effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
-            }
+            PlayImpactSound(model.Name, water, blastSize, at);
         }
 
         if (any && blastSize > 0f)
@@ -467,6 +514,106 @@ public partial class TerrainView
         }
 
         return any;
+    }
+
+    /// <summary>
+    /// The scale an impact effect is drawn at. The unit files' numbers (a trebuchet stone's dust at
+    /// 80, a tower's cannon ball at 10) would spread their smoke over the whole screen as this
+    /// player draws them, so the effect is held to the size of the shot's blast: its largest
+    /// picture spans at most about twice the blast (at least a tile and a half).
+    /// </summary>
+    private float ImpactScale(string effectName, float fileScale, float blastSize)
+    {
+        float largest = LargestPicture(effectName);
+        if (largest <= 0f)
+        {
+            return fileScale;
+        }
+
+        float span = Math.Max(1.5f, 2f * Math.Max(blastSize, 0.6f));
+        return Math.Min(fileScale, span / largest);
+    }
+
+    /// <summary>The largest size any picture of an effect grows to at scale 1; 0 when it draws nothing.</summary>
+    private float LargestPicture(string effectName)
+    {
+        if (_largestPicture.TryGetValue(effectName, out float known))
+        {
+            return known;
+        }
+
+        float largest = 0f;
+        if (EffectFile(effectName)?.Root is { } root)
+        {
+            foreach (EffectNode node in root.Descendants())
+            {
+                if (node.Draws)
+                {
+                    largest = Math.Max(largest, Math.Max(node.SizeStart, node.SizeEnd));
+                }
+            }
+        }
+
+        _largestPicture[effectName] = largest;
+        return largest;
+    }
+
+    /// <summary>How far above the water a shot bursts on a ship's deck.</summary>
+    private const float DeckHeight = 0.4f;
+
+    private readonly Dictionary<string, float> _largestPicture = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when some part of an effect names a sound of its own (the atomic bomb's "Exp-Nuke").</summary>
+    private bool EffectHasSound(string effectName)
+    {
+        if (EffectFile(effectName)?.Root is not { } root)
+        {
+            return false;
+        }
+
+        foreach (EffectNode node in root.Descendants())
+        {
+            if (node.SoundName.Length > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly string[] SmallBlastSounds = { "exp-small 1", "exp-small 2" };
+    private static readonly string[] MediumBlastSounds = { "exp-medium 1", "exp-medium 2", "exp-medium 3", "exp-medium 4", "exp-medium 5" };
+    private static readonly string[] LargeBlastSounds = { "exp-large 1", "exp-large 2", "exp-large 3", "exp-large 4", "exp-large 5", "exp-large 6", "exp-large 7", "exp-large 8", "exp-large 9", "exp-large 10" };
+    private static readonly string[] RockBlastSounds = { "exp-rock 1", "exp-rock 2" };
+
+    /// <summary>
+    /// The bang of a shot landing whose effect has no sound of its own: a splash in the water, the
+    /// crash of a stone, or a small, medium or large explosion by the size of its blast.
+    /// </summary>
+    private void PlayImpactSound(string shotName, bool water, float blastSize, Vector3 at)
+    {
+        float loudness = Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing));
+        if (Sounds is null || loudness <= 0.01f)
+        {
+            return;
+        }
+
+        if (water)
+        {
+            Sounds.Play("exp-water", loudness);
+            return;
+        }
+
+        IReadOnlyList<string> sounds = shotName.Contains("Stone", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Rock", StringComparison.OrdinalIgnoreCase) ? RockBlastSounds
+            : shotName.Contains("Arrow", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Bolt", StringComparison.OrdinalIgnoreCase) || shotName.Contains("Bullet", StringComparison.OrdinalIgnoreCase) ? Array.Empty<string>()
+            : blastSize >= 2f ? LargeBlastSounds
+            : blastSize >= 1f ? MediumBlastSounds
+            : SmallBlastSounds;
+        if (sounds.Count > 0)
+        {
+            Sounds.PlayAny(sounds, loudness);
+        }
     }
 
     private static readonly string[] NukeEffects = { "sfx_xnuketrail2", "sfx_xnukewater" };

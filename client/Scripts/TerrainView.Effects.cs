@@ -103,6 +103,12 @@ public partial class TerrainView
         public float Every { get; init; }
 
         public float Next { get; set; }
+
+        /// <summary>Times the loop has sent its effect out; only the first burst is heard.</summary>
+        public int Bursts { get; set; }
+
+        /// <summary>True when even the first burst stays quiet (the unit's loop was heard a moment ago).</summary>
+        public bool Silent { get; init; }
     }
 
     private readonly List<EffectCopy> _effectCopies = new();
@@ -150,7 +156,7 @@ public partial class TerrainView
     }
 
     /// <summary>Starts an effect that plays again each time its root has run its course; returns a handle for <see cref="StopEffectLoop"/>, 0 when there is no such effect.</summary>
-    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale)
+    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale, bool silent = false)
     {
         EffectDefinition? effect = EffectFile(name);
         if (effect?.Root is null)
@@ -167,7 +173,7 @@ public partial class TerrainView
             : Math.Max(0.25f, Math.Max(root.LifeMs, root.PeriodMs) / 1000f);
         int handle = _nextEffectLoop++;
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
-        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock };
+        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent };
         return handle;
     }
 
@@ -275,6 +281,7 @@ public partial class TerrainView
                 EffectDefinition? effect = EffectFile(loop.Name);
                 if (effect?.Root is not null && NearView(loop.At))
                 {
+                    loop.Bursts++;
                     Spawn(effect.Root, loop.At, loop.Facing, loop.Scale, Vector3.Zero, handle);
                 }
             }
@@ -331,7 +338,13 @@ public partial class TerrainView
         if (!copy.Sounded)
         {
             copy.Sounded = true;
-            PlayEffectSound(node.SoundName, copy.Position);
+            // A lasting effect (a building's smoke, its broken windows, a forge at work) is heard
+            // when it starts, not again with every burst it sends out while it lasts.
+            bool quiet = copy.Loop > 0 && _effectLoops.TryGetValue(copy.Loop, out EffectLoop? from) && (from.Silent || from.Bursts > 1);
+            if (!quiet)
+            {
+                PlayEffectSound(node.SoundName, copy.Position);
+            }
         }
 
         float share = float.IsPositiveInfinity(copy.Life) ? 0f : Math.Clamp(copy.Age / copy.Life, 0f, 1f);
@@ -508,15 +521,33 @@ public partial class TerrainView
 
         MeshInstance3D sprite = copy.Sprite.Node;
         sprite.Visible = true;
-        copy.Sprite.Material.AlbedoColor = new Color(color.R, color.G, color.B, Math.Clamp(opacity, 0f, 1f));
+        // Pictures laid over by their alpha are lit things (stone, dust, smoke) and darken at
+        // night; added ones are glows and fire, which keep their brightness.
+        Color shade = copy.Sprite.Material.BlendMode == BaseMaterial3D.BlendModeEnum.Mix ? _pictureShade : Colors.White;
+        copy.Sprite.Material.AlbedoColor = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
         if (copy.Flat)
         {
-            // On the ground, turned as the effect is, a hair above the terrain so it is not cut by it.
-            float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
-            float lift = 0.03f + (copy.Seed * 0.02f);
+            // On the ground, turned as the effect is, tilted to the slope it lies on (a crater on
+            // a hillside would otherwise sink into it on one side and hang in the air on the other),
+            // a hair above the terrain so it is not cut by it.
+            float column = at.X / GridSpacing;
+            float row = -at.Z / GridSpacing;
+            float ground = GroundHeight(column, row);
+            float reach = Math.Max(0.25f, size * 0.5f) / GridSpacing;
+            float east = GroundHeight(column + reach, row);
+            float west = GroundHeight(column - reach, row);
+            float north = GroundHeight(column, row + reach);
+            float south = GroundHeight(column, row - reach);
+            float slopeX = (east - west) / (2f * reach * GridSpacing);
+            float slopeZ = -(north - south) / (2f * reach * GridSpacing);
+            Vector3 normal = new Vector3(-slopeX, 1f, -slopeZ).Normalized();
+            // Where the ground bulges under the middle or dips at the edges, the picture rides on the higher.
+            float rest = Math.Max(ground, (east + west + north + south) * 0.25f);
+            float lift = 0.03f + (copy.Seed * 0.02f) + (Math.Abs(((east + west + north + south) * 0.25f) - ground) * 0.5f);
             float turn = copy.Frame.GetEuler().Y + (node.Spin * copy.Age);
-            sprite.Transform = new Transform3D(new Basis(Vector3.Up, turn) * new Basis(Vector3.Right, -Mathf.Pi / 2f) * Basis.FromScale(new Vector3(size, size, 1f)),
-                new Vector3(at.X, Math.Max(at.Y, ground) + lift, at.Z));
+            Basis tilt = new Basis(new Quaternion(Vector3.Up, normal));
+            sprite.Transform = new Transform3D(tilt * new Basis(Vector3.Up, turn) * new Basis(Vector3.Right, -Mathf.Pi / 2f) * Basis.FromScale(new Vector3(size, size, 1f)),
+                new Vector3(at.X, Math.Max(at.Y, rest) + lift, at.Z));
         }
         else
         {

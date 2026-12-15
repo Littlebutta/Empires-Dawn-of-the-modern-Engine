@@ -108,8 +108,17 @@ public partial class TerrainView
         ApplyLight(daylight, twilight, color, energy, height, heading);
     }
 
+    // How bright laid-over effect pictures (a building's stone base, rubble, dust) are at the
+    // darkest of night; they are drawn without lighting, so they are shaded by hand.
+    private const float NightPictureLevel = 0.32f;
+
+    /// <summary>The shade of laid-over effect pictures for the time of day (white by day).</summary>
+    private Color _pictureShade = Colors.White;
+
     private void ApplyLight(float daylight, float twilight, Color lightColor, float energy, float height, float heading)
     {
+        Color shade = Colors.White.Lerp(MoonColor, (1f - daylight) * 0.5f) * Mathf.Lerp(NightPictureLevel, 1f, daylight);
+        _pictureShade = new Color(shade.R, shade.G, shade.B, 1f);
         _sun.LightColor = lightColor;
         _sun.LightEnergy = energy;
         _sun.RotationDegrees = new Vector3(-height, heading, 0f);

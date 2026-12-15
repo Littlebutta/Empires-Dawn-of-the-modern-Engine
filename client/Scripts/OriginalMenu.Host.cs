@@ -98,6 +98,7 @@ public partial class OriginalMenu
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
     private UiControl? _popupControl;
+    private Control? _popupAnchor;
     private PopupPanel? _palette;
     private ScrollStrip? _scrollStrip;
     private bool _scrollDragging;
@@ -580,6 +581,13 @@ public partial class OriginalMenu
                 if (_popupControl is not null && _host is not null)
                 {
                     _host.Chosen(_popupControl, (int)index);
+                    if (_popupAnchor is TextButton shown && IsInstanceValid(shown)
+                        && _host.OptionsOf(_popupControl, out int now) is { Count: > 0 } choices)
+                    {
+                        // The drop-down shows its new choice at once, whether or not the host draws the form again.
+                        shown.Text = choices[Math.Clamp(now, 0, choices.Count - 1)];
+                    }
+
                     HostedChange?.Invoke();
                 }
             };
@@ -595,6 +603,7 @@ public partial class OriginalMenu
         _popup.AddThemeFontOverride("font", FontFor(font));
         _popup.AddThemeFontSizeOverride("font_size", Math.Max(10, Mathf.RoundToInt((font?.Size ?? 10) * PointsToPixels * AreaHeight() / _designHeight)));
         _popupControl = control;
+        _popupAnchor = anchor;
         Vector2 at = anchor.GetScreenPosition() + new Vector2(0, anchor.Size.Y);
         _popup.Popup(new Rect2I((Vector2I)at, new Vector2I((int)anchor.Size.X, 0)));
     }

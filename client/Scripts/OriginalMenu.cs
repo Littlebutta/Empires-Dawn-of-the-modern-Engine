@@ -606,7 +606,17 @@ public partial class OriginalMenu : Control
 
         public event Action? Pressed;
 
-        public string Text { get; init; } = string.Empty;
+        private string _text = string.Empty;
+
+        public string Text
+        {
+            get => _text;
+            set
+            {
+                _text = value;
+                QueueRedraw();
+            }
+        }
 
         public Font TextFont { get; init; } = ThemeDB.FallbackFont;
 

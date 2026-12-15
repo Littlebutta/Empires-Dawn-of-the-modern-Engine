@@ -56,6 +56,18 @@ public sealed partial class SimWorld
     /// <param name="Naval">True when it hurts only units on water.</param>
     public readonly record struct Storm(int Owner, FixVector2 Centre, int Until, bool Naval);
 
+    /// <summary>A project that was carried out, for the view to show and sound.</summary>
+    /// <param name="Player">Who used it.</param>
+    /// <param name="Kind">What it did.</param>
+    /// <param name="At">Where it was aimed (zero when it needs no place).</param>
+    /// <param name="Tick">When.</param>
+    public readonly record struct ProjectUse(int Player, ProjectKind Kind, FixVector2 At, int Tick);
+
+    private readonly List<ProjectUse> _projectsUsed = new();
+
+    /// <summary>Every project carried out so far, in order.</summary>
+    public IReadOnlyList<ProjectUse> ProjectsUsed => _projectsUsed;
+
     /// <summary>The storms raging now.</summary>
     public IReadOnlyList<Storm> Storms => _storms;
 
@@ -168,6 +180,7 @@ public sealed partial class SimWorld
         }
 
         _innovationsHeld[(player, researchId)]--;
+        _projectsUsed.Add(new ProjectUse(player, (ProjectKind)effect.Group, command.Target, Tick));
     }
 
     /// <summary>Carries out a project. False when it had nothing to work on, so that it stays stored.</summary>
@@ -547,13 +560,17 @@ public sealed partial class SimWorld
             return false;
         }
 
-        // The dearest soldier the player could train now.
+        // The dearest land soldier the player could train now: of its own nation (made in a
+        // building its own citizens can put up, or its town centre) and of its present epoch.
+        // No ships or aircraft, which could not stand beside the town centre anyway.
+        SortedSet<int> ownMakers = OwnMakerTypes(player, centre);
         UnitType? best = null;
         int bestPrice = -1;
         foreach (UnitType type in _unitTypes.Values)
         {
             int price = type.Wood + type.Stone + type.Food + type.Gold;
-            if (type.CarryCapacity == 0 && type.Stats.AttackDamage > 0 && IsTypeAvailable(player, type.TypeId) && price > bestPrice)
+            if (type.CarryCapacity == 0 && type.Stats.AttackDamage > 0 && IsTypeAvailable(player, type.TypeId) && price > bestPrice
+                && ownMakers.Contains(type.TrainedAtTypeId) && !_shipTypes.Contains(type.TypeId) && !_aircraftFuel.ContainsKey(type.TypeId))
             {
                 best = type;
                 bestPrice = price;
@@ -572,6 +589,45 @@ public sealed partial class SimWorld
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The building types a player's own people make units in: its town centre's type and every
+    /// building type its citizens may put up.
+    /// </summary>
+    private SortedSet<int> OwnMakerTypes(int player, int centre)
+    {
+        var citizens = new SortedSet<int>();
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _owner[unit] == player && _carryCapacity[unit] > 0 && !_shipTypes.Contains(_typeId[unit]))
+            {
+                citizens.Add(_typeId[unit]);
+            }
+        }
+
+        foreach (UnitType type in _unitTypes.Values)
+        {
+            if (type.CarryCapacity > 0 && type.TrainedAtTypeId == _typeId[centre] && !_shipTypes.Contains(type.TypeId))
+            {
+                citizens.Add(type.TypeId);
+            }
+        }
+
+        var makers = new SortedSet<int> { _typeId[centre] };
+        foreach (BuildingType building in _buildingTypes.Values)
+        {
+            foreach (int citizen in citizens)
+            {
+                if (MayBuild(citizen, building))
+                {
+                    makers.Add(building.TypeId);
+                    break;
+                }
+            }
+        }
+
+        return makers;
     }
 
     /// <summary>Puts a new unit of a type on an open cell beside a building.</summary>

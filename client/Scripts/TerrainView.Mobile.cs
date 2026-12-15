@@ -85,6 +85,12 @@ public partial class TerrainView
         {
             unit.Yaw = Mathf.LerpAngle(unit.Yaw, MathF.Atan2(-step.X, step.Y), 0.15f);
         }
+        else if (!packed)
+        {
+            // Set up again, the building stands square to the map like every other building, as
+            // in the game, whichever way its wagon was rolling.
+            unit.Yaw = 0f;
+        }
 
         // A building with a walk animation in its unit file (China's War Camp, whose wheels turn)
         // is drawn on its own while it rolls, like a unit, and goes back among the others when it settles.

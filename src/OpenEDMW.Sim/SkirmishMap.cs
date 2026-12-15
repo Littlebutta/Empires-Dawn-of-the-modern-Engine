@@ -23,6 +23,9 @@ public enum MapObjectKind
 
     /// <summary>A player's scout: the domestic wolf every player starts with in the game's map scripts.</summary>
     Scout = 6,
+
+    /// <summary>A school of fish (food for fishing boats), out on the water.</summary>
+    Fish = 7,
 }
 
 /// <summary>The lay of the land a generated map has.</summary>
@@ -116,6 +119,10 @@ public sealed partial class SkirmishMap
     public const int HeightScale = 1024;
 
     private const int StartClearRadius = 13;
+
+    // Schools of fish off each start, and how far under the waterline their water must lie.
+    private const int FishPerStart = 4;
+    private const int FishDepth = HeightScale * 30 / 100;
     private const int StartFlatRadius = 7;
     /// <summary>Citizens each player starts with in an Empire Builder game, in a row beside the town centre.</summary>
     public const int CitizensPerPlayer = 5;
@@ -377,6 +384,7 @@ public sealed partial class SkirmishMap
         }
 
         map.ScatterResources(random, forestShare);
+        map.PlaceFish(new SimRandom(seed ^ 0x2F15A0C3));
         map.Paint(new SimRandom(seed ^ 0x68E31DA4));
         return map;
     }
@@ -410,7 +418,14 @@ public sealed partial class SkirmishMap
                 {
                     int row = WrapPoint(rawRow);
                     int column = WrapPoint(rawColumn);
-                    int distance = Math.Max(Math.Abs(rawColumn - startX), Math.Abs(rawRow - startY));
+                    int dx = rawColumn - startX;
+                    int dy = rawRow - startY;
+                    int distance = (int)IntegerSqrt((dx * dx) + (dy * dy));
+                    if (distance > StartClearRadius)
+                    {
+                        continue;
+                    }
+
                     int index = (row * PointsPerSide) + column;
                     if (distance <= StartFlatRadius)
                     {
@@ -435,10 +450,13 @@ public sealed partial class SkirmishMap
         int nearest = int.MaxValue;
         foreach ((int startX, int startY) in _starts)
         {
-            nearest = Math.Min(nearest, Math.Max(Apart(column, startX), Apart(row, startY)));
+            // Round, not square: a square fade left boxes of flat land in the hills.
+            int dx = Apart(column, startX);
+            int dy = Apart(row, startY);
+            nearest = Math.Min(nearest, (dx * dx) + (dy * dy));
         }
 
-        return nearest;
+        return nearest == int.MaxValue ? nearest : (int)IntegerSqrt(nearest);
     }
 
     /// <summary>Adds ridges of high, steep ground away from the starts.</summary>
@@ -585,23 +603,29 @@ public sealed partial class SkirmishMap
                 _sand[(row * PointsPerSide) + column] = DistanceToStart(column, row) > StartClearRadius
                     && Noise(sandSeed, column, row, 14) > sandLevel;
                 int landness = int.MaxValue;
+                // Every water feature is looked up a little aside by a broad noise, so shores and
+                // rivers wander instead of running straight or following the noise lattice in rings.
+                int bend = Math.Max(3, Tiles / 14);
+                int x = column + ((Noise(coastSeed + 31, column, row, Math.Max(10, Tiles / 6)) - 512) * bend / 512);
+                int y = row + ((Noise(coastSeed + 32, column, row, Math.Max(10, Tiles / 6)) - 512) * bend / 512);
                 if (coast)
                 {
-                    int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
-                    landness = Math.Min(landness, (edge * 1024) - 1024 - (Noise(coastSeed, column, row, 18) * Math.Max(3, Tiles / 9)));
+                    // The sea along the map's edges, its shore pushed in and out a long way.
+                    int edge = Math.Min(Math.Min(x, y), Math.Min(Tiles - x, Tiles - y));
+                    landness = Math.Min(landness, (edge * 1024) - 1024 - (Fractal(coastSeed, column, row, 18) * Math.Max(4, Tiles / 7)));
                 }
 
                 if (lakes)
                 {
                     // Low ground of broad noise fills with water: ponds, lakes or inland seas.
-                    landness = Math.Min(landness, (lakeLevel - Noise(lakeSeed, column, row, 30)) * 12);
+                    landness = Math.Min(landness, (lakeLevel - Fractal(lakeSeed, x, y, 30)) * 12);
                 }
 
                 if (rivers && Noise(fordSeed, column, row, 16) < 800)
                 {
                     // A river winds along the middle value of a noise field; fords break it where a
                     // second noise runs high, so no river shuts a player in.
-                    int fromMiddle = Math.Abs(Noise(riverSeed, column, row, riverSpacing) - 512);
+                    int fromMiddle = Math.Abs(Fractal(riverSeed, x, y, riverSpacing) - 512);
                     landness = Math.Min(landness, (fromMiddle - riverWidth) * 20);
                 }
 
@@ -796,6 +820,75 @@ public sealed partial class SkirmishMap
         }
     }
 
+    /// <summary>
+    /// Puts schools of fish on open water: a few off the shore nearest each start (as the game's
+    /// map scripts give every player fish), and more scattered across the sea.
+    /// </summary>
+    private void PlaceFish(SimRandom random)
+    {
+        foreach ((int startX, int startY) in _starts)
+        {
+            int placed = 0;
+            for (int ring = StartClearRadius; ring <= StartClearRadius + 18 && placed < FishPerStart; ring++)
+            {
+                for (int step = 0; step < ring * 8 && placed < FishPerStart; step += 3 + random.Next(4))
+                {
+                    (int x, int y) = RingCell(startX, startY, ring, step);
+                    if (IsOpenWater(x, y))
+                    {
+                        int before = _objects.Count;
+                        Add(MapObjectKind.Fish, 0, x, y, random.Next(1024), half: true, water: true);
+                        placed += _objects.Count - before;
+                    }
+                }
+            }
+        }
+
+        int tries = Tiles * Tiles / 700;
+        for (int i = 0; i < tries; i++)
+        {
+            int x = 3 + random.Next(Tiles - 6);
+            int y = 3 + random.Next(Tiles - 6);
+            if (IsOpenWater(x, y) && IsClearOfStarts(x, y))
+            {
+                Add(MapObjectKind.Fish, 0, x, y, random.Next(1024), half: true, water: true);
+            }
+        }
+    }
+
+    /// <summary>The cell at a step along the square ring a number of cells out from a point.</summary>
+    private static (int X, int Y) RingCell(int centerX, int centerY, int ring, int step)
+    {
+        int side = ring * 2;
+        int along = step % (side * 4);
+        return (along / side) switch
+        {
+            0 => (centerX - ring + along, centerY - ring),
+            1 => (centerX + ring, centerY - ring + (along - side)),
+            2 => (centerX + ring - (along - (side * 2)), centerY + ring),
+            _ => (centerX - ring, centerY + ring - (along - (side * 3))),
+        };
+    }
+
+    /// <summary>A cell with water on and around it deep enough for a boat to sail round the fish.</summary>
+    private bool IsOpenWater(int x, int y)
+    {
+        for (int dy = -1; dy <= 2; dy++)
+        {
+            for (int dx = -1; dx <= 2; dx++)
+            {
+                if (GetHeight(WrapCoord(x + dx), WrapCoord(y + dy)) > -FishDepth)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private int WrapCoord(int value) => Wraps ? WrapPoint(value) % Tiles : Math.Clamp(value, 0, Tiles);
+
     private void PlaceForest(int centerX, int centerY, int trees, int spread, SimRandom random)
     {
         for (int i = 0; i < trees; i++)
@@ -824,7 +917,7 @@ public sealed partial class SkirmishMap
     /// Places one object on a tile unless the tile is off the map or (without <paramref name="force"/>)
     /// already used. <paramref name="half"/> puts it in the middle of the tile instead of on its corner.
     /// </summary>
-    private void Add(MapObjectKind kind, int player, int x, int y, int variant, bool half, bool force = false)
+    private void Add(MapObjectKind kind, int player, int x, int y, int variant, bool half, bool force = false, bool water = false)
     {
         if (Wraps)
         {
@@ -836,7 +929,7 @@ public sealed partial class SkirmishMap
             return;
         }
 
-        if (!force && IsBadGround(x, y))
+        if (!force && !water && IsBadGround(x, y))
         {
             return;
         }

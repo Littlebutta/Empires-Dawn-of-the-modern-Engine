@@ -200,6 +200,30 @@ public partial class TerrainView
             float total = Math.Max(1, shot.ArriveTick - shot.LaunchTick);
             float part = Mathf.Clamp((_world.Tick - shot.LaunchTick + blend) / total, 0f, 1f);
             Vector2 from = ToVector(shot.From);
+            if (shot.TroopType > 0)
+            {
+                // A paratrooper drifts down under his canopy, swaying a little, upright.
+                if (shot.Shooter >= 0 && shot.Shooter < _playUnits.Count && shot.LaunchTick > _playUnits[shot.Shooter].AttackSoundTick)
+                {
+                    _playUnits[shot.Shooter].AttackSoundTick = shot.LaunchTick;
+                    if (Loudness(from) is > 0.01f and float loud)
+                    {
+                        Sounds?.Play("game-parachute", loud);
+                    }
+                }
+
+                Vector2 down = NearTile(ToVector(shot.TargetAt), from);
+                float high = GroundHeight(from.X, from.Y) + (FlightHeightTiles * GridSpacing) - 0.3f;
+                float ground = GroundHeight(down.X, down.Y);
+                float sway = MathF.Sin((shot.LaunchTick * 0.7f) + (part * 9f)) * 0.15f;
+                node.Visible = true;
+                node.Position = ToWorld(down.X + sway, down.Y, Mathf.Lerp(high, ground, part));
+                node.Basis = new Basis(Vector3.Forward, sway * 0.6f) * Basis.FromScale(Vector3.One * ShotScale(shot.Type));
+                // Landed soldiers do not burst (a size below zero marks them).
+                _shotsNow[(shot.Shooter, shot.LaunchTick * 64)] = (node.Position, node.Position, shot.Type, shot.Target, -1f);
+                continue;
+            }
+
             if (shot.Dropped)
             {
                 // A bomb falls from the plane, keeping its forward speed and dropping ever faster, nose turning down.
@@ -256,10 +280,18 @@ public partial class TerrainView
                 continue;
             }
 
-            Vector3 at = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing ? landed.Aimed : landed.End;
+            if (landed.Size < 0f)
+            {
+                continue;
+            }
+
+            bool missed = landed.Target < _playUnits.Count && landed.End.DistanceTo(landed.Aimed) > 1.2f * GridSpacing;
+            Vector3 at = missed ? landed.Aimed : landed.End;
+            // A shot that strikes a ship bursts on its deck, not as a splash.
+            bool onDeck = !missed && landed.Target >= 0 && landed.Target < _playUnits.Count && _world.IsShip(landed.Target);
             // The shot's own impact effects from its unit file (an arrow's puff of dust, a bomb's
             // blast, the atomic bomb's mushroom cloud); the hand-made burst for shells without any.
-            if (!PlayImpactEffects(landed.Type, at, landed.Size) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
+            if (!PlayImpactEffects(landed.Type, at, landed.Size, onDeck) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
             {
                 float size = landed.Size > 0f ? landed.Size : landed.Type is DirectShellType or LobbedShellType ? 1f : 0.75f;
                 ShowExplosion(at, size);
@@ -283,7 +315,48 @@ public partial class TerrainView
         return radius <= 0f ? 0f : Math.Clamp(radius * 1.25f, 0.75f, 6f);
     }
 
-    private float ShotScale(int type) => _resolveScenery?.Invoke(type) is { Scale: > 0f } model ? model.Scale : 1f;
+    private float ShotScale(int type)
+    {
+        if (_shotScales.TryGetValue(type, out float known))
+        {
+            return known;
+        }
+
+        SceneryModel? model = _resolveScenery?.Invoke(type);
+        float scale = model is { Scale: > 0f } ? model.Scale : 1f;
+        if (model is not null && IsBall(model.Name) && ShotMeshes(type) is { } parts)
+        {
+            // Cannon balls and trebuchet stones are drawn true to size in the tables, a few
+            // pixels from where the game is played: they are drawn at least a fifth of a tile
+            // across, so a shot can be followed from the gun to where it lands.
+            Aabb box = default;
+            bool first = true;
+            foreach ((ArrayMesh mesh, Transform3D local) in parts)
+            {
+                Aabb placed = local * mesh.GetAabb();
+                box = first ? placed : box.Merge(placed);
+                first = false;
+            }
+
+            float across = Math.Max(box.Size.X, Math.Max(box.Size.Y, box.Size.Z)) * scale;
+            if (across > 1e-5f && across < MinBallAcross)
+            {
+                scale *= MinBallAcross / across;
+            }
+        }
+
+        _shotScales[type] = scale;
+        return scale;
+    }
+
+    private readonly Dictionary<int, float> _shotScales = new();
+
+    /// <summary>The smallest a cannon ball or stone is drawn across, in tiles.</summary>
+    private const float MinBallAcross = 0.2f;
+
+    private static bool IsBall(string name) =>
+        name.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase) || name.Contains("Stone Ball", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("Cannonball", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The meshes of a shot's model, built once per type; null when the install has no model for it.</summary>
     /// <summary>"Cannon Ball Small", drawn for shells that have no model of their own.</summary>
@@ -351,6 +424,36 @@ public partial class TerrainView
 
         var mine = new List<int>();
         var theirs = new List<int>();
+        if (order == "sea")
+        {
+            // Ships: the nearest stretch of open water about twenty tiles long, both sides afloat.
+            Vector2 start = home;
+            float best = float.MaxValue;
+            for (int row = 4; row < _world.Grid.Height - 8; row += 2)
+            {
+                for (int column = 0; column < _world.Grid.Width - 26; column += 2)
+                {
+                    float far = new Vector2(column, row).DistanceSquaredTo(start);
+                    if (far >= best)
+                    {
+                        continue;
+                    }
+
+                    bool open = true;
+                    for (int x = 2; x <= 24 && open; x += 2)
+                    {
+                        open = IsWaterCell(column + x, row) && IsWaterCell(column + x, row + 4);
+                    }
+
+                    if (open)
+                    {
+                        best = far;
+                        home = new Vector2(column, row);
+                    }
+                }
+            }
+        }
+
         for (int i = 0; i < count; i++)
         {
             var near = new FixVector2(Fix64.FromFloatData(home.X + 6f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));

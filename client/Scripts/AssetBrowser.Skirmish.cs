@@ -276,6 +276,13 @@ public partial class AssetBrowser
                 }
 
                 break;
+            case SkirmishLobby.AddBotButton or SkirmishLobby.RemoveBotButton when _netLobby is null && _lobby is not null:
+                if (_lobby.Pressed(control))
+                {
+                    ShowLobby();
+                }
+
+                break;
             case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is null && _lobby is not null:
                 if (_lobby.Pressed(control))
                 {
@@ -594,6 +601,7 @@ public partial class AssetBrowser
             [MapObjectKind.TownCenter] = FindObject("Town Center (English)", "Town Center"),
             [MapObjectKind.Citizen] = FindObject("Citizen (English)", "Citizen"),
             [MapObjectKind.Scout] = FindObject("Domestic Wolf"),
+            [MapObjectKind.Fish] = FindObject("Res - Fish"),
         };
 
         var nationTypes = new Dictionary<int, (int Citizen, int TownCenter)>();
@@ -645,8 +653,15 @@ public partial class AssetBrowser
             float x = item.X.ToFloat();
             float y = item.Y.ToFloat();
             bool isUnit = item.Kind is MapObjectKind.TownCenter or MapObjectKind.Citizen or MapObjectKind.Scout;
-            float angle = item.Kind == MapObjectKind.Tree ? item.Variant * (Mathf.Tau / 1024f) : 0f;
-            placed.Add(new ScenarioObject(typeId, i + 1, x, y, GroundHeight(heights, side, x, y), angle, isUnit, item.Player));
+            float angle = item.Kind is MapObjectKind.Tree or MapObjectKind.Fish ? item.Variant * (Mathf.Tau / 1024f) : 0f;
+            float z = GroundHeight(heights, side, x, y);
+            if (item.Kind == MapObjectKind.Fish)
+            {
+                // The tuna model reaches 1.5 below its origin: lift it so the school swims just under the surface (height 0), not on the sea bed.
+                z = MathF.Max(z, 0f) + 0.45f;
+            }
+
+            placed.Add(new ScenarioObject(typeId, i + 1, x, y, z, angle, isUnit, item.Player));
         }
 
         // Small scenery: flowers, rocks, bushes, cacti, kelp. Looks only; nothing walks into it.

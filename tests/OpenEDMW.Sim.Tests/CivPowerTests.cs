@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using OpenEDMW.Sim;
 using Xunit;
 
@@ -151,6 +152,106 @@ public class CivPowerTests
         Assert.Equal(food - 20, world.GetStockpile(1, ResourceKind.Food));
         Assert.Equal(gold - 10, world.GetStockpile(1, ResourceKind.Gold));
         Assert.Equal(SoldierStats.AttackDamage, world.GetAttackDamage(peasant));
+    }
+
+    [Fact]
+    public void APlaneOfParatroopersDropsItsSoldiersOnceWhereItIsSent()
+    {
+        const int Skytrain = 1858;
+        SimWorld world = World();
+        world.DefineAircraft(Skytrain, 300);
+        world.DefineParatroopers(Skytrain, 4);
+        int plane = world.SpawnUnit(1, Skytrain, NavGrid.CellCenter(5, 5), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        Assert.True(world.HasParatroopers(plane));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.DropTroops, new[] { plane }, NavGrid.CellCenter(25, 25)));
+        Run(world, 25 * SimWorld.TicksPerSecond);
+
+        var landed = new List<int>();
+        for (int id = 0; id < 40; id++)
+        {
+            if (world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 1)
+            {
+                landed.Add(id);
+            }
+        }
+
+        Assert.Equal(4, landed.Count);
+        Assert.All(landed, id => Assert.True((world.GetPosition(id) - NavGrid.CellCenter(25, 25)).Length < Fix64.FromInt(5), $"landed at {world.GetPosition(id)}"));
+        Assert.False(world.HasParatroopers(plane));
+
+        // A second order finds the hold empty.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.DropTroops, new[] { plane }, NavGrid.CellCenter(10, 30)));
+        Run(world, 20 * SimWorld.TicksPerSecond);
+        int soldiers = 0;
+        for (int id = 0; id < 60; id++)
+        {
+            soldiers += world.IsAlive(id) && world.GetTypeId(id) == Soldier ? 1 : 0;
+        }
+
+        Assert.Equal(4, soldiers);
+    }
+
+    [Fact]
+    public void APriestHealsAWoundedSoldierOfItsSide()
+    {
+        int HealthAfterFight(bool withPriest)
+        {
+            SimWorld world = World();
+            world.DefineHealerType(Monk);
+            int soldier = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats with { HitPoints = 1000 });
+            int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(11, 10), Fix64.Zero, SoldierStats);
+            if (withPriest)
+            {
+                world.SpawnUnit(1, Monk, NavGrid.CellCenter(10, 14), Fix64.FromInt(2), MonkStats);
+            }
+
+            world.Enqueue(new PlayerCommand(0, 2, CommandType.Attack, new[] { enemy }, default, soldier));
+            Run(world, 3 * SimWorld.TicksPerSecond);
+            world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Stop, new[] { enemy }, default));
+            world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Move, new[] { enemy }, NavGrid.CellCenter(30, 30)));
+            Run(world, 10 * SimWorld.TicksPerSecond);
+            return world.GetHitPoints(soldier);
+        }
+
+        int alone = HealthAfterFight(withPriest: false);
+        int tended = HealthAfterFight(withPriest: true);
+        Assert.True(alone < 1000, $"alone {alone}");
+        Assert.True(tended > alone + 20, $"tended {tended}, alone {alone}");
+    }
+
+    [Fact]
+    public void WondersMakeGoldAndReplaceLostSoldiers()
+    {
+        const int Gate = 270;
+        const int Kremlin = 245;
+        SimWorld world = World();
+        world.DefineBuildingType(new BuildingType(Gate, 2000, Fix64.One, Fix64.FromInt(4), Citizen, 0, 0, 0, 0, 10, 1, 1, false));
+        world.DefineBuildingType(new BuildingType(Kremlin, 2000, Fix64.One, Fix64.FromInt(4), Citizen, 0, 0, 0, 0, 10, 1, 1, false));
+        world.DefineWonderPower(Gate, WonderKind.BrandenburgGate);
+        world.DefineWonderPower(Kremlin, WonderKind.Kremlin);
+        world.SpawnUnit(1, Gate, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(2000, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SpawnUnit(2, Kremlin, NavGrid.CellCenter(30, 30), Fix64.Zero, new UnitStats(2000, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        long gold = world.GetStockpile(1, ResourceKind.Gold);
+        Run(world, 10 * SimWorld.TicksPerSecond + 1);
+        Assert.True(world.HoldsWonder(1, WonderKind.BrandenburgGate));
+        Assert.True(world.GetStockpile(1, ResourceKind.Gold) >= gold + (9 * SimWorld.WonderGoldPerSecond));
+
+        // A Russian soldier falls; the Kremlin sends another.
+        world.SetEpoch(2, 1);
+        int doomed = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 20), Fix64.Zero, SoldierStats with { HitPoints = 5 });
+        int killer = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(21, 20), Fix64.Zero, SoldierStats);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { killer }, default, doomed));
+        Run(world, 3 * SimWorld.TicksPerSecond);
+        Assert.False(world.IsAlive(doomed));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { killer }, default));
+        Run(world, 3 * SimWorld.TicksPerSecond);
+        int russians = 0;
+        for (int id = 0; id < 10; id++)
+        {
+            russians += world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 2 ? 1 : 0;
+        }
+
+        Assert.Equal(1, russians);
     }
 
     [Fact]
