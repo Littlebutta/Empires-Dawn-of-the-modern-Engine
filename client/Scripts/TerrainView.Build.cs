@@ -153,6 +153,9 @@ public partial class TerrainView
     }
     private Func<int, SceneryModel?>? _resolveScenery;
     private int _placingType = -1;
+
+    /// <summary>How many sites were laid with Shift held since this placing began.</summary>
+    private int _queuedPlacements;
     private MeshInstance3D? _ghost;
     private StandardMaterial3D? _ghostMaterial;
     private Node3D? _ghostModel;
@@ -338,6 +341,7 @@ public partial class TerrainView
     {
         bool was = _placingType >= 0;
         _placingType = -1;
+        _queuedPlacements = 0;
         if (_ghost is not null && IsInstanceValid(_ghost))
         {
             _ghost.QueueFree();
@@ -1374,6 +1378,14 @@ public partial class TerrainView
         }
 
         int[] builders = SelectedBuilders();
+        if (!button.ShiftPressed && _queuedPlacements > 0)
+        {
+            // After a row of Shift-placed sites a plain click lays no more: the workers are let go
+            // to work through their list.
+            LetBuildersGo(builders);
+            return true;
+        }
+
         if (builders.Length == 0 || !TryPickGround(button.Position, out Vector2 tile))
         {
             CancelPlacing();
@@ -1389,12 +1401,27 @@ public partial class TerrainView
         // With Shift held the builders take the new site after the ones they already have.
         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, button.ShiftPressed ? CommandType.QueueBuild : CommandType.Build, builders, spot, _placingType));
         PlayOrderSound();
-        if (!button.ShiftPressed)
+        if (button.ShiftPressed)
         {
-            CancelPlacing();
+            _queuedPlacements++;
+        }
+        else
+        {
+            // One site placed: the worker is left to it and the selection cleared (Devin).
+            LetBuildersGo(builders);
         }
 
         return true;
+    }
+
+    /// <summary>Ends placing and takes the builders out of the selection, so they are left to their work.</summary>
+    private void LetBuildersGo(int[] builders)
+    {
+        CancelPlacing();
+        foreach (int builder in builders)
+        {
+            _selected.Remove(builder);
+        }
     }
 
     /// <summary>
