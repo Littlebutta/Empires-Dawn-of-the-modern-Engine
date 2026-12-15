@@ -848,6 +848,7 @@ public sealed partial class SimWorld
 
         StepMissiles();
         StepBombRuns();
+        StepTroopDrops();
         LandProjectiles();
         StepStorms();
         StepPowers();
@@ -902,6 +903,7 @@ public sealed partial class SimWorld
         MixMissileState(Mix);
         MixHerdState(Mix);
         MixWeaponState(Mix);
+        MixParatrooperState(Mix);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -1061,6 +1063,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Unload:
                     RunUnload(command);
+                    break;
+                case CommandType.DropTroops:
+                    RunDropTroops(command);
                     break;
                 case CommandType.DropOff:
                     OrderDropOff(command);
@@ -1661,7 +1666,12 @@ public sealed partial class SimWorld
             Projectile shot = _projectiles[i];
             if (shot.ArriveTick <= Tick)
             {
-                if (shot.Dropped || shot.BlastRadius > Fix64.Zero)
+                if (shot.TroopType > 0)
+                {
+                    // A paratrooper touches down.
+                    LandTrooper(shot);
+                }
+                else if (shot.Dropped || shot.BlastRadius > Fix64.Zero)
                 {
                     // Bombs burst where they fall; shells with a blast burst on their target, or where it stood.
                     bool hit = !shot.Dropped && _alive[shot.Target] && !Misses(shot);

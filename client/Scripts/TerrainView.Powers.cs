@@ -88,6 +88,11 @@ public partial class TerrainView
             Add(PowerKind.Colonialism, Icon("Colonialism"), "Colonialism", "the chosen units at one of your fortresses come out of another (click, then click near the fortress)");
         }
 
+        if (!building && _selected.Exists(id => _world.HasParatroopers(id) && _world.GetOwner(id) == _humanPlayer))
+        {
+            Add(PowerKind.Paratroopers, "but_xdropparatrooperst", "Drop Paratroopers", "the plane flies to the place you choose and its soldiers jump, once (click, then click on the map)");
+        }
+
         if (!building && gatherer && _world.HasPower(_humanPlayer, CivPowers.Militia) && _world.MilitiaTypeFor(_humanPlayer) is { } soldier)
         {
             TrainPrice price = _world.MilitiaPrice(_humanPlayer);
@@ -104,7 +109,7 @@ public partial class TerrainView
             return;
         }
 
-        if (power is PowerKind.SecretService or PowerKind.Colonialism)
+        if (power is PowerKind.SecretService or PowerKind.Colonialism or PowerKind.Paratroopers)
         {
             // These go where the player clicks next.
             _aimingPower = _aimingPower == power ? null : power;
@@ -131,6 +136,14 @@ public partial class TerrainView
         }
 
         var place = new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y));
+        if (power == PowerKind.Paratroopers)
+        {
+            int[] planes = _selected.FindAll(id => _world.HasParatroopers(id) && _world.GetOwner(id) == _humanPlayer).ToArray();
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.DropTroops, planes, place));
+            Sounds?.Play("game-rally point");
+            return true;
+        }
+
         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.UsePower, _selected.ToArray(), place, (int)power));
         Sounds?.Play("game-rally point");
         return true;

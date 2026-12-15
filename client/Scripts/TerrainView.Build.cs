@@ -454,6 +454,11 @@ public partial class TerrainView
                     // The Korean Falcon flies like a plane but never tires or lands.
                     world.DefineTirelessFlyer(item.TypeId);
                 }
+
+                if (IsParatrooperPlane(model))
+                {
+                    world.DefineParatroopers(item.TypeId, model.ShotsPerAttack);
+                }
             }
 
             if (IsShipModel(model))
@@ -1650,6 +1655,11 @@ public partial class TerrainView
         int close = name.LastIndexOf(')');
         return open >= 0 && close > open + 1 && close == name.TrimEnd().Length - 1 ? name[(open + 1)..close].Trim() : null;
     }
+
+    /// <summary>A plane whose "shot" is a soldier under a parachute: the C-47 Skytrain and its like.</summary>
+    private bool IsParatrooperPlane(SceneryModel model) =>
+        model.Flies && model.ProjectileId > 0 && _resolveScenery?.Invoke(model.ProjectileId) is { } shot
+        && shot.Name.Contains("Parachute", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);

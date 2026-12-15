@@ -142,6 +142,9 @@ public enum CommandType
     /// <summary>Sail transports to the shore nearest the target point and put their passengers on land there.</summary>
     Unload = 32,
 
+    /// <summary>Paratrooper planes fly to the target point and drop their soldiers there, once.</summary>
+    DropTroops = 33,
+
     /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
@@ -250,6 +253,12 @@ public enum PowerKind
 
     /// <summary>Franks: the chosen peasants join the militia and become infantrymen.</summary>
     Militia = 6,
+
+    /// <summary>
+    /// Paratrooper planes (not a nation power): the button that waits for a click on the map;
+    /// the client then orders <see cref="CommandType.DropTroops"/> there.
+    /// </summary>
+    Paratroopers = 7,
 }
 
 /// <summary>What a classified project does when it is used.</summary>
@@ -638,6 +647,9 @@ public readonly record struct Projectile(int Shooter, int Target, int Type, FixV
 
     /// <summary>Player who fired it; the blast spares that player and its allies.</summary>
     public int Owner { get; init; }
+
+    /// <summary>For a paratrooper under his parachute: the unit type that lands; 0 for any other shot.</summary>
+    public int TroopType { get; init; }
 }
 
 /// <summary>

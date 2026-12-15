@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using OpenEDMW.Sim;
 using Xunit;
 
@@ -151,6 +152,43 @@ public class CivPowerTests
         Assert.Equal(food - 20, world.GetStockpile(1, ResourceKind.Food));
         Assert.Equal(gold - 10, world.GetStockpile(1, ResourceKind.Gold));
         Assert.Equal(SoldierStats.AttackDamage, world.GetAttackDamage(peasant));
+    }
+
+    [Fact]
+    public void APlaneOfParatroopersDropsItsSoldiersOnceWhereItIsSent()
+    {
+        const int Skytrain = 1858;
+        SimWorld world = World();
+        world.DefineAircraft(Skytrain, 300);
+        world.DefineParatroopers(Skytrain, 4);
+        int plane = world.SpawnUnit(1, Skytrain, NavGrid.CellCenter(5, 5), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        Assert.True(world.HasParatroopers(plane));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.DropTroops, new[] { plane }, NavGrid.CellCenter(25, 25)));
+        Run(world, 25 * SimWorld.TicksPerSecond);
+
+        var landed = new List<int>();
+        for (int id = 0; id < 40; id++)
+        {
+            if (world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 1)
+            {
+                landed.Add(id);
+            }
+        }
+
+        Assert.Equal(4, landed.Count);
+        Assert.All(landed, id => Assert.True((world.GetPosition(id) - NavGrid.CellCenter(25, 25)).Length < Fix64.FromInt(5), $"landed at {world.GetPosition(id)}"));
+        Assert.False(world.HasParatroopers(plane));
+
+        // A second order finds the hold empty.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.DropTroops, new[] { plane }, NavGrid.CellCenter(10, 30)));
+        Run(world, 20 * SimWorld.TicksPerSecond);
+        int soldiers = 0;
+        for (int id = 0; id < 60; id++)
+        {
+            soldiers += world.IsAlive(id) && world.GetTypeId(id) == Soldier ? 1 : 0;
+        }
+
+        Assert.Equal(4, soldiers);
     }
 
     [Fact]

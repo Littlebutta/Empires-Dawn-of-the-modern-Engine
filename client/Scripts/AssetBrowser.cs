@@ -689,6 +689,7 @@ public partial class AssetBrowser : Control
                         Housing = item.Housing,
                         Flies = item.Flies,
                         FuelSeconds = item.FuelSeconds,
+                        ShotsPerAttack = Math.Max(1, item.ShotsPerAttack),
                         ModeChangeId = item.ModeChangeId,
                         ModelFile = System.IO.Path.GetFileNameWithoutExtension(modelPath),
                     };

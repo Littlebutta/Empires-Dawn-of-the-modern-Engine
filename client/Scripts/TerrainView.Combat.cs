@@ -200,6 +200,30 @@ public partial class TerrainView
             float total = Math.Max(1, shot.ArriveTick - shot.LaunchTick);
             float part = Mathf.Clamp((_world.Tick - shot.LaunchTick + blend) / total, 0f, 1f);
             Vector2 from = ToVector(shot.From);
+            if (shot.TroopType > 0)
+            {
+                // A paratrooper drifts down under his canopy, swaying a little, upright.
+                if (shot.Shooter >= 0 && shot.Shooter < _playUnits.Count && shot.LaunchTick > _playUnits[shot.Shooter].AttackSoundTick)
+                {
+                    _playUnits[shot.Shooter].AttackSoundTick = shot.LaunchTick;
+                    if (Loudness(from) is > 0.01f and float loud)
+                    {
+                        Sounds?.Play("game-parachute", loud);
+                    }
+                }
+
+                Vector2 down = NearTile(ToVector(shot.TargetAt), from);
+                float high = GroundHeight(from.X, from.Y) + (FlightHeightTiles * GridSpacing) - 0.3f;
+                float ground = GroundHeight(down.X, down.Y);
+                float sway = MathF.Sin((shot.LaunchTick * 0.7f) + (part * 9f)) * 0.15f;
+                node.Visible = true;
+                node.Position = ToWorld(down.X + sway, down.Y, Mathf.Lerp(high, ground, part));
+                node.Basis = new Basis(Vector3.Forward, sway * 0.6f) * Basis.FromScale(Vector3.One * ShotScale(shot.Type));
+                // Landed soldiers do not burst (a size below zero marks them).
+                _shotsNow[(shot.Shooter, shot.LaunchTick * 64)] = (node.Position, node.Position, shot.Type, shot.Target, -1f);
+                continue;
+            }
+
             if (shot.Dropped)
             {
                 // A bomb falls from the plane, keeping its forward speed and dropping ever faster, nose turning down.
@@ -252,6 +276,11 @@ public partial class TerrainView
         foreach (((int Shooter, int Launch) key, (Vector3 End, Vector3 Aimed, int Type, int Target, float Size) landed) in _shotsBefore)
         {
             if (_shotsNow.ContainsKey(key))
+            {
+                continue;
+            }
+
+            if (landed.Size < 0f)
             {
                 continue;
             }
