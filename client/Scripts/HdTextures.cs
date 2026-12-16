@@ -64,7 +64,7 @@ public static class HdTextures
     private static readonly Dictionary<ulong, ImageTexture> Reliefs = new();
 
     /// <summary>How steep the relief made from a picture is, before the Video tab's strength.</summary>
-    private const float ReliefSteepness = 5f;
+    private const float ReliefSteepness = 3.5f;
     private static readonly ConcurrentQueue<(Entry Entry, Image Image, bool Ai, Image Relief)> Finished = new();
     private static readonly SemaphoreSlim Workers = new(Math.Max(1, System.Environment.ProcessorCount - 1));
     private static bool _wanted;

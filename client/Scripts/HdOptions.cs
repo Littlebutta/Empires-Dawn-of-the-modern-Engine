@@ -62,8 +62,8 @@ public sealed record HdOptions(
     /// <summary>How deep the relief is drawn for a choice of <see cref="Relief"/>.</summary>
     public static float ReliefDepth(int relief) => relief switch
     {
-        1 => 1f,
-        2 => 2f,
+        1 => 0.75f,
+        2 => 1.5f,
         _ => 0f,
     };
 
