@@ -62,6 +62,7 @@ public partial class TerrainView
 
     private void StepNavalTest()
     {
+        StepFishingTest();
         if (!_navalTest || _world is null)
         {
             return;

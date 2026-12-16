@@ -344,7 +344,17 @@ public partial class TerrainView
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
         // In a network match the clock waits whenever this computer lacks the orders of the next turn.
-        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+        int catchUp = CatchUpTicks();
+        if (catchUp > 0)
+        {
+            // A loading saved game runs a batch of its orders each frame until it reaches where it was saved.
+            _tickAccumulator = (catchUp + 0.5) * TickSeconds;
+        }
+        else
+        {
+            _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+        }
+
         bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
@@ -410,6 +420,7 @@ public partial class TerrainView
             ProfileEnd("WatchEpoch");
         }
 
+        FinishCatchingUp();
         ProfileStart();
         UpdateWalls();
         ProfileEnd("UpdateWalls");
@@ -426,7 +437,10 @@ public partial class TerrainView
         UpdateFogView();
         ProfileEnd("UpdateFogView");
         ProfileStart();
-        DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        // A paused match stands still: units hold their pose, effects and falling trees wait.
+        double gameDelta = Paused ? 0.0 : delta;
+        StepSceneryAnimations(gameDelta);
+        DrawUnits((float)(_tickAccumulator / TickSeconds), gameDelta);
         ProfileEnd("DrawUnits");
         ProfileStart();
         ShowMissileBursts();
@@ -438,11 +452,11 @@ public partial class TerrainView
         DrawShots((float)(_tickAccumulator / TickSeconds));
         ProfileEnd("DrawShots");
         ProfileStart();
-        StepFlashes((float)delta);
+        StepFlashes((float)gameDelta);
         ProfileEnd("StepFlashes");
         ProfileStart();
         ShowProjects();
-        StepEffects((float)delta);
+        StepEffects((float)gameDelta);
         ProfileEnd("StepEffects");
         ProfileStart();
         UpdateAmbience(delta);
@@ -457,7 +471,7 @@ public partial class TerrainView
         UpdatePointer(delta);
         ProfileEnd("UpdatePointer");
         ProfileStart();
-        FadeTracks(delta);
+        FadeTracks(gameDelta);
         ProfileEnd("FadeTracks");
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
@@ -477,7 +491,7 @@ public partial class TerrainView
         ShowFarmPlots();
         ProfileEnd("ShowFarmPlots");
         ProfileStart();
-        ShowChopping(delta);
+        ShowChopping(gameDelta);
         ProfileEnd("ShowChopping");
         ProfileStart();
         HideEmptyNodes();
@@ -914,7 +928,7 @@ public partial class TerrainView
         {
             (kind, amount) = (ResourceKind.Food, AmountHeld(model, BushAmount));
         }
-        else if (model.YieldKind == 2 && model.Speed <= 0f && model.Name.StartsWith("Res - Fish", StringComparison.OrdinalIgnoreCase))
+        else if (model.YieldKind == 2 && model.Name.StartsWith("Res - Fish", StringComparison.OrdinalIgnoreCase))
         {
             (kind, amount, fish) = (ResourceKind.Food, AmountHeld(model, FishAmount), true);
         }
@@ -1618,7 +1632,7 @@ public partial class TerrainView
 
             bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
             bool hammering = !moving && _world.IsConstructing(id);
-            bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.IsHarvesting(id) || hammering);
+            bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.GetHealTarget(id) >= 0 || _world.IsHarvesting(id) || hammering);
             bool aircraft = _world.IsAircraft(id);
             if (!moving && !fighting && !unit.WasMoving && !aircraft)
             {
@@ -1981,6 +1995,21 @@ public partial class TerrainView
     /// <summary>Plays a dead unit's death animation once, leaves the body for a while, then removes it.</summary>
     private void DrawDying(PlayUnit unit, int id, double delta)
     {
+        if (_world is not null && _world.HasLeftMap(id))
+        {
+            // A wonder plane that flew off over the edge: simply gone, no wreck and no death cry.
+            StopMoveSound(unit);
+            unit.Dead = true;
+            unit.Gone = true;
+            _selected.Remove(id);
+            foreach (MeshInstance3D node in unit.Nodes)
+            {
+                node.Visible = false;
+            }
+
+            return;
+        }
+
         if (!unit.Dead)
         {
             unit.Dead = true;
@@ -2345,7 +2374,7 @@ void fragment() {
             _healthBars.SetInstanceCustomData(shown, new Color(share, width, 0.035f, 0f));
             shown++;
 
-            if (air is not null && _world.IsPlane(id) && shown < _healthBars.InstanceCount)
+            if (air is not null && _world.NeedsFuel(id) && shown < _healthBars.InstanceCount)
             {
                 // A yellow fuel gauge just under the health bar.
                 float fuel = Mathf.Clamp(_world.GetFuelPermille(id) / 1000f, 0f, 1f);

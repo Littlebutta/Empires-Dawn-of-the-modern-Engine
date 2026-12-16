@@ -166,6 +166,8 @@ public sealed partial class SimWorld
         {
             Convert(player, research.Conversions);
         }
+
+        TakeAdvancePowers(player, researchId);
     }
 
     /// <summary>

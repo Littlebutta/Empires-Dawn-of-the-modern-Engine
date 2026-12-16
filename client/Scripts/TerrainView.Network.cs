@@ -155,7 +155,13 @@ public partial class TerrainView
     {
         if (Lockstep is null)
         {
-            if (_netLabel is not null)
+            // A match on this computer shows only its own notes: loading a saved game, a save made.
+            string? local = SavedGameNote(delta);
+            if (local is not null)
+            {
+                ShowTopNote(local);
+            }
+            else if (_netLabel is not null)
             {
                 _netLabel.Visible = false;
             }
@@ -179,6 +185,22 @@ public partial class TerrainView
             text = _netNote;
         }
 
+        if (text is null)
+        {
+            if (_netLabel is not null)
+            {
+                _netLabel.Visible = false;
+            }
+
+            return;
+        }
+
+        ShowTopNote(text);
+    }
+
+    /// <summary>Shows a line of gold text at the top of the map view.</summary>
+    private void ShowTopNote(string text)
+    {
         if (_netLabel is null)
         {
             _netLabel = new Label
@@ -195,8 +217,8 @@ public partial class TerrainView
             AddChild(_netLabel);
         }
 
-        _netLabel.Visible = text is not null;
-        _netLabel.Text = text ?? string.Empty;
+        _netLabel.Visible = true;
+        _netLabel.Text = text;
     }
 
     /// <summary>For automated checks (<c>--checksums</c>): prints the game state's checksum every 500 ticks, to compare a recording with its replay.</summary>

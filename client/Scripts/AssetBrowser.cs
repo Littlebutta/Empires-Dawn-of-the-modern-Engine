@@ -152,6 +152,7 @@ public partial class AssetBrowser : Control
         _music.Action = _terrainView.BattleIntensity();
         UpdateMenuMusic();
         PollNetwork();
+        StepSaveTest();
         HdTextures.Poll();
         HdModels.Poll();
         if (_fileSystem is not null)
@@ -1457,6 +1458,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunAirTest());
             GetTree().CreateTimer(GetArgument("--air-report=") is { } report && double.TryParse(report, NumberStyles.Float, CultureInfo.InvariantCulture, out double after) ? after : 30.0)
                 .Timeout += () => GD.Print(_terrainView.AirTestSummary());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-fishing"))
+        {
+            GD.Print(_terrainView.RunFishingTest());
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-naval"))

@@ -76,6 +76,11 @@ public interface IMenuFormHost
     {
     }
 
+    /// <summary>The user changed the text of an edit box (its first text comes from <see cref="TextOf"/>).</summary>
+    void Edited(UiControl control, string text)
+    {
+    }
+
     /// <summary>
     /// Where the form shows a scroll bar for rows that do not all fit, and how far it is
     /// scrolled: the first row on show, the rows on show and the rows there are. False for none.

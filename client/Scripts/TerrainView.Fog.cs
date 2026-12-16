@@ -56,9 +56,19 @@ vec2 fog_state(vec3 world) {
     // Explored land (0.5) is never hazed, only darkened; the haze stays on unexplored ground.
     return vec2(smoothstep(0.05, 0.3, f - wisp), smoothstep(0.55, 0.9, f));
 }
-// Colour of a fogged surface: the haze over ground nobody has explored lets a trace of it show.
+// The map's own edge fades into the dark beyond it over its last tiles, instead of ending in a
+// lit cliff of ground and sea bed (not on a globe, which has no edge).
+float edge_fade(vec3 world) {
+    if (fog_area.y <= 1.0 || fog_area.w > 0.5) {
+        return 1.0;
+    }
+    vec2 tiles = vec2(world.x, -world.z);
+    vec2 inside = min(tiles, fog_area.yz - tiles);
+    return smoothstep(0.0, 2.5, min(inside.x, inside.y));
+}
+// Colour of a fogged surface: ground nobody has explored shows only the haze, never its own colour or shape.
 vec3 fog_albedo(vec3 colour, vec2 fog) {
-    return colour * mix(FOG_DIM, 1.0, fog.y) * mix(0.1, 1.0, fog.x);
+    return colour * mix(FOG_DIM, 1.0, fog.y) * mix(0.0, 1.0, fog.x);
 }
 vec3 fog_haze(vec2 fog, vec3 world) {
     if (fog.x >= 0.999) {
@@ -74,6 +84,7 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     private Image? _fogImage;
     private byte[] _fogBytes = Array.Empty<byte>();
     private int _fogVersionShown = -1;
+    private int _edgeShown;
 
     /// <summary>Whether the human player's fog is drawn; false shows the whole map (scenario viewing, tests).</summary>
     public bool ShowFog { get; set; } = true;
@@ -111,13 +122,29 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     /// </summary>
     private static string FoggedModelShader()
     {
-        string code = ModelView.ModelShaderCode;
-        code = code.Replace("instance uniform float frame_blend = 0.0;", "uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
-        code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
-        code = code.Replace(
-            "    ALBEDO = colour;\n    ROUGHNESS = 0.85;",
-            "    vec2 fog = fog_state(fog_world);\n    if (fog.x < 0.4) {\n        discard;\n    }\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n    ROUGHNESS = 0.85;");
-        return code.Replace("\r\n", "\n");
+        string code = ModelView.ModelShaderCode.Replace("\r\n", "\n");
+        code = ReplaceOnce(code, "instance uniform float frame_blend = 0.0;", "uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
+        code = ReplaceOnce(code, "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
+        code = ReplaceOnce(
+            code,
+            "    ALBEDO = colour;\n",
+            "    vec2 fog = fog_state(fog_world);\n    if (fog.x < 0.4) {\n        discard;\n    }\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n");
+        return code;
+    }
+
+    /// <summary>
+    /// Replaces one piece of shader text and fails loudly when it is missing, so a change to the
+    /// shader it is worked into can never quietly drop the fog again.
+    /// </summary>
+    private static string ReplaceOnce(string code, string find, string replacement)
+    {
+        int at = code.IndexOf(find, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            throw new InvalidOperationException($"Fogged shader: the text to replace is missing: {find.Trim()}");
+        }
+
+        return code[..at] + replacement + code[(at + find.Length)..];
     }
 
     /// <summary>
@@ -140,6 +167,17 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         vec3 shift = vec3(-lean.x * world.y, swell.x + dot(lean, off), -lean.y * world.y);
         VERTEX += inverse(mat3(MODEL_MATRIX)) * shift;
         NORMAL = normalize(NORMAL + (inverse(mat3(MODEL_MATRIX)) * vec3(-lean.x, 0.0, -lean.y)));
+    } else if (floats) {
+        // The original look: a ship rides a gentle swell, rising a little and rocking side to
+        // side and fore and aft, each ship on its own beat (from where it is).
+        vec3 centre = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+        float phase = dot(centre.xz, vec2(0.37, 0.53));
+        float rise = sin((TIME * 1.7) + phase) * 0.035;
+        vec2 lean = vec2(sin((TIME * 1.3) + (phase * 1.7)), sin((TIME * 1.1) + (phase * 0.9) + 1.3)) * vec2(0.025, 0.015);
+        vec2 off = world.xz - centre.xz;
+        vec3 shift = vec3(-lean.x * (world.y - centre.y), rise + dot(lean, off), -lean.y * (world.y - centre.y));
+        VERTEX += inverse(mat3(MODEL_MATRIX)) * shift;
     }
 ";
 
@@ -165,10 +203,14 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         ReadOnlySpan<byte> map = _world is not null && _humanPlayer > 0 && ShowFog ? _world.GetFogMap(_humanPlayer) : ReadOnlySpan<byte>.Empty;
         if (map.IsEmpty || _world is null)
         {
-            if (_fogVersionShown != -2)
+            if (_fogVersionShown != -2 || _world is not null && _edgeShown != _world.Grid.Width)
             {
-                RenderingServer.GlobalShaderParameterSet("fog_area", new Vector4(0f, 1f, 1f, 0f));
+                // No fog, but the map's size still lets its edge fade into the dark.
+                RenderingServer.GlobalShaderParameterSet("fog_area", _world is null
+                    ? new Vector4(0f, 1f, 1f, 0f)
+                    : new Vector4(0f, _world.Grid.Width, _world.Grid.Height, _world.Wraps ? 1f : 0f));
                 _fogVersionShown = -2;
+                _edgeShown = _world?.Grid.Width ?? 0;
             }
 
             return;

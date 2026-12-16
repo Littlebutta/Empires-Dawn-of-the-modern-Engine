@@ -207,8 +207,9 @@ void fragment() {
         color = first * weights.r + second * weights.g + third * weights.b;
     }
     vec2 fog = fog_state(fog_world);
-    ALBEDO = fog_albedo(color, fog);
-    EMISSION = fog_haze(fog, fog_world);
+    float edge = edge_fade(fog_world);
+    ALBEDO = fog_albedo(color, fog) * edge;
+    EMISSION = fog_haze(fog, fog_world) * edge;
     ROUGHNESS = 1.0;
     SPECULAR = 0.1;
 }

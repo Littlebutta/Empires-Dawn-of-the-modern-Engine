@@ -82,22 +82,31 @@ public partial class TerrainView
     }
 
     /// <summary>Plays the orders of a recorded game in the next match instead of letting anyone give orders; null ends that.</summary>
-    public void PlayRecording(List<(int At, PlayerCommand Command)>? orders)
+    public void PlayRecording(List<(int At, PlayerCommand Command)>? orders, int resumeAt = 0)
     {
         _replay = orders;
         _replayNext = 0;
+        _resumeAt = orders is null ? 0 : resumeAt;
     }
 
-    /// <summary>Notes an order in the recording, with the tick it was given on.</summary>
+    /// <summary>Notes an order in the recording and in the match's own log (for saving), with the tick it was given on.</summary>
     private void RecordOrder(PlayerCommand command)
     {
-        if (_recorder is null || _world is null)
+        if (_world is null || (_recorder is null && _orderLog is null))
         {
             return;
         }
 
+        string line = OrderLine(_world.Tick, command);
+        _recorder?.WriteLine(line);
+        _orderLog?.Add(line);
+    }
+
+    /// <summary>One order as a line of a recording: the tick it was given on, then the order.</summary>
+    public static string OrderLine(int at, PlayerCommand command)
+    {
         var line = new System.Text.StringBuilder();
-        line.Append(_world.Tick.ToString(CultureInfo.InvariantCulture)).Append(' ')
+        line.Append(at.ToString(CultureInfo.InvariantCulture)).Append(' ')
             .Append(command.ExecuteTick.ToString(CultureInfo.InvariantCulture)).Append(' ')
             .Append(command.PlayerId.ToString(CultureInfo.InvariantCulture)).Append(' ')
             .Append(((int)command.Type).ToString(CultureInfo.InvariantCulture)).Append(' ')
@@ -105,7 +114,7 @@ public partial class TerrainView
             .Append(command.Target.X.Raw.ToString(CultureInfo.InvariantCulture)).Append(' ')
             .Append(command.Target.Y.Raw.ToString(CultureInfo.InvariantCulture)).Append(' ')
             .Append(command.TargetUnitId.ToString(CultureInfo.InvariantCulture));
-        _recorder.WriteLine(line.ToString());
+        return line.ToString();
     }
 
     /// <summary>Reads one order line of a recording; false for a line that is not one.</summary>

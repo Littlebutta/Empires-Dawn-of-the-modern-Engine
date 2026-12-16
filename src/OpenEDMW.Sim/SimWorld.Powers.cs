@@ -31,10 +31,37 @@ public sealed partial class SimWorld
     private readonly SortedSet<int> _miningCampTypes = new();
     private int _hitter = -1;
 
+    /// <summary>
+    /// The powers a player takes on with an advance that makes it a new nation (Korea joining the
+    /// USA at World War I leaves Korea's powers behind and takes the USA's).
+    /// </summary>
+    public void DefineAdvancePowers(int researchId, CivPowers powers) => _advancePowers[researchId] = powers;
+
+    private readonly SortedDictionary<int, CivPowers> _advancePowers = new();
+
+    private void TakeAdvancePowers(int player, int researchId)
+    {
+        if (_advancePowers.TryGetValue(researchId, out CivPowers powers))
+        {
+            SetCivPowers(player, powers);
+        }
+    }
+
     /// <summary>Gives a player its nation's powers; call before the player's starting units are placed.</summary>
     public void SetCivPowers(int player, CivPowers powers)
     {
+        // A nation left behind takes its gathering bonuses with it.
+        if (_civPowers.TryGetValue(player, out CivPowers before))
+        {
+            ApplyPowerBonuses(player, before, -1);
+        }
+
         _civPowers[player] = powers;
+        ApplyPowerBonuses(player, powers, 1);
+    }
+
+    private void ApplyPowerBonuses(int player, CivPowers powers, int sign)
+    {
         void Bonus(GatherGroup group, int percent)
         {
             if (!_gatherBonus.TryGetValue(player, out int[]? bonus))
@@ -43,7 +70,7 @@ public sealed partial class SimWorld
                 _gatherBonus[player] = bonus;
             }
 
-            bonus[(int)group] += percent;
+            bonus[(int)group] += sign * percent;
         }
 
         if ((powers & CivPowers.AncientDynasties) != 0)

@@ -520,6 +520,12 @@ public partial class TerrainView
                         research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
                         Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
                         research.Conversions) { Effect = research.Effect, Unlocks = research.Unlocks });
+                    if (research.Becomes is { } nation)
+                    {
+                        // Joining a new nation trades the old nation's powers for the new one's.
+                        world.DefineAdvancePowers(research.Id, nation.Powers);
+                    }
+
                     if (research.NewTownCenter >= 0)
                     {
                         // What the new nation can make has to be known before anyone becomes it.
@@ -1693,7 +1699,7 @@ public partial class TerrainView
         if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
         {
             world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);
-            world.DefineParatroopers(WonderPlaneType, plane.ShotsPerAttack);
+            world.DefineParatroopers(WonderPlaneType, SimWorld.WonderDropTroopsEach);
             world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
         }
     }
@@ -1706,12 +1712,15 @@ public partial class TerrainView
     /// <summary>A priest: the "Pri" units of the table and England's Vicar.</summary>
     private static bool IsPriestModel(SceneryModel model) =>
         model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase));
+        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase)
+            || model.Name.Contains("Sorcerer", StringComparison.OrdinalIgnoreCase)
+            || (model.Name.Contains("Prophet", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("Boiling", StringComparison.OrdinalIgnoreCase)));
 
-    /// <summary>A medic or doctor: heals, does not convert.</summary>
+    /// <summary>A medic, battlefield surgeon or ambulance: heals, does not convert.</summary>
     private static bool IsMedicModel(SceneryModel model) =>
         model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase));
+        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase)
+            || model.Name.Contains("Surgeon", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);

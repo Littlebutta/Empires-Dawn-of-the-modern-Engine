@@ -219,9 +219,35 @@ public partial class TerrainView
             || shot.Name.Contains("Bomb", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Rocket", StringComparison.OrdinalIgnoreCase)
             || shot.Name.Contains("Missile", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>True when a model, or any of its child models, is a moving part of this kind.</summary>
+    private static bool HasPartOfKind(CemModel model, MovingPart kind)
+    {
+        if (PartKindOf(model.Name) == kind)
+        {
+            return true;
+        }
+
+        foreach (CemModel child in model.Children)
+        {
+            if (HasPartOfKind(child, kind))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Tells the simulation that a unit type's cannon must be aimed, and that its shells burst.</summary>
     private void DefineGunHandling(SimWorld world, int typeId, SceneryModel model)
     {
+        if (!model.Flies && model.Speed > 0f && model.FamilyId != WarshipFamily
+            && (HasPartOfKind(model.Model, MovingPart.Turret) || HasPartOfKind(model.Model, MovingPart.Wheel)))
+        {
+            // Tanks, armoured cars and towed guns swing round to their path before they drive off.
+            world.DefineTurnsInPlace(typeId, VehicleTurnRate);
+        }
+
         int shot = StatsFor(model).ProjectileType;
         if (IsBurstingShot(shot))
         {

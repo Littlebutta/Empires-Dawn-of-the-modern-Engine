@@ -423,8 +423,14 @@ public partial class OriginalMenu : Control
                 break;
 
             case UiControlKind.EditBox:
-                var edit = new LineEdit { Text = "Player", MaxLength = 24 };
+                IMenuFormHost? editHost = _host;
+                var edit = new LineEdit { Text = editHost?.TextOf(control) ?? "Player", MaxLength = editHost is null ? 24 : 48 };
                 edit.AddThemeFontOverride("font", FontFor(font));
+                if (editHost is not null)
+                {
+                    edit.TextChanged += text => editHost.Edited(control, text);
+                }
+
                 Place(edit, control.Rect, font);
                 break;
         }

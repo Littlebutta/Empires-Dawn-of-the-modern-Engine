@@ -123,6 +123,7 @@ public sealed partial class SimWorld
             if (type.CarryCapacity == 0 && type.Stats.AttackDamage > 0 && type.SpeedPerSecond > Fix64.Zero
                 && _buildingTypes.ContainsKey(type.TrainedAtTypeId)
                 && !_aircraftFuel.ContainsKey(type.TypeId) && !_missileTypes.Contains(type.TypeId) && !_herdAnimals.ContainsKey(type.TypeId)
+                && !_shipTypes.Contains(type.TypeId)
                 && IsTypeAvailable(player, type.TypeId) && price < cheapestPrice)
             {
                 cheapest = type;
