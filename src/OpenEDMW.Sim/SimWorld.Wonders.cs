@@ -142,7 +142,7 @@ public sealed partial class SimWorld
     private void OnWonderOwnerLost(int unit)
     {
         int owner = _owner[unit];
-        if (owner == NeutralPlayer || !HoldsWonder(owner, WonderKind.Kremlin) || _buildingTypes.ContainsKey(_typeId[unit])
+        if (owner == NeutralPlayer || _leftMap.Contains(unit) || !HoldsWonder(owner, WonderKind.Kremlin) || _buildingTypes.ContainsKey(_typeId[unit])
             || _carryCapacity[unit] > 0 || !_unitTypes.TryGetValue(_typeId[unit], out UnitType type) || type.Stats.AttackDamage <= 0)
         {
             return;
@@ -182,6 +182,51 @@ public sealed partial class SimWorld
         }
 
         FixVector2 spot = KeepOnMap(command.Target.X, command.Target.Y);
+        FixVector2 edge = NearestEdge(spot);
+        _powerReadyAt[(player, (int)PowerKind.WonderDrop)] = Tick + WonderDropRestTicks;
+
+        // A flight of planes in a V comes in from that edge, each dropping a couple of soldiers
+        // beside the spot, then flies back out over the edge and is gone.
+        FixVector2 way = new(DeltaX(edge.X, spot.X), DeltaY(edge.Y, spot.Y));
+        Fix64 length = way.Length;
+        FixVector2 ahead = length > Fix64.Zero ? new FixVector2(-way.X / length, -way.Y / length) : new FixVector2(Fix64.Zero, Fix64.One);
+        FixVector2 side = new(-ahead.Y, ahead.X);
+        for (int i = 0; i < WonderDropPlanes; i++)
+        {
+            // Lead plane in front; the others pair off behind it to either side.
+            int rank = (i + 1) / 2;
+            int hand = i == 0 ? 0 : (i % 2 == 1 ? 1 : -1);
+            Fix64 across = Fix64.FromInt(hand * rank * 2);
+            Fix64 back = Fix64.FromInt(rank * 2);
+            FixVector2 start = KeepOnMap(edge.X + (side.X * across) - (ahead.X * back), edge.Y + (side.Y * across) - (ahead.Y * back));
+            FixVector2 drop = KeepOnMap(spot.X + (side.X * across), spot.Y + (side.Y * across));
+            int made = SpawnUnit(player, plane.TypeId, start, plane.Speed, plane.Stats);
+            _wonderFlight.Add(made);
+            RunDropTroops(new PlayerCommand(Tick, player, CommandType.DropTroops, new[] { made }, drop));
+        }
+    }
+
+    /// <summary>Planes the Lincoln Memorial called in; they leave over the edge once their soldiers are out.</summary>
+    private readonly SortedSet<int> _wonderFlight = new();
+
+    /// <summary>Where each emptied wonder plane leaves the map.</summary>
+    private readonly SortedDictionary<int, FixVector2> _wonderExit = new();
+
+    /// <summary>Wonder planes that have flown off the map: gone without a crash.</summary>
+    private readonly SortedSet<int> _leftMap = new();
+
+    /// <summary>Planes in one Lincoln Memorial drop (my reading of the original's flight of transports).</summary>
+    public const int WonderDropPlanes = 5;
+
+    /// <summary>Soldiers each of those planes carries.</summary>
+    public const int WonderDropTroopsEach = 2;
+
+    /// <summary>True for a plane that flew off the edge of the map after its drop: it is gone, but did not crash.</summary>
+    public bool HasLeftMap(int unitId) => _leftMap.Contains(unitId);
+
+    /// <summary>The point just inside the map edge nearest to a spot.</summary>
+    private FixVector2 NearestEdge(FixVector2 spot)
+    {
         Fix64 width = Fix64.FromInt(Grid.Width - 1);
         Fix64 height = Fix64.FromInt(Grid.Height - 1);
         Fix64 west = spot.X;
@@ -189,18 +234,82 @@ public sealed partial class SimWorld
         Fix64 south = spot.Y;
         Fix64 north = height - spot.Y;
         Fix64 least = Fix64.Min(Fix64.Min(west, east), Fix64.Min(south, north));
-        FixVector2 edge = least == west ? new FixVector2(Fix64.One, spot.Y)
+        return least == west ? new FixVector2(Fix64.One, spot.Y)
             : least == east ? new FixVector2(width - Fix64.One, spot.Y)
             : least == south ? new FixVector2(spot.X, Fix64.One)
             : new FixVector2(spot.X, height - Fix64.One);
-        int made = SpawnUnit(player, plane.TypeId, edge, plane.Speed, plane.Stats);
-        _powerReadyAt[(player, (int)PowerKind.WonderDrop)] = Tick + WonderDropRestTicks;
-        RunDropTroops(new PlayerCommand(Tick, player, CommandType.DropTroops, new[] { made }, spot));
+    }
+
+    /// <summary>
+    /// A wonder plane with an empty hold heads for the nearest edge and, once there, leaves the
+    /// map: it is taken out of play without a wreck, and no wonder counts it as lost.
+    /// </summary>
+    private void StepWonderFlight()
+    {
+        if (_wonderFlight.Count == 0)
+        {
+            return;
+        }
+
+        foreach (int unit in new List<int>(_wonderFlight))
+        {
+            if (!_alive[unit])
+            {
+                _wonderFlight.Remove(unit);
+                continue;
+            }
+
+            if (!_troopsDropped.Contains(unit))
+            {
+                continue;
+            }
+
+            FixVector2 here = new(_x[unit], _y[unit]);
+            if (!_wonderExit.TryGetValue(unit, out FixVector2 exit))
+            {
+                // Turn for the nearest edge instead of looking for an airport.
+                exit = NearestEdge(here);
+                _wonderExit[unit] = exit;
+                _flyingHome.Remove(unit);
+                _returnTo.Remove(unit);
+                _circling.Remove(unit);
+                FlyStraightTo(unit, exit.X, exit.Y);
+            }
+
+            if (new FixVector2(DeltaX(exit.X, here.X), DeltaY(exit.Y, here.Y)).Length > Fix64.FromRatio(3, 2))
+            {
+                continue;
+            }
+
+            _wonderFlight.Remove(unit);
+            _wonderExit.Remove(unit);
+            _leftMap.Add(unit);
+            _hitPoints[unit] = 0;
+            _alive[unit] = false;
+            _target[unit] = -1;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            OnKilled(unit);
+        }
     }
 
     private void MixWonderState(Action<long> mix)
     {
         mix(_wondersHeld.Count);
+        mix(_wonderFlight.Count);
+        foreach (int unit in _wonderFlight)
+        {
+            mix(unit);
+        }
+
+        foreach ((int unit, FixVector2 exit) in _wonderExit)
+        {
+            mix(unit);
+            mix(exit.X.Raw);
+            mix(exit.Y.Raw);
+        }
+
+        mix(_leftMap.Count);
         foreach ((int player, WonderKind kind) in _wondersHeld)
         {
             mix(player);

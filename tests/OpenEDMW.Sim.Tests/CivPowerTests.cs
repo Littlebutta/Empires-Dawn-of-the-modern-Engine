@@ -192,6 +192,46 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void TheLincolnMemorialSendsAFlightThatDropsSoldiersAndLeavesTheMap()
+    {
+        const int Memorial = 658;
+        const int Transport = 979;
+        SimWorld world = World();
+        world.DefineBuildingType(new BuildingType(Memorial, 2000, Fix64.One, Fix64.FromInt(4), Citizen, 0, 0, 0, 0, 10, 1, 1, false));
+        world.DefineWonderPower(Memorial, WonderKind.LincolnMemorial);
+        world.DefineAircraft(Transport, 100);
+        world.DefineParatroopers(Transport, SimWorld.WonderDropTroopsEach);
+        world.DefineWonderPlane(Transport, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1), Fix64.FromInt(3));
+        int memorial = world.SpawnUnit(1, Memorial, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(2000, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SpawnUnit(1, Soldier, NavGrid.CellCenter(20, 20), Fix64.Zero, SoldierStats);
+        int before = world.UnitCount;
+        Run(world, 2);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UsePower, new[] { memorial }, NavGrid.CellCenter(20, 20), (int)PowerKind.WonderDrop));
+        Run(world, 3);
+        int planes = 0;
+        for (int id = before; id < world.UnitCount; id++)
+        {
+            planes += world.GetTypeId(id) == Transport ? 1 : 0;
+        }
+
+        Assert.Equal(SimWorld.WonderDropPlanes, planes);
+        Run(world, 60 * SimWorld.TicksPerSecond);
+        int soldiers = 0;
+        int flying = 0;
+        int left = 0;
+        for (int id = 0; id < world.UnitCount; id++)
+        {
+            soldiers += world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 1 ? 1 : 0;
+            flying += world.IsAlive(id) && world.GetTypeId(id) == Transport ? 1 : 0;
+            left += world.HasLeftMap(id) ? 1 : 0;
+        }
+
+        Assert.Equal(1 + (SimWorld.WonderDropPlanes * SimWorld.WonderDropTroopsEach), soldiers);
+        Assert.Equal(0, flying);
+        Assert.Equal(SimWorld.WonderDropPlanes, left);
+    }
+
+    [Fact]
     public void APriestHealsAWoundedSoldierOfItsSide()
     {
         int HealthAfterFight(bool withPriest)

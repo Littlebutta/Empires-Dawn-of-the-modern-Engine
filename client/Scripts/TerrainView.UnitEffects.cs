@@ -91,7 +91,7 @@ public partial class TerrainView
             {
                 fx.Died = true;
                 StopUnitLoops(fx);
-                if (SeenAt(unit.Current))
+                if (SeenAt(unit.Current) && !_world.HasLeftMap(id))
                 {
                     PlayDeathEffects(unit, id);
                 }

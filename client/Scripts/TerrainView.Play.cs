@@ -1980,6 +1980,21 @@ public partial class TerrainView
     /// <summary>Plays a dead unit's death animation once, leaves the body for a while, then removes it.</summary>
     private void DrawDying(PlayUnit unit, int id, double delta)
     {
+        if (_world is not null && _world.HasLeftMap(id))
+        {
+            // A wonder plane that flew off over the edge: simply gone, no wreck and no death cry.
+            StopMoveSound(unit);
+            unit.Dead = true;
+            unit.Gone = true;
+            _selected.Remove(id);
+            foreach (MeshInstance3D node in unit.Nodes)
+            {
+                node.Visible = false;
+            }
+
+            return;
+        }
+
         if (!unit.Dead)
         {
             unit.Dead = true;

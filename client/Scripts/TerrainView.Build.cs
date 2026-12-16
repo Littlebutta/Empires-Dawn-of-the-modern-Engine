@@ -1693,7 +1693,7 @@ public partial class TerrainView
         if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
         {
             world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);
-            world.DefineParatroopers(WonderPlaneType, plane.ShotsPerAttack);
+            world.DefineParatroopers(WonderPlaneType, SimWorld.WonderDropTroopsEach);
             world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
         }
     }

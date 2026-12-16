@@ -853,6 +853,7 @@ public sealed partial class SimWorld
         StepStorms();
         StepPowers();
         StepWonders();
+        StepWonderFlight();
         PayIncomes();
         StepGates();
         SettleArrivedBuildings();
