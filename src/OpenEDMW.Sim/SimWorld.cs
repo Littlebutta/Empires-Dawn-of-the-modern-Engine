@@ -854,6 +854,7 @@ public sealed partial class SimWorld
         StepPowers();
         StepWonders();
         StepWonderFlight();
+        StepGunRest();
         PayIncomes();
         StepGates();
         SettleArrivedBuildings();
@@ -2876,7 +2877,14 @@ public sealed partial class SimWorld
         if (!IsFlying(unit) && !_missileTargets.ContainsKey(unit))
         {
             FixVector2 next = waypoints[_waypointIndex[unit]];
-            remaining = PaceStep(unit, remaining, new FixVector2(DeltaX(_x[unit], next.X), DeltaY(_y[unit], next.Y)));
+            var toward = new FixVector2(DeltaX(_x[unit], next.X), DeltaY(_y[unit], next.Y));
+            if (TurnHullFirst(unit, toward))
+            {
+                // A vehicle swings round to its path before it drives.
+                return;
+            }
+
+            remaining = PaceStep(unit, remaining, toward);
         }
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {

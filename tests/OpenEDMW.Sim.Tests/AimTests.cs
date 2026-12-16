@@ -93,4 +93,55 @@ public class AimTests
 
         Assert.True(world.GetHitPoints(runner) < 100);
     }
+
+    [Fact]
+    public void A_tank_sent_behind_it_turns_on_the_spot_before_it_drives()
+    {
+        // The tank faces +Y; it is sent straight back along -Y, half a turn away.
+        SimWorld world = OpenWorld();
+        world.DefineTurnsInPlace(Tank, radiansPerSecond: 2f);
+        int tank = world.SpawnUnit(1, Tank, NavGrid.CellCenter(20, 20), Fix64.FromInt(3), TankGun);
+        FixVector2 start = world.GetPosition(tank);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { tank }, NavGrid.CellCenter(20, 10), -1));
+
+        // Half a turn at two radians a second, less the last 60 degrees it may take on the move: about a second.
+        for (int tick = 0; tick < SimWorld.TicksPerSecond / 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(start, world.GetPosition(tank));
+        for (int tick = 0; tick < 3 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        FixVector2 facing = world.GetFacing(tank);
+        Assert.True(world.GetPosition(tank).Y < start.Y - Fix64.FromInt(2), $"at {world.GetPosition(tank).Y.ToFloat()}");
+        Assert.True(facing.Y < Fix64.Zero, $"facing {facing.X.ToFloat()},{facing.Y.ToFloat()}");
+    }
+
+    [Fact]
+    public void A_turret_with_nothing_to_shoot_swings_back_over_the_front()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineAimingGun(Tank, radiansPerSecond: 1f, toleranceRadians: 0.05f);
+        int tank = world.SpawnUnit(1, Tank, NavGrid.CellCenter(20, 10), Fix64.Zero, TankGun);
+        int target = world.SpawnUnit(2, Rifleman, NavGrid.CellCenter(16, 10), Fix64.Zero, Rifle);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { tank }, default, target));
+        for (int tick = 0; tick < 3 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.GetAim(tank).X < Fix64.FromRatio(-9, 10));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { tank }, default, -1));
+        for (int tick = 0; tick < 3 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        // Back over the front, the gun simply follows the hull again.
+        Assert.Equal(world.GetFacing(tank), world.GetAim(tank));
+    }
 }
