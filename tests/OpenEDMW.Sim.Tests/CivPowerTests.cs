@@ -232,6 +232,20 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void JoiningANewNationLeavesTheOldNationsPowersBehind()
+    {
+        const int ToWorldWar = 4200;
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.Bondservants | CivPowers.ProvincialMarkets);
+        Assert.Equal(20, world.GetGatherBonus(1, GatherGroup.Gold));
+        world.DefineResearch(new ResearchType(ToWorldWar, new[] { TownCenter }, 8, 9, 0, 0, 0, 0, 10));
+        world.DefineAdvancePowers(ToWorldWar, CivPowers.None);
+        world.GrantAdvance(1, ToWorldWar);
+        Assert.False(world.HasPower(1, CivPowers.Bondservants));
+        Assert.Equal(0, world.GetGatherBonus(1, GatherGroup.Gold));
+    }
+
+    [Fact]
     public void APriestHealsAWoundedSoldierOfItsSide()
     {
         int HealthAfterFight(bool withPriest)

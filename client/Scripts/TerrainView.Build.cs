@@ -520,6 +520,12 @@ public partial class TerrainView
                         research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
                         Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
                         research.Conversions) { Effect = research.Effect, Unlocks = research.Unlocks });
+                    if (research.Becomes is { } nation)
+                    {
+                        // Joining a new nation trades the old nation's powers for the new one's.
+                        world.DefineAdvancePowers(research.Id, nation.Powers);
+                    }
+
                     if (research.NewTownCenter >= 0)
                     {
                         // What the new nation can make has to be known before anyone becomes it.

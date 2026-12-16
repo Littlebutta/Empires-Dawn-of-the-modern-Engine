@@ -2366,6 +2366,8 @@ public sealed partial class SimWorld
                 {
                     Convert(_owner[unit], research.Conversions);
                 }
+
+                TakeAdvancePowers(_owner[unit], research.Id);
             }
 
             return;
