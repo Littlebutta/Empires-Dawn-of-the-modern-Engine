@@ -328,6 +328,7 @@ public partial class TerrainView
 
     public override void _Process(double delta)
     {
+        PollGround();
         if (_world is null || !IsVisibleInTree())
         {
             return;
