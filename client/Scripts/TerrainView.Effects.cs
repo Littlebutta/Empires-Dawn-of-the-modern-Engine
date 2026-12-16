@@ -218,7 +218,9 @@ public partial class TerrainView
             Life = Math.Max(0.001f, life),
             Loop = loop,
             Seed = (float)_effectRandom.NextDouble(),
-            Flat = IsFlatPicture(texture),
+            // The ground pictures under buildings are "Grass Tuft Base" nodes; the USA wonder's picture
+            // is spelt "Gounding", so it is known by its node as well as by its name.
+            Flat = IsFlatPicture(texture) || node.Name.Contains("Tuft Base", StringComparison.OrdinalIgnoreCase),
         };
         copy.Position = copy.Origin;
         _effectBorn.Add(copy);
@@ -249,7 +251,7 @@ public partial class TerrainView
 
     private static readonly string[] FlatPictureNames =
     {
-        "crater", "blastwave", "blast wave", "tread", "print", "blood", "ripple", "wake", "scorch", "grounding", "earthglow",
+        "crater", "blastwave", "blast wave", "tread", "print", "blood", "ripple", "wake", "scorch", "grounding", "gounding", "earthglow",
         "cracked", "oilslick", "oil slick", "shadow", "rubble", "dirtpile", "decal", "ring", "puddle", "pool", "burnmark", "burn mark",
     };
 
