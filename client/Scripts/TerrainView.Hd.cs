@@ -418,7 +418,12 @@ void fog() {
     {
         EnsureHdGlobals();
         GameSettings.GraphicsChanged += OnGraphicsChanged;
-        TreeExiting += () => GameSettings.GraphicsChanged -= OnGraphicsChanged;
+        HdTextures.GroundReady += OnGroundReady;
+        TreeExiting += () =>
+        {
+            GameSettings.GraphicsChanged -= OnGraphicsChanged;
+            HdTextures.GroundReady -= OnGroundReady;
+        };
         _graphicsNotice = new Label
         {
             Visible = false,
@@ -437,6 +442,15 @@ void fog() {
         _graphicsNotice.AddThemeConstantOverride("shadow_offset_y", 2);
         AddChild(_graphicsNotice);
         ApplyGraphics();
+    }
+
+    /// <summary>AI copies of ground layers came in: pack the HD ground again with them.</summary>
+    private void OnGroundReady()
+    {
+        if (IsInstanceValid(this) && GameSettings.Hd)
+        {
+            RebuildGroundTextures(true);
+        }
     }
 
     private void OnGraphicsChanged()
@@ -473,7 +487,8 @@ void fog() {
         HdOptions choices = GameSettings.HdChoices;
         _hdOn = hd;
         EnsureHdGlobals();
-        HdTextures.Apply(hd);
+        HdTextures.Apply(hd, choices.Upscaler == 1);
+        HdModels.Apply(hd ? choices.ModelDetail : 0);
         RebuildGroundTextures();
 
         if (_environment is { } environment)
@@ -666,6 +681,15 @@ void fog() {
     /// <summary>Each frame: smoke, explosion light, the mist's stirs, the sky in the water and the notice.</summary>
     private void UpdateHd(float delta)
     {
+        string progress = HdTextures.Progress;
+        if (progress.Length > 0 && _graphicsNotice is not null)
+        {
+            // While the AI works, a quiet line says so; it fades out once the last texture is in.
+            _graphicsNotice.Text = progress;
+            _graphicsNotice.Visible = true;
+            _noticeLeft = Math.Max(_noticeLeft, 1.5f);
+        }
+
         if (_noticeLeft > 0f && _graphicsNotice is not null)
         {
             _noticeLeft -= delta;

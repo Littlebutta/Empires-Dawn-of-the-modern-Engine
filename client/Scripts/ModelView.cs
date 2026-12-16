@@ -157,6 +157,9 @@ void fragment() {
     }
 
     /// <summary>Removes the current model.</summary>
+    /// <summary>The HD model detail the viewer draws with (0 original, 1 smooth, 2 smoother); set by <c>--model-detail=</c>.</summary>
+    public static int Detail { get; set; }
+
     /// <summary>Stops playback and shows one frame; used by automated checks.</summary>
     public void ShowFrame(int frame)
     {
@@ -350,7 +353,7 @@ void fragment() {
             int frame = _frame % model.Frames.Count;
             int lod = Math.Min(_lod, model.LodTriangles.Count - 1);
             var mesh = (ArrayMesh)part.Instance.Mesh;
-            List<int> surfaces = GodotAssetConverter.BuildMesh(model, frame, lod, mesh);
+            List<int> surfaces = GodotAssetConverter.BuildMesh(model, frame, lod, mesh, refine: Detail);
             for (int s = 0; s < surfaces.Count; s++)
             {
                 mesh.SurfaceSetMaterial(s, part.Materials[surfaces[s]]);
@@ -362,6 +365,10 @@ void fragment() {
         }
 
         _frameLabel.Text = $"{_frame + 1} / {_model.Frames.Count}";
+        if (Detail > 0)
+        {
+            GD.Print($"HD model detail {Detail}: {HdModels.LastStats}");
+        }
 
         var materialNames = new List<string>();
         foreach (CemMaterial material in _model.Materials)
