@@ -39,7 +39,7 @@ public sealed class SettingsMenu : IMenuFormHost
     /// <summary>The rows of graphics choices on the Video tab: the HD switch (also F2) and the finer HD choices.</summary>
     private static readonly string[] GraphicsRows =
     {
-        "Graphics (F2)", "Lighting", "Shadows", "Reflections", "Water", "Mist and smoke", "Ambient occlusion", "Bloom", "Explosion lights", "Texture upscale", "Model detail",
+        "Graphics (F2)", "Lighting", "Shadows", "Reflections", "Water", "Mist and smoke", "Ambient occlusion", "Bloom", "Explosion lights", "Texture upscale", "Model detail", "Surface relief",
     };
 
     private static string RowTitle(int row) => $"GS HD Title {row}";
@@ -180,8 +180,8 @@ public sealed class SettingsMenu : IMenuFormHost
     private static IEnumerable<UiControl> GraphicsCopies(UiControl caption)
     {
         const float top = 0.2f;
-        const float pitch = 0.052f;
-        const float height = 0.042f;
+        const float pitch = 0.048f;
+        const float height = 0.04f;
         for (int row = 0; row < GraphicsRows.Length; row++)
         {
             float y = top + (row * pitch) + (row > 0 ? 0.02f : 0f);
@@ -317,6 +317,7 @@ public sealed class SettingsMenu : IMenuFormHost
             8 => (HdOptions.OnOffNames, _hdChoices.ExplosionLights ? 1 : 0),
             9 => (HdOptions.UpscalerNames, _hdChoices.Upscaler),
             10 => (HdOptions.ModelDetailNames, _hdChoices.ModelDetail),
+            11 => (HdOptions.ReliefNames, _hdChoices.Relief),
             _ => ((string[]?)null, 0),
         };
         return names;
@@ -359,6 +360,9 @@ public sealed class SettingsMenu : IMenuFormHost
                 break;
             case 10:
                 _hdChoices = _hdChoices with { ModelDetail = index };
+                break;
+            case 11:
+                _hdChoices = _hdChoices with { Relief = index };
                 break;
         }
     }

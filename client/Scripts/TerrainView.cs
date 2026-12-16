@@ -110,6 +110,10 @@ shader_type spatial;
 render_mode cull_back;
 
 uniform sampler2DArray ground_textures : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+// HD relief of each ground picture, made from the picture itself (see HdTextures.ReliefOf).
+uniform sampler2DArray ground_normals : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_normals = false;
+global uniform float hd_relief;
 uniform float texture_scale = 0.125;
 uniform float blend_sharpness = 3.0;
 // Side of a globe map in blend-noise cells (0 for a map that does not wrap), so the blend noise joins up.
@@ -122,6 +126,9 @@ varying vec3 fog_world;
 void vertex() {
     layers = vec3(UV.x, UV.y, UV2.x);
     ground_position = VERTEX;
+    // The pictures are laid flat along x and z, so the relief's axes are those.
+    TANGENT = normalize(vec3(1.0, 0.0, 0.0) - NORMAL * NORMAL.x);
+    BINORMAL = normalize(cross(NORMAL, TANGENT));
     fog_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
@@ -152,6 +159,13 @@ void fragment() {
     vec3 color = texture(ground_textures, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
                + texture(ground_textures, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
                + texture(ground_textures, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
+    if (has_normals && hd_relief > 0.0) {
+        vec3 bumps = texture(ground_normals, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
+                   + texture(ground_normals, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
+                   + texture(ground_normals, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
+        NORMAL_MAP = bumps;
+        NORMAL_MAP_DEPTH = hd_relief;
+    }
     vec2 fog = fog_state(fog_world);
     ALBEDO = fog_albedo(color, fog);
     EMISSION = fog_haze(fog, fog_world);
@@ -265,7 +279,9 @@ void fragment() {
         _groundLayerNames = layerTextures;
         _groundLayersHd = null;
         var material = new ShaderMaterial { Shader = _shader };
+        _pendingGroundMaterial = material;
         material.SetShaderParameter("ground_textures", MakeGroundTextures(GameSettings.Hd));
+        _pendingGroundMaterial = null;
         material.SetShaderParameter("noise_period", Globe ? (terrain.GridSize - 1) * 2f : 0f);
         _layerOfId = layerOfId;
         _ground.Mesh = BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater);
@@ -567,6 +583,11 @@ void fragment() {
         if (texture is not null)
         {
             material.SetShaderParameter("albedo_texture", texture);
+            if (HdTextures.NormalOf(texture) is { } normal)
+            {
+                material.SetShaderParameter("normal_texture", normal);
+                material.SetShaderParameter("has_normal", true);
+            }
         }
 
         _objectMaterials[key] = material;
@@ -621,6 +642,9 @@ void fragment() {
     /// <summary>True when the ground now shows the enlarged HD pictures; null before the first build.</summary>
     private bool? _groundLayersHd;
 
+    /// <summary>The ground material while it is first being made (before it is put on the ground).</summary>
+    private ShaderMaterial? _pendingGroundMaterial;
+
     /// <summary>Which upscaler the packed HD ground used, so a change of choice or new AI layers pack it again.</summary>
     private bool _groundLayersAi;
 
@@ -641,6 +665,25 @@ void fragment() {
         _groundLayersAi = HdTextures.UseAi;
         var textures = new Texture2DArray();
         textures.CreateFromImages(prepared);
+        ShaderMaterial? groundMaterial = _pendingGroundMaterial ?? _ground.MaterialOverride as ShaderMaterial;
+        if (groundMaterial is not null)
+        {
+            if (hd)
+            {
+                var normals = new Godot.Collections.Array<Image>();
+                foreach (Image layer in prepared)
+                {
+                    normals.Add(HdTextures.ReliefOf(layer, true));
+                }
+
+                var normalArray = new Texture2DArray();
+                normalArray.CreateFromImages(normals);
+                groundMaterial.SetShaderParameter("ground_normals", normalArray);
+            }
+
+            groundMaterial.SetShaderParameter("has_normals", hd);
+        }
+
         return textures;
     }
 

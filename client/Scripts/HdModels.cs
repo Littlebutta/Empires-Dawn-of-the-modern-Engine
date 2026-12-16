@@ -683,6 +683,7 @@ public sealed record MeshSurface(Vector3[] Positions, Vector3[] Normals, Vector2
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = Positions;
         arrays[(int)Mesh.ArrayType.Normal] = Normals;
+        arrays[(int)Mesh.ArrayType.Tangent] = Tangents();
         arrays[(int)Mesh.ArrayType.TexUV] = Uvs;
         arrays[(int)Mesh.ArrayType.Index] = Indices;
         if (NextPositions is null)
@@ -696,5 +697,62 @@ public sealed record MeshSurface(Vector3[] Positions, Vector3[] Normals, Vector2
         var flags = (Mesh.ArrayFormat)(((long)Mesh.ArrayCustomFormat.RgbFloat << (int)Mesh.ArrayFormat.FormatCustom0Shift)
             | ((long)Mesh.ArrayCustomFormat.RgbFloat << (int)Mesh.ArrayFormat.FormatCustom1Shift));
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, null, null, flags);
+    }
+
+    /// <summary>
+    /// Tangents along the texture's u axis (w is the handedness), so the HD relief made from the
+    /// texture tilts the light the right way.
+    /// </summary>
+    private float[] Tangents()
+    {
+        int count = Positions.Length;
+        var tangent = new Vector3[count];
+        var bitangent = new Vector3[count];
+        for (int t = 0; t + 2 < Indices.Length; t += 3)
+        {
+            int a = Indices[t];
+            int b = Indices[t + 1];
+            int c = Indices[t + 2];
+            Vector3 e1 = Positions[b] - Positions[a];
+            Vector3 e2 = Positions[c] - Positions[a];
+            Vector2 d1 = Uvs[b] - Uvs[a];
+            Vector2 d2 = Uvs[c] - Uvs[a];
+            float det = (d1.X * d2.Y) - (d2.X * d1.Y);
+            if (Math.Abs(det) < 1e-12f)
+            {
+                continue;
+            }
+
+            float r = 1f / det;
+            Vector3 u = ((e1 * d2.Y) - (e2 * d1.Y)) * r;
+            Vector3 v = ((e2 * d1.X) - (e1 * d2.X)) * r;
+            tangent[a] += u;
+            tangent[b] += u;
+            tangent[c] += u;
+            bitangent[a] += v;
+            bitangent[b] += v;
+            bitangent[c] += v;
+        }
+
+        var result = new float[count * 4];
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 n = Normals[i];
+            Vector3 t = tangent[i] - (n * n.Dot(tangent[i]));
+            if (t.LengthSquared() < 1e-12f)
+            {
+                // No usable texture direction: any direction across the normal will do.
+                t = Math.Abs(n.X) < 0.9f ? new Vector3(1f, 0f, 0f).Cross(n) : new Vector3(0f, 1f, 0f).Cross(n);
+            }
+
+            t = t.Normalized();
+            float w = n.Cross(t).Dot(bitangent[i]) < 0f ? -1f : 1f;
+            result[i * 4] = t.X;
+            result[(i * 4) + 1] = t.Y;
+            result[(i * 4) + 2] = t.Z;
+            result[(i * 4) + 3] = w;
+        }
+
+        return result;
     }
 }
