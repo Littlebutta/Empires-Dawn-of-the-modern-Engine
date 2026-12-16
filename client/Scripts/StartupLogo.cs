@@ -20,8 +20,7 @@ public partial class StartupLogo : CanvasLayer
 
     private ColorRect? _black;
     private TextureRect? _logo;
-    private Label? _status;
-    private ProgressBar? _bar;
+    private PrepareBar? _bar;
     private bool _skipped;
     private float _time;
     private bool _leaving;
@@ -52,17 +51,9 @@ public partial class StartupLogo : CanvasLayer
         shown.AddChild(shown._black);
         shown.AddChild(shown._logo);
 
-        // While HD textures are being prepared: a line and a bar under the title.
-        shown._status = new Label
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Visible = false,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        shown._status.AddThemeColorOverride("font_color", new Color(0.93f, 0.79f, 0.03f));
-        shown._status.AddThemeFontSizeOverride("font_size", 18);
-        shown._bar = new ProgressBar { MinValue = 0, MaxValue = 1, Step = 0.001, ShowPercentage = true, Visible = false };
-        shown.AddChild(shown._status);
+        // While HD textures are being prepared: a bar near the bottom of the screen, clear of the
+        // title, drawn like the epoch bar in a match (dark framed strip, red fill, white words).
+        shown._bar = new PrepareBar { Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore };
         shown.AddChild(shown._bar);
         parent.AddChild(shown);
         shown.Place();
@@ -82,12 +73,11 @@ public partial class StartupLogo : CanvasLayer
         // Only the top part of the square texture is drawn on, so the square is lowered to centre the title.
         _logo.Size = new Vector2(side, side);
         _logo.Position = new Vector2((screen.X - side) / 2f, (screen.Y / 2f) - (side * 0.12f));
-        if (_status is not null && _bar is not null)
+        if (_bar is not null)
         {
-            _status.Position = new Vector2(screen.X * 0.1f, screen.Y * 0.78f);
-            _status.Size = new Vector2(screen.X * 0.8f, 30f);
-            _bar.Position = new Vector2(screen.X * 0.25f, (screen.Y * 0.78f) + 36f);
-            _bar.Size = new Vector2(screen.X * 0.5f, 22f);
+            float height = Math.Clamp(screen.Y * 0.036f, 24f, 44f);
+            _bar.Size = new Vector2(Math.Min(screen.X * 0.56f, 1100f), height);
+            _bar.Position = new Vector2((screen.X - _bar.Size.X) / 2f, (screen.Y * 0.93f) - height);
         }
     }
 
@@ -103,14 +93,12 @@ public partial class StartupLogo : CanvasLayer
         _time += (float)delta;
         float end = FadeIn + Hold + FadeOut;
         bool preparing = HdPrebuild.Busy && !_skipped;
-        if (_status is not null && _bar is not null)
+        if (_bar is not null)
         {
-            _status.Visible = preparing;
             _bar.Visible = preparing;
             if (preparing)
             {
-                _status.Text = HdPrebuild.Status;
-                _bar.Value = HdPrebuild.Progress;
+                _bar.Show(HdPrebuild.Status, HdPrebuild.Progress);
             }
         }
 
@@ -152,6 +140,50 @@ public partial class StartupLogo : CanvasLayer
             _leaving = true;
             _time = FadeIn + Hold;
             GetViewport().SetInputAsHandled();
+        }
+    }
+
+    /// <summary>The strip that fills in red as the HD textures are made, like the epoch bar while a nation advances.</summary>
+    private sealed partial class PrepareBar : Control
+    {
+        private string _text = string.Empty;
+        private float _share;
+
+        public void Show(string text, float share)
+        {
+            if (text != _text || Math.Abs(share - _share) > 0.0005f)
+            {
+                _text = text;
+                _share = share;
+                QueueRedraw();
+            }
+        }
+
+        public override void _Draw()
+        {
+            var all = new Rect2(Vector2.Zero, Size);
+            float edge = Math.Max(2f, Size.Y * 0.09f);
+
+            // Frame: a dark outer line, a gilded bevel (light above, dark below), then the dark well.
+            DrawRect(all.Grow(edge), new Color(0.04f, 0.03f, 0.02f));
+            DrawRect(all.Grow(edge * 0.6f), new Color(0.36f, 0.27f, 0.11f));
+            DrawRect(new Rect2(all.Position - new Vector2(edge * 0.6f, edge * 0.6f), new Vector2(Size.X + (edge * 1.2f), edge * 0.6f)), new Color(0.78f, 0.63f, 0.3f));
+            DrawRect(all, new Color(0.07f, 0.06f, 0.05f));
+
+            float filled = Size.X * Math.Clamp(_share, 0f, 1f);
+            if (filled > 0f)
+            {
+                DrawRect(new Rect2(0f, 0f, filled, Size.Y), new Color(0.75f, 0.05f, 0.05f, 0.9f));
+                DrawRect(new Rect2(0f, 0f, filled, Size.Y * 0.35f), new Color(1f, 0.45f, 0.35f, 0.18f));
+                DrawRect(new Rect2(0f, Size.Y * 0.8f, filled, Size.Y * 0.2f), new Color(0f, 0f, 0f, 0.22f));
+            }
+
+            Font face = ThemeDB.FallbackFont;
+            int size = Math.Max(10, Mathf.RoundToInt(Size.Y * 0.5f));
+            string text = $"{_text}   {Mathf.FloorToInt(Math.Clamp(_share, 0f, 1f) * 100f)}%";
+            float baseline = (Size.Y + face.GetAscent(size) - face.GetDescent(size)) / 2f;
+            DrawString(face, new Vector2(1f, baseline + 1f), text, HorizontalAlignment.Center, Size.X, size, new Color(0f, 0f, 0f, 0.85f));
+            DrawString(face, new Vector2(0f, baseline), text, HorizontalAlignment.Center, Size.X, size, Colors.White);
         }
     }
 }

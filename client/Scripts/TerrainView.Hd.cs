@@ -481,6 +481,9 @@ void fog() {
         return true;
     }
 
+    private RenderingServer.ShadowQuality? _shadowFilter;
+    private int _shadowAtlas;
+
     /// <summary>Puts the original look or the HD look, with the player's finer choices, in place.</summary>
     private void ApplyGraphics()
     {
@@ -488,7 +491,7 @@ void fog() {
         HdOptions choices = GameSettings.HdChoices;
         _hdOn = hd;
         EnsureHdGlobals();
-        HdTextures.Apply(hd, choices.Upscaler == 1);
+        HdTextures.Apply(hd, choices.Upscaler >= 1, choices.Upscaler == 2);
         HdModels.Apply(hd ? choices.ModelDetail : 0);
         RenderingServer.GlobalShaderParameterSet("hd_relief", hd ? HdOptions.ReliefDepth(choices.Relief) : 0f);
         RebuildGroundTextures();
@@ -547,11 +550,21 @@ void fog() {
         _sun.ShadowBlur = hd ? 1.2f : 1f;
         _sun.LightVolumetricFogEnergy = 1.4f;
         int atlas = hd ? choices.Shadows switch { 2 => 8192, 1 => 8192, _ => 4096 } : 4096;
-        RenderingServer.DirectionalShadowAtlasSetSize(atlas, true);
-        RenderingServer.DirectionalSoftShadowFilterSetQuality(hd
-            ? choices.Shadows switch { 2 => RenderingServer.ShadowQuality.SoftUltra, 1 => RenderingServer.ShadowQuality.SoftHigh, _ => RenderingServer.ShadowQuality.SoftMedium }
-            : RenderingServer.ShadowQuality.SoftMedium);
-        RenderingServer.PositionalSoftShadowFilterSetQuality(hd ? RenderingServer.ShadowQuality.SoftHigh : RenderingServer.ShadowQuality.SoftLow);
+        if (_shadowAtlas != atlas)
+        {
+            _shadowAtlas = atlas;
+            RenderingServer.DirectionalShadowAtlasSetSize(atlas, true);
+        }
+
+        // The shadow filter is the same in both looks: changing it makes the graphics card build
+        // every material's shader again, which froze the game for a moment on each F2.
+        RenderingServer.ShadowQuality filter = choices.Shadows switch { 2 => RenderingServer.ShadowQuality.SoftUltra, 1 => RenderingServer.ShadowQuality.SoftHigh, _ => RenderingServer.ShadowQuality.SoftMedium };
+        if (_shadowFilter != filter)
+        {
+            _shadowFilter = filter;
+            RenderingServer.DirectionalSoftShadowFilterSetQuality(filter);
+            RenderingServer.PositionalSoftShadowFilterSetQuality(RenderingServer.ShadowQuality.SoftHigh);
+        }
 
         float waves = hd ? HdOptions.WaveHeight(choices.Waves) : 0f;
         RenderingServer.GlobalShaderParameterSet("hd_waves", new Vector4(waves, 0f, 0f, 0f));

@@ -154,17 +154,57 @@ void fragment() {
     vec2 np = ground_position.xz * 2.0;
     vec3 fray = vec3(blend_noise(np, noise_period), blend_noise(np + vec2(37.0, 11.0), noise_period), blend_noise(np + vec2(73.0, 59.0), noise_period))
               + 0.5 * vec3(blend_noise(np * 2.0 + vec2(5.0), noise_period * 2.0), blend_noise(np * 2.0 + vec2(91.0, 3.0), noise_period * 2.0), blend_noise(np * 2.0 + vec2(17.0, 29.0), noise_period * 2.0));
-    vec3 weights = pow(clamp(COLOR.rgb + (fray - 0.75) * 0.7, vec3(0.0), vec3(1.0)), vec3(blend_sharpness));
+    // HD borders are wider and softer; the pictures' own detail then shapes them (below).
+    vec3 weights = pow(clamp(COLOR.rgb + (fray - 0.75) * (has_normals ? 0.45 : 0.7), vec3(0.0), vec3(1.0)), vec3(has_normals ? 1.3 : blend_sharpness));
     weights /= max(weights.r + weights.g + weights.b, 0.0001);
-    vec3 color = texture(ground_textures, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
-               + texture(ground_textures, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
-               + texture(ground_textures, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
-    if (has_normals && hd_relief > 0.0) {
-        vec3 bumps = texture(ground_normals, vec3(uv, floor(layers.x + 0.5))).rgb * weights.r
-                   + texture(ground_normals, vec3(uv, floor(layers.y + 0.5))).rgb * weights.g
-                   + texture(ground_normals, vec3(uv, floor(layers.z + 0.5))).rgb * weights.b;
-        NORMAL_MAP = bumps;
-        NORMAL_MAP_DEPTH = hd_relief;
+    vec3 index = floor(layers + 0.5);
+    vec3 first = texture(ground_textures, vec3(uv, index.x)).rgb;
+    vec3 second = texture(ground_textures, vec3(uv, index.y)).rgb;
+    vec3 third = texture(ground_textures, vec3(uv, index.z)).rgb;
+    vec3 color;
+    if (has_normals) {
+        // HD. The same picture laid again, turned and at another size, is mixed in by a broad
+        // noise, so a wide field does not show its picture repeating (not on globe maps, whose
+        // ground must join up across the seam).
+        float turn = 0.0;
+        vec2 uv2 = uv;
+        if (noise_period <= 0.0) {
+            uv2 = vec2(uv.x * 0.788 - uv.y * 0.616, uv.x * 0.616 + uv.y * 0.788) * 0.73 + vec2(0.37, 0.61);
+            turn = smoothstep(0.3, 0.7, blend_noise(ground_position.xz * 0.11 + vec2(13.0, 7.0), 0.0) * 0.65 + blend_noise(ground_position.xz * 0.31, 0.0) * 0.35);
+            first = mix(first, texture(ground_textures, vec3(uv2, index.x)).rgb, turn);
+            second = mix(second, texture(ground_textures, vec3(uv2, index.y)).rgb, turn);
+            third = mix(third, texture(ground_textures, vec3(uv2, index.z)).rgb, turn);
+        }
+        // Where two kinds of ground meet, the one whose picture is brighter there (the blade of
+        // grass, the top of a stone) wins, so the border follows the detail instead of fading evenly.
+        vec3 lift = vec3(dot(first, vec3(0.299, 0.587, 0.114)), dot(second, vec3(0.299, 0.587, 0.114)), dot(third, vec3(0.299, 0.587, 0.114)));
+        vec3 tall = (weights + lift * 0.35) * step(0.002, weights);
+        float top = max(tall.x, max(tall.y, tall.z)) - 0.6;
+        vec3 sharp = max(tall - top, vec3(0.0));
+        weights = sharp / max(sharp.x + sharp.y + sharp.z, 0.0001);
+        color = first * weights.x + second * weights.y + third * weights.z;
+        // A slow drift in brightness, as real ground has.
+        if (noise_period <= 0.0) {
+            color *= 0.93 + 0.14 * blend_noise(ground_position.xz * 0.045 + vec2(3.0, 41.0), 0.0);
+        }
+        if (hd_relief > 0.0) {
+            vec3 bumps = texture(ground_normals, vec3(uv, index.x)).rgb * weights.x
+                       + texture(ground_normals, vec3(uv, index.y)).rgb * weights.y
+                       + texture(ground_normals, vec3(uv, index.z)).rgb * weights.z;
+            if (turn > 0.0) {
+                vec3 turned = texture(ground_normals, vec3(uv2, index.x)).rgb * weights.x
+                            + texture(ground_normals, vec3(uv2, index.y)).rgb * weights.y
+                            + texture(ground_normals, vec3(uv2, index.z)).rgb * weights.z;
+                // The turned picture's slopes are turned back to the ground's axes.
+                vec2 slope = turned.xy * 2.0 - 1.0;
+                turned.xy = vec2(slope.x * 0.788 + slope.y * 0.616, -slope.x * 0.616 + slope.y * 0.788) * 0.5 + 0.5;
+                bumps = mix(bumps, turned, turn);
+            }
+            NORMAL_MAP = bumps;
+            NORMAL_MAP_DEPTH = hd_relief;
+        }
+    } else {
+        color = first * weights.r + second * weights.g + third * weights.b;
     }
     vec2 fog = fog_state(fog_world);
     float edge = edge_fade(fog_world);
@@ -629,6 +669,8 @@ void fragment() {
         _ground.Mesh = null;
         _groundLayers = null;
         _groundLayersHd = null;
+        _groundPacks.Clear();
+        _groundWork = null;
         _water.Visible = false;
         ClearScenery();
         _infoLabel.Text = string.Empty;
@@ -649,55 +691,174 @@ void fragment() {
     /// <summary>Which upscaler the packed HD ground used, so a change of choice or new AI layers pack it again.</summary>
     private bool _groundLayersAi;
 
-    /// <summary>Packs the ground pictures into one array texture: as the original has them, or enlarged for HD.</summary>
-    private Texture2DArray MakeGroundTextures(bool hd)
+    /// <summary>The packed ground arrays already made for this terrain, by look (HD, AI), so F2 swaps them at once.</summary>
+    private readonly Dictionary<(bool Hd, bool Ai), (Texture2DArray Textures, Texture2DArray? Normals)> _groundPacks = new();
+
+    /// <summary>HD ground pictures being enlarged in the background after F2, and which terrain and look they are for.</summary>
+    private System.Threading.Tasks.Task<(Image[] Layers, Image[] Normals)>? _groundWork;
+    private (Godot.Collections.Array<Image> Source, bool Ai) _groundWorkFor;
+    private bool _groundWorkStale;
+
+    /// <summary>The ground pictures of a look, ready to pack: as the original has them, or enlarged with their relief for HD. Safe off the main thread.</summary>
+    private static (Image[] Layers, Image[] Normals) PrepareGround(Image[] layers, string[] names, bool hd)
     {
-        var prepared = new Godot.Collections.Array<Image>();
         int side = hd ? HdTextureSize : TextureSize;
-        Godot.Collections.Array<Image> layers = _groundLayers ?? new Godot.Collections.Array<Image>();
-        for (int layer = 0; layer < layers.Count; layer++)
+        var prepared = new Image[layers.Length];
+        var normals = new Image[hd ? layers.Length : 0];
+        var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = HdTextures.SpareCores };
+        System.Threading.Tasks.Parallel.For(0, layers.Length, options, layer =>
         {
             Image image = layers[layer];
-            string name = layer < _groundLayerNames.Count ? _groundLayerNames[layer] : string.Empty;
-            prepared.Add(PrepareLayer(hd ? HdTextures.EnlargeNow(image, side, name) : (Image)image.Duplicate(), side));
-        }
-
-        _groundLayersHd = hd;
-        _groundLayersAi = HdTextures.UseAi;
-        var textures = new Texture2DArray();
-        textures.CreateFromImages(prepared);
-        ShaderMaterial? groundMaterial = _pendingGroundMaterial ?? _ground.MaterialOverride as ShaderMaterial;
-        if (groundMaterial is not null)
-        {
+            prepared[layer] = PrepareLayer(hd ? HdTextures.EnlargeNow(image, side, names[layer]) : (Image)image.Duplicate(), side);
             if (hd)
             {
-                var normals = new Godot.Collections.Array<Image>();
-                foreach (Image layer in prepared)
-                {
-                    normals.Add(HdTextures.ReliefOf(layer, true));
-                }
-
-                var normalArray = new Texture2DArray();
-                normalArray.CreateFromImages(normals);
-                groundMaterial.SetShaderParameter("ground_normals", normalArray);
+                normals[layer] = HdTextures.ReliefOf(prepared[layer], true);
             }
-
-            groundMaterial.SetShaderParameter("has_normals", hd);
-        }
-
-        return textures;
+        });
+        return (prepared, normals);
     }
 
-    /// <summary>After F2: puts the ground pictures of the other look in place.</summary>
+    private (Image[] Layers, string[] Names) GroundSources()
+    {
+        Godot.Collections.Array<Image> layers = _groundLayers ?? new Godot.Collections.Array<Image>();
+        var images = new Image[layers.Count];
+        var names = new string[layers.Count];
+        for (int layer = 0; layer < images.Length; layer++)
+        {
+            images[layer] = layers[layer];
+            names[layer] = layer < _groundLayerNames.Count ? _groundLayerNames[layer] : string.Empty;
+        }
+
+        return (images, names);
+    }
+
+    /// <summary>Packs prepared pictures into array textures and remembers them for this look.</summary>
+    private (Texture2DArray Textures, Texture2DArray? Normals) PackGround((Image[] Layers, Image[] Normals) prepared, bool hd, bool ai)
+    {
+        var textures = new Texture2DArray();
+        textures.CreateFromImages(new Godot.Collections.Array<Image>(prepared.Layers));
+        Texture2DArray? normals = null;
+        if (prepared.Normals.Length > 0)
+        {
+            normals = new Texture2DArray();
+            normals.CreateFromImages(new Godot.Collections.Array<Image>(prepared.Normals));
+        }
+
+        _groundPacks[(hd, ai)] = (textures, normals);
+        return (textures, normals);
+    }
+
+    private void ShowGround(ShaderMaterial material, (Texture2DArray Textures, Texture2DArray? Normals) pack, bool hd, bool ai)
+    {
+        _groundLayersHd = hd;
+        _groundLayersAi = ai;
+        material.SetShaderParameter("ground_textures", pack.Textures);
+        if (pack.Normals is not null)
+        {
+            material.SetShaderParameter("ground_normals", pack.Normals);
+        }
+
+        material.SetShaderParameter("has_normals", pack.Normals is not null);
+    }
+
+    /// <summary>Packs the ground pictures into one array texture when a terrain is first shown (waits for them).</summary>
+    private Texture2DArray MakeGroundTextures(bool hd)
+    {
+        _groundPacks.Clear();
+        _groundWork = null;
+        bool ai = hd && HdTextures.UseAi;
+        (Image[] layers, string[] names) = GroundSources();
+        (Texture2DArray Textures, Texture2DArray? Normals) pack = PackGround(PrepareGround(layers, names, hd), hd, ai);
+        if ((_pendingGroundMaterial ?? _ground.MaterialOverride as ShaderMaterial) is { } material)
+        {
+            ShowGround(material, pack, hd, ai);
+        }
+
+        return pack.Textures;
+    }
+
+    /// <summary>
+    /// After F2 or a change of upscaler: puts the ground pictures of the other look in place. A
+    /// look shown before is swapped in at once; a new one is enlarged in the background (the
+    /// ground keeps its present pictures until then) so the game never stops for it.
+    /// </summary>
     private void RebuildGroundTextures(bool force = false)
     {
-        bool same = _groundLayersHd == GameSettings.Hd && (!GameSettings.Hd || _groundLayersAi == HdTextures.UseAi);
+        bool hd = GameSettings.Hd;
+        bool ai = hd && HdTextures.UseAi;
+        if (force)
+        {
+            // New AI copies of ground layers came in: the packed HD look is out of date.
+            _groundPacks.Remove((true, true));
+            _groundWorkStale = _groundWork is not null;
+        }
+
+        bool same = _groundLayersHd == hd && (!hd || _groundLayersAi == ai);
         if (_groundLayers is null || (same && !force) || _ground.MaterialOverride is not ShaderMaterial material)
         {
             return;
         }
 
-        material.SetShaderParameter("ground_textures", MakeGroundTextures(GameSettings.Hd));
+        if (_groundPacks.TryGetValue((hd, ai), out (Texture2DArray Textures, Texture2DArray? Normals) pack))
+        {
+            ShowGround(material, pack, hd, ai);
+            return;
+        }
+
+        if (!hd)
+        {
+            (Image[] plain, string[] plainNames) = GroundSources();
+            ShowGround(material, PackGround(PrepareGround(plain, plainNames, false), false, false), false, false);
+            return;
+        }
+
+        if (_groundWork is not null && ReferenceEquals(_groundWorkFor.Source, _groundLayers) && _groundWorkFor.Ai == ai && !_groundWorkStale)
+        {
+            return;
+        }
+
+        if (_groundWork is not null && !_groundWork.IsCompleted)
+        {
+            // One at a time; PollGround starts the next when this one is done.
+            _groundWorkStale = true;
+            return;
+        }
+
+        (Image[] layers, string[] names) = GroundSources();
+        _groundWorkFor = (_groundLayers, ai);
+        _groundWorkStale = false;
+        _groundWork = System.Threading.Tasks.Task.Run(() => PrepareGround(layers, names, true));
+    }
+
+    /// <summary>Each frame: puts HD ground pictures made in the background in place.</summary>
+    private void PollGround()
+    {
+        if (_groundWork is not { IsCompleted: true } work)
+        {
+            return;
+        }
+
+        _groundWork = null;
+        bool current = ReferenceEquals(_groundWorkFor.Source, _groundLayers) && !_groundWorkStale;
+        _groundWorkStale = false;
+        if (work.IsCompletedSuccessfully && current && _ground.MaterialOverride is ShaderMaterial material)
+        {
+            (Texture2DArray Textures, Texture2DArray? Normals) pack = PackGround(work.Result, true, _groundWorkFor.Ai);
+            if (GameSettings.Hd && HdTextures.UseAi == _groundWorkFor.Ai)
+            {
+                ShowGround(material, pack, true, _groundWorkFor.Ai);
+            }
+
+            return;
+        }
+
+        if (work.IsFaulted)
+        {
+            GD.PushWarning($"HD ground could not be made: {work.Exception?.GetBaseException().Message}");
+            return;
+        }
+
+        RebuildGroundTextures();
     }
 
     private static Image PrepareLayer(Image image, int side)

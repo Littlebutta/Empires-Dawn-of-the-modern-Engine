@@ -1504,8 +1504,44 @@ public partial class AssetBrowser : Control
         string[] blast = (GetArgument("--hd-blast=") ?? string.Empty).Split(',');
         string[] effectTest = (GetArgument("--play-effect=") ?? string.Empty).Split(',');
         int burstEvery = int.TryParse(GetArgument("--burst-every="), out int every) ? every : 0;
+        // "--hd-toggle-at=frame[,frame...]" presses F2 at those frames and reports the longest frame after each.
+        var toggleAt = new HashSet<int>();
+        foreach (string part in (GetArgument("--hd-toggle-at=") ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (int.TryParse(part, out int at))
+            {
+                toggleAt.Add(at);
+            }
+        }
+
+        var frameWatch = new System.Diagnostics.Stopwatch();
+        double longest = 0;
+        double usual = 0;
+        int toggledAt = -1;
         for (int i = 0; i < frames; i++)
         {
+            if (toggledAt >= 0)
+            {
+                longest = Math.Max(longest, frameWatch.Elapsed.TotalMilliseconds);
+                if (i == toggledAt + 45 || i == frames - 1)
+                {
+                    GD.Print($"HD switch at frame {toggledAt} to {(GameSettings.Hd ? "HD" : "original")}: longest frame {longest:0} ms (usual {usual:0} ms)");
+                    toggledAt = -1;
+                }
+            }
+            else if (frameWatch.IsRunning)
+            {
+                usual = (usual * 0.8) + (frameWatch.Elapsed.TotalMilliseconds * 0.2);
+            }
+
+            frameWatch.Restart();
+            if (toggleAt.Contains(i))
+            {
+                GameSettings.ToggleHd(keep: false);
+                toggledAt = i;
+                longest = 0;
+            }
+
             if (blast.Length >= 3 && i == Math.Max(0, frames - (blast.Length > 3 && int.TryParse(blast[3], out int before) ? before : 15))
                 && float.TryParse(blast[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float blastColumn)
                 && float.TryParse(blast[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float blastRow)

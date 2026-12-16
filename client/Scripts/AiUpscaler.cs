@@ -29,7 +29,7 @@ public static class AiUpscaler
     private const string ReleaseUrl = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/";
 
     /// <summary>How many textures go to one run of the program; one run loads the network once.</summary>
-    private const int BatchSize = 24;
+    private const int BatchSize = 48;
 
     private static readonly ConcurrentQueue<Job> Waiting = new();
     private static readonly Dictionary<string, List<Action<Image>>> Queued = new(StringComparer.Ordinal);
@@ -62,12 +62,12 @@ public static class AiUpscaler
     /// The cache name of a texture: its name plus a hash of its pixels, so a changed install or a
     /// mod never shows a stale picture.
     /// </summary>
-    public static string KeyOf(string name, byte[] rgba, int width, int height, bool tiles)
+    public static string KeyOf(string name, byte[] rgba, int width, int height, bool tiles, bool large = false)
     {
         Span<byte> hash = stackalloc byte[32];
         SHA256.HashData(rgba, hash);
         string safe = SafeName(name);
-        return $"{safe}_{width}x{height}{(tiles ? "_tile" : string.Empty)}_{Convert.ToHexString(hash[..8]).ToLowerInvariant()}";
+        return $"{safe}_{width}x{height}{(tiles ? "_tile" : string.Empty)}{(large ? "_2k" : string.Empty)}_{Convert.ToHexString(hash[..8]).ToLowerInvariant()}";
     }
 
     /// <summary>The finished picture of a texture, if the cache already holds it.</summary>
@@ -173,16 +173,25 @@ public static class AiUpscaler
         var pads = new Dictionary<string, int>(StringComparer.Ordinal);
         try
         {
+            // Several cores write the pictures out, and read and store the results below.
+            var cores = new ParallelOptions { MaxDegreeOfParallelism = HdTextures.SpareCores };
             foreach (Job job in batch)
             {
-                int pad = job.Tiles ? Math.Max(4, Math.Min(job.Width, job.Height) / 8) : 0;
-                pads[job.Key] = pad;
+                pads[job.Key] = job.Tiles ? Math.Max(4, Math.Min(job.Width, job.Height) / 8) : 0;
+            }
+
+            Parallel.ForEach(batch, cores, job =>
+            {
+                int pad = pads[job.Key];
                 Image source = pad > 0
                     ? Image.CreateFromData(job.Width + (pad * 2), job.Height + (pad * 2), false, Image.Format.Rgba8, Padded(job.Rgba, job.Width, job.Height, pad))
                     : Image.CreateFromData(job.Width, job.Height, false, Image.Format.Rgba8, job.Rgba);
                 source.SavePng(Path.Combine(input, job.Key + ".png"));
-            }
+            });
 
+            // Threads that load, upscale and save inside the tool (its own default is 1:2:2): more of
+            // each keeps the graphics card busy instead of waiting on the disk.
+            int threads = Math.Clamp(HdTextures.SpareCores, 2, 8);
             var start = new ProcessStartInfo(tool)
             {
                 WorkingDirectory = Path.GetDirectoryName(tool)!,
@@ -191,7 +200,7 @@ public static class AiUpscaler
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
             };
-            foreach (string argument in new[] { "-i", input, "-o", output, "-n", ModelName, "-s", "4", "-f", "png", "-m", Path.Combine(Path.GetDirectoryName(tool)!, "models") })
+            foreach (string argument in new[] { "-i", input, "-o", output, "-n", ModelName, "-s", "4", "-f", "png", "-m", Path.Combine(Path.GetDirectoryName(tool)!, "models"), "-j", $"{threads}:{Math.Min(threads, 4)}:{threads}" })
             {
                 start.ArgumentList.Add(argument);
             }
@@ -205,14 +214,14 @@ public static class AiUpscaler
 
             int made = 0;
             Directory.CreateDirectory(CacheFolder);
-            foreach (Job job in batch)
+            Parallel.ForEach(batch, cores, job =>
             {
                 string result = Path.Combine(output, job.Key + ".png");
                 Image? image = File.Exists(result) ? Image.LoadFromFile(result) : null;
                 if (image is null || image.IsEmpty())
                 {
                     Forget(job);
-                    continue;
+                    return;
                 }
 
                 if (image.GetFormat() != Image.Format.Rgba8)
@@ -233,8 +242,8 @@ public static class AiUpscaler
 
                 image.SavePng(Path.Combine(CacheFolder, job.Key + ".png"));
                 Finish(job, image);
-                made++;
-            }
+                Interlocked.Increment(ref made);
+            });
 
             if (made == 0)
             {
