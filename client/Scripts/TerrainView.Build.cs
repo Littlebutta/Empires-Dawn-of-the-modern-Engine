@@ -1706,12 +1706,15 @@ public partial class TerrainView
     /// <summary>A priest: the "Pri" units of the table and England's Vicar.</summary>
     private static bool IsPriestModel(SceneryModel model) =>
         model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase));
+        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase)
+            || model.Name.Contains("Sorcerer", StringComparison.OrdinalIgnoreCase)
+            || (model.Name.Contains("Prophet", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("Boiling", StringComparison.OrdinalIgnoreCase)));
 
-    /// <summary>A medic or doctor: heals, does not convert.</summary>
+    /// <summary>A medic, battlefield surgeon or ambulance: heals, does not convert.</summary>
     private static bool IsMedicModel(SceneryModel model) =>
         model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase));
+        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase)
+            || model.Name.Contains("Surgeon", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);

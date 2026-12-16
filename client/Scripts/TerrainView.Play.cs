@@ -1617,7 +1617,7 @@ public partial class TerrainView
 
             bool moving = _world.IsMoving(id) || unit.Previous != unit.Current;
             bool hammering = !moving && _world.IsConstructing(id);
-            bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.IsHarvesting(id) || hammering);
+            bool fighting = !moving && (_world.GetTarget(id) >= 0 || _world.GetHealTarget(id) >= 0 || _world.IsHarvesting(id) || hammering);
             bool aircraft = _world.IsAircraft(id);
             if (!moving && !fighting && !unit.WasMoving && !aircraft)
             {

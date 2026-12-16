@@ -11,7 +11,7 @@ namespace OpenEDMW.Sim;
 public sealed partial class SimWorld
 {
     /// <summary>Hit points a healer gives back each second (my guess; the tables do not say).</summary>
-    public const int HealPerSecond = 6;
+    public const int HealPerSecond = 10;
 
     /// <summary>How near a healer must stand to the one it heals, in tiles.</summary>
     private static readonly Fix64 HealRange = Fix64.FromInt(2);
