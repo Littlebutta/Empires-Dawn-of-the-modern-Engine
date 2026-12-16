@@ -343,7 +343,17 @@ public partial class TerrainView
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
         // In a network match the clock waits whenever this computer lacks the orders of the next turn.
-        _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+        int catchUp = CatchUpTicks();
+        if (catchUp > 0)
+        {
+            // A loading saved game runs a batch of its orders each frame until it reaches where it was saved.
+            _tickAccumulator = (catchUp + 0.5) * TickSeconds;
+        }
+        else
+        {
+            _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+        }
+
         bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
@@ -409,6 +419,7 @@ public partial class TerrainView
             ProfileEnd("WatchEpoch");
         }
 
+        FinishCatchingUp();
         ProfileStart();
         UpdateWalls();
         ProfileEnd("UpdateWalls");

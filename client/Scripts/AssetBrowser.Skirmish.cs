@@ -81,6 +81,10 @@ public partial class AssetBrowser
             {
                 ShowReplays();
             }
+            else if (_menuSaves is { } saves)
+            {
+                _originalMenu?.ShowForm(saves.FormName, saves);
+            }
             else if (_menuSettings is not null)
             {
                 // Sliders and boxes keep their own state; nothing to show again.
@@ -217,6 +221,11 @@ public partial class AssetBrowser
             return;
         }
 
+        if (OnMenuLoadScreenPressed(control))
+        {
+            return;
+        }
+
         if (_menuSettings is { } settings)
         {
             switch (control.Name)
@@ -252,6 +261,9 @@ public partial class AssetBrowser
                 break;
             case "SP Load Recorded Game Button":
                 ShowReplays();
+                break;
+            case "SP Load Saved Game Button":
+                ShowLoadScreenInMenu();
                 break;
             case "Single Player Button":
                 _originalMenu.ShowForm("Single Player Menu");
@@ -770,7 +782,7 @@ public partial class AssetBrowser
         _terrainView.EffectFileLookup = ReadEffectFile;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
-        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null);
+        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null, lockstep is null ? _resumeAt : 0);
         if (_terrainView.RecordTo is not null && lockstep is null && _replayOrders is null)
         {
             _terrainView.RecordTo = TerrainView.NewRecordingPath();
@@ -779,6 +791,24 @@ public partial class AssetBrowser
         else
         {
             _terrainView.EndRecording();
+        }
+
+        // Every match on this computer keeps its orders so it can be saved; a loaded saved game
+        // keeps the orders it was saved with, and plays on from where it was saved.
+        if (lockstep is null && _resumeAt > 0 && _replayOrders is not null)
+        {
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe), _replayOrders);
+            _replayOrders = null;
+            _resumeAt = 0;
+        }
+        else if (lockstep is null && _replayOrders is null)
+        {
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe), null);
+        }
+        else
+        {
+            _resumeAt = 0;
+            _terrainView.EndOrderLog();
         }
 
         string summary = _terrainView.StartSkirmish(localPlayer, new Vector2(startX, startY));

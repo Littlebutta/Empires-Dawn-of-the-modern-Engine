@@ -68,6 +68,13 @@ public partial class AssetBrowser
         menu.ControlPressed += OnGameMenuPressed;
         menu.HostedChange += () =>
         {
+            // A saved game picked from the list: show its name or its details.
+            if (_gameSaves is { } saves)
+            {
+                _gameMenu?.ShowFormOverGame(saves.FormName, saves);
+                return;
+            }
+
             // The alliance window's player list scrolled (wheel or scroll bar): show the rows again.
             if (_diplomacy is { } diplomacy && _gameMenu?.ShowFormOverGame(DiplomacyMenu.FormName, diplomacy) == true)
             {
@@ -80,6 +87,7 @@ public partial class AssetBrowser
 
     private void OpenGameMenu()
     {
+        _confirming = null;
         if (_gameMenu is null)
         {
             return;
@@ -125,6 +133,7 @@ public partial class AssetBrowser
 
     private void CloseGameMenu()
     {
+        _gameSaves = null;
         _diplomacy = null;
         _settings = null;
         if (_gameMenu is not null)
@@ -138,6 +147,11 @@ public partial class AssetBrowser
     private void OnGameMenuPressed(UiControl control)
     {
         _sounds.PlayTableSound(control.SoundId);
+        if (OnGameSaveScreenPressed(control))
+        {
+            return;
+        }
+
         if (_settings is { } settings && _gameMenu is not null)
         {
             switch (control.Name)
@@ -202,6 +216,12 @@ public partial class AssetBrowser
             case "IGO Return to Game Button":
                 CloseGameMenu();
                 break;
+            case "IGO Save Game Button":
+                ShowSaveScreen();
+                break;
+            case "IGO Play Saved Game Button":
+                ShowLoadScreenInGame();
+                break;
             case "IGO Pause-unpause Button" when _net?.Match is not null && !_net.IsHost:
                 _gameMenu?.SetNote("Only the host can pause a network game.");
                 break;
@@ -212,7 +232,17 @@ public partial class AssetBrowser
                 _pausedByPlayer = !_pausedByPlayer;
                 CloseGameMenu();
                 break;
+            case "IGO Restart Game Button" when _confirming != control.Name:
+                _confirming = control.Name;
+                _gameMenu?.SetNote("Restart this game? Everything in it so far is lost. Press Restart Game again to restart.");
+                break;
+            case "IGO Quit this Game Button" when _confirming != control.Name:
+            case "IGO Resign Button" when _confirming != control.Name:
+                _confirming = control.Name;
+                _gameMenu?.SetNote("Leave this game for the main menu? Press the button again to leave.");
+                break;
             case "IGO Restart Game Button":
+                _confirming = null;
                 _pausedByPlayer = false;
                 CloseGameMenu();
                 if (_lastSkirmish is { } last)
@@ -223,6 +253,7 @@ public partial class AssetBrowser
                 break;
             case "IGO Quit this Game Button":
             case "IGO Resign Button":
+                _confirming = null;
                 // Resigning ends the match as a loss; until there is a score screen both lead to the main menu.
                 _pausedByPlayer = false;
                 CloseGameMenu();
@@ -235,6 +266,9 @@ public partial class AssetBrowser
                 break;
         }
     }
+
+    /// <summary>The in-game menu button pressed once and waiting for a second press to confirm, if any.</summary>
+    private string? _confirming;
 
     private GameHud? _hud;
     private Control _margin = null!;

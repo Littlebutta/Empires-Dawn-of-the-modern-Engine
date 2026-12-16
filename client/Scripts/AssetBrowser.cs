@@ -152,6 +152,7 @@ public partial class AssetBrowser : Control
         _music.Action = _terrainView.BattleIntensity();
         UpdateMenuMusic();
         PollNetwork();
+        StepSaveTest();
         HdTextures.Poll();
         HdModels.Poll();
         if (_fileSystem is not null)
