@@ -130,7 +130,12 @@ vec3 fog_haze(vec2 fog, vec3 world) {
         vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
         vec3 swell = wave_at(centre.xz, TIME) * wave_fade(water_depth_at(centre));
         // A hull is longer than the short ripples, so it leans with only part of their slope.
-        vec2 lean = swell.yz * 0.45;
+        // On top of that it rocks a little by itself (its own roll and pitch), so it reads as afloat.
+        float fade = wave_fade(water_depth_at(centre));
+        float beat = dot(centre.xz, vec2(0.37, 0.21));
+        vec2 rock = vec2(sin((TIME * 1.15) + beat), sin((TIME * 0.83) + (beat * 1.7) + 1.3)) * 0.035 * min(hd_waves.x * 2.5, 1.5) * fade;
+        vec2 lean = (swell.yz * 0.7) + rock;
+        swell.x *= 1.25;
         vec2 off = world.xz - centre.xz;
         vec3 shift = vec3(-lean.x * world.y, swell.x + dot(lean, off), -lean.y * world.y);
         VERTEX += inverse(mat3(MODEL_MATRIX)) * shift;

@@ -66,7 +66,7 @@ public static class HdPrebuild
             }
 
             int done = Math.Max(0, asked - AiUpscaler.Left);
-            return $"AI upscaling HD textures on your graphics card: {done} of {asked} (first start only; any key to skip)";
+            return $"AI upscaling HD textures : {done} of {asked} (first start only, any key skips)";
         }
     }
 
@@ -80,11 +80,12 @@ public static class HdPrebuild
         _asked = 0;
         _found = 0;
         _running = false;
-        if (!GameSettings.Hd || GameSettings.HdChoices.Upscaler != 1 || AiUpscaler.Unavailable)
+        if (!GameSettings.Hd || GameSettings.HdChoices.Upscaler < 1 || AiUpscaler.Unavailable)
         {
             return false;
         }
 
+        HdTextures.ChooseAiSize(GameSettings.HdChoices.Upscaler == 2);
         foreach (GameFile file in files.Files)
         {
             string path = file.Path.Replace('\\', '/');
@@ -170,7 +171,7 @@ public static class HdPrebuild
                         return;
                     }
 
-                    string key = AiUpscaler.KeyOf(name, image.Rgba, width, height, tiles);
+                    string key = AiUpscaler.KeyOf(name, image.Rgba, width, height, tiles, !tiles && Math.Max(wantWidth, wantHeight) > 1024);
                     if (File.Exists(Path.Combine(AiUpscaler.CacheFolder, key + ".png")))
                     {
                         return;

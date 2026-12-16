@@ -22,7 +22,7 @@ public static class HdModels
 {
     private static readonly Dictionary<ulong, Entry> Entries = new();
     private static readonly ConcurrentQueue<(Entry Entry, int Level, MeshSurface[] Surfaces)> Finished = new();
-    private static readonly SemaphoreSlim Workers = new(Math.Max(1, System.Environment.ProcessorCount - 1));
+    private static SemaphoreSlim Workers => HdTextures.Workers;
     private static int _level;
     private static int _tracked;
 
@@ -74,7 +74,7 @@ public static class HdModels
     /// <summary>Switches every tracked mesh to a detail level; finer meshes are made in the background.</summary>
     public static void Apply(int level)
     {
-        level = Math.Clamp(level, 0, 2);
+        level = Math.Clamp(level, 0, 3);
         if (level == _level)
         {
             return;
@@ -192,7 +192,7 @@ public static class HdModels
     /// </summary>
     public static MeshSurface[] Refine(MeshSurface[] surfaces, int level)
     {
-        int steps = Math.Clamp(level, 1, 2) + 1;
+        int steps = Math.Clamp(level, 1, 3) + 1;
         var positions = new Vector3[surfaces.Length][];
         var normals = new Vector3[surfaces.Length][];
         for (int s = 0; s < surfaces.Length; s++)

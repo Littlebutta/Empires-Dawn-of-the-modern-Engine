@@ -61,10 +61,14 @@ public static class GameSettings
     public static HdOptions HdChoices { get; set; } = HdOptions.Default;
 
     /// <summary>Switches between the original look and HD, keeps the choice and lets the view know.</summary>
-    public static void ToggleHd()
+    public static void ToggleHd(bool keep = true)
     {
         Hd = !Hd;
-        Save();
+        if (keep)
+        {
+            Save();
+        }
+
         GraphicsChanged?.Invoke();
     }
 

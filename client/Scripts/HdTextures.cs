@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Godot;
@@ -29,7 +30,14 @@ public static class HdTextures
     private const int LargestResult = 1024;
 
     /// <summary>The biggest an enlarged model texture gets on a side (for the start-up pass).</summary>
-    public const int LargestSide = LargestResult;
+    public static int LargestSide => _largestAi;
+
+    /// <summary>The biggest an AI copy gets with the "AI Ultra" choice.</summary>
+    private const int LargestUltra = 2048;
+    private static volatile int _largestAi = LargestResult;
+
+    /// <summary>Sets the AI size before any texture is tracked (the start-up pass).</summary>
+    public static void ChooseAiSize(bool large) => _largestAi = large ? LargestUltra : LargestResult;
 
     /// <summary>Side of an enlarged ground picture (TerrainView's HD ground layers).</summary>
     public const int GroundSide = 1024;
@@ -66,7 +74,15 @@ public static class HdTextures
     /// <summary>How steep the relief made from a picture is, before the Video tab's strength.</summary>
     private const float ReliefSteepness = 3.5f;
     private static readonly ConcurrentQueue<(Entry Entry, Image Image, bool Ai, Image Relief)> Finished = new();
-    private static readonly SemaphoreSlim Workers = new(Math.Max(1, System.Environment.ProcessorCount - 1));
+    /// <summary>Background threads the HD work may use: all the cores but two, which stay free for the game and the graphics driver.</summary>
+    public static int SpareCores { get; } = Math.Max(1, System.Environment.ProcessorCount - 2);
+
+    /// <summary>Shared by the texture and the model work, so together they never take every core.</summary>
+    internal static readonly SemaphoreSlim Workers = new(SpareCores);
+    private static readonly Queue<Entry> ToSwap = new();
+
+    /// <summary>Milliseconds a frame spent putting pictures on the graphics card.</summary>
+    private const double SwapMilliseconds = 3.0;
     private static bool _wanted;
     private static volatile bool _useAi = true;
     private static int _groundReady;
@@ -210,6 +226,8 @@ public static class HdTextures
             Reliefs.Clear();
         }
 
+        ToSwap.Clear();
+
         while (Finished.TryDequeue(out _))
         {
         }
@@ -219,27 +237,44 @@ public static class HdTextures
     /// Switches every tracked texture to the HD picture (made in the background if needed) or back
     /// to the original. <paramref name="ai"/> picks the AI copies over the sharpened ones.
     /// </summary>
-    public static void Apply(bool hd, bool ai = true)
+    public static void Apply(bool hd, bool ai = true, bool large = false)
     {
         _wanted = hd;
         _useAi = ai;
+        int largest = large ? LargestUltra : LargestResult;
+        bool resized = largest != _largestAi;
+        _largestAi = largest;
         Entry[] entries;
         lock (Entries)
         {
             entries = Entries.ToArray();
         }
 
+        if (resized)
+        {
+            // The other AI size was chosen: the AI copies are made (or read from the cache) again.
+            foreach (Entry entry in entries)
+            {
+                if (ReferenceEquals(entry.Shown, entry.Ai))
+                {
+                    entry.Shown = null;
+                }
+
+                entry.Ai = null;
+                entry.AiRelief = null;
+                entry.AiAsked = false;
+            }
+        }
+
+        // Putting a picture on the graphics card costs time, and there can be hundreds: they are
+        // swapped a few a frame (see Poll) so switching looks never holds the game up.
+        ToSwap.Clear();
         foreach (Entry entry in entries)
         {
             Image? want = hd ? entry.Best(ai) : entry.Original;
-            if (want is not null)
+            if (want is not null && !ReferenceEquals(entry.Shown, want))
             {
-                if (!ReferenceEquals(entry.Shown, want))
-                {
-                    entry.Texture.SetImage(want);
-                    entry.Shown = want;
-                    entry.ShowRelief();
-                }
+                ToSwap.Enqueue(entry);
             }
 
             if (hd && (entry.Classic is null || (ai && entry.Ai is null)))
@@ -249,12 +284,32 @@ public static class HdTextures
         }
     }
 
+    /// <summary>Shows the picture an entry should show now; false when it already did.</summary>
+    private static bool Show(Entry entry)
+    {
+        Image? want = _wanted ? entry.Best(_useAi) : entry.Original;
+        if (want is null || ReferenceEquals(entry.Shown, want) || !GodotObject.IsInstanceValid(entry.Texture))
+        {
+            return false;
+        }
+
+        entry.Texture.SetImage(want);
+        entry.Shown = want;
+        entry.ShowRelief();
+        return true;
+    }
+
     /// <summary>Puts finished pictures in place; call once a frame from the main thread.</summary>
     public static void Poll()
     {
         bool any = false;
-        int budget = 24;
-        while (budget-- > 0 && Finished.TryDequeue(out (Entry Entry, Image Image, bool Ai, Image Relief) done))
+        var watch = Stopwatch.StartNew();
+        while (watch.Elapsed.TotalMilliseconds < SwapMilliseconds && ToSwap.TryDequeue(out Entry? waiting))
+        {
+            any |= Show(waiting);
+        }
+
+        while (watch.Elapsed.TotalMilliseconds < SwapMilliseconds && Finished.TryDequeue(out (Entry Entry, Image Image, bool Ai, Image Relief) done))
         {
             if (done.Ai)
             {
@@ -267,13 +322,9 @@ public static class HdTextures
                 done.Entry.ClassicRelief = done.Relief;
             }
 
-            Image? want = done.Entry.Best(_useAi);
-            if (_wanted && want is not null && !ReferenceEquals(done.Entry.Shown, want) && GodotObject.IsInstanceValid(done.Entry.Texture))
+            if (_wanted)
             {
-                done.Entry.Texture.SetImage(want);
-                done.Entry.Shown = want;
-                done.Entry.ShowRelief();
-                any = true;
+                any |= Show(done.Entry);
             }
         }
 
@@ -284,7 +335,7 @@ public static class HdTextures
 
         if (any)
         {
-            if (Finished.IsEmpty)
+            if (Finished.IsEmpty && ToSwap.Count == 0)
             {
                 int classic = 0;
                 int ai = 0;
@@ -369,8 +420,8 @@ public static class HdTextures
         int factor = Math.Max(width, height) <= 128 ? 4 : 2;
         int wantWidth = Math.Min(width * factor, LargestResult);
         int wantHeight = Math.Min(height * factor, LargestResult);
-        int aiWidth = Math.Min(width * 4, LargestResult);
-        int aiHeight = Math.Min(height * 4, LargestResult);
+        int aiWidth = Math.Min(width * 4, _largestAi);
+        int aiHeight = Math.Min(height * 4, _largestAi);
         bool mipmaps = entry.Original.HasMipmaps();
         Task.Run(async () =>
         {
@@ -379,7 +430,7 @@ public static class HdTextures
             {
                 if (ai)
                 {
-                    string key = AiUpscaler.KeyOf(entry.Name, data, width, height, false);
+                    string key = AiUpscaler.KeyOf(entry.Name, data, width, height, false, Math.Max(aiWidth, aiHeight) > LargestResult);
                     if (AiUpscaler.Cached(key) is { } stored && stored.GetWidth() == aiWidth && stored.GetHeight() == aiHeight)
                     {
                         Image cached = Mixed(stored, data, width, height, false, ClassicShareModels);
