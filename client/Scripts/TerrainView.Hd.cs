@@ -247,13 +247,14 @@ void fragment() {
     float edge_alpha = smoothstep(0.0, 0.12, under);
 
     vec2 fog = fog_state(place);
-    ALBEDO = fog_albedo(colour, fog);
-    EMISSION = fog_albedo(glow, fog) + fog_haze(fog, place);
+    float edge = edge_fade(place);
+    ALBEDO = fog_albedo(colour, fog) * edge;
+    EMISSION = (fog_albedo(glow, fog) + fog_haze(fog, place)) * edge;
     NORMAL = (VIEW_MATRIX * vec4(normal_world, 0.0)).xyz;
     ALPHA = mix(1.0, edge_alpha, fog.x);
     // The sun glints off the ripples in sparkles instead of one smooth spot.
     ROUGHNESS = 0.18;
-    SPECULAR = 0.25 * fog.y * smoothstep(0.5, 0.75, (h1 + h2) * 0.5 + (bend.x * 0.5));
+    SPECULAR = 0.25 * fog.y * edge * smoothstep(0.5, 0.75, (h1 + h2) * 0.5 + (bend.x * 0.5));
     METALLIC = 0.0;
 }
 ";

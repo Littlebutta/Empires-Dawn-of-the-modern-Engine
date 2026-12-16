@@ -102,9 +102,12 @@ void fragment() {
     }
 
     vec2 fog = fog_state(place);
-    ALBEDO = fog_albedo(colour, fog);
-    EMISSION = fog_haze(fog, place);
+    float edge = edge_fade(place);
+    ALBEDO = fog_albedo(colour, fog) * edge;
+    EMISSION = fog_haze(fog, place) * edge;
     ALPHA = mix(1.0, alpha, fog.x);
+    // Nothing glints off the dark beyond the edge.
+    SPECULAR = 0.5 * edge;
     ROUGHNESS = 0.25;
     METALLIC = 0.0;
 }
