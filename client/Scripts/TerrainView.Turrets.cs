@@ -16,6 +16,11 @@ public enum MovingPart
 
     /// <summary>A road wheel ("wheel"): rolls as the unit drives.</summary>
     Wheel,
+
+    /// <summary>
+    /// A propeller ("orbital_cw_350_1", "orbital_ccw_700_02"): spins on its hub without end, clockwise or counter-clockwise, at the speed its name gives.
+    /// </summary>
+    Orbital,
 }
 
 /// <summary>
@@ -35,9 +40,38 @@ public partial class TerrainView
             return MovingPart.Turret;
         }
 
+        if (name.StartsWith("orbital", StringComparison.OrdinalIgnoreCase))
+        {
+            return MovingPart.Orbital;
+        }
+
         return name.StartsWith("wheel", StringComparison.OrdinalIgnoreCase)
             ? MovingPart.Wheel
             : MovingPart.Fixed;
+    }
+
+    /// <summary>
+    /// How fast an "orbital" part (a propeller) spins, in radians per second, signed by its
+    /// direction: the name carries "cw" or "ccw" and a number (350 or 700 in the game's planes).
+    /// The number is read as hundredths of a turn per second (my reading: 3.5 and 7 turns a
+    /// second read as a blur of blades at the game's frame rates without strobing).
+    /// </summary>
+    private static float OrbitalSpin(string name)
+    {
+        string[] pieces = name.Split('_');
+        bool counter = Array.Exists(pieces, piece => piece.Equals("ccw", StringComparison.OrdinalIgnoreCase));
+        float turns = 3.5f;
+        foreach (string piece in pieces)
+        {
+            if (int.TryParse(piece, out int number) && number >= 50)
+            {
+                turns = number / 100f;
+                break;
+            }
+        }
+
+        // Clockwise as seen down the part's own axis: a negative turn.
+        return (counter ? 1f : -1f) * turns * Mathf.Tau;
     }
 
     /// <summary>

@@ -82,6 +82,9 @@ public partial class TerrainView
         /// <summary>What each drawn part of the model does on its own (a tank's turret turns, its wheels roll); null until the first frame is built.</summary>
         public MovingPart[]? PartKinds { get; set; }
 
+        /// <summary>For each drawn part, how fast it spins (propellers, radians per second); 0 for the rest.</summary>
+        public float[]? PartSpins { get; set; }
+
         /// <summary>True when the model has a turret that aims on its own.</summary>
         public bool HasTurret { get; set; }
     }
@@ -106,6 +109,9 @@ public partial class TerrainView
 
         /// <summary>Roll of the wheels, in radians.</summary>
         public float WheelSpin { get; set; }
+
+        /// <summary>Seconds the propellers have run, wrapped so the turn stays precise.</summary>
+        public float PropellerTurn { get; set; }
 
         /// <summary>The swing whose muzzle flash was last shown (its start tick); -1 before any.</summary>
         public int FlashTick { get; set; } = -1;
@@ -1451,6 +1457,7 @@ public partial class TerrainView
                 if (group.PartKinds is null)
                 {
                     group.PartKinds = names.ConvertAll(PartKindOf).ToArray();
+                    group.PartSpins = names.ConvertAll(name => PartKindOf(name) == MovingPart.Orbital ? OrbitalSpin(name) : 0f).ToArray();
                     group.HasTurret = Array.IndexOf(group.PartKinds, MovingPart.Turret) >= 0;
                 }
             }
@@ -1618,8 +1625,9 @@ public partial class TerrainView
             }
 
             unit.WasMoving = moving || fighting;
-            if (!moving)
+            if (!moving && !aircraft)
             {
+                // An aircraft's engines drone on while it is up, even on the frames its place stands still.
                 StopMoveSound(unit);
             }
 
@@ -1636,12 +1644,12 @@ public partial class TerrainView
                     PlayAttackSound(unit, id);
                 }
 
-                if (moving || step.LengthSquared() > 1e-8f)
-                {
-                    PlayMoveSound(unit);
-                }
+                // Engines drone for as long as the plane is up, a little above a tank's rumble.
+                PlayMoveSound(unit, unit.Group.Model.MoveSounds, 1.6f);
 
                 unit.AnimationTime += delta;
+                // A whole number of turns at every spin rate passes in 100 s, so wrapping there shows no jump.
+                unit.PropellerTurn = (unit.PropellerTurn + (float)delta) % 100f;
                 if (IsUsable(unit.Group.Model.Walk, unit.Group.Model))
                 {
                     // The propellers turn.
@@ -2073,6 +2081,11 @@ public partial class TerrainView
                 // Turrets turn about their own base; wheels roll about their axle (the model's X).
                 MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
                 MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, unit.WheelSpin), Vector3.Zero),
+                // Propellers spin on their hub about the part's own Z (the game's up, Y here): each
+                // propeller part is a flat disc or blade laid across its own Z, turned to face ahead.
+                MovingPart.Orbital => parts[i].Local * new Transform3D(
+                    new Basis(Vector3.Up, Mathf.Wrap(unit.PropellerTurn * (unit.Group.PartSpins is { } spins && i < spins.Length ? spins[i] : 0f), -Mathf.Pi, Mathf.Pi)),
+                    Vector3.Zero),
                 _ => parts[i].Local,
             };
             unit.Nodes[i].Transform = placement * local;
