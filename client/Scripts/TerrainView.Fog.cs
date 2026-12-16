@@ -56,9 +56,9 @@ vec2 fog_state(vec3 world) {
     // Explored land (0.5) is never hazed, only darkened; the haze stays on unexplored ground.
     return vec2(smoothstep(0.05, 0.3, f - wisp), smoothstep(0.55, 0.9, f));
 }
-// Colour of a fogged surface: the haze over ground nobody has explored lets a trace of it show.
+// Colour of a fogged surface: ground nobody has explored shows only the haze, never its own colour or shape.
 vec3 fog_albedo(vec3 colour, vec2 fog) {
-    return colour * mix(FOG_DIM, 1.0, fog.y) * mix(0.1, 1.0, fog.x);
+    return colour * mix(FOG_DIM, 1.0, fog.y) * mix(0.0, 1.0, fog.x);
 }
 vec3 fog_haze(vec2 fog, vec3 world) {
     if (fog.x >= 0.999) {
@@ -111,13 +111,29 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     /// </summary>
     private static string FoggedModelShader()
     {
-        string code = ModelView.ModelShaderCode;
-        code = code.Replace("instance uniform float frame_blend = 0.0;", "uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
-        code = code.Replace("        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
-        code = code.Replace(
-            "    ALBEDO = colour;\n    ROUGHNESS = 0.85;",
-            "    vec2 fog = fog_state(fog_world);\n    if (fog.x < 0.4) {\n        discard;\n    }\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n    ROUGHNESS = 0.85;");
-        return code.Replace("\r\n", "\n");
+        string code = ModelView.ModelShaderCode.Replace("\r\n", "\n");
+        code = ReplaceOnce(code, "instance uniform float frame_blend = 0.0;", "uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
+        code = ReplaceOnce(code, "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
+        code = ReplaceOnce(
+            code,
+            "    ALBEDO = colour;\n",
+            "    vec2 fog = fog_state(fog_world);\n    if (fog.x < 0.4) {\n        discard;\n    }\n    ALBEDO = fog_albedo(colour, fog);\n    EMISSION = fog_haze(fog, fog_place);\n");
+        return code;
+    }
+
+    /// <summary>
+    /// Replaces one piece of shader text and fails loudly when it is missing, so a change to the
+    /// shader it is worked into can never quietly drop the fog again.
+    /// </summary>
+    private static string ReplaceOnce(string code, string find, string replacement)
+    {
+        int at = code.IndexOf(find, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            throw new InvalidOperationException($"Fogged shader: the text to replace is missing: {find.Trim()}");
+        }
+
+        return code[..at] + replacement + code[(at + find.Length)..];
     }
 
     /// <summary>
