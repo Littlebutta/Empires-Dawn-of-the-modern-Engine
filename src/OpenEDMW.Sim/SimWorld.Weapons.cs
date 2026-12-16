@@ -106,7 +106,7 @@ public sealed partial class SimWorld
     private Fix64 BombLead(int unit)
     {
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
-        Fix64 speed = _speedPerTick[unit] * PlaneSpeedFactor;
+        Fix64 speed = _speedPerTick[unit] * AirSpeedFactor(unit);
         int shots = Math.Clamp(weapon?.ShotsPerAttack ?? 1, 1, MaxBombsPerPass);
         // The middle of the stick lands on the target.
         return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks * (shots - 1) / 2));
@@ -189,7 +189,7 @@ public sealed partial class SimWorld
     {
         var heading = new FixVector2(_facingX[unit], _facingY[unit]);
         Fix64 length = heading.Length;
-        Fix64 speed = _speedPerTick[unit] * PlaneSpeedFactor;
+        Fix64 speed = _speedPerTick[unit] * AirSpeedFactor(unit);
         Fix64 dx = length > Fix64.Zero ? heading.X / length * speed * Fix64.FromInt(BombFallTicks) : Fix64.Zero;
         Fix64 dy = length > Fix64.Zero ? heading.Y / length * speed * Fix64.FromInt(BombFallTicks) : Fix64.Zero;
         FixVector2 landing = KeepOnMap(_x[unit] + dx, _y[unit] + dy);

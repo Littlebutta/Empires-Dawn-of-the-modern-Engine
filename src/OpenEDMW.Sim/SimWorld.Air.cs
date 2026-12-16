@@ -30,6 +30,14 @@ public sealed partial class SimWorld
     /// <summary>How much faster planes fly than the tables' speed would move a ground unit (my guess; they felt sluggish).</summary>
     private static readonly Fix64 PlaneSpeedFactor = Fix64.FromInt(2);
 
+    /// <summary>
+    /// How much faster than its table speed an aircraft flies: planes twice, but the Korean
+    /// Falcon (a bird, 0.7 in the tables against a fighter's 1.2) at its own table speed, as in
+    /// the original (Devin: it "moves lightning quick").
+    /// </summary>
+    private Fix64 AirSpeedFactor(int unit) =>
+        unit >= 0 && unit < _typeId.Count && _tirelessFlyers.Contains(_typeId[unit]) ? Fix64.One : PlaneSpeedFactor;
+
     /// <summary>The tightest curve a plane flies, in tiles.</summary>
     public static readonly Fix64 TurnRadius = Fix64.FromRatio(5, 2);
 
@@ -95,6 +103,9 @@ public sealed partial class SimWorld
 
     /// <summary>True for an aircraft that needs fuel: a plane, which flies like one and cannot hover.</summary>
     public bool IsPlane(int unitId) => IsAircraft(unitId) && (_aircraftFuel[_typeId[unitId]] > 0 || _tirelessFlyers.Contains(_typeId[unitId]));
+
+    /// <summary>True for an aircraft that burns fuel and must land to fill up: a plane, not a falcon, kite, balloon or airship.</summary>
+    public bool NeedsFuel(int unitId) => IsAircraft(unitId) && _aircraftFuel[_typeId[unitId]] > 0;
 
     /// <summary>True while an aircraft is in the air (not in a hangar and not on a runway).</summary>
     public bool IsFlying(int unitId) => IsAircraft(unitId) && !_landedAt.ContainsKey(unitId) && !_rolling.ContainsKey(unitId);
@@ -608,7 +619,7 @@ public sealed partial class SimWorld
             return false;
         }
 
-        int ticksHome = (way / (_speedPerTick[unit] * PlaneSpeedFactor)).FloorToInt() + FuelMarginTicks;
+        int ticksHome = (way / (_speedPerTick[unit] * AirSpeedFactor(unit))).FloorToInt() + FuelMarginTicks;
         if (_fuelLeft[unit] > ticksHome && !_outOfBombs.Contains(unit))
         {
             return false;
@@ -718,7 +729,7 @@ public sealed partial class SimWorld
     /// </summary>
     private void FlyPlane(int unit)
     {
-        Fix64 step = StepOf(unit) * PlaneSpeedFactor;
+        Fix64 step = StepOf(unit) * AirSpeedFactor(unit);
         if (step <= Fix64.Zero)
         {
             return;

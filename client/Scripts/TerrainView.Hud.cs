@@ -10,7 +10,11 @@ namespace OpenEDMW.Client;
 /// <param name="Details">Short lines beside the picture: how hard it hits, how far it reaches, how fast it goes, what it carries.</param>
 /// <param name="Progress">How far its building, training or research has come, 0 to 1; below 0 when nothing is under way.</param>
 public sealed record HudSelection(
-    string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count, IReadOnlyList<HudDetail> Details, float Progress);
+    string Name, int HitPoints, int MaxHitPoints, string? Icon, int Count, IReadOnlyList<HudDetail> Details, float Progress)
+{
+    /// <summary>For a plane, how full its tank is (0 to 1), shown as a yellow gauge under the health bar; below 0 for anything else.</summary>
+    public float Fuel { get; init; } = -1f;
+}
 
 /// <summary>One stat line beside the selection's picture.</summary>
 /// <param name="Icon">Which picture of the game's stat sheet ("unit improvements_01") goes before it, or null for none.</param>
@@ -306,7 +310,10 @@ public partial class TerrainView : IHudSource
             }
 
             return new HudSelection(
-                name, Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count, details, progress);
+                name, Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count, details, progress)
+            {
+                Fuel = _world.NeedsFuel(id) ? Math.Clamp(_world.GetFuelPermille(id) / 1000f, 0f, 1f) : -1f,
+            };
         }
     }
 

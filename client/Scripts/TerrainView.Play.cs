@@ -2344,7 +2344,7 @@ void fragment() {
             _healthBars.SetInstanceCustomData(shown, new Color(share, width, 0.035f, 0f));
             shown++;
 
-            if (air is not null && _world.IsPlane(id) && shown < _healthBars.InstanceCount)
+            if (air is not null && _world.NeedsFuel(id) && shown < _healthBars.InstanceCount)
             {
                 // A yellow fuel gauge just under the health bar.
                 float fuel = Mathf.Clamp(_world.GetFuelPermille(id) / 1000f, 0f, 1f);

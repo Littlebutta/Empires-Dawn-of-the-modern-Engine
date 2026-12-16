@@ -323,12 +323,18 @@ public partial class TerrainView
         }
 
         SceneryModel? model = _resolveScenery?.Invoke(type);
-        float scale = model is { Scale: > 0f } ? model.Scale : 1f;
-        if (model is not null && IsBall(model.Name) && ShotMeshes(type) is { } parts)
+        string shotName = model?.Name ?? "Shell";
+        List<(ArrayMesh Mesh, Transform3D Local)>? parts = ShotMeshes(type);
+        if (type != StandInShellType && (model is null || model.Model.Frames.Count == 0) && parts is not null)
         {
-            // Cannon balls and trebuchet stones are drawn true to size in the tables, a few
-            // pixels from where the game is played: they are drawn at least a fifth of a tile
-            // across, so a shot can be followed from the gun to where it lands.
+            // A shot with no model of its own flies as the stand-in cannon ball, at that ball's
+            // scale (at scale 1 it was drawn the size of a building).
+            model = _resolveScenery?.Invoke(StandInShellType);
+        }
+
+        float scale = model is { Scale: > 0f } ? model.Scale : 1f;
+        if (model is not null && parts is not null)
+        {
             Aabb box = default;
             bool first = true;
             foreach ((ArrayMesh mesh, Transform3D local) in parts)
@@ -339,9 +345,23 @@ public partial class TerrainView
             }
 
             float across = Math.Max(box.Size.X, Math.Max(box.Size.Y, box.Size.Z)) * scale;
-            if (across > 1e-5f && across < MinBallAcross)
+            if (across > 1e-5f)
             {
-                scale *= MinBallAcross / across;
+                // Cannon balls and trebuchet stones are drawn true to size in the tables, a few
+                // pixels from where the game is played: they are drawn at least a fifth of a tile
+                // across, so a shot can be followed from the gun to where it lands.
+                if (IsBall(shotName) && across < MinBallAcross)
+                {
+                    scale *= MinBallAcross / across;
+                }
+
+                // Some shot models (the tank and battleship shells) come out the size of a
+                // building at their table scale: each kind of shot is held to a sensible size.
+                float most = LargestShotAcross(shotName);
+                if (across > most)
+                {
+                    scale *= most / across;
+                }
             }
         }
 
@@ -353,6 +373,29 @@ public partial class TerrainView
 
     /// <summary>The smallest a cannon ball or stone is drawn across, in tiles.</summary>
     private const float MinBallAcross = 0.2f;
+
+    /// <summary>
+    /// The largest a shot is drawn, in tiles: balls and stones a third of a tile, shells, bullets
+    /// and grenades a seventh (a streak, as in the original), arrows and bolts half a tile; bombs,
+    /// rockets, missiles and the rest a tile and a half.
+    /// </summary>
+    private static float LargestShotAcross(string name)
+    {
+        if (IsBall(name))
+        {
+            return 0.35f;
+        }
+
+        if (name.Contains("Shell", StringComparison.OrdinalIgnoreCase) || name.Contains("Bullet", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Tracer", StringComparison.OrdinalIgnoreCase) || name.Contains("Grenade", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0.15f;
+        }
+
+        return name.Contains("Arrow", StringComparison.OrdinalIgnoreCase) || name.Contains("Bolt", StringComparison.OrdinalIgnoreCase)
+            ? 0.5f
+            : 1.5f;
+    }
 
     private static bool IsBall(string name) =>
         name.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase) || name.Contains("Stone Ball", StringComparison.OrdinalIgnoreCase)
