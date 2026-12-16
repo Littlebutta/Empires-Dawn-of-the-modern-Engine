@@ -6,7 +6,8 @@ namespace OpenEDMW.Client;
 /// <summary>
 /// The game's own logo ("Empires: Dawn of the Modern World", texture <c>3du_xmain_logo</c>
 /// from the player's install) on black when the program starts, in place of Godot's boot logo.
-/// It fades in, holds, and fades out over the main menu; a click or a key skips it.
+/// It fades in, holds, and fades out over the main menu; a click or a key skips it. In HD with
+/// the AI upscaler it holds, with a progress bar, until <see cref="HdPrebuild"/> has every texture.
 /// </summary>
 public partial class StartupLogo : CanvasLayer
 {
@@ -19,6 +20,9 @@ public partial class StartupLogo : CanvasLayer
 
     private ColorRect? _black;
     private TextureRect? _logo;
+    private Label? _status;
+    private ProgressBar? _bar;
+    private bool _skipped;
     private float _time;
     private bool _leaving;
 
@@ -47,6 +51,19 @@ public partial class StartupLogo : CanvasLayer
         shown._logo.SetAnchorsPreset(Control.LayoutPreset.Center);
         shown.AddChild(shown._black);
         shown.AddChild(shown._logo);
+
+        // While HD textures are being prepared: a line and a bar under the title.
+        shown._status = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        shown._status.AddThemeColorOverride("font_color", new Color(0.93f, 0.79f, 0.03f));
+        shown._status.AddThemeFontSizeOverride("font_size", 18);
+        shown._bar = new ProgressBar { MinValue = 0, MaxValue = 1, Step = 0.001, ShowPercentage = true, Visible = false };
+        shown.AddChild(shown._status);
+        shown.AddChild(shown._bar);
         parent.AddChild(shown);
         shown.Place();
         return shown;
@@ -65,6 +82,13 @@ public partial class StartupLogo : CanvasLayer
         // Only the top part of the square texture is drawn on, so the square is lowered to centre the title.
         _logo.Size = new Vector2(side, side);
         _logo.Position = new Vector2((screen.X - side) / 2f, (screen.Y / 2f) - (side * 0.12f));
+        if (_status is not null && _bar is not null)
+        {
+            _status.Position = new Vector2(screen.X * 0.1f, screen.Y * 0.78f);
+            _status.Size = new Vector2(screen.X * 0.8f, 30f);
+            _bar.Position = new Vector2(screen.X * 0.25f, (screen.Y * 0.78f) + 36f);
+            _bar.Size = new Vector2(screen.X * 0.5f, 22f);
+        }
     }
 
     /// <inheritdoc />
@@ -78,6 +102,24 @@ public partial class StartupLogo : CanvasLayer
         Place();
         _time += (float)delta;
         float end = FadeIn + Hold + FadeOut;
+        bool preparing = HdPrebuild.Busy && !_skipped;
+        if (_status is not null && _bar is not null)
+        {
+            _status.Visible = preparing;
+            _bar.Visible = preparing;
+            if (preparing)
+            {
+                _status.Text = HdPrebuild.Status;
+                _bar.Value = HdPrebuild.Progress;
+            }
+        }
+
+        if (preparing && !_leaving && _time > FadeIn + Hold)
+        {
+            // Hold the logo until the HD textures are ready.
+            _time = FadeIn + Hold - 0.01f;
+        }
+
         if (!_leaving && _time >= FadeIn + Hold)
         {
             _leaving = true;
@@ -105,7 +147,8 @@ public partial class StartupLogo : CanvasLayer
     {
         if ((inputEvent is InputEventMouseButton { Pressed: true } || inputEvent is InputEventKey { Pressed: true }) && !_leaving)
         {
-            // Skipped: go straight to fading out.
+            // Skipped: go straight to fading out (HD textures keep being made in the background).
+            _skipped = true;
             _leaving = true;
             _time = FadeIn + Hold;
             GetViewport().SetInputAsHandled();

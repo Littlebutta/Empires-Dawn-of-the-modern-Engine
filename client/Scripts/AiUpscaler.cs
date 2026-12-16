@@ -32,7 +32,7 @@ public static class AiUpscaler
     private const int BatchSize = 24;
 
     private static readonly ConcurrentQueue<Job> Waiting = new();
-    private static readonly ConcurrentDictionary<string, byte> Queued = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, List<Action<Image>>> Queued = new(StringComparer.Ordinal);
     private static readonly object WorkerLock = new();
     private static Task? _worker;
     private static int _left;
@@ -102,13 +102,25 @@ public static class AiUpscaler
     /// </summary>
     public static void Request(string key, byte[] rgba, int width, int height, bool tiles, int wantWidth, int wantHeight, Action<Image> done)
     {
-        if (_unavailable || !Queued.TryAdd(key, 0))
+        if (_unavailable)
         {
             return;
         }
 
+        lock (Queued)
+        {
+            // Asked for already (say by the start-up pass and then by a match): one run, every asker told.
+            if (Queued.TryGetValue(key, out List<Action<Image>>? waiting))
+            {
+                waiting.Add(done);
+                return;
+            }
+
+            Queued[key] = new List<Action<Image>> { done };
+        }
+
         Interlocked.Increment(ref _left);
-        Waiting.Enqueue(new Job(key, rgba, width, height, tiles, wantWidth, wantHeight, done));
+        Waiting.Enqueue(new Job(key, rgba, width, height, tiles, wantWidth, wantHeight));
         lock (WorkerLock)
         {
             if (_worker is null || _worker.IsCompleted)
@@ -287,20 +299,33 @@ public static class AiUpscaler
     {
         Interlocked.Decrement(ref _left);
         Interlocked.Increment(ref _done);
-        try
+        List<Action<Image>>? callbacks;
+        lock (Queued)
         {
-            job.Done(image);
+            Queued.Remove(job.Key, out callbacks);
         }
-        catch (Exception ex)
+
+        foreach (Action<Image> callback in callbacks ?? new List<Action<Image>>())
         {
-            GD.PushWarning($"AI upscale: '{job.Key}' could not be put in place: {ex.Message}");
+            try
+            {
+                // Each asker gets its own copy: they mix and mipmap it in their own ways.
+                callback((Image)image.Duplicate());
+            }
+            catch (Exception ex)
+            {
+                GD.PushWarning($"AI upscale: '{job.Key}' could not be put in place: {ex.Message}");
+            }
         }
     }
 
     private static void Forget(Job job)
     {
         Interlocked.Decrement(ref _left);
-        Queued.TryRemove(job.Key, out _);
+        lock (Queued)
+        {
+            Queued.Remove(job.Key);
+        }
     }
 
     private static void Drop()
@@ -426,5 +451,5 @@ public static class AiUpscaler
         }
     }
 
-    private sealed record Job(string Key, byte[] Rgba, int Width, int Height, bool Tiles, int WantWidth, int WantHeight, Action<Image> Done);
+    private sealed record Job(string Key, byte[] Rgba, int Width, int Height, bool Tiles, int WantWidth, int WantHeight);
 }

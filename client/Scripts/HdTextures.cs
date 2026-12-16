@@ -28,6 +28,12 @@ public static class HdTextures
     /// <summary>The biggest an enlarged texture gets on a side.</summary>
     private const int LargestResult = 1024;
 
+    /// <summary>The biggest an enlarged model texture gets on a side (for the start-up pass).</summary>
+    public const int LargestSide = LargestResult;
+
+    /// <summary>Side of an enlarged ground picture (TerrainView's HD ground layers).</summary>
+    public const int GroundSide = 1024;
+
     /// <summary>How strongly the unsharp mask brings back detail after enlarging.</summary>
     private const float SharpenAmount = 0.55f;
 
@@ -51,11 +57,15 @@ public static class HdTextures
 
     private static readonly string[] InterfacePrefixes =
     {
-        "but_", "cur_", "ui_", "3du_", "uib_", "int_", "gui", "menu", "mapfull", "scenfull", "popup", "civbuilder", "civtranny", "border", "camped",
+        "but_", "cur_", "ui_", "3du_", "act_", "ub_", "uicontrols", "miscicons", "eegeneric", "silverrivet", "uib_", "int_", "gui", "menu", "mapfull", "scenfull", "popup", "civbuilder", "civtranny", "border", "camped",
     };
 
     private static readonly List<Entry> Entries = new();
-    private static readonly ConcurrentQueue<(Entry Entry, Image Image, bool Ai)> Finished = new();
+    private static readonly Dictionary<ulong, ImageTexture> Reliefs = new();
+
+    /// <summary>How steep the relief made from a picture is, before the Video tab's strength.</summary>
+    private const float ReliefSteepness = 5f;
+    private static readonly ConcurrentQueue<(Entry Entry, Image Image, bool Ai, Image Relief)> Finished = new();
     private static readonly SemaphoreSlim Workers = new(Math.Max(1, System.Environment.ProcessorCount - 1));
     private static bool _wanted;
     private static volatile bool _useAi = true;
@@ -95,6 +105,79 @@ public static class HdTextures
     }
 
     /// <summary>
+    /// The relief (normal map) that goes with a world texture in the HD look: flat until the HD
+    /// picture is ready, then made from it. Null for textures that are not enlarged.
+    /// </summary>
+    public static Texture2D? NormalOf(Texture2D texture)
+    {
+        lock (Entries)
+        {
+            return Reliefs.TryGetValue(texture.GetInstanceId(), out ImageTexture? relief) ? relief : null;
+        }
+    }
+
+    /// <summary>
+    /// A normal map made from a picture's own shading: its fine light and dark detail is taken as
+    /// height (broad shading is removed first, so a dark roof is not read as a pit), and the
+    /// slopes of that height tilt the surface normal. Lit by the HD sun and sky, stones, thatch,
+    /// bark, planks and cloth then catch light and shadow on their own. Y+ (OpenGL) convention.
+    /// </summary>
+    public static Image ReliefOf(Image picture, bool tiles)
+    {
+        Image source = picture;
+        if (source.GetFormat() != Image.Format.Rgba8 || source.HasMipmaps())
+        {
+            source = (Image)source.Duplicate();
+            source.ClearMipmaps();
+            source.Convert(Image.Format.Rgba8);
+        }
+
+        int w = source.GetWidth();
+        int h = source.GetHeight();
+        byte[] rgba = source.GetData();
+        var height = new float[w * h];
+        for (int i = 0; i < w * h; i++)
+        {
+            int o = i * 4;
+            height[i] = ((0.299f * rgba[o]) + (0.587f * rgba[o + 1]) + (0.114f * rgba[o + 2])) / 255f;
+        }
+
+        int radius = Math.Max(2, Math.Max(w, h) / 48);
+        float[] broad = BoxBlur(BoxBlur(height, w, h, radius, tiles, true), w, h, radius, tiles, false);
+        for (int i = 0; i < height.Length; i++)
+        {
+            height[i] -= broad[i];
+        }
+
+        // Slopes are per texel; a larger picture of the same thing has gentler steps, so scale up.
+        float steep = ReliefSteepness * Math.Max(w, h) / 256f;
+        byte[] result = new byte[w * h * 3];
+        for (int y = 0; y < h; y++)
+        {
+            int up = Edge(y - 1, h, tiles);
+            int down = Edge(y + 1, h, tiles);
+            for (int x = 0; x < w; x++)
+            {
+                int left = Edge(x - 1, w, tiles);
+                int right = Edge(x + 1, w, tiles);
+                float dx = (height[(y * w) + right] - height[(y * w) + left]) * 0.5f * steep;
+                float dy = (height[(down * w) + x] - height[(up * w) + x]) * 0.5f * steep;
+                float nx = -dx;
+                float ny = dy;
+                float length = MathF.Sqrt((nx * nx) + (ny * ny) + 1f);
+                int o = ((y * w) + x) * 3;
+                result[o] = (byte)Math.Clamp((int)(((nx / length) * 127.5f) + 127.5f), 0, 255);
+                result[o + 1] = (byte)Math.Clamp((int)(((ny / length) * 127.5f) + 127.5f), 0, 255);
+                result[o + 2] = (byte)Math.Clamp((int)(((1f / length) * 127.5f) + 127.5f), 0, 255);
+            }
+        }
+
+        Image relief = Image.CreateFromData(w, h, false, Image.Format.Rgb8, result);
+        relief.GenerateMipmaps(true);
+        return relief;
+    }
+
+    /// <summary>
     /// Keeps track of a world texture so that it can switch between its original picture and an
     /// enlarged one. When HD is on, the enlarged picture is made in the background straight away.
     /// </summary>
@@ -109,6 +192,7 @@ public static class HdTextures
         lock (Entries)
         {
             Entries.Add(entry);
+            Reliefs[texture.GetInstanceId()] = entry.Relief;
         }
 
         if (_wanted)
@@ -123,6 +207,7 @@ public static class HdTextures
         lock (Entries)
         {
             Entries.Clear();
+            Reliefs.Clear();
         }
 
         while (Finished.TryDequeue(out _))
@@ -153,6 +238,7 @@ public static class HdTextures
                 {
                     entry.Texture.SetImage(want);
                     entry.Shown = want;
+                    entry.ShowRelief();
                 }
             }
 
@@ -168,15 +254,17 @@ public static class HdTextures
     {
         bool any = false;
         int budget = 24;
-        while (budget-- > 0 && Finished.TryDequeue(out (Entry Entry, Image Image, bool Ai) done))
+        while (budget-- > 0 && Finished.TryDequeue(out (Entry Entry, Image Image, bool Ai, Image Relief) done))
         {
             if (done.Ai)
             {
                 done.Entry.Ai = done.Image;
+                done.Entry.AiRelief = done.Relief;
             }
             else
             {
                 done.Entry.Classic = done.Image;
+                done.Entry.ClassicRelief = done.Relief;
             }
 
             Image? want = done.Entry.Best(_useAi);
@@ -184,6 +272,7 @@ public static class HdTextures
             {
                 done.Entry.Texture.SetImage(want);
                 done.Entry.Shown = want;
+                done.Entry.ShowRelief();
                 any = true;
             }
         }
@@ -299,7 +388,7 @@ public static class HdTextures
                             cached.GenerateMipmaps();
                         }
 
-                        Finished.Enqueue((entry, cached, true));
+                        Finished.Enqueue((entry, cached, true, ReliefOf(cached, false)));
                         if (!classicToo || entry.Classic is not null)
                         {
                             return;
@@ -315,7 +404,7 @@ public static class HdTextures
                                 image.GenerateMipmaps();
                             }
 
-                            Finished.Enqueue((entry, image, true));
+                            Finished.Enqueue((entry, image, true, ReliefOf(image, false)));
                         });
                     }
                 }
@@ -329,7 +418,7 @@ public static class HdTextures
                         image.GenerateMipmaps();
                     }
 
-                    Finished.Enqueue((entry, image, false));
+                    Finished.Enqueue((entry, image, false, ReliefOf(image, false)));
                 }
             }
             catch (Exception ex)
@@ -591,6 +680,30 @@ public static class HdTextures
         public bool Started { get; set; }
 
         public bool AiAsked { get; set; }
+
+        /// <summary>The relief the models draw with; flat until an HD picture is ready.</summary>
+        public ImageTexture Relief { get; } = ImageTexture.CreateFromImage(Flat());
+
+        public Image? ClassicRelief { get; set; }
+
+        public Image? AiRelief { get; set; }
+
+        /// <summary>Puts the relief of the HD picture now shown in place.</summary>
+        public void ShowRelief()
+        {
+            Image? relief = ReferenceEquals(Shown, Ai) ? AiRelief : ReferenceEquals(Shown, Classic) ? ClassicRelief : null;
+            if (relief is not null)
+            {
+                Relief.SetImage(relief);
+            }
+        }
+
+        private static Image Flat()
+        {
+            Image flat = Image.CreateEmpty(4, 4, false, Image.Format.Rgb8);
+            flat.Fill(new Color(0.5f, 0.5f, 1f));
+            return flat;
+        }
 
         /// <summary>The best HD picture there is so far: the AI copy when wanted and ready, else the sharpened one.</summary>
         public Image? Best(bool ai) => ai && Ai is not null ? Ai : Classic;

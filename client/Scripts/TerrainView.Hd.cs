@@ -489,6 +489,7 @@ void fog() {
         EnsureHdGlobals();
         HdTextures.Apply(hd, choices.Upscaler == 1);
         HdModels.Apply(hd ? choices.ModelDetail : 0);
+        RenderingServer.GlobalShaderParameterSet("hd_relief", hd ? HdOptions.ReliefDepth(choices.Relief) : 0f);
         RebuildGroundTextures();
 
         if (_environment is { } environment)

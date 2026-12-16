@@ -18,6 +18,7 @@ namespace OpenEDMW.Client;
 /// <param name="ExplosionLights">True makes explosions and gunfire light up what is around them.</param>
 /// <param name="Upscaler">0 sharpened enlarging only, 1 AI upscaling (Real-ESRGAN on the graphics card, cached on disk).</param>
 /// <param name="ModelDetail">0 the original models, 1 smooth (rounded silhouettes), 2 smoother (finer still, more triangles).</param>
+/// <param name="Relief">0 flat, 1 relief (normal maps made from the textures catch the light), 2 strong relief.</param>
 public sealed record HdOptions(
     int Lighting,
     int Shadows,
@@ -28,7 +29,8 @@ public sealed record HdOptions(
     bool Bloom,
     bool ExplosionLights,
     int Upscaler = 1,
-    int ModelDetail = 1)
+    int ModelDetail = 1,
+    int Relief = 1)
 {
     /// <summary>What a new player gets: everything on, global illumination by ray tracing.</summary>
     public static HdOptions Default => new(2, 1, true, 1, 1, true, true, true);
@@ -54,6 +56,17 @@ public sealed record HdOptions(
     /// <inheritdoc cref="LightingNames"/>
     public static readonly string[] ModelDetailNames = { "Original", "Smooth", "Smoother" };
 
+    /// <inheritdoc cref="LightingNames"/>
+    public static readonly string[] ReliefNames = { "Flat", "Relief", "Strong relief" };
+
+    /// <summary>How deep the relief is drawn for a choice of <see cref="Relief"/>.</summary>
+    public static float ReliefDepth(int relief) => relief switch
+    {
+        1 => 1f,
+        2 => 2f,
+        _ => 0f,
+    };
+
     /// <summary>Reads the choices kept in the settings file.</summary>
     public static HdOptions Read(ConfigFile file, HdOptions fallback) => new(
         Math.Clamp((int)file.GetValue("hd", "lighting", fallback.Lighting), 0, 2),
@@ -65,7 +78,8 @@ public sealed record HdOptions(
         (bool)file.GetValue("hd", "bloom", fallback.Bloom),
         (bool)file.GetValue("hd", "explosion_lights", fallback.ExplosionLights),
         Math.Clamp((int)file.GetValue("hd", "upscaler", fallback.Upscaler), 0, 1),
-        Math.Clamp((int)file.GetValue("hd", "model_detail", fallback.ModelDetail), 0, 2));
+        Math.Clamp((int)file.GetValue("hd", "model_detail", fallback.ModelDetail), 0, 2),
+        Math.Clamp((int)file.GetValue("hd", "relief", fallback.Relief), 0, 2));
 
     /// <summary>Keeps the choices in the settings file.</summary>
     public void Write(ConfigFile file)
@@ -80,6 +94,7 @@ public sealed record HdOptions(
         file.SetValue("hd", "explosion_lights", ExplosionLights);
         file.SetValue("hd", "upscaler", Upscaler);
         file.SetValue("hd", "model_detail", ModelDetail);
+        file.SetValue("hd", "relief", Relief);
     }
 
     /// <summary>How tall the waves are, in map units, for a choice of <see cref="Waves"/>.</summary>

@@ -18,6 +18,10 @@ shader_type spatial;
 render_mode cull_back;
 
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+// HD relief: a normal map made from the (enlarged) texture itself; hd_relief is 0 in the original look.
+uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool has_normal = false;
+global uniform float hd_relief;
 uniform vec3 team_color : source_color = vec3(0.1, 0.3, 0.9);
 uniform bool has_texture = false;
 // 0: plain texture, 1: texture alpha marks team-coloured areas, 2: tint the whole surface, 3: alpha cut-out, 4: tint and cut-out
@@ -48,6 +52,10 @@ void fragment() {
         ALPHA_SCISSOR_THRESHOLD = 0.5;
     }
     ALBEDO = colour;
+    if (has_normal && hd_relief > 0.0) {
+        NORMAL_MAP = texture(normal_texture, UV).rgb;
+        NORMAL_MAP_DEPTH = hd_relief;
+    }
     ROUGHNESS = 0.85;
     METALLIC = 0.0;
 }

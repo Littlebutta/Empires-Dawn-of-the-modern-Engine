@@ -102,6 +102,12 @@ public partial class AssetBrowser : Control
         if (!automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--startup-logo"))
         {
             // The game's logo on black in place of Godot's, while the menu gets ready underneath.
+            // In HD with the AI upscaler it stays up until every texture has its AI copy.
+            if (_fileSystem is not null)
+            {
+                HdPrebuild.Start(_fileSystem);
+            }
+
             StartupLogo.Show(this, LoadTextureByName);
         }
         string? form = GetArgument("--menu-form=");
@@ -148,6 +154,10 @@ public partial class AssetBrowser : Control
         PollNetwork();
         HdTextures.Poll();
         HdModels.Poll();
+        if (_fileSystem is not null)
+        {
+            HdPrebuild.Step(_fileSystem);
+        }
     }
 
     public override void _ExitTree()
