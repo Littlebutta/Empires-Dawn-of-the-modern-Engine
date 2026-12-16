@@ -1459,6 +1459,11 @@ public partial class AssetBrowser : Control
                 .Timeout += () => GD.Print(_terrainView.AirTestSummary());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-fishing"))
+        {
+            GD.Print(_terrainView.RunFishingTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-naval"))
         {
             GD.Print(_terrainView.RunNavalTest(int.TryParse(GetArgument("--play-epoch="), out int navalEpoch) ? navalEpoch : 0));

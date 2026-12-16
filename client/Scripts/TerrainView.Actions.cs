@@ -54,6 +54,31 @@ public partial class TerrainView
         return fighters.ToArray();
     }
 
+    /// <summary>The selected fishing boats of the human player: gatherers that sail.</summary>
+    private int[] SelectedBoats()
+    {
+        var boats = new List<int>();
+        if (_world is not null)
+        {
+            foreach (int id in _selected)
+            {
+                if (_world.IsAlive(id) && !_playUnits[id].Building && _world.GetOwner(id) == _humanPlayer && _world.IsGatherer(id) && _world.IsShip(id))
+                {
+                    boats.Add(id);
+                }
+            }
+        }
+
+        return boats.ToArray();
+    }
+
+    /// <summary>Who Stop and Explore go to: the soldiers selected, or else the fishing boats.</summary>
+    private int[] SelectedActors()
+    {
+        int[] fighters = SelectedFighters();
+        return fighters.Length > 0 ? fighters : SelectedBoats();
+    }
+
     /// <summary>Adds the action buttons (the game's 3 by 3 action grid) when soldiers are selected.</summary>
     private void AddUnitActionButtons()
     {
@@ -67,6 +92,13 @@ public partial class TerrainView
         {
             _orderMode = null;
             _behaviourOpen = false;
+            if (SelectedBoats().Length > 0)
+            {
+                // Fishing boats: Stop and Explore, as the game gives its boats.
+                AddActionButton(1, 'x', (int)CommandType.Stop, StopActionName, GameText(6004, "Stop"), 24079, -1f);
+                AddActionButton(4, 'e', (int)CommandType.Explore, ExploreActionName, GameText(6024, "Explore"), 24076, -1f);
+            }
+
             return;
         }
 
@@ -232,7 +264,7 @@ public partial class TerrainView
         {
             case 'x':
                 _orderMode = null;
-                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Stop, fighters, FixVector2.Zero));
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Stop, SelectedActors(), FixVector2.Zero));
                 PlayOrderSound();
                 return true;
             case 'o':
@@ -241,7 +273,7 @@ public partial class TerrainView
                 return true;
             case 'e':
                 _orderMode = null;
-                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Explore, fighters, FixVector2.Zero));
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Explore, SelectedActors(), FixVector2.Zero));
                 PlayOrderSound();
                 return true;
             case 'c':

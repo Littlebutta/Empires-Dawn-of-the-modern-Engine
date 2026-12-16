@@ -425,7 +425,10 @@ public partial class TerrainView
         UpdateFogView();
         ProfileEnd("UpdateFogView");
         ProfileStart();
-        DrawUnits((float)(_tickAccumulator / TickSeconds), delta);
+        // A paused match stands still: units hold their pose, effects and falling trees wait.
+        double gameDelta = Paused ? 0.0 : delta;
+        StepSceneryAnimations(gameDelta);
+        DrawUnits((float)(_tickAccumulator / TickSeconds), gameDelta);
         ProfileEnd("DrawUnits");
         ProfileStart();
         ShowMissileBursts();
@@ -437,11 +440,11 @@ public partial class TerrainView
         DrawShots((float)(_tickAccumulator / TickSeconds));
         ProfileEnd("DrawShots");
         ProfileStart();
-        StepFlashes((float)delta);
+        StepFlashes((float)gameDelta);
         ProfileEnd("StepFlashes");
         ProfileStart();
         ShowProjects();
-        StepEffects((float)delta);
+        StepEffects((float)gameDelta);
         ProfileEnd("StepEffects");
         ProfileStart();
         UpdateAmbience(delta);
@@ -456,7 +459,7 @@ public partial class TerrainView
         UpdatePointer(delta);
         ProfileEnd("UpdatePointer");
         ProfileStart();
-        FadeTracks(delta);
+        FadeTracks(gameDelta);
         ProfileEnd("FadeTracks");
         if (_followUnit >= 0 && _followUnit < _playUnits.Count)
         {
@@ -476,7 +479,7 @@ public partial class TerrainView
         ShowFarmPlots();
         ProfileEnd("ShowFarmPlots");
         ProfileStart();
-        ShowChopping(delta);
+        ShowChopping(gameDelta);
         ProfileEnd("ShowChopping");
         ProfileStart();
         HideEmptyNodes();
@@ -913,7 +916,7 @@ public partial class TerrainView
         {
             (kind, amount) = (ResourceKind.Food, AmountHeld(model, BushAmount));
         }
-        else if (model.YieldKind == 2 && model.Speed <= 0f && model.Name.StartsWith("Res - Fish", StringComparison.OrdinalIgnoreCase))
+        else if (model.YieldKind == 2 && model.Name.StartsWith("Res - Fish", StringComparison.OrdinalIgnoreCase))
         {
             (kind, amount, fish) = (ResourceKind.Food, AmountHeld(model, FishAmount), true);
         }
