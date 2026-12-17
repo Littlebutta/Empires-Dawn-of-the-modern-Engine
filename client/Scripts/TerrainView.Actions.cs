@@ -112,8 +112,12 @@ public partial class TerrainView
         if (changer >= 0)
         {
             int to = _world.GetOtherMode(_world.GetTypeId(fighters[changer]));
-            string action = ModeActionName(_resolveScenery?.Invoke(to)?.Name ?? string.Empty);
-            AddActionButton(5, 'c', (int)CommandType.ChangeMode, action, GameText(6037, "Change Mode"), 0, -1f);
+            bool ship = _world.IsShip(fighters[changer]);
+            string action = ship ? FlagshipActionName : ModeActionName(_resolveScenery?.Invoke(to)?.Name ?? string.Empty);
+            string label = !ship ? GameText(6037, "Change Mode")
+                : _world.IsFlagship(fighters[changer]) ? "Strike the flag: back to the line"
+                : "Designate Flagship: fires special ammunition at enemy vessels when its Power is full";
+            AddActionButton(5, 'c', (int)CommandType.ChangeMode, action, label, 0, -1f);
         }
 
         UnitStance current = _world.GetStance(fighters[0]);
@@ -121,7 +125,8 @@ public partial class TerrainView
         {
             // Closed, the button shows the behaviour in force.
             AddActionButton(7, 'h', 0, BehaviourActionName, GameText(6030, "Set Unit Behavior"), 24089, -1f);
-            int shown = Array.FindIndex(StanceButtons, entry => entry.Stance == current);
+            // "No Fight No Flee" has no button of its own; it shows as standing ground.
+            int shown = Math.Max(0, Array.FindIndex(StanceButtons, entry => entry.Stance == (current == UnitStance.Passive ? UnitStance.StandGround : current)));
             _hudButtons[^1] = _hudButtons[^1] with { Icon = StanceButtons[shown].Up };
             return;
         }
@@ -183,6 +188,8 @@ public partial class TerrainView
             AddActionButton(6, 'L', ship, "ACTION - Unload Transport", "Launch all aircraft", 0, -1f);
         }
     }
+
+    private const string FlagshipActionName = "ACTION - Flagship";
 
     private void AddActionButton(int place, char kind, int value, string actionName, string label, int helpId, float progress)
     {
@@ -279,6 +286,13 @@ public partial class TerrainView
             case 'c':
                 _orderMode = null;
                 var changing = Array.FindAll(fighters, id => _world.GetOtherMode(_world.GetTypeId(id)) >= 0);
+                int flag = Array.FindIndex(changing, _world.IsShip);
+                if (flag >= 0)
+                {
+                    // One flagship at a time: only the first ship of the selection takes or strikes the flag.
+                    changing = Array.FindAll(changing, id => !_world.IsShip(id) || id == changing[flag]);
+                }
+
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.ChangeMode, changing, FixVector2.Zero));
                 PlayOrderSound();
                 return true;
@@ -296,6 +310,10 @@ public partial class TerrainView
             case 'L':
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchAircraft, new[] { value }, FixVector2.Zero));
                 PlayOrderSound();
+                return true;
+            case 'B':
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.TownBell, Array.Empty<int>(), FixVector2.Zero, value));
+                Sounds?.Play("game-select building");
                 return true;
             case 'U':
                 // Ashore at the land nearest where the ship lies now.

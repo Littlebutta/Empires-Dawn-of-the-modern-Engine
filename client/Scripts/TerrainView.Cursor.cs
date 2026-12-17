@@ -140,9 +140,9 @@ public partial class TerrainView
         }
 
         if (own >= 0 && _world.GetTransportCapacity(own) > 0
-            && _selected.Exists(id => id != own && !_playUnits[id].Building && !_world.IsShip(id) && !_world.IsAircraft(id)))
+            && _selected.Exists(id => id != own && !_playUnits[id].Building && _world.MayRide(id, own)))
         {
-            // Land units over their own transport: a right-click puts them on board.
+            // Units over a transport, fortress or house of their own that takes them: a right-click puts them inside.
             return "cur_xtransportload";
         }
 
@@ -188,7 +188,7 @@ public partial class TerrainView
     /// <summary>Whether selected transports of the player carry someone and the mouse is on land they could put them on.</summary>
     private bool TransportsCanUnloadAt(Vector2 mouse)
     {
-        if (_world is null || !_selected.Exists(id => _world.GetTransportCapacity(id) > 0 && _world.GetPassengers(id).Count > 0))
+        if (_world is null || !_selected.Exists(id => _world.IsShip(id) && _world.GetTransportCapacity(id) > 0 && _world.GetPassengers(id).Count > 0))
         {
             return false;
         }

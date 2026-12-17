@@ -11,19 +11,25 @@ public sealed partial class SimWorld
     /// <summary>How long a Secret Service report keeps the fog lifted.</summary>
     public const int SecretServiceTicks = 60 * TicksPerSecond;
 
+    /// <summary>Gold one Secret Service agent costs, beside the town centre's Power.</summary>
+    public const int SecretServiceGold = 10;
+
     /// <summary>Ticks a monk needs to win over an enemy unit (its resistance).</summary>
     public const int ConvertTicks = 8 * TicksPerSecond;
 
     private static readonly Fix64 SecretServiceRadius = Fix64.FromInt(10);
     private static readonly Fix64 SurveyRadius = Fix64.FromInt(30);
-    private static readonly Fix64 ConvertRange = Fix64.FromInt(4);
+    private static readonly Fix64 ConvertRange = Fix64.FromInt(6);
     private static readonly Fix64 FortressReach = Fix64.FromInt(4);
     private const int BombardDamagePercent = 150;
     private const int BombardRangePercent = 125;
     private static readonly Fix64 BombardBlast = Fix64.FromInt(2);
 
-    /// <summary>What joining the militia costs, as a share of the infantryman's own price, in percent.</summary>
-    private const int MilitiaPricePercent = 50;
+    /// <summary>What joining the militia costs each peasant, from the game's "CivPow-Militia" entry.</summary>
+    public const int MilitiaGold = 75;
+
+    /// <inheritdoc cref="MilitiaGold"/>
+    public const int MilitiaFood = 50;
 
     private readonly SortedSet<int> _surveyed = new();
     private readonly SortedDictionary<int, Fix64> _bombarding = new();
@@ -136,30 +142,27 @@ public sealed partial class SimWorld
 
     /// <summary>What one peasant pays to join the militia.</summary>
     public TrainPrice MilitiaPrice(int player) =>
-        MilitiaTypeFor(player) is { } soldier
-            ? new TrainPrice(
-                soldier.Wood * MilitiaPricePercent / 100,
-                soldier.Stone * MilitiaPricePercent / 100,
-                soldier.Food * MilitiaPricePercent / 100,
-                soldier.Gold * MilitiaPricePercent / 100)
+        MilitiaTypeFor(player) is not null
+            ? new TrainPrice(0, 0, MilitiaFood, MilitiaGold)
             : default;
 
     /// <summary>Uses the powers added here; false when the power is not one of them.</summary>
-    private bool UseMorePowers(PlayerCommand command, PowerKind power, out bool used)
+    private bool UseMorePowers(PlayerCommand command, PowerKind power, ref bool rested)
     {
         int player = command.PlayerId;
-        used = false;
         switch (power)
         {
             case PowerKind.SecretService:
                 // The agent is sent from a finished town centre of the player.
                 foreach (int centre in command.UnitIds)
                 {
-                    if (IsAlive(centre) && _owner[centre] == player && _buildLeft[centre] == 0 && IsTownCentre(centre))
+                    if (IsAlive(centre) && _owner[centre] == player && _buildLeft[centre] == 0 && IsTownCentre(centre)
+                        && GetStockpile(player, ResourceKind.Gold) >= SecretServiceGold && PayPower(centre, power, ref rested))
                     {
+                        // The agent's pay, as the game's tables have it: Power and a little gold.
+                        _stockpiles[player][(int)ResourceKind.Gold] -= SecretServiceGold;
                         _fogLights.Add(new FogLight(player, command.Target, SecretServiceRadius, Tick + SecretServiceTicks));
                         _fogTick = -1;
-                        used = true;
                         break;
                     }
                 }
@@ -202,7 +205,7 @@ public sealed partial class SimWorld
             }
 
             case PowerKind.Colonialism:
-                used = Colonise(player, command.UnitIds, command.Target);
+                Colonise(player, command.UnitIds, command.Target);
                 return true;
             case PowerKind.Militia:
                 foreach (int unit in command.UnitIds)
@@ -220,7 +223,6 @@ public sealed partial class SimWorld
                     }
 
                     BecomeType(unit, soldier);
-                    used = true;
                 }
 
                 return true;

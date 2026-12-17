@@ -23,7 +23,28 @@ public sealed partial class SimWorld
     private readonly SortedSet<int> _toldToAttack = new();
 
     /// <summary>How a unit behaves on its own.</summary>
-    public UnitStance GetStance(int unitId) => _stance.TryGetValue(unitId, out int stance) ? (UnitStance)stance : UnitStance.Aggressive;
+    public UnitStance GetStance(int unitId) =>
+        _stance.TryGetValue(unitId, out int stance) ? (UnitStance)stance
+        : unitId >= 0 && unitId < _typeId.Count && _defaultStance.TryGetValue(_typeId[unitId], out int byType) ? (UnitStance)byType
+        : UnitStance.Aggressive;
+
+    private readonly SortedDictionary<int, int> _defaultStance = new();
+
+    /// <summary>
+    /// The behaviour units of a type start in, from the game's object table: submarines and
+    /// anti-aircraft guns stand their ground, a sergeant guards, rocket launchers hold their fire.
+    /// </summary>
+    public void DefineDefaultStance(int typeId, UnitStance stance)
+    {
+        if (stance == UnitStance.Aggressive)
+        {
+            _defaultStance.Remove(typeId);
+        }
+        else
+        {
+            _defaultStance[typeId] = (int)stance;
+        }
+    }
 
     /// <summary>True while a unit walks somewhere fighting on the way (attack-move or patrol).</summary>
     public bool IsMarching(int unitId) => _marchTo.ContainsKey(unitId);
@@ -34,14 +55,123 @@ public sealed partial class SimWorld
     /// <summary>True while a unit explores.</summary>
     public bool IsExploring(int unitId) => _exploring.Contains(unitId);
 
-    /// <summary>Two unit types are modes of one unit (the game's object table, +964); the Change Mode order swaps them.</summary>
-    public void DefineModeChange(int typeId, int otherTypeId)
+    private readonly SortedDictionary<int, int> _modeTicks = new();
+    private readonly SortedDictionary<int, (int To, int At)> _changingMode = new();
+    private readonly SortedDictionary<int, int> _coverPercent = new();
+
+    /// <summary>
+    /// Two unit types are modes of one unit (the game's object table, +964); the Change Mode
+    /// order swaps them. <paramref name="ticks"/> is how long a unit of the first type takes to
+    /// become the other (digging in takes five seconds); it neither moves nor fights meanwhile,
+    /// and any new order calls the change off.
+    /// </summary>
+    public void DefineModeChange(int typeId, int otherTypeId, int ticks = 0)
     {
         if (typeId != otherTypeId)
         {
             _modeOf[typeId] = otherTypeId;
+            _modeTicks[typeId] = Math.Max(0, ticks);
         }
     }
+
+    /// <summary>
+    /// A type under cover (dug in, behind sandbags or a pavise): shots from afar lose this
+    /// percent of their damage against it. Blows in hand-to-hand fighting do not.
+    /// </summary>
+    public void DefineCover(int typeId, int percent)
+    {
+        if (percent <= 0)
+        {
+            _coverPercent.Remove(typeId);
+        }
+        else
+        {
+            _coverPercent[typeId] = Math.Min(percent, 99);
+        }
+    }
+
+    /// <summary>The percent of a shot's damage a unit's cover keeps off; 0 for none.</summary>
+    public int GetCoverPercent(int unitId) => IsAlive(unitId) && _coverPercent.TryGetValue(_typeId[unitId], out int percent) ? percent : 0;
+
+    /// <summary>True while a unit is busy changing its mode; with how far along it is, in thousandths.</summary>
+    public bool IsChangingMode(int unitId) => _changingMode.ContainsKey(unitId);
+
+    /// <summary>How far a unit is with changing its mode, in thousandths; 0 when it is not changing.</summary>
+    public int GetModeChangePermille(int unitId)
+    {
+        if (!_changingMode.TryGetValue(unitId, out (int To, int At) change) || !_modeTicks.TryGetValue(_typeId[unitId], out int ticks) || ticks <= 0)
+        {
+            return 0;
+        }
+
+        return Math.Clamp(1000 - ((change.At - Tick) * 1000 / ticks), 0, 1000);
+    }
+
+    /// <summary>Starts a unit's change of mode, or makes it at once when its type takes no time.</summary>
+    private void BeginModeChange(int unit, int to)
+    {
+        int ticks = _modeTicks.TryGetValue(_typeId[unit], out int wait) ? wait : 0;
+        if (ticks <= 0)
+        {
+            ChangeMode(unit, to);
+            return;
+        }
+
+        if (_changingMode.ContainsKey(unit))
+        {
+            return;
+        }
+
+        ForgetStandingOrders(unit);
+        _waypoints[unit].Clear();
+        _waypointIndex[unit] = 0;
+        _target[unit] = -1;
+        _swingLeft[unit] = 0;
+        _cooldownLeft[unit] = Math.Max(_cooldownLeft[unit], ticks);
+        _changingMode[unit] = (to, Tick + ticks);
+    }
+
+    /// <summary>Once a tick: units whose change of mode is due become their other mode.</summary>
+    private void StepModeChanges()
+    {
+        if (_changingMode.Count == 0)
+        {
+            return;
+        }
+
+        foreach (int unit in new List<int>(_changingMode.Keys))
+        {
+            (int to, int at) = _changingMode[unit];
+            if (!_alive[unit])
+            {
+                _changingMode.Remove(unit);
+            }
+            else if (Tick >= at)
+            {
+                _changingMode.Remove(unit);
+                ChangeMode(unit, to);
+            }
+            else if (IsMoving(unit))
+            {
+                // Pushed into walking by something other than an order: stay put until done.
+                _waypoints[unit].Clear();
+                _waypointIndex[unit] = 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// True for a unit that can set up: it moves, and its other mode stands still (a field gun
+    /// that digs in to fire high, a machine gun team that entrenches).
+    /// </summary>
+    public bool CanSetUp(int unitId) =>
+        IsAlive(unitId) && _modeOf.TryGetValue(_typeId[unitId], out int other) && _unitTypes.TryGetValue(other, out UnitType set)
+        && set.SpeedPerSecond <= Fix64.Zero && _speedPerTick[unitId] > Fix64.Zero;
+
+    /// <summary>True for a unit that is set up: it stands still, and its other mode moves.</summary>
+    public bool IsSetUp(int unitId) =>
+        IsAlive(unitId) && _modeOf.TryGetValue(_typeId[unitId], out int other) && _unitTypes.TryGetValue(other, out UnitType walking)
+        && walking.SpeedPerSecond > Fix64.Zero && _speedPerTick[unitId] <= Fix64.Zero;
 
     /// <summary>The other mode of a unit type; -1 when it has none.</summary>
     public int GetOtherMode(int typeId) => _modeOf.TryGetValue(typeId, out int other) ? other : -1;
@@ -53,6 +183,7 @@ public sealed partial class SimWorld
         _marchTo.Remove(unit);
         _patrolBack.Remove(unit);
         _exploring.Remove(unit);
+        _changingMode.Remove(unit);
         if (GetStance(unit) == UnitStance.Guard)
         {
             _guardSpot[unit] = new FixVector2(_x[unit], _y[unit]);
@@ -107,7 +238,7 @@ public sealed partial class SimWorld
                     _exploring.Add(unit);
                     break;
                 case CommandType.ChangeMode when IsAlive(unit) && _owner[unit] == command.PlayerId && _modeOf.TryGetValue(_typeId[unit], out int other):
-                    ChangeMode(unit, other);
+                    BeginModeChange(unit, other);
                     break;
             }
         }
@@ -139,6 +270,7 @@ public sealed partial class SimWorld
         _windupTicks[unit] = Math.Max(0, type.Stats.AttackWindupTicks);
         _projectileSpeed[unit] = Fix64.Max(Fix64.Zero, type.Stats.ProjectileSpeedPerTick);
         _projectileType[unit] = type.Stats.ProjectileType;
+        OnModeChanged(unit, to);
     }
 
     /// <summary>
@@ -272,9 +404,12 @@ public sealed partial class SimWorld
         return false;
     }
 
-    /// <summary>True when a unit may look for enemies on its own: scouts never do; marching units do even on the move.</summary>
+    /// <summary>
+    /// True when a unit may look for enemies on its own: scouts never do, units holding their fire
+    /// only on an attack-move; marching units do even on the move.
+    /// </summary>
     private bool MayAcquire(int unit) =>
-        GetStance(unit) != UnitStance.Scout && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
+        GetStance(unit) != UnitStance.Scout && (GetStance(unit) != UnitStance.Passive || _marchTo.ContainsKey(unit)) && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
 
     private void MixStanceState(Action<long> mix)
     {
@@ -295,5 +430,27 @@ public sealed partial class SimWorld
         mix(_patrolBack.Count);
         mix(_exploring.Count);
         mix(_guardSpot.Count);
+        mix(_changingMode.Count);
+        foreach ((int unit, (int to, int at)) in _changingMode)
+        {
+            mix(unit);
+            mix(to);
+            mix(at);
+        }
+
+        mix(_powerSpent.Count);
+        foreach ((int unit, Fix64 spent) in _powerSpent)
+        {
+            mix(unit);
+            mix(spent.Raw);
+        }
+
+        mix(_hastened.Count);
+        foreach ((int unit, (int until, int percent)) in _hastened)
+        {
+            mix(unit);
+            mix(until);
+            mix(percent);
+        }
     }
 }

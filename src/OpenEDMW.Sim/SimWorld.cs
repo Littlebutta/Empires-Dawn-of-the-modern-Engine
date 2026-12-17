@@ -271,7 +271,13 @@ public sealed partial class SimWorld
     public int GetResearchInProgress(int unitId) => _trainQueue[unitId].Count > 0 && _trainQueue[unitId][0] < 0 ? -_trainQueue[unitId][0] : 0;
 
     /// <summary>True when a player may train or build a type in their present epoch.</summary>
-    public bool IsTypeAvailable(int player, int typeId) =>
+    public bool IsTypeAvailable(int player, int typeId) => IsTypeOnOffer(player, typeId) && HasRequiredBuilding(player, typeId);
+
+    /// <summary>
+    /// True when a type belongs to the player's present epoch and no upgrade keeps it back;
+    /// it may still wait for a building (<see cref="HasRequiredBuilding"/>).
+    /// </summary>
+    public bool IsTypeOnOffer(int player, int typeId) =>
         (!_typeEpochs.TryGetValue(typeId, out (int First, int Last) epochs) || (GetEpoch(player) >= epochs.First && GetEpoch(player) <= epochs.Last))
         && IsTypeUnlocked(player, typeId);
 
@@ -353,10 +359,24 @@ public sealed partial class SimWorld
 
             _typeId[unit] = to;
             int full = _maxHitPoints[unit];
-            if (_unitTypes.TryGetValue(to, out UnitType type))
+            bool isUnit = _unitTypes.TryGetValue(to, out UnitType type);
+            if (isUnit)
             {
+                // The new type's weapon as well as its strength: an upgraded archer shoots as the new one does.
                 full = Math.Max(1, type.Stats.HitPoints);
                 _speedPerTick[unit] = Fix64.Max(Fix64.Zero, type.SpeedPerSecond) / Fix64.FromInt(TicksPerSecond);
+                _attackDamage[unit] = Math.Max(0, type.Stats.AttackDamage);
+                _attackRange[unit] = Fix64.Max(MeleeReach, type.Stats.AttackRange);
+                _sightRange[unit] = Fix64.Max(Fix64.Zero, type.Stats.SightRange);
+                _cooldownTicks[unit] = Math.Max(1, type.Stats.AttackCooldownTicks);
+                _cooldownLeft[unit] = Math.Min(_cooldownLeft[unit], _cooldownTicks[unit]);
+                _windupTicks[unit] = Math.Max(0, type.Stats.AttackWindupTicks);
+                _projectileSpeed[unit] = Fix64.Max(Fix64.Zero, type.Stats.ProjectileSpeedPerTick);
+                _projectileType[unit] = type.Stats.ProjectileType;
+                if (_typeRadius.TryGetValue(to, out Fix64 radius))
+                {
+                    _radius[unit] = radius;
+                }
                 if (_carryCapacity[unit] > 0 && type.CarryCapacity > 0)
                 {
                     _carryCapacity[unit] = type.CarryCapacity;
@@ -371,6 +391,10 @@ public sealed partial class SimWorld
 
             _hitPoints[unit] = Math.Max(1, (int)((long)_hitPoints[unit] * full / Math.Max(1, _maxHitPoints[unit])));
             _maxHitPoints[unit] = full;
+            if (isUnit)
+            {
+                ApplyInnovation(unit);
+            }
         }
     }
 
@@ -559,7 +583,8 @@ public sealed partial class SimWorld
     public IReadOnlyList<FarmPlot> FarmPlots => _farmPlots;
 
     /// <summary>Whether a unit may take up work at a node now: it holds something, belongs to nobody or the unit's player, and is not another farmer's.</summary>
-    public bool MayGather(int unitId, int nodeId) => (uint)nodeId < (uint)_nodeKind.Count && IsAlive(unitId) && MayWork(unitId, nodeId);
+    public bool MayGather(int unitId, int nodeId) =>
+        (uint)nodeId < (uint)_nodeKind.Count && IsAlive(unitId) && MayWork(unitId, nodeId) && SiteHasRoom(nodeId, unitId);
 
     /// <summary>True when a node is a farm plot planted by a granary.</summary>
     public bool IsFarmPlot(int nodeId) => _nodeHome[nodeId] >= 0;
@@ -786,6 +811,18 @@ public sealed partial class SimWorld
     /// <summary>True while a unit still has somewhere to walk to.</summary>
     public bool IsMoving(int unitId) => _waypointIndex[unitId] < _waypoints[unitId].Count;
 
+    /// <summary>
+    /// Sets how many hit points a living unit has left, between 1 and its full strength: for
+    /// maps and scenarios that begin with wounded units or damaged buildings.
+    /// </summary>
+    public void SetHitPoints(int unitId, int hitPoints)
+    {
+        if (IsAlive(unitId))
+        {
+            _hitPoints[unitId] = Math.Clamp(hitPoints, 1, _maxHitPoints[unitId]);
+        }
+    }
+
     /// <summary>Hit points a unit has left; 0 once it is dead.</summary>
     public int GetHitPoints(int unitId) => _hitPoints[unitId];
 
@@ -826,10 +863,13 @@ public sealed partial class SimWorld
     public void Step()
     {
         TopUpCheaters();
+        StepPrerequisites();
+        StepSiteCounts();
         RunCommands();
         StepAircraft();
         StepQueuedOrders();
         StepStandingOrders();
+        StepModeChanges();
         StepHerds();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -851,6 +891,8 @@ public sealed partial class SimWorld
         StepTroopDrops();
         LandProjectiles();
         StepStorms();
+        StepUnitPower();
+        StepAreaEffects();
         StepPowers();
         StepWonders();
         StepWonderFlight();
@@ -1070,6 +1112,9 @@ public sealed partial class SimWorld
                 case CommandType.Unload:
                     RunUnload(command);
                     break;
+                case CommandType.TownBell:
+                    RunTownBell(command);
+                    break;
                 case CommandType.DropTroops:
                     RunDropTroops(command);
                     break;
@@ -1121,7 +1166,7 @@ public sealed partial class SimWorld
                     foreach (int unit in command.UnitIds)
                     {
                         if (IsAlive(unit) && _owner[unit] == command.PlayerId && unit != command.TargetUnitId && IsAlive(command.TargetUnitId)
-                            && (_converterTypes.Contains(_typeId[unit]) || _healerTypes.Contains(_typeId[unit])) && _attackDamage[unit] <= 0)
+                            && (_converterTypes.Contains(_typeId[unit]) || _healerTypes.ContainsKey(_typeId[unit])) && _attackDamage[unit] <= 0)
                         {
                             // A priest sent at an enemy preaches to it; a healer sent to a friend tends it.
                             OrderPriest(unit, command.TargetUnitId);
@@ -1259,14 +1304,27 @@ public sealed partial class SimWorld
                             && _carryCapacity[unit] > 0
                             && (uint)command.TargetUnitId < (uint)_nodeKind.Count)
                         {
+                            // A site with all the gatherers the variant allows sends the rest to
+                            // the nearest one like it; with none near, they keep to what they did.
+                            int site = command.TargetUnitId;
+                            if (!SiteHasRoom(site, unit))
+                            {
+                                site = FindNodeLike(unit, site);
+                                if (site < 0)
+                                {
+                                    continue;
+                                }
+                            }
+
+                            NoteSiteJoined(unit, site);
                             _target[unit] = -1;
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
-                            _gatherNode[unit] = command.TargetUnitId;
+                            _gatherNode[unit] = site;
                             _walkTried[unit] = false;
 
                             // A load of something else is dropped when the unit switches resource.
-                            if (_carryKind[unit] != _nodeKind[command.TargetUnitId])
+                            if (_carryKind[unit] != _nodeKind[site])
                             {
                                 _carryAmount[unit] = 0;
                             }
@@ -1418,7 +1476,7 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
-        if (_healerTypes.Contains(_typeId[unit]) && HealStep(unit))
+        if (_healerTypes.ContainsKey(_typeId[unit]) && HealStep(unit))
         {
             // Priests and medics tend the wounded first.
             return;
@@ -1431,7 +1489,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (_healerTypes.Contains(_typeId[unit]))
+        if (_healerTypes.ContainsKey(_typeId[unit]))
         {
             return;
         }
@@ -1569,7 +1627,7 @@ public sealed partial class SimWorld
                 return;
             }
 
-            if (_cooldownLeft[unit] == 0 && aimed)
+            if (_cooldownLeft[unit] == 0 && aimed && HasShotReady(unit))
             {
                 _lastAttackTick[unit] = Tick;
                 if (_windupTicks[unit] == 0)
@@ -1621,6 +1679,7 @@ public sealed partial class SimWorld
         _cooldownLeft[unit] = _cooldownTicks[unit];
         UseMagazine(unit);
         OnSubmarineFired(unit);
+        OnCloakedFired(unit);
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         if (weapon is { Bomber: true } && IsAircraft(unit))
         {
@@ -1637,7 +1696,7 @@ public sealed partial class SimWorld
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
             _hitter = unit;
-            int blow = HerdBlow(unit, target, AttackOf(unit));
+            int blow = HerdBlow(unit, target, AttackOf(unit)) + SpecialShotBonus(unit, target);
             if (blast > Fix64.Zero)
             {
                 // A weapon with a blast but no shot (flames, a charge) hurts all around the target.
@@ -1654,7 +1713,7 @@ public sealed partial class SimWorld
         }
 
         int flight = Math.Max(1, (Fix64.Max(Fix64.Zero, gap) / _projectileSpeed[unit]).FloorToInt() + 1);
-        int shotDamage = AttackOf(unit);
+        int shotDamage = AttackOf(unit) + SpecialShotBonus(unit, target);
         if (IsBombarding(unit))
         {
             // England's Bombardment: a high arc, stronger munitions over a wider area.
@@ -1788,6 +1847,11 @@ public sealed partial class SimWorld
         if (_hitter >= 0 && _hitter < _typeId.Count)
         {
             amount = AfterArmour(_typeId[_hitter], _typeId[unit], amount);
+            if (_coverPercent.Count > 0 && amount > 0 && _coverPercent.TryGetValue(_typeId[unit], out int cover) && _projectileSpeed[_hitter] > Fix64.Zero)
+            {
+                // Dug in or behind a pavise: shots from afar lose part of their force.
+                amount = Math.Max(1, amount * (100 - cover) / 100);
+            }
         }
 
         amount = HerdDamageTaken(unit, DamageTaken(unit, amount));
@@ -1891,7 +1955,9 @@ public sealed partial class SimWorld
 
         FixVector2 position = SnapBuildingPosition(type.TypeId, command.Target);
         (int left, int top) = FootprintCorner(type, position);
-        var price = new UnitType(type.TypeId, default, Fix64.Zero, 0, 0, 0, type.Wood, type.Stone, type.Food, type.Gold, 0);
+        int percent = GetBuildingPricePercent(command.PlayerId, type.TypeId);
+        var price = new UnitType(
+            type.TypeId, default, Fix64.Zero, 0, 0, 0, type.Wood * percent / 100, type.Stone * percent / 100, type.Food * percent / 100, type.Gold * percent / 100, 0);
         if (!hasBuilder || !IsTypeAvailable(command.PlayerId, type.TypeId) || !CanPlaceBuilding(type.TypeId, position) || !TryPay(command.PlayerId, price))
         {
             return;
@@ -2506,6 +2572,7 @@ public sealed partial class SimWorld
                         return;
                     }
 
+                    NoteSiteJoined(unit, node);
                     _gatherNode[unit] = node;
                     _walkTried[unit] = false;
                     _waypoints[unit].Clear();
@@ -2704,7 +2771,7 @@ public sealed partial class SimWorld
         for (int node = 0; node < _nodeKind.Count; node++)
         {
             if (_nodeAmount[node] <= 0 || _nodeKind[node] != _nodeKind[exhausted]
-                || (_nodeLimit[node] > 0) != (_nodeLimit[exhausted] > 0) || !MayWork(unit, node))
+                || (_nodeLimit[node] > 0) != (_nodeLimit[exhausted] > 0) || !MayWork(unit, node) || !SiteHasRoom(node, unit))
             {
                 continue;
             }

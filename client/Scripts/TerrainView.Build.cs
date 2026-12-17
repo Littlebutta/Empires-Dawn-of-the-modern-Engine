@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Sim;
 
@@ -22,6 +23,12 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
 
     /// <summary>True for a wall section (the technology table's wall entries), which is put down as a line.</summary>
     public bool IsWall { get; init; }
+
+    /// <summary>
+    /// The building type that must stand before this can be made (the technology table's
+    /// prerequisite, +148): a Barracks for a Tank Factory, an Armory for special units. 0 for none.
+    /// </summary>
+    public int RequiredTypeId { get; init; }
 }
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
@@ -471,34 +478,22 @@ public partial class TerrainView
                     world.DefineSubmarine(item.TypeId);
                 }
 
-                if (model.Name.Contains("Transport", StringComparison.OrdinalIgnoreCase))
+                if (model.FamilyId != CarrierFamily && (model.Capacity > 0 || model.Name.Contains("Transport", StringComparison.OrdinalIgnoreCase)))
                 {
-                    world.DefineTransport(item.TypeId, TransportCapacity);
+                    // The table's own capacity: 14 on the transports, and on China's and Korea's
+                    // battleships, which carry troops as well as fight.
+                    world.DefineTransport(item.TypeId, model.Capacity > 0 ? model.Capacity : TransportCapacity);
                 }
                 else if (model.FamilyId == CarrierFamily)
                 {
                     world.DefineAirbase(item.TypeId);
                 }
+
+                DefineFlagship(world, item, model, unitTypes);
             }
 
             DefineOtherMode(world, item, model, unitTypes);
-            if (IsPriestModel(model))
-            {
-                // Priests (England's Vicar among them) heal their side's wounded and preach to
-                // enemies to win them over, carrying no weapon.
-                world.DefineHealerType(item.TypeId);
-                world.DefineConverterType(item.TypeId);
-            }
-            else if (model.Name.Contains("Monk", StringComparison.OrdinalIgnoreCase) && model.Attack <= 0)
-            {
-                // Monks convert enemies instead of fighting them (the manual's Korean Monk).
-                world.DefineConverterType(item.TypeId);
-            }
-            else if (IsMedicModel(model))
-            {
-                // Medics and doctors tend the wounded.
-                world.DefineHealerType(item.TypeId);
-            }
+            DefineHealing(world, item.TypeId, model);
         }
 
         var standsFor = new Dictionary<int, int>();
@@ -654,7 +649,8 @@ public partial class TerrainView
                 {
                     Width = wide,
                     Depth = deep,
-                    Weapon = armed.Attack > 0 && armed.AttackRange > 0f ? StatsFor(armed) : null,
+                    // A pillbox has a reach and a rate of fire but no weapon: those inside are its weapon.
+                    Weapon = (armed.Attack > 0 || FiresWithGarrison(armed)) && armed.AttackRange > 0f ? StatsFor(armed) : null,
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
@@ -768,6 +764,23 @@ public partial class TerrainView
             list.Add(item);
         }
 
+        // Prerequisites last, once every type is known: one that names a building nobody can
+        // put up would lock its unit for good, so those are left out.
+        int gated = 0;
+        foreach (List<Production> list in _makes.Values)
+        {
+            foreach (Production item in list)
+            {
+                if (item.RequiredTypeId > 0 && item.RequiredTypeId != item.TypeId && _buildingFootprints.ContainsKey(item.RequiredTypeId))
+                {
+                    world.DefineRequiredBuilding(item.TypeId, item.RequiredTypeId);
+                    gated++;
+                }
+            }
+        }
+
+        GD.Print($"Prerequisites: {gated} types wait for a building");
+        DefineTableEffects(world, unitTypes);
         if (_handMade.Count > 0)
         {
             GD.Print($"Siege Craft: citizens make {string.Join(", ", _handMade.ConvertAll(id => _typeNames.GetValueOrDefault(id, id.ToString())))}");
@@ -1236,9 +1249,18 @@ public partial class TerrainView
         {
             // A commoner of China makes its siege weapons the way a building trains units.
             bool trains = gestates || _handMade.Contains(item.TypeId);
-            if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
+            if (!_world.IsTypeOnOffer(_humanPlayer, item.TypeId))
             {
                 continue;
+            }
+
+            // Still waiting for a building: the button shows, greyed, and says what it needs.
+            bool locked = !_world.HasRequiredBuilding(_humanPlayer, item.TypeId);
+            TrainCost cost = item.Cost;
+            if (!trains && _world.GetBuildingPricePercent(_humanPlayer, item.TypeId) is var share and < 100)
+            {
+                // War Footing: what the player really pays for a building.
+                cost = new TrainCost(cost.Wood * share / 100, cost.Stone * share / 100, cost.Food * share / 100, cost.Gold * share / 100, cost.Milliseconds);
             }
 
             int slot = item.Slot > 0 ? item.Slot : 1;
@@ -1257,8 +1279,11 @@ public partial class TerrainView
             }
 
             _hudButtons.Add(new HudButton(
-                slot, item.Icon, item.Name, $"{(IsGestator(first) ? "Gestate" : building ? "Train" : trains ? "Make" : "Build")} {item.Name} ({CostText(item.Cost)})",
-                CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
+                slot, item.Icon, item.Name,
+                locked
+                    ? $"{item.Name}: requires {_typeNames.GetValueOrDefault(_world.GetRequiredBuilding(item.TypeId), "another building")}"
+                    : $"{(IsGestator(first) ? "Gestate" : building ? "Train" : trains ? "Make" : "Build")} {item.Name} ({CostText(cost)})",
+                !locked && CanAfford(_humanPlayer, cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
                 trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
@@ -1276,6 +1301,7 @@ public partial class TerrainView
         {
             AddAirbaseActionButtons();
             AddMissileButtons();
+            AddGarrisonButtons();
         }
 
         AddPowerButtons(first, building, used);
@@ -1610,8 +1636,79 @@ public partial class TerrainView
             _typeNames.TryAdd(otherId, item.Name);
         }
 
+        // The special unit table times the change (digging in 5 s, sandbags 10 s, a pavise or a
+        // gun's other kind of fire 1 s) and gives the dug-in forms their cover.
+        SpecialUnit? own = SpecialOf(model);
+        SpecialUnit? theirs = SpecialOf(other);
+        world.DefineModeChange(item.TypeId, otherId, ModeTicks(own, theirs));
+        world.DefineModeChange(otherId, item.TypeId, ModeTicks(theirs, own));
+        DefineCoverOf(world, item.TypeId, own, theirs);
+        DefineCoverOf(world, otherId, theirs, own);
+    }
+
+    /// <summary>Damage a flagship's Heated Shot or Incendiary Shell adds (dbcalamity "Torpedo Run (... Flagships)", my reading of its 1000).</summary>
+    private const int FlagshipShotDamage = 1000;
+
+    /// <summary>Power the special shot costs (the same rows, +224).</summary>
+    private const int FlagshipShotPower = 100;
+
+    /// <summary>
+    /// England's and the United Kingdom's battleships: the object table pairs each with a
+    /// flagship form (+964), the same ship with Power for its special ammunition.
+    /// </summary>
+    private void DefineFlagship(SimWorld world, Production item, SceneryModel model, HashSet<int> unitTypes)
+    {
+        int otherId = model.ModeChangeId;
+        if (otherId <= 0 || otherId == item.TypeId || _resolveScenery?.Invoke(otherId) is not { } other || other.Model.Frames.Count == 0
+            || !IsShipModel(other) || !other.Name.Contains("Flagship", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!unitTypes.Contains(otherId))
+        {
+            world.DefineUnitType(new UnitType(
+                otherId, StatsFor(other), Fix64.FromFloatData(Math.Max(0f, other.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+            world.DefineShipType(otherId);
+            DefineGunHandling(world, otherId, other);
+            if (other.FootprintX > 0f && other.FootprintY > 0f && other.FootprintX < 8f)
+            {
+                world.DefineUnitRadius(otherId, Fix64.FromFloatData((other.FootprintX + other.FootprintY) / 4f));
+            }
+
+            _typeNames.TryAdd(otherId, $"{item.Name} Flagship");
+        }
+
         world.DefineModeChange(item.TypeId, otherId);
         world.DefineModeChange(otherId, item.TypeId);
+        world.DefineFlagship(otherId, FlagshipShotDamage, FlagshipShotPower);
+    }
+
+    private SpecialUnit? SpecialOf(SceneryModel model) =>
+        model.SpecialUnitRow > 0 && _specialUnitTable is not null && _specialUnitTable.TryGetValue(model.SpecialUnitRow, out SpecialUnit? row) ? row : null;
+
+    /// <summary>Ticks to go from a form to the other: the time to take the other's form, or to leave one's own.</summary>
+    private static int ModeTicks(SpecialUnit? from, SpecialUnit? to)
+    {
+        int milliseconds = to is not null ? to.EnterMilliseconds
+            : from is not null ? (from.LeaveMilliseconds > 0 ? from.LeaveMilliseconds : from.EnterMilliseconds)
+            : 0;
+        return milliseconds * SimWorld.TicksPerSecond / 1000;
+    }
+
+    /// <summary>Cover for the form that alone carries an entrenchment, sandbag or pavise row; the table's share is what the cover keeps off.</summary>
+    private static void DefineCoverOf(SimWorld world, int typeId, SpecialUnit? own, SpecialUnit? other)
+    {
+        if (own is null || other is not null || own.Share <= 0f || own.Share >= 1f)
+        {
+            return;
+        }
+
+        if (own.Name.Contains("Entrench", StringComparison.OrdinalIgnoreCase) || own.Name.Contains("Sandbag", StringComparison.OrdinalIgnoreCase)
+            || own.Name.Contains("Pavice", StringComparison.OrdinalIgnoreCase))
+        {
+            world.DefineCover(typeId, Mathf.RoundToInt(own.Share * 100f));
+        }
     }
 
     /// <summary>The Korean Falcon (object family 56).</summary>
@@ -1709,18 +1806,160 @@ public partial class TerrainView
         model.Flies && model.ProjectileId > 0 && _resolveScenery?.Invoke(model.ProjectileId) is { } shot
         && shot.Name.Contains("Parachute", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>A priest: the "Pri" units of the table and England's Vicar.</summary>
-    private static bool IsPriestModel(SceneryModel model) =>
-        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase)
-            || model.Name.Contains("Sorcerer", StringComparison.OrdinalIgnoreCase)
-            || (model.Name.Contains("Prophet", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("Boiling", StringComparison.OrdinalIgnoreCase)));
+    /// <summary>
+    /// Healers and converters as the game's table marks them: a heal rate (+484) makes a unit
+    /// without a weapon tend the wounded (priests and medics people, the engineer machines, the
+    /// repair ship ships), and a conversion value (+796) makes it win enemies over. The Franks'
+    /// priest has neither, and so does neither. The ambulance heals through an area effect the
+    /// table keeps elsewhere; until those are read it tends the wounded like a medic.
+    /// </summary>
+    private static void DefineHealing(SimWorld world, int typeId, SceneryModel model)
+    {
+        if (model.FamilyId == BuildingFamily || model.Speed <= 0f || model.Attack > 0)
+        {
+            return;
+        }
 
-    /// <summary>A medic, battlefield surgeon or ambulance: heals, does not convert.</summary>
-    private static bool IsMedicModel(SceneryModel model) =>
-        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase)
-            || model.Name.Contains("Surgeon", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase));
+        if (model.HealRate > 0)
+        {
+            HealerKind kind = IsShipModel(model) ? HealerKind.Shipwright
+                : model.Name.Contains("Engineer", StringComparison.OrdinalIgnoreCase) ? HealerKind.Mechanic
+                : HealerKind.Medic;
+            world.DefineHealerType(typeId, model.HealRate, kind);
+        }
+        else if (model.AreaEffects.Count == 0 && model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase))
+        {
+            world.DefineHealerType(typeId, AmbulanceHealPerSecond);
+        }
+
+        if (model.ConvertPower > 0)
+        {
+            world.DefineConverterType(typeId);
+        }
+    }
+
+    /// <summary>The ambulance's area effect in the table gives 15 hit points every 2 seconds; used when the effect tables are missing.</summary>
+    private const int AmbulanceHealPerSecond = 8;
+
+    /// <summary>
+    /// Power and area effects from the game's tables, once every type of the match is known:
+    /// each caster's store of Power (object table +916, +168), and the healing and speed a
+    /// building or unit spreads around it (object table +764..+792 into the area effect table),
+    /// for the types its unit set names.
+    /// </summary>
+    /// <summary>Unit set "Q All Units w/ no resource &amp; projectile 1": any unit reveals.</summary>
+    private const int AnyUnitSet = 296;
+
+    private void DefineTableEffects(SimWorld world, HashSet<int> unitTypes)
+    {
+        var all = new SortedSet<int>(unitTypes);
+        all.UnionWith(_buildingFootprints.Keys);
+        all.UnionWith(_makes.Keys);
+        all.UnionWith(_typeNames.Keys);
+        var models = new SortedDictionary<int, SceneryModel>();
+        foreach (int type in all)
+        {
+            if (_resolveScenery?.Invoke(type) is { } model)
+            {
+                models[type] = model;
+            }
+        }
+
+        int powered = 0;
+        int healing = 0;
+        int quickening = 0;
+        int supplying = 0;
+        int stealthy = 0;
+        int detecting = 0;
+        foreach ((int type, SceneryModel model) in models)
+        {
+            if (model.PowerMax > 0 && model.PowerRecharge > 0f)
+            {
+                world.DefineUnitPower(type, model.PowerMax, Fix64.FromFloatData(model.PowerRecharge));
+                powered++;
+            }
+
+            if (_areaEffectTable is null)
+            {
+                continue;
+            }
+
+            foreach (int row in model.AreaEffects)
+            {
+                if (!_areaEffectTable.TryGetValue(row, out AreaEffect? effect))
+                {
+                    continue;
+                }
+
+                if (effect.Kind == AreaEffectKind.Detection && effect.Radius > 0f)
+                {
+                    // "Detects stealthy units": towers, priests, aircraft, the Surveillance Van.
+                    world.DefineDetector(type, Fix64.FromFloatData(effect.Radius));
+                    detecting++;
+                    continue;
+                }
+
+                if (effect.Kind == AreaEffectKind.SelfCloak
+                    && !model.Name.Contains("Booby", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("Mine", StringComparison.OrdinalIgnoreCase)
+                    && model.FamilyId != SubmarineFamily)
+                {
+                    // Stealthy: seen only by the units of its "reveal" set that come this close
+                    // (any unit for the Ranger and the Saboteur; nobody for the Commando), or by detectors.
+                    List<int>? revealers = null;
+                    if (effect.Radius > 0f && _unitSetTable is not null && effect.UnitSet != AnyUnitSet)
+                    {
+                        revealers = new List<int>();
+                        foreach ((int other, SceneryModel otherModel) in models)
+                        {
+                            if (_unitSetTable.Contains(effect.UnitSet, otherModel.FamilyId, other))
+                            {
+                                revealers.Add(other);
+                            }
+                        }
+                    }
+
+                    world.DefineCloak(type, Fix64.FromFloatData(Math.Max(0f, effect.Radius)), revealers);
+                    stealthy++;
+                    continue;
+                }
+
+                if (effect.Radius <= 0f || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed or AreaEffectKind.Resupply))
+                {
+                    continue;
+                }
+
+                var targets = new List<int>();
+                foreach ((int other, SceneryModel otherModel) in models)
+                {
+                    if (_unitSetTable is null || _unitSetTable.Contains(effect.UnitSet, otherModel.FamilyId, other))
+                    {
+                        targets.Add(other);
+                    }
+                }
+
+                Fix64 radius = Fix64.FromFloatData(effect.Radius);
+                if (effect.Kind == AreaEffectKind.Heal && effect.Amount > 0 && effect.IntervalMilliseconds > 0)
+                {
+                    world.DefineAreaHeal(type, effect.Amount, Math.Max(1, effect.IntervalMilliseconds * SimWorld.TicksPerSecond / 1000), radius, targets);
+                    healing++;
+                }
+                else if (effect.Kind == AreaEffectKind.Speed && effect.Factor > 0f)
+                {
+                    world.DefineAreaSpeed(type, Mathf.RoundToInt(effect.Factor * 100f), radius, targets);
+                    quickening++;
+                }
+                else if (effect.Kind == AreaEffectKind.Resupply && effect.Amount > 0 && effect.IntervalMilliseconds > 0)
+                {
+                    // English houses, the supply wagon and the ambulance: Power comes back faster near them.
+                    world.DefineAreaPower(type, effect.Amount, Math.Max(1, effect.IntervalMilliseconds * SimWorld.TicksPerSecond / 1000), radius, targets);
+                    supplying++;
+                }
+            }
+        }
+
+        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {stealthy} are stealthy, {detecting} detect");
+        DefineGarrisons(world, models);
+    }
 
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);

@@ -126,6 +126,12 @@ public sealed partial class SimWorld
             case ResearchEffectKind.HalfPriceResearch:
                 _halfPriceEpoch[player] = GetEpoch(player);
                 break;
+            case ResearchEffectKind.PopulationRoom:
+                _extraRoom[player] = GetExtraRoom(player) + Math.Max(0, effect.Percent);
+                break;
+            case ResearchEffectKind.BuildingPrice:
+                _buildingPricePercent[player] = Math.Clamp(effect.Percent, 1, 100);
+                break;
             case ResearchEffectKind.Innovation:
                 _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
 
@@ -182,6 +188,23 @@ public sealed partial class SimWorld
                 break;
         }
     }
+
+    private readonly SortedDictionary<int, int> _extraRoom = new();
+    private readonly SortedDictionary<int, int> _buildingPricePercent = new();
+
+    /// <summary>Room for people a player has from technologies, beside houses; it also lifts the player's limit.</summary>
+    public int GetExtraRoom(int player) => _extraRoom.TryGetValue(player, out int room) ? room : 0;
+
+    /// <summary>
+    /// The percent of its price a building costs a player: 100, or less after War Footing for
+    /// everything but walls, gates and towers.
+    /// </summary>
+    public int GetBuildingPricePercent(int player, int typeId) =>
+        _buildingPricePercent.TryGetValue(player, out int percent) && !_defensiveTypes.Contains(typeId) ? percent : 100;
+
+    /// <summary>True when a player's units of a type have an innovation of the given kind.</summary>
+    private bool HasInnovation(int player, int typeId, InnovationKind kind) =>
+        _innovated.TryGetValue((player, typeId), out int held) && held == (int)kind;
 
     /// <summary>What training a type costs a player, after a cost-reduction innovation.</summary>
     private UnitType CostFor(int player, UnitType type) =>

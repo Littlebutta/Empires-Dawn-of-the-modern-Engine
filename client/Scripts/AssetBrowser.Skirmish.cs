@@ -688,8 +688,9 @@ public partial class AssetBrowser
             float z = GroundHeight(heights, side, x, y);
             if (item.Kind == MapObjectKind.Fish)
             {
-                // The tuna model reaches 1.5 below its origin: lift it so the school swims just under the surface (height 0), not on the sea bed.
-                z = MathF.Max(z, 0f) + 0.45f;
+                // The school swims just under the surface (height 0), where it still shows through
+                // the water; only its topmost fish break it.
+                z = FishSchoolHeight;
             }
 
             placed.Add(new ScenarioObject(typeId, i + 1, x, y, z, angle, isUnit, item.Player));
@@ -886,6 +887,9 @@ public partial class AssetBrowser
     };
 
     /// <summary>The trees that keep their needles in the snow.</summary>
+    /// <summary>Height of a school of fish's middle over the water's surface.</summary>
+    private const float FishSchoolHeight = 0.15f;
+
     private static readonly string[] SnowNeedleTrees = { "Spruce", "Balsam Fir", "Pinyon Pine" };
 
     /// <summary>

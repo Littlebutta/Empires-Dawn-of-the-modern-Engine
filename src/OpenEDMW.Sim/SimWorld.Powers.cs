@@ -27,7 +27,6 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<(int Player, int Power), int> _powerReadyAt = new();
     private readonly SortedDictionary<int, int> _drillUntil = new();
     private readonly SortedDictionary<int, int> _tiredUntil = new();
-    private readonly SortedDictionary<int, int> _slowUntil = new();
     private readonly SortedSet<int> _defensiveTypes = new();
     private readonly SortedSet<int> _miningCampTypes = new();
     private int _hitter = -1;
@@ -78,8 +77,29 @@ public sealed partial class SimWorld
     /// <summary>Whether a unit is tired after Martial Arts.</summary>
     public bool IsTired(int unitId) => Until(_tiredUntil, unitId) > Tick;
 
-    /// <summary>Whether a player's units are slowed by a Monsoon.</summary>
-    public bool IsSlowed(int player) => Until(_slowUntil, player) > Tick;
+    /// <summary>Whether a unit is under another player's Monsoon, which slows it to a quarter of its speed.</summary>
+    public bool IsRainedOn(int unitId)
+    {
+        if (unitId < 0 || unitId >= _alive.Count || _owner[unitId] == NeutralPlayer || IsAircraft(unitId))
+        {
+            return false;
+        }
+
+        foreach (Storm storm in _storms)
+        {
+            if (storm.Rain && storm.Owner != _owner[unitId])
+            {
+                Fix64 dx = DeltaX(storm.Centre.X, _x[unitId]);
+                Fix64 dy = DeltaY(storm.Centre.Y, _y[unitId]);
+                if ((dx * dx) + (dy * dy) <= MonsoonRadius * MonsoonRadius)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The ability's own power flag.</summary>
     private static CivPowers PowerFlag(PowerKind power) => power switch
@@ -106,15 +126,15 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!Enum.IsDefined(power) || !HasPower(player, PowerFlag(power)) || GetPowerRest(player, power) > 0)
+        if (!Enum.IsDefined(power) || !HasPower(player, PowerFlag(power)))
         {
             return;
         }
 
-        bool used = false;
-        if (UseMorePowers(command, power, out bool usedMore))
+        // Each caster pays from its own Power; one with none shares the player's rest (rested).
+        bool rested = false;
+        if (UseMorePowers(command, power, ref rested))
         {
-            used = usedMore;
         }
         else
         {
@@ -123,11 +143,11 @@ public sealed partial class SimWorld
             case PowerKind.MartialArts:
                 foreach (int unit in command.UnitIds)
                 {
-                    if (IsAlive(unit) && _owner[unit] == player && _attackDamage[unit] > 0 && _carryCapacity[unit] == 0 && !_buildingTypes.ContainsKey(_typeId[unit]))
+                    if (IsAlive(unit) && _owner[unit] == player && _attackDamage[unit] > 0 && _carryCapacity[unit] == 0 && !_buildingTypes.ContainsKey(_typeId[unit])
+                        && !IsDrilled(unit) && PayPower(unit, power, ref rested))
                     {
                         _drillUntil[unit] = Tick + DrillTicks;
                         _tiredUntil[unit] = Tick + DrillTicks + TiredTicks;
-                        used = true;
                     }
                 }
 
@@ -137,13 +157,16 @@ public sealed partial class SimWorld
                 {
                     if (IsAlive(temple) && _owner[temple] == player && _buildLeft[temple] == 0)
                     {
-                        foreach (int other in UnitsNear(new FixVector2(_x[temple], _y[temple]), ZenRadius))
+                        var near = UnitsNear(new FixVector2(_x[temple], _y[temple]), ZenRadius);
+                        near.RemoveAll(other => _owner[other] != player || _buildingTypes.ContainsKey(_typeId[other]));
+                        if (near.Count == 0 || !PayPower(temple, power, ref rested))
                         {
-                            if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
-                            {
-                                _toughUntil[other] = Tick + ZenTicks;
-                                used = true;
-                            }
+                            continue;
+                        }
+
+                        foreach (int other in near)
+                        {
+                            _toughUntil[other] = Tick + ZenTicks;
                         }
 
                         break;
@@ -152,17 +175,28 @@ public sealed partial class SimWorld
 
                 break;
             case PowerKind.Monsoon:
-                foreach (int enemy in Enemies(player))
+                // A citizen calls the rain down on a place within its reach; a place farther off
+                // gets it at the edge of that reach, on the way there.
+                foreach (int citizen in command.UnitIds)
                 {
-                    _slowUntil[enemy] = Tick + MonsoonTicks;
+                    if (IsAlive(citizen) && _owner[citizen] == player && _carryCapacity[citizen] > 0 && PayPower(citizen, power, ref rested))
+                    {
+                        var from = new FixVector2(_x[citizen], _y[citizen]);
+                        var gap = new FixVector2(DeltaX(from.X, command.Target.X), DeltaY(from.Y, command.Target.Y));
+                        Fix64 length = gap.Length;
+                        FixVector2 at = length <= MonsoonCastRange
+                            ? command.Target
+                            : new FixVector2(from.X + (gap.X * MonsoonCastRange / length), from.Y + (gap.Y * MonsoonCastRange / length));
+                        _storms.Add(new Storm(player, at, Tick + MonsoonTicks, Naval: false, Rain: true));
+                        break;
+                    }
                 }
 
-                used = true;
                 break;
         }
         }
 
-        if (used && PowerRests(power))
+        if (rested && PowerRests(power))
         {
             _powerReadyAt[(player, (int)power)] = Tick + PowerRestTicks;
         }
@@ -180,9 +214,14 @@ public sealed partial class SimWorld
             step = step * Fix64.FromRatio(8, 10);
         }
 
-        if (_owner[unit] != NeutralPlayer && IsSlowed(_owner[unit]))
+        if (_storms.Count > 0 && IsRainedOn(unit))
         {
-            step = step * Fix64.FromRatio(6, 10);
+            step = step * Fix64.FromRatio(1, 4);
+        }
+
+        if (_hastened.Count > 0 && GetAreaSpeedPercent(unit) is var percent and not 100)
+        {
+            step = step * Fix64.FromRatio(percent, 100);
         }
 
         return step;
@@ -397,7 +436,7 @@ public sealed partial class SimWorld
             mix(ready);
         }
 
-        foreach (SortedDictionary<int, int> table in new[] { _drillUntil, _tiredUntil, _slowUntil })
+        foreach (SortedDictionary<int, int> table in new[] { _drillUntil, _tiredUntil })
         {
             mix(table.Count);
             foreach ((int key, int until) in table)

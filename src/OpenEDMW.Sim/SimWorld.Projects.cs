@@ -25,6 +25,11 @@ public sealed partial class SimWorld
     private static readonly Fix64 StormRadius = Fix64.FromInt(4);
     private const int StormDamagePerSecond = 6;
 
+    /// <summary>How far a Monsoon's rain reaches, and how far from the citizen it can be called (both from the game's tables).</summary>
+    public static readonly Fix64 MonsoonRadius = Fix64.FromInt(6);
+
+    private static readonly Fix64 MonsoonCastRange = Fix64.FromInt(6);
+
     private readonly SortedDictionary<int, int> _vulnerableUntil = new();
     private readonly SortedDictionary<int, int> _rageUntil = new();
     private readonly SortedDictionary<int, int> _panicUntil = new();
@@ -62,7 +67,8 @@ public sealed partial class SimWorld
     /// <param name="Centre">Where it rages.</param>
     /// <param name="Until">The tick it ends.</param>
     /// <param name="Naval">True when it hurts only units on water.</param>
-    public readonly record struct Storm(int Owner, FixVector2 Centre, int Until, bool Naval);
+    /// <param name="Rain">True for China's Monsoon: it slows what is under it and hurts only aircraft.</param>
+    public readonly record struct Storm(int Owner, FixVector2 Centre, int Until, bool Naval, bool Rain = false);
 
     /// <summary>A project that was carried out, for the view to show and sound.</summary>
     /// <param name="Player">Who used it.</param>
@@ -325,7 +331,12 @@ public sealed partial class SimWorld
 
                 return true;
             case ProjectKind.WarDrums:
-                Mark(_panicUntil, at, enemyOf: player, ShortEffectTicks, AreaRadius);
+                // The drums frighten the enemy for a moment and empty the Power of its casters.
+                foreach (int other in Mark(_panicUntil, at, enemyOf: player, ShortEffectTicks, AreaRadius))
+                {
+                    DrainPower(other);
+                }
+
                 return true;
             case ProjectKind.Rage:
                 foreach (int other in UnitsNear(at, AreaRadius))
@@ -372,6 +383,7 @@ public sealed partial class SimWorld
                     if (_alive[unit] && _owner[unit] == player)
                     {
                         _cooldownLeft[unit] = 0;
+                        RestorePower(unit);
                         if (IsAircraft(unit))
                         {
                             _fuelLeft[unit] = FullTank(unit);
@@ -766,6 +778,19 @@ public sealed partial class SimWorld
 
         foreach (Storm storm in _storms)
         {
+            if (storm.Rain)
+            {
+                foreach (int unit in UnitsNear(storm.Centre, MonsoonRadius))
+                {
+                    if (_owner[unit] != storm.Owner && _owner[unit] != NeutralPlayer && IsAircraft(unit) && !_landedAt.ContainsKey(unit))
+                    {
+                        Damage(unit, StormDamagePerSecond);
+                    }
+                }
+
+                continue;
+            }
+
             foreach (int unit in UnitsNear(storm.Centre, StormRadius))
             {
                 bool onWater = !Grid.IsWalkable(_x[unit].FloorToInt(), _y[unit].FloorToInt()) && _speedPerTick[unit] > Fix64.Zero;

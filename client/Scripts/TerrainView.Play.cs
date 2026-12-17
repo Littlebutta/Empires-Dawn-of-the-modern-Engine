@@ -110,6 +110,9 @@ public partial class TerrainView
         /// <summary>Roll of the wheels, in radians.</summary>
         public float WheelSpin { get; set; }
 
+        /// <summary>Where a building that moves was last drawn (between two ticks), for what rides on it.</summary>
+        public Vector2? DrawnSpot { get; set; }
+
         /// <summary>Seconds the propellers have run, wrapped so the turn stays precise.</summary>
         public float PropellerTurn { get; set; }
 
@@ -2110,7 +2113,8 @@ public partial class TerrainView
             {
                 // Turrets turn about their own base; wheels roll about their axle (the model's X).
                 MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
-                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, unit.WheelSpin), Vector3.Zero),
+                // Models face the game's +Y, which is -Z here, so a wheel rolling forward turns backwards about +X.
+                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, -unit.WheelSpin), Vector3.Zero),
                 // Propellers spin on their hub about the part's own Z (the game's up, Y here): each
                 // propeller part is a flat disc or blade laid across its own Z, turned to face ahead.
                 MovingPart.Orbital => parts[i].Local * new Transform3D(
@@ -2588,8 +2592,8 @@ void fragment() {
             if (site >= 0 && _world is not null && _world.GetTransportCapacity(site) > 0)
             {
                 // Land units sent to their own transport go on board.
-                int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && !_world.IsShip(id) && !_world.IsAircraft(id)
-                    && _world.GetOwner(id) == _humanPlayer).ToArray();
+                int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && _world.GetOwner(id) == _humanPlayer
+                    && _world.MayRide(id, site)).ToArray();
                 if (riders.Length > 0)
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Board, riders, FixVector2.Zero, site));
@@ -3073,7 +3077,8 @@ void fragment() {
             return false;
         }
 
-        int[] transports = _selected.FindAll(id => _world.IsAlive(id) && _world.GetTransportCapacity(id) > 0 && _world.GetOwner(id) == _humanPlayer).ToArray();
+        // Ships only: an APC or a Zeppelin drives or flies on with its load and unloads from its button.
+        int[] transports = _selected.FindAll(id => _world.IsAlive(id) && _world.IsShip(id) && _world.GetTransportCapacity(id) > 0 && _world.GetOwner(id) == _humanPlayer).ToArray();
         int column = Mathf.FloorToInt(tile.X);
         int row = Mathf.FloorToInt(tile.Y);
         if (transports.Length == 0 || !_world.Grid.IsWalkable(column, row))

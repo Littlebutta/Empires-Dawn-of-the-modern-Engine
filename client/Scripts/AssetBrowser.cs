@@ -595,6 +595,33 @@ public partial class AssetBrowser : Control
         }
 
         _terrainView.SetCombatTables(damage, WeaponFor, toHit);
+
+        IReadOnlyDictionary<int, AreaEffect>? areaEffects = null;
+        UnitSetTable? unitSets = null;
+        IReadOnlyDictionary<int, SpecialUnit>? specialUnits = null;
+        try
+        {
+            if (_fileSystem.TryGetFile("db/dbareaeffect.dat", out GameFile? areaFile))
+            {
+                areaEffects = AreaEffectTable.Read(_fileSystem.ReadAllBytes(areaFile));
+            }
+
+            if (_fileSystem.TryGetFile("db/dbunitset.dat", out GameFile? setFile))
+            {
+                unitSets = UnitSetTable.Read(_fileSystem.ReadAllBytes(setFile));
+            }
+
+            if (_fileSystem.TryGetFile("db/dbspecialunittable.dat", out GameFile? specialFile))
+            {
+                specialUnits = SpecialUnitTable.Read(_fileSystem.ReadAllBytes(specialFile));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Effect tables could not be read: {ex.Message}");
+        }
+
+        _terrainView.SetEffectTables(areaEffects, unitSets, specialUnits);
     }
 
     /// <summary>
@@ -611,7 +638,8 @@ public partial class AssetBrowser : Control
 
         // Aircraft whose shot falls on what is below them: every bomber, the B-29 and the Zeppelin.
         bool bomber = item.Flies && item.Attack > 0 && item.ProjectileId > 0 && item.AttackRange <= 2f;
-        float edge = item.BlastEdgeShare > 0f ? item.BlastEdgeShare : 0.5f;
+        // The table's own share at the rim of a blast: 0 on most guns (the harm falls away to nothing), 1 on the V-2.
+        float edge = Math.Clamp(item.BlastEdgeShare, 0f, 1f);
         // The blast is the shooter's (+144); a shot with a blast of its own (the Molotov cocktail) keeps it when the shooter names none.
         float blast = item.BlastRadius > 0f ? item.BlastRadius
             : item.ProjectileId > 0 && _objectsById.TryGetValue(item.ProjectileId, out GameObject? shot) ? shot.BlastRadius : 0f;
@@ -739,6 +767,10 @@ public partial class AssetBrowser : Control
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
                         PopulationCost = item.PopulationCost,
+                        Capacity = item.Capacity,
+                        HealRate = item.HealRate,
+                        ConvertPower = item.ConvertPower,
+                        DefaultBehaviour = item.DefaultBehaviour,
                         Magazine = item.ShotsPerAttack,
                         RefillSeconds = item.RefillSeconds,
                         DamageType = item.DamageType,
@@ -747,6 +779,13 @@ public partial class AssetBrowser : Control
                         FuelSeconds = item.FuelSeconds,
                         ShotsPerAttack = Math.Max(1, item.ShotsPerAttack),
                         ModeChangeId = item.ModeChangeId,
+                        AreaEffects = item.AreaEffects,
+                        SpecialUnitRow = item.SpecialUnitRow,
+                        PowerMax = item.PowerMax,
+                        PowerRecharge = item.PowerRecharge,
+                        Acceleration = item.Acceleration,
+                        TurnRate = item.TurnRate,
+                        GunTraverse = item.GunTraverse,
                         ModelFile = System.IO.Path.GetFileNameWithoutExtension(modelPath),
                     };
                 }
@@ -1380,6 +1419,14 @@ public partial class AssetBrowser : Control
             _terrainView.FocusOn(focusColumn, focusRow, focusDistance, focusYaw, focusPitch);
         }
 
+        // Check option: --focus-object=name text,distance looks at the first map object of that name.
+        string[] focusObject = (GetArgument("--focus-object=") ?? string.Empty).Split(',');
+        if (focusObject.Length == 2 && float.TryParse(focusObject[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float objectDistance)
+            && !_terrainView.FocusOnObject(focusObject[0], objectDistance))
+        {
+            GD.PushWarning($"--focus-object: nothing named '{focusObject[0]}' is on the map");
+        }
+
         string[] focusPlayer = (GetArgument("--focus-player=") ?? string.Empty).Split(',');
         if (focusPlayer.Length == 2
             && int.TryParse(focusPlayer[0], out int focusIndex)
@@ -1517,6 +1564,11 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-fishing"))
         {
             GD.Print(_terrainView.RunFishingTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-garrison"))
+        {
+            GD.Print(_terrainView.RunGarrisonTest());
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-naval"))

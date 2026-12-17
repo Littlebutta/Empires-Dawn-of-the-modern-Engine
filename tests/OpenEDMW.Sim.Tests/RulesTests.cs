@@ -119,4 +119,145 @@ public class RulesTests
         Assert.True(world.IsDefeated(3));
         Assert.True(world.IsAlive(other));
     }
+
+    [Fact]
+    public void A_player_who_loses_every_building_that_makes_units_is_defeated()
+    {
+        SimWorld world = World(out _);
+        int theirHall = world.SpawnUnit(2, Hall, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(50, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SpawnUnit(2, Worker, NavGrid.CellCenter(25, 5), Fix64.Zero, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+        world.SpawnUnit(2, House, NavGrid.CellCenter(25, 8), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        // A side that never had such a building (a herd) lasts as long as any of it lives.
+        world.SpawnUnit(3, Worker, NavGrid.CellCenter(25, 25), Fix64.Zero, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+        world.ApplyRules(new MatchRules(), 3);
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsDefeated(2));
+        Assert.False(world.IsDefeated(3));
+        int raider = world.SpawnUnit(1, Worker, NavGrid.CellCenter(7, 5), Fix64.Zero, new UnitStats(400, 100, Fix64.FromInt(3), Fix64.FromInt(4), 5));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { raider }, default, theirHall));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 6 && world.IsAlive(theirHall); tick++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsAlive(theirHall));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsDefeated(2));
+        Assert.False(world.IsDefeated(3));
+        Assert.False(world.IsOver);
+    }
+
+    [Fact]
+    public void A_type_that_needs_a_building_waits_until_one_is_finished()
+    {
+        SimWorld world = World(out int hall);
+        world.DefineRequiredBuilding(Worker, House);
+        world.Step();
+        Assert.Equal(House, world.GetRequiredBuilding(Worker));
+        Assert.True(world.IsTypeOnOffer(1, Worker));
+        Assert.False(world.IsTypeAvailable(1, Worker));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, Worker));
+        world.Step();
+        Assert.Equal(0, world.GetTrainQueueLength(hall));
+
+        // Another player's house does not count, and neither does a house still going up.
+        world.SpawnUnit(2, House, NavGrid.CellCenter(25, 25), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        world.Step();
+        Assert.False(world.IsTypeAvailable(1, Worker));
+
+        int house = world.SpawnUnit(1, House, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        world.Step();
+        Assert.True(world.IsTypeAvailable(1, Worker));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, Worker));
+        world.Step();
+        Assert.Equal(1, world.GetTrainQueueLength(hall));
+
+        // Losing the house locks the type again.
+        int raider = world.SpawnUnit(2, Worker, NavGrid.CellCenter(7, 5), Fix64.Zero, new UnitStats(400, 100, Fix64.FromInt(3), Fix64.FromInt(4), 5));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Attack, new[] { raider }, default, house));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 6 && world.IsAlive(house); tick++)
+        {
+            world.Step();
+        }
+
+        world.Step();
+        Assert.False(world.IsAlive(house));
+        Assert.False(world.IsTypeAvailable(1, Worker));
+    }
+
+    [Fact]
+    public void A_site_takes_six_gatherers_in_Empire_Builder_and_holds_more()
+    {
+        SimWorld world = World(out _);
+        int mine = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), 1000);
+        int second = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(8, 5), Fix64.FromInt(2), 1000);
+        world.AddDropSite(1, NavGrid.CellCenter(15, 15), Fix64.FromInt(3));
+        world.ApplyRules(new MatchRules(), 2);
+        // Empire Builder's sites hold 2.86 times the table's amount.
+        Assert.Equal(2860, world.GetNodeAmount(mine));
+        Assert.Equal(6, world.GatherersPerSite);
+
+        var miners = new int[8];
+        for (int i = 0; i < miners.Length; i++)
+        {
+            miners[i] = world.SpawnUnit(1, Worker, NavGrid.CellCenter(4 + i, 9), Fix64.FromInt(2), new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+            world.MakeGatherer(miners[i], 10, 20);
+        }
+
+        world.Step();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Gather, miners, FixVector2.Zero, mine));
+        world.Step();
+        int atFirst = 0;
+        int atSecond = 0;
+        foreach (int miner in miners)
+        {
+            atFirst += world.GetGatherNode(miner) == mine ? 1 : 0;
+            atSecond += world.GetGatherNode(miner) == second ? 1 : 0;
+        }
+
+        // The seventh and eighth go to the mine next to it.
+        Assert.Equal(6, atFirst);
+        Assert.Equal(2, atSecond);
+        world.Step();
+        Assert.Equal(6, world.GetGatherersAt(mine));
+
+        // Action lets sixteen work one site.
+        SimWorld action = World(out _);
+        action.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
+        Assert.Equal(16, action.GatherersPerSite);
+    }
+
+    [Fact]
+    public void Communal_Living_adds_room_and_War_Footing_halves_building_prices()
+    {
+        const int CommunalLiving = 9001;
+        const int WarFooting = 9002;
+        SimWorld world = World(out int hall);
+        world.ApplyRules(new MatchRules(PopulationLimit: 200), 2);
+        world.SetEpoch(1, 8);
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        world.DefineResearch(new ResearchType(CommunalLiving, new[] { Hall }, 8, 8, 0, 0, 0, 0, 5) { Effect = new ResearchEffect(ResearchEffectKind.PopulationRoom, 0, 50) });
+        world.DefineResearch(new ResearchType(WarFooting, new[] { Hall }, 8, 8, 0, 0, 0, 0, 5) { Effect = new ResearchEffect(ResearchEffectKind.BuildingPrice, 0, 50) });
+        int before = world.GetPopulationCapacity(1);
+        Assert.Equal(100, world.GetBuildingPricePercent(1, House));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { hall }, default, CommunalLiving));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { hall }, default, WarFooting));
+        for (int tick = 0; tick < 30; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(before + 50, world.GetPopulationCapacity(1));
+        Assert.Equal(50, world.GetBuildingPricePercent(1, House));
+        Assert.Equal(100, world.GetBuildingPricePercent(2, House));
+    }
 }

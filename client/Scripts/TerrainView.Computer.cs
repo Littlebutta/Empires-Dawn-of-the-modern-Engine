@@ -79,35 +79,39 @@ public partial class TerrainView
         _ => ComputerBuildOrder,
     };
 
+    // An Armory is in every plan because the nations' special units wait for one, and a Tank
+    // Factory (which waits for a Barracks) closes each plan for the nations that have it.
     /// <summary>What a balanced computer player builds. The first entry its citizens can build and it does not have enough of is started next.</summary>
     private static readonly (string Name, int Count)[] ComputerBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("House", 2), ("Stable", 1), ("House", 3),
-        ("Archery", 1), ("Siege", 1), ("University", 1), ("House", 5), ("Barracks", 2),
+        ("Archery", 1), ("Armory", 1), ("Siege", 1), ("University", 1), ("House", 5), ("Barracks", 2), ("Tank Factory", 1),
     };
 
     private static readonly (string Name, int Count)[] BoomerBuildOrder =
     {
         ("House", 1), ("Granary", 1), ("House", 2), ("Barracks", 1), ("House", 3), ("Granary", 2),
-        ("Stable", 1), ("House", 4), ("University", 1), ("Archery", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
+        ("Stable", 1), ("House", 4), ("University", 1), ("Archery", 1), ("Armory", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
+        ("Tank Factory", 1),
     };
 
     private static readonly (string Name, int Count)[] RusherBuildOrder =
     {
         ("Barracks", 1), ("House", 1), ("Barracks", 2), ("Granary", 1), ("House", 2), ("Archery", 1),
-        ("House", 3), ("Barracks", 3), ("Stable", 1), ("House", 5), ("Siege", 1), ("University", 1),
+        ("House", 3), ("Barracks", 3), ("Stable", 1), ("Armory", 1), ("House", 5), ("Siege", 1), ("University", 1), ("Tank Factory", 1),
     };
 
     private static readonly (string Name, int Count)[] TurtleBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("Tower", 1), ("House", 2), ("Tower", 2), ("Archery", 1),
-        ("Tower", 3), ("House", 3), ("University", 1), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
+        ("Tower", 3), ("House", 3), ("University", 1), ("Armory", 1), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
+        ("Tank Factory", 1),
     };
 
     private static readonly (string Name, int Count)[] RaiderBuildOrder =
     {
         ("House", 1), ("Stable", 1), ("Granary", 1), ("House", 2), ("Stable", 2), ("House", 3),
-        ("Barracks", 1), ("Archery", 1), ("University", 1), ("House", 5), ("Stable", 3),
+        ("Barracks", 1), ("Archery", 1), ("Armory", 1), ("University", 1), ("House", 5), ("Stable", 3), ("Tank Factory", 1),
     };
 
     /// <summary>The resources a computer player gathers, with how much of each it likes to hold against the others.</summary>

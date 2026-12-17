@@ -35,12 +35,12 @@ public partial class TerrainView
         public required EffectNode Node { get; init; }
 
         /// <summary>Turn of the copy in the world: its parent's times its own turn, tilt and roll.</summary>
-        public Basis Frame { get; init; }
+        public Basis Frame { get; set; }
 
         public float Scale { get; init; }
 
         /// <summary>Where it was born, in the world.</summary>
-        public Vector3 Origin { get; init; }
+        public Vector3 Origin { get; set; }
 
         public Vector3 Velocity { get; set; }
 
@@ -187,6 +187,40 @@ public partial class TerrainView
             loop.At = at;
             loop.Facing = facing.Orthonormalized();
         }
+    }
+
+    /// <summary>
+    /// Moves a loop and everything it has placed with the thing that carries it: the flags and
+    /// barrels of a wagon ride along and turn with it.
+    /// </summary>
+    private void CarryEffectLoop(int handle, Vector3 at, Basis facing)
+    {
+        if (!_effectLoops.TryGetValue(handle, out EffectLoop? loop))
+        {
+            return;
+        }
+
+        Basis turned = facing.Orthonormalized();
+        if (loop.At.IsEqualApprox(at) && loop.Facing.IsEqualApprox(turned))
+        {
+            return;
+        }
+
+        Basis turn = turned * loop.Facing.Inverse();
+        foreach (List<EffectCopy> copies in new[] { _effectCopies, _effectBorn })
+        {
+            foreach (EffectCopy copy in copies)
+            {
+                if (copy.Loop == handle)
+                {
+                    copy.Origin = at + (turn * (copy.Origin - loop.At));
+                    copy.Frame = turn * copy.Frame;
+                }
+            }
+        }
+
+        loop.At = at;
+        loop.Facing = turned;
     }
 
     /// <summary>Starts one copy of a node and, through its bursts, its children.</summary>

@@ -85,6 +85,7 @@ public sealed partial class SimWorld
     {
         Rules = rules;
         _playerCount = players;
+        ScaleSitesForVariant();
         TeamsLocked = rules.LockTeams;
         // Shared evenly, but never so thin that houses stop counting in a crowded match.
         PopulationLimitPerPlayer = rules.PopulationLimit > 0
@@ -125,6 +126,7 @@ public sealed partial class SimWorld
     private readonly SortedSet<int> _wonderTypes = new();
     private readonly SortedDictionary<int, int> _wonderSince = new();
     private readonly SortedSet<int> _defeated = new();
+    private readonly SortedSet<int> _everProduced = new();
     private readonly SortedSet<int> _victors = new();
     private int _playerCount;
 
@@ -171,8 +173,11 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
-    /// Once a second: players with nothing left are defeated; the last side standing, or the
-    /// holder of a wonder that stood long enough, wins with its allies.
+    /// Once a second: players with nothing left are defeated, and so, as the game's manual has it,
+    /// are players who have lost every building that makes units (town centres, settlements,
+    /// barracks, docks, airports; not walls, houses or farms). A side that never had such a
+    /// building, like a herd of animals, lasts as long as any of it lives. The last side
+    /// standing, or the holder of a wonder that stood long enough, wins with its allies.
     /// </summary>
     private void JudgeMatch()
     {
@@ -181,8 +186,18 @@ public sealed partial class SimWorld
             return;
         }
 
+        var makers = new SortedSet<int>();
+        foreach (UnitType type in _unitTypes.Values)
+        {
+            if (_buildingTypes.ContainsKey(type.TrainedAtTypeId))
+            {
+                makers.Add(type.TrainedAtTypeId);
+            }
+        }
+
         var holding = new SortedSet<int>();
         var standing = new SortedSet<int>();
+        var producing = new SortedSet<int>();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (!_alive[unit] || _owner[unit] < 1 || _owner[unit] > _playerCount)
@@ -191,6 +206,12 @@ public sealed partial class SimWorld
             }
 
             standing.Add(_owner[unit]);
+            if (makers.Contains(_typeId[unit]))
+            {
+                producing.Add(_owner[unit]);
+                _everProduced.Add(_owner[unit]);
+            }
+
             if (_buildLeft[unit] == 0 && _wonderTypes.Contains(_typeId[unit]))
             {
                 holding.Add(_owner[unit]);
@@ -199,7 +220,7 @@ public sealed partial class SimWorld
 
         for (int player = 1; player <= _playerCount; player++)
         {
-            if (!standing.Contains(player))
+            if (!standing.Contains(player) || (_everProduced.Contains(player) && !producing.Contains(player)))
             {
                 _defeated.Add(player);
             }
@@ -286,13 +307,13 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>People a player has: every living unit that is not a building.</summary>
+    /// <summary>People a player has: every living unit that is not a building, less those garrisoned in a fortress.</summary>
     public int GetPopulation(int player)
     {
         int people = 0;
         for (int unit = 0; unit < _alive.Count; unit++)
         {
-            if (_alive[unit] && _owner[unit] == player && !_buildingTypes.ContainsKey(_typeId[unit]))
+            if (_alive[unit] && _owner[unit] == player && !_buildingTypes.ContainsKey(_typeId[unit]) && !IsOffTheCount(unit))
             {
                 people += _populationCost.TryGetValue(_typeId[unit], out int cost) ? cost : 1;
             }
@@ -314,7 +335,8 @@ public sealed partial class SimWorld
             return int.MaxValue;
         }
 
-        int limit = PopulationLimitPerPlayer > 0 ? PopulationLimitPerPlayer : int.MaxValue;
+        int extra = GetExtraRoom(player);
+        int limit = PopulationLimitPerPlayer > 0 ? PopulationLimitPerPlayer + extra : int.MaxValue;
         if (_herdPlayers.Contains(player))
         {
             // Animals need no houses: each Ox makes room for a herd.
@@ -326,7 +348,7 @@ public sealed partial class SimWorld
             return limit;
         }
 
-        int room = BasePopulationCapacity;
+        int room = BasePopulationCapacity + extra;
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (_alive[unit] && _owner[unit] == player && _buildLeft[unit] == 0 && _housing.TryGetValue(_typeId[unit], out int people))
@@ -362,8 +384,91 @@ public sealed partial class SimWorld
         return room == int.MaxValue || GetPopulation(player) + GetPopulationCost(typeId) <= room;
     }
 
-    /// <summary>Gathering speed of the variant, in percent: Action gathers faster (by a quarter, my guess).</summary>
-    private int VariantGatherPercent => Rules.Variant == GameVariant.Action ? 125 : 100;
+    /// <summary>
+    /// Gathering speed of the variant, in percent. The game's variant table gives Action a work
+    /// time of 0.625 of Empire Builder's, which is 160 percent of its pace.
+    /// </summary>
+    private int VariantGatherPercent => Rules.Variant == GameVariant.Action ? 160 : 100;
+
+    /// <summary>What a resource site holds in an Empire Builder game, in percent of its amount in the tables (the variant table's 2.86).</summary>
+    public const int EmpireBuilderSitePercent = 286;
+
+    /// <summary>
+    /// Citizens that may gather at one resource site at a time: 6 in Empire Builder, 16 in
+    /// Action, as the lobby says. Farm plots keep their one farmer.
+    /// </summary>
+    public int GatherersPerSite => Rules.Variant == GameVariant.Action ? 16 : 6;
+
+    private bool _sitesScaled;
+    private int[] _siteCounts = Array.Empty<int>();
+
+    /// <summary>Empire Builder's larger resource sites: once, when the rules are set, every site on the map but the farm plots grows.</summary>
+    private void ScaleSitesForVariant()
+    {
+        if (_sitesScaled || Rules.Variant != GameVariant.EmpireBuilder)
+        {
+            return;
+        }
+
+        _sitesScaled = true;
+        for (int node = 0; node < _nodeAmount.Count; node++)
+        {
+            if (_nodeHome[node] < 0 && _nodeLimit[node] == 0 && _nodeAmount[node] > 0)
+            {
+                _nodeAmount[node] = (int)Math.Min(int.MaxValue, (long)_nodeAmount[node] * EmpireBuilderSitePercent / 100);
+            }
+        }
+    }
+
+    /// <summary>Once a tick, before the orders run: how many gatherers are at work on each site.</summary>
+    private void StepSiteCounts()
+    {
+        if (_siteCounts.Length != _nodeKind.Count)
+        {
+            _siteCounts = new int[_nodeKind.Count];
+        }
+        else
+        {
+            Array.Clear(_siteCounts);
+        }
+
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (WorksAt(unit, _gatherNode[unit]))
+            {
+                _siteCounts[_gatherNode[unit]]++;
+            }
+        }
+    }
+
+    private bool WorksAt(int unit, int node) =>
+        node >= 0 && node < _siteCounts.Length && _alive[unit] && _gatherNode[unit] == node && _gatherPhase[unit] != GatherIdle;
+
+    /// <summary>True when a site can take the unit as one more gatherer (or already has it).</summary>
+    private bool SiteHasRoom(int node, int unit) =>
+        _nodeLimit[node] > 0 || node >= _siteCounts.Length || WorksAt(unit, node) || _siteCounts[node] < GatherersPerSite;
+
+    /// <summary>Keeps the count right when a unit is sent to a site within a tick.</summary>
+    private void NoteSiteJoined(int unit, int node)
+    {
+        if (WorksAt(unit, node))
+        {
+            return;
+        }
+
+        if (WorksAt(unit, _gatherNode[unit]))
+        {
+            _siteCounts[_gatherNode[unit]]--;
+        }
+
+        if (node >= 0 && node < _siteCounts.Length)
+        {
+            _siteCounts[node]++;
+        }
+    }
+
+    /// <summary>How many gatherers were at work on a site when this tick began.</summary>
+    public int GetGatherersAt(int nodeId) => nodeId >= 0 && nodeId < _siteCounts.Length ? _siteCounts[nodeId] : 0;
 
     /// <summary>Price of an age advance in the variant, in percent: dearer in Empire Builder, cheaper in Action (by a quarter, my guess).</summary>
     private int VariantAdvancePercent => Rules.Variant == GameVariant.Action ? 75 : 100;
@@ -381,6 +486,7 @@ public sealed partial class SimWorld
         }
 
         mix(_defeated.Count);
+        mix(_everProduced.Count);
         mix(_victors.Count);
         foreach ((int player, int since) in _wonderSince)
         {

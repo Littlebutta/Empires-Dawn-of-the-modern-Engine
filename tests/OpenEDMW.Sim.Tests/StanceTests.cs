@@ -108,4 +108,33 @@ public class StanceTests
         world.Step();
         Assert.Equal(MachineGun, world.GetTypeId(team));
     }
+
+    [Fact]
+    public void Digging_in_takes_time_and_gives_cover_from_shots()
+    {
+        SimWorld world = OpenWorld();
+        var walking = new UnitStats(80, 4, Fix64.FromInt(4), Fix64.FromInt(8), 20);
+        world.DefineUnitType(new UnitType(MachineGun, walking, Fix64.FromInt(2), 0, 0, 0, 0, 0, 0, 0, 1));
+        world.DefineUnitType(new UnitType(Entrenched, new UnitStats(80, 9, Fix64.FromInt(6), Fix64.FromInt(9), 10), Fix64.Zero, 0, 0, 0, 0, 0, 0, 0, 1));
+        world.DefineModeChange(MachineGun, Entrenched, 5 * SimWorld.TicksPerSecond);
+        world.DefineModeChange(Entrenched, MachineGun, 5 * SimWorld.TicksPerSecond);
+        world.DefineCover(Entrenched, 25);
+        int team = world.SpawnUnit(1, MachineGun, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), walking);
+        int moved = world.SpawnUnit(1, MachineGun, NavGrid.CellCenter(10, 14), Fix64.FromInt(2), walking);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.ChangeMode, new[] { team, moved }, FixVector2.Zero));
+        Run(world, 2 * SimWorld.TicksPerSecond);
+
+        Assert.True(world.IsChangingMode(team));
+        Assert.Equal(MachineGun, world.GetTypeId(team));
+        Assert.InRange(world.GetModeChangePermille(team), 300, 500);
+
+        // A new order calls the change off.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { moved }, NavGrid.CellCenter(14, 14)));
+        Run(world, 4 * SimWorld.TicksPerSecond);
+        Assert.Equal(Entrenched, world.GetTypeId(team));
+        Assert.False(world.IsChangingMode(team));
+        Assert.Equal(MachineGun, world.GetTypeId(moved));
+        Assert.Equal(25, world.GetCoverPercent(team));
+        Assert.Equal(0, world.GetCoverPercent(moved));
+    }
 }

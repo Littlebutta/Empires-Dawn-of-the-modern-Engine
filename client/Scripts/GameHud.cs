@@ -954,6 +954,14 @@ public sealed partial class GameHud : Control
                 Color full = selection.Fuel > 0.25f ? new Color(0.95f, 0.82f, 0.08f) : new Color(0.85f, 0.1f, 0.05f);
                 DrawRect(new Rect2(gauge.Position, new Vector2(gauge.Size.X * selection.Fuel, gauge.Size.Y)), full);
             }
+            else if (selection.Power >= 0 && selection.MaxPower > 0)
+            {
+                // Power for abilities: a thin blue gauge just under the health bar, as in the game.
+                var gauge = new Rect2(area.Position.X, area.End.Y + 3f, area.Size.X, Math.Max(4f, area.Size.Y * 0.35f));
+                DrawRect(gauge, new Color(0.1f, 0.08f, 0.06f, 0.9f));
+                float held = Math.Clamp(selection.Power / (float)selection.MaxPower, 0f, 1f);
+                DrawRect(new Rect2(gauge.Position, new Vector2(gauge.Size.X * held, gauge.Size.Y)), new Color(0.2f, 0.5f, 0.95f));
+            }
         }
     }
 

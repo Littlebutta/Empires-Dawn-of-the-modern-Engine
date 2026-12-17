@@ -110,10 +110,13 @@ public sealed partial class SimWorld
 
         foreach (int unit in command.UnitIds)
         {
-            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || !MayBoard(unit))
+            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || !MayRide(unit, transport))
             {
                 continue;
             }
+
+            // Sent in by hand: no longer one of the Town Bell's.
+            _bellJobs.Remove(unit);
 
             _boarding[unit] = transport;
             _boardingClosest.Remove(unit);
@@ -136,7 +139,10 @@ public sealed partial class SimWorld
 
             FixVector2 spot = WrapPoint(command.Target);
             _unloadAt[transport] = spot;
-            TryPathTo(transport, spot.X.FloorToInt(), spot.Y.FloorToInt());
+            if (_speedPerTick[transport] > Fix64.Zero)
+            {
+                TryPathTo(transport, spot.X.FloorToInt(), spot.Y.FloorToInt());
+            }
         }
     }
 
@@ -172,23 +178,24 @@ public sealed partial class SimWorld
             StepBoarding();
         }
 
-        if (_shipTypes.Count == 0)
+        if (_shipTypes.Count == 0 && _transportCapacity.Count == 0)
         {
             return;
         }
 
-        // Passengers (and planes on a carrier) ride where their ship is, and go down with it.
-        List<int>? lost = null;
+        // Passengers (and planes on a carrier) ride where their ship or vehicle is, and go
+        // down with a ship or an airship; those in a building or land vehicle get out.
+        List<(int Unit, int At)>? lost = null;
         foreach ((int unit, int at) in _landedAt)
         {
-            if (!IsShip(at))
+            if (!IsShip(at) && GetTransportCapacity(at) <= 0)
             {
                 continue;
             }
 
             if (!_alive[at])
             {
-                (lost ??= new List<int>()).Add(unit);
+                (lost ??= new List<(int, int)>()).Add((unit, at));
                 continue;
             }
 
@@ -198,9 +205,16 @@ public sealed partial class SimWorld
 
         if (lost is not null)
         {
-            foreach (int unit in lost)
+            foreach ((int unit, int at) in lost)
             {
+                if (EscapesFrom(at) && StepOut(unit, at))
+                {
+                    continue;
+                }
+
                 _landedAt.Remove(unit);
+                _fireAdded.Remove(unit);
+                _bellJobs.Remove(unit);
                 _hitter = -1;
                 _hitPoints[unit] = 0;
                 _alive[unit] = false;
@@ -219,10 +233,11 @@ public sealed partial class SimWorld
     {
         foreach ((int unit, int transport) in new List<KeyValuePair<int, int>>(_boarding))
         {
-            if (!_alive[unit] || !_alive[transport] || !MayBoard(unit) || GetPassengers(transport).Count >= GetTransportCapacity(transport))
+            if (!_alive[unit] || !_alive[transport] || !MayRide(unit, transport) || GetPassengers(transport).Count >= GetTransportCapacity(transport))
             {
                 _boarding.Remove(unit);
                 _boardingClosest.Remove(unit);
+                _bellJobs.Remove(unit);
                 continue;
             }
 
@@ -248,6 +263,7 @@ public sealed partial class SimWorld
                 _target[unit] = -1;
                 _x[unit] = _x[transport];
                 _y[unit] = _y[transport];
+                OnWentAboard(unit, transport);
                 continue;
             }
 
@@ -289,6 +305,7 @@ public sealed partial class SimWorld
                 _x[unit] = land.X;
                 _y[unit] = land.Y;
                 TryPathTo(unit, spot.X.FloorToInt(), spot.Y.FloorToInt());
+                OnWentAshore(unit, transport);
             }
         }
     }
@@ -356,6 +373,7 @@ public sealed partial class SimWorld
 
     private void MixNavalState(Action<long> mix)
     {
+        MixGarrisonState(mix);
         mix(_boarding.Count);
         foreach ((int unit, int transport) in _boarding)
         {

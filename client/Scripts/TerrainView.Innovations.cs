@@ -127,6 +127,8 @@ public partial class TerrainView
             InnovationKind.HitPoints => "+50% hit points (innovation)",
             InnovationKind.Range => "+50% range (innovation)",
             InnovationKind.Speed => "+50% speed (innovation)",
+            InnovationKind.FlightTime => "+50% flight time (innovation)",
+            InnovationKind.BlastRadius => "+50% blast radius (innovation)",
             _ => "Half cost (innovation)",
         };
     }

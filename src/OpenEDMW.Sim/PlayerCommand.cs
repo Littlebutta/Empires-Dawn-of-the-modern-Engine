@@ -146,6 +146,12 @@ public enum CommandType
     DropTroops = 33,
 
     /// <summary>
+    /// The Town Bell: with <c>TargetUnitId</c> 1 every citizen of the player goes into the
+    /// nearest house with room; with 0 they come out and go back to what they did.
+    /// </summary>
+    TownBell = 34,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>
@@ -400,6 +406,12 @@ public enum ResearchEffectKind
     /// into the new ones, the old types can no longer be made and the unlocked ones can.
     /// </summary>
     Upgrade = 4,
+
+    /// <summary>Room for more people at once, and as much more on the player's limit (Communal Living: 50).</summary>
+    PopulationRoom = 9,
+
+    /// <summary>Buildings other than walls and towers cost this percent of their price (War Footing: 50).</summary>
+    BuildingPrice = 10,
 }
 
 /// <summary>Which gatherers a gather-rate technology speeds up.</summary>
@@ -444,6 +456,12 @@ public enum InnovationKind
 
     /// <summary>Costs half as much to train.</summary>
     CostReduction = 4,
+
+    /// <summary>Aircraft of the type stay up half as long again (Aerodynamics).</summary>
+    FlightTime = 5,
+
+    /// <summary>The type's explosive weapons burst half as wide again (Chemical Engineering).</summary>
+    BlastRadius = 6,
 }
 
 /// <summary>The effect of a technology or innovation.</summary>
@@ -624,6 +642,25 @@ public enum UnitStance
 
     /// <summary>Attacks nothing unless ordered; runs from those who hit it.</summary>
     Scout = 3,
+
+    /// <summary>
+    /// Attacks nothing unless ordered and does not run either: the game's "No Fight No Flee", the
+    /// behaviour rocket launchers and repeating crossbows start in. It cannot be chosen by the player.
+    /// </summary>
+    Passive = 4,
+}
+
+/// <summary>What a healer can mend.</summary>
+public enum HealerKind
+{
+    /// <summary>People and animals on land (priests, medics, surgeons).</summary>
+    Medic = 0,
+
+    /// <summary>Land vehicles and guns (the engineer).</summary>
+    Mechanic = 1,
+
+    /// <summary>Ships (the repair ship).</summary>
+    Shipwright = 2,
 }
 
 /// <summary>What a unit can take and deal in a fight.</summary>

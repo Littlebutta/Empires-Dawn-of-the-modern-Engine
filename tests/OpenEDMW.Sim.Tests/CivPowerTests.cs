@@ -137,20 +137,22 @@ public class CivPowerTests
     }
 
     [Fact]
-    public void MilitiaTurnsPeasantsIntoInfantryForHalfTheirPrice()
+    public void MilitiaTurnsPeasantsIntoInfantryForAFlatPrice()
     {
         SimWorld world = World();
         world.SetCivPowers(1, CivPowers.Militia);
         int peasant = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), CitizenStats);
         world.MakeGatherer(peasant, 10, 10);
+        world.AddToStockpile(1, ResourceKind.Food, 500);
+        world.AddToStockpile(1, ResourceKind.Gold, 500);
         long food = world.GetStockpile(1, ResourceKind.Food);
         long gold = world.GetStockpile(1, ResourceKind.Gold);
         world.Enqueue(new PlayerCommand(0, 1, CommandType.UsePower, new[] { peasant }, default, (int)PowerKind.Militia));
         world.Step();
         Assert.Equal(Soldier, world.GetTypeId(peasant));
         Assert.False(world.IsGatherer(peasant));
-        Assert.Equal(food - 20, world.GetStockpile(1, ResourceKind.Food));
-        Assert.Equal(gold - 10, world.GetStockpile(1, ResourceKind.Gold));
+        Assert.Equal(food - SimWorld.MilitiaFood, world.GetStockpile(1, ResourceKind.Food));
+        Assert.Equal(gold - SimWorld.MilitiaGold, world.GetStockpile(1, ResourceKind.Gold));
         Assert.Equal(SoldierStats.AttackDamage, world.GetAttackDamage(peasant));
     }
 
@@ -276,6 +278,46 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void AUnitHoldingItsFireAttacksOnlyWhenTold()
+    {
+        SimWorld world = World();
+        world.DefineDefaultStance(Soldier, UnitStance.Passive);
+        int launcher = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats);
+        int target = world.SpawnUnit(2, Citizen, NavGrid.CellCenter(11, 10), Fix64.Zero, SoldierStats with { HitPoints = 100000, AttackDamage = 0 });
+        Assert.Equal(UnitStance.Passive, world.GetStance(launcher));
+        Run(world, 5 * SimWorld.TicksPerSecond);
+        Assert.Equal(100000, world.GetHitPoints(target));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { launcher }, default, target));
+        Run(world, 5 * SimWorld.TicksPerSecond);
+        Assert.True(world.GetHitPoints(target) < 100000);
+    }
+
+    [Fact]
+    public void AMechanicMendsMachinesAndAMedicPeople()
+    {
+        const int Tank = 950;
+        const int Engineer = 951;
+        SimWorld world = World();
+        world.DefineTurnsInPlace(Tank, 1f);
+        world.DefineHealerType(Engineer, 20, HealerKind.Mechanic);
+        world.DefineHealerType(Monk, 15);
+        int tank = world.SpawnUnit(1, Tank, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats with { HitPoints = 1000 });
+        int soldier = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 12), Fix64.Zero, SoldierStats with { HitPoints = 1000 });
+        int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(11, 11), Fix64.Zero, SoldierStats with { HitPoints = 40 });
+        Run(world, 4 * SimWorld.TicksPerSecond);
+        Assert.False(world.IsAlive(enemy));
+        int tankHurt = world.GetHitPoints(tank);
+        int soldierHurt = world.GetHitPoints(soldier);
+        Assert.True(tankHurt < 1000 || soldierHurt < 1000);
+
+        // With only an engineer about, only the tank is mended.
+        world.SpawnUnit(1, Engineer, NavGrid.CellCenter(9, 11), Fix64.FromInt(2), MonkStats);
+        Run(world, 6 * SimWorld.TicksPerSecond);
+        Assert.Equal(soldierHurt, world.GetHitPoints(soldier));
+        Assert.True(tankHurt == 1000 || world.GetHitPoints(tank) > tankHurt);
+    }
+
+    [Fact]
     public void ARocketLauncherReloadsAfterItsMagazine()
     {
         int HealthLeft(bool magazine)
@@ -299,6 +341,28 @@ public class CivPowerTests
         int with = HealthLeft(true);
         Assert.True(with > without);
         Assert.True(with < 100000);
+    }
+
+    [Fact]
+    public void ABarrageWeaponFiresOnlyWhatItsPowerPaysFor()
+    {
+        SimWorld world = World();
+        // Five bolts for sixty Power; the unit holds a hundred and wins one back each second.
+        world.DefineUnitPower(Soldier, 100, Fix64.One);
+        world.DefineBarrage(Soldier, 5, 60);
+        int shooter = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats);
+        int target = world.SpawnUnit(2, Citizen, NavGrid.CellCenter(11, 10), Fix64.Zero, SoldierStats with { HitPoints = 100000, AttackDamage = 0 });
+        Assert.Equal(0, world.GetShotsLeft(shooter));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { shooter }, default, target));
+        Run(world, 10 * SimWorld.TicksPerSecond);
+        // One barrage of five, and not enough Power yet for the next (40 left, 10 won back).
+        Assert.Equal(100000 - 50, world.GetHitPoints(target));
+        Assert.Equal(0, world.GetShotsLeft(shooter));
+        Assert.InRange(world.GetUnitPower(shooter), 45, 52);
+
+        // After the Power is back the next five fly.
+        Run(world, 20 * SimWorld.TicksPerSecond);
+        Assert.Equal(100000 - 100, world.GetHitPoints(target));
     }
 
     [Fact]

@@ -88,7 +88,7 @@ public partial class TerrainView
                 ScenarioObject item = group.Items[i];
                 var position = new FixVector2(Fix64.FromFloatData(item.X), Fix64.FromFloatData(item.Y));
                 var stats = new UnitStats(
-                    Math.Max(group.Model.HitPoints, BuildingHitPoints),
+                    group.Model.HitPoints > 0 ? group.Model.HitPoints : BuildingHitPoints,
                     0,
                     Fix64.Zero,
                     Fix64.FromFloatData(group.Model.LineOfSight),

@@ -10,22 +10,44 @@ namespace OpenEDMW.Sim;
 /// </summary>
 public sealed partial class SimWorld
 {
-    /// <summary>Hit points a healer gives back each second (my guess; the tables do not say).</summary>
+    /// <summary>Hit points a healer gives back each second when its type names no rate of its own.</summary>
     public const int HealPerSecond = 10;
 
     /// <summary>How near a healer must stand to the one it heals, in tiles.</summary>
     private static readonly Fix64 HealRange = Fix64.FromInt(2);
 
-    private readonly SortedSet<int> _healerTypes = new();
+    private readonly SortedDictionary<int, (int PerSecond, HealerKind Kind)> _healerTypes = new();
 
     // The friend each healer is tending, and the healers sent to a friend by the player.
     private readonly SortedDictionary<int, int> _healing = new();
 
-    /// <summary>Makes a unit type heal the wounded of its side.</summary>
-    public void DefineHealerType(int typeId) => _healerTypes.Add(typeId);
+    /// <summary>
+    /// Makes a unit type heal the wounded of its side: so many hit points a second (the game's
+    /// table: Vicar 10, Medic 15, Engineer 20, Repair Ship 66), for the kind of unit it can mend.
+    /// </summary>
+    public void DefineHealerType(int typeId, int perSecond = HealPerSecond, HealerKind kind = HealerKind.Medic) =>
+        _healerTypes[typeId] = (Math.Max(1, perSecond), kind);
+
+    /// <summary>Whether a healer of this kind can mend the unit: a medic people, a mechanic land machines, a shipwright ships.</summary>
+    private bool CanMend(HealerKind kind, int unit)
+    {
+        if (_buildingTypes.ContainsKey(_typeId[unit]) || IsAircraft(unit) || _landedAt.ContainsKey(unit))
+        {
+            return false;
+        }
+
+        bool ship = _shipTypes.Contains(_typeId[unit]);
+        bool machine = !ship && _hullTurnTypes.ContainsKey(_typeId[unit]);
+        return kind switch
+        {
+            HealerKind.Shipwright => ship,
+            HealerKind.Mechanic => machine,
+            _ => !ship && !machine,
+        };
+    }
 
     /// <summary>True for a unit whose type heals.</summary>
-    public bool IsHealer(int unitId) => IsAlive(unitId) && _healerTypes.Contains(_typeId[unitId]);
+    public bool IsHealer(int unitId) => IsAlive(unitId) && _healerTypes.ContainsKey(_typeId[unitId]);
 
     /// <summary>The unit a healer is tending; -1 when none.</summary>
     public int GetHealTarget(int unitId) => _healing.TryGetValue(unitId, out int friend) && IsAlive(friend) ? friend : -1;
@@ -38,7 +60,7 @@ public sealed partial class SimWorld
         _waypointIndex[unit] = 0;
         if (AreAllies(_owner[target], _owner[unit]))
         {
-            if (_healerTypes.Contains(_typeId[unit]) && !_buildingTypes.ContainsKey(_typeId[target]))
+            if (_healerTypes.TryGetValue(_typeId[unit], out (int PerSecond, HealerKind Kind) how) && CanMend(how.Kind, target))
             {
                 _healing[unit] = target;
                 _target[unit] = -1;
@@ -107,7 +129,7 @@ public sealed partial class SimWorld
         _lastAttackTick[healer] = Tick;
         if ((Tick + healer) % TicksPerSecond == 0)
         {
-            _hitPoints[friend] = Math.Min(_maxHitPoints[friend], _hitPoints[friend] + HealPerSecond);
+            _hitPoints[friend] = Math.Min(_maxHitPoints[friend], _hitPoints[friend] + _healerTypes[_typeId[healer]].PerSecond);
         }
 
         return true;
@@ -117,14 +139,14 @@ public sealed partial class SimWorld
     private int FindWounded(int healer)
     {
         int owner = _owner[healer];
+        HealerKind kind = _healerTypes[_typeId[healer]].Kind;
         Fix64 sight = Fix64.Max(_sightRange[healer], Fix64.FromInt(4));
         Fix64 reach = sight * sight;
         int best = -1;
         long worst = long.MaxValue;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (other == healer || !Wounded(other) || !AreAllies(_owner[other], owner) || _buildingTypes.ContainsKey(_typeId[other])
-                || IsAircraft(other) || _landedAt.ContainsKey(other))
+            if (other == healer || !Wounded(other) || !AreAllies(_owner[other], owner) || !CanMend(kind, other))
             {
                 continue;
             }

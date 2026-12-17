@@ -34,8 +34,8 @@ public sealed partial class SimWorld
     /// <summary>True while a submarine shows to everyone because it fired.</summary>
     public bool IsSubmarineSurfaced(int unitId) => IsSubmarine(unitId) && _subShownUntil.TryGetValue(unitId, out int until) && Tick < until;
 
-    /// <summary>True when a player cannot see a unit for what it is: a trap lying in wait or a submarine nobody of theirs hears.</summary>
-    private bool HiddenFrom(int unit, int player) => TrapHiddenFrom(unit, player) || SubmarineHiddenFrom(unit, player);
+    /// <summary>True when a player cannot see a unit for what it is: a trap lying in wait, a submarine nobody of theirs hears, or a stealthy unit nobody of theirs has found.</summary>
+    private bool HiddenFrom(int unit, int player) => TrapHiddenFrom(unit, player) || SubmarineHiddenFrom(unit, player) || CloakHiddenFrom(unit, player);
 
     private bool SubmarineHiddenFrom(int unit, int player)
     {
@@ -62,6 +62,12 @@ public sealed partial class SimWorld
     /// <summary>True when one of a player's (or an ally's) ships, submarines or aircraft is close enough to find a submarine.</summary>
     private bool Hears(int player, int sub)
     {
+        if (DetectorNear(player, _x[sub], _y[sub], sub))
+        {
+            // The table's detectors (towers, aircraft, other submarines) find submarines too.
+            return true;
+        }
+
         for (int other = 0; other < _alive.Count; other++)
         {
             if (!_alive[other] || other == sub || !AreAllies(_owner[other], player) || IsStowed(other))
@@ -105,6 +111,7 @@ public sealed partial class SimWorld
 
     private void MixSubmarines(Action<long> mix)
     {
+        MixCloaking(mix);
         mix(_subShownUntil.Count);
         foreach ((int sub, int until) in _subShownUntil)
         {

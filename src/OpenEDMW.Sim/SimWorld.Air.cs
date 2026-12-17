@@ -192,7 +192,8 @@ public sealed partial class SimWorld
         return full <= 0 ? 1000 : (int)(_fuelLeft.GetValueOrDefault(unitId, full) * 1000L / full);
     }
 
-    private int FullTank(int unit) => _aircraftFuel[_typeId[unit]] * TicksPerSecond;
+    private int FullTank(int unit) =>
+        _aircraftFuel[_typeId[unit]] * TicksPerSecond * (HasInnovation(_owner[unit], _typeId[unit], InnovationKind.FlightTime) ? 3 : 2) / 2;
 
     /// <summary>A new aircraft from an airport is stored in its hangar (or takes off when the hangar is full); from anywhere else it starts in the air.</summary>
     private void OnAircraftMade(int unit, int maker)

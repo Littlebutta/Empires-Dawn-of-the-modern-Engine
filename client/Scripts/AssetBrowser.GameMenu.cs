@@ -487,10 +487,41 @@ public partial class AssetBrowser
             {
                 Help = HelpOf(entry),
                 IsWall = entry.Kind == TechKind.Wall,
+                RequiredTypeId = RequiredBuildingOf(entry),
             });
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// The building an entry waits for: its prerequisite key (+148) when that names an object
+    /// entry, as a Tank Factory's names its nation's Barracks. 0 when it waits for none, or for
+    /// an upgrade or a nation power (those are handled as unlocks).
+    /// </summary>
+    private int RequiredBuildingOf(TechEntry entry)
+    {
+        if (entry.PrerequisiteKey <= 0)
+        {
+            return 0;
+        }
+
+        _techByKey ??= TechEntries().GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.ToList());
+        if (!_techByKey.TryGetValue(entry.PrerequisiteKey, out List<TechEntry>? needed))
+        {
+            return 0;
+        }
+
+        foreach (TechEntry item in needed)
+        {
+            if (item.Kind == TechKind.Object && item.ObjectId > 0 && item.ObjectId != entry.ObjectId
+                && item.Name.StartsWith("b ", StringComparison.Ordinal))
+            {
+                return item.ObjectId;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>
@@ -629,7 +660,7 @@ public partial class AssetBrowser
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex InnovationName = new(
-        @"^IMP-(\+50% (?<what>Attack|Hit Points|Range|Speed)|50% (?<what>Cost Reduction))",
+        @"^IMP-(\+50% (?<what>Attack|Hit Points|Range|Speed|Flight Time|Area Effect)|50% (?<what>Cost Reduction))",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex ProjectName = new(
@@ -718,6 +749,8 @@ public partial class AssetBrowser
                     "Hit Points" => InnovationKind.HitPoints,
                     "Range" => InnovationKind.Range,
                     "Speed" => InnovationKind.Speed,
+                    "Flight Time" => InnovationKind.FlightTime,
+                    "Area Effect" => InnovationKind.BlastRadius,
                     _ => InnovationKind.CostReduction,
                 };
                 effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)kind, 50);
@@ -736,6 +769,16 @@ public partial class AssetBrowser
             else if (entry.Name.StartsWith("Tech-Architecture", StringComparison.Ordinal))
             {
                 effect = new ResearchEffect(ResearchEffectKind.BuildingStrength, 0, ArchitecturePercent);
+            }
+            else if (entry.Name.StartsWith("Tech-Happiness (Pop Cap)", StringComparison.Ordinal))
+            {
+                // Communal Living: the help text gives the number.
+                effect = new ResearchEffect(ResearchEffectKind.PopulationRoom, 0, 50);
+            }
+            else if (entry.Name.StartsWith("Tech-War Footing", StringComparison.Ordinal))
+            {
+                // "All Buildings cost half as much to construct (except Towers and Walls)."
+                effect = new ResearchEffect(ResearchEffectKind.BuildingPrice, 0, 50);
             }
             else if (entry.Name.StartsWith("Tech-Free Enterprise", StringComparison.Ordinal))
             {
@@ -789,9 +832,13 @@ public partial class AssetBrowser
         _techByKey ??= TechEntries().GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.ToList());
         var conversions = new Dictionary<int, int>();
         var unlocks = new List<int>();
-        if (entry.UpgradeFrom > 0 && entry.UpgradeTo > 0)
+        // Up to six old types turn into the new one ("Fleet Upgrade 3" takes two kinds of ship).
+        if (entry.UpgradeTo > 0)
         {
-            conversions[entry.UpgradeFrom] = entry.UpgradeTo;
+            foreach (int source in entry.UpgradeSources)
+            {
+                conversions[source] = entry.UpgradeTo;
+            }
         }
 
         foreach (int key in entry.ExtraValues)
@@ -805,7 +852,10 @@ public partial class AssetBrowser
             {
                 if (part.Kind == TechKind.Upgrade && part.UpgradeFrom > 0 && part.UpgradeTo > 0)
                 {
-                    conversions[part.UpgradeFrom] = part.UpgradeTo;
+                    foreach (int source in part.UpgradeSources)
+                    {
+                        conversions[source] = part.UpgradeTo;
+                    }
                 }
                 else if (part.Kind is TechKind.Object or TechKind.Wall && part.ObjectId > 0)
                 {
@@ -900,8 +950,65 @@ public partial class AssetBrowser
             }
         }
 
+        // The table's own list for the new nation ("UP-UK Civ ..." upgrades): soldiers with guns,
+        // ships, siege weapons and healers of the old nations and what each becomes.
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind != TechKind.Upgrade || entry.UpgradeTo <= 0 || !IsNationUpgrade(entry, to) || ResolveScenery(entry.UpgradeTo) is null)
+            {
+                continue;
+            }
+
+            foreach (int source in entry.UpgradeSources)
+            {
+                if (source != entry.UpgradeTo)
+                {
+                    conversions.TryAdd(source, entry.UpgradeTo);
+                }
+            }
+        }
+
         return conversions;
     }
+
+    /// <summary>
+    /// True for an upgrade that comes free with becoming a modern nation: the table files them
+    /// in the first World War epoch with no price and no building to research them, named
+    /// after the nation ("UP-UK Civ Barracks Upgrade", "UP-Tommy Upgrade (UK)",
+    /// "UP-Bouvet Upgrade (FRE)-Part of Fleet UP").
+    /// </summary>
+    private static bool IsNationUpgrade(TechEntry entry, Nation nation)
+    {
+        string name = entry.Name;
+        if (entry.BuiltByObjectIds.Count > 0 || entry.Wood + entry.Stone + entry.Food + entry.Gold > 0
+            || name.Contains("disable", StringComparison.OrdinalIgnoreCase) || name.StartsWith("CivPow", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] codes = nation.AdvanceName switch
+        {
+            "UK" => new[] { "UK" },
+            "USA" => new[] { "USA", "US" },
+            "France" => new[] { "FRE" },
+            "Germany" => new[] { "GER" },
+            "Russia" => new[] { "RUS" },
+            _ => Array.Empty<string>(),
+        };
+        foreach (string code in codes)
+        {
+            if (name.StartsWith($"UP-{code} Civ ", StringComparison.OrdinalIgnoreCase)
+                || (entry.Epoch == NationUpgradeEpoch && name.Contains($"({code})", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The technology table's number for the first World War epoch, where the free upgrades of a new nation are filed.</summary>
+    private const int NationUpgradeEpoch = 8;
 
     /// <summary>
     /// The name of an epoch from the game's files: the technology table has one entry per epoch
