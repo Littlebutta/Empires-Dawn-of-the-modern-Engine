@@ -54,3 +54,54 @@ public static class FamilyTable
         return percent;
     }
 }
+
+/// <summary>
+/// Reads <c>db/dbweapontohit.dat</c>: one record for each kind of damage a defender deals itself
+/// (shock, arrow, pierce, gun, laser, missile), holding the percent of an attack of each of those
+/// kinds that gets through to it.
+/// </summary>
+public static class WeaponToHitTable
+{
+    /// <summary>Kinds of damage in the table.</summary>
+    public const int DamageTypeCount = 6;
+
+    private const int TypeOffset = 104;
+    private const int FirstPercentOffset = 108;
+
+    /// <summary>Percent by the defender's kind (first index) and the attack's kind (second).</summary>
+    /// <exception cref="InvalidDataException">The records are too short to hold the percents.</exception>
+    public static int[,] Read(byte[] data)
+    {
+        DbTable table = DbTable.Read("dbweapontohit", data);
+        if (table.RecordSize < FirstPercentOffset + (DamageTypeCount * 4))
+        {
+            throw new InvalidDataException($"dbweapontohit has records of {table.RecordSize} bytes; too short.");
+        }
+
+        var percent = new int[DamageTypeCount, DamageTypeCount];
+        for (int defender = 0; defender < DamageTypeCount; defender++)
+        {
+            for (int attack = 0; attack < DamageTypeCount; attack++)
+            {
+                percent[defender, attack] = 100;
+            }
+        }
+
+        for (int index = 0; index < table.RecordCount; index++)
+        {
+            ReadOnlySpan<byte> bytes = table.GetRecord(index).Data;
+            int defender = BinaryPrimitives.ReadInt32LittleEndian(bytes[TypeOffset..]);
+            if (defender < 0 || defender >= DamageTypeCount)
+            {
+                continue;
+            }
+
+            for (int attack = 0; attack < DamageTypeCount; attack++)
+            {
+                percent[defender, attack] = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[(FirstPercentOffset + (attack * 4))..]));
+            }
+        }
+
+        return percent;
+    }
+}

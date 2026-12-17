@@ -246,6 +246,62 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void ArmourAndTheKindOfTroopsChangeABlow()
+    {
+        SimWorld world = World();
+        var toHit = new int[SimWorld.DamageTypeCount, SimWorld.DamageTypeCount];
+        for (int defender = 0; defender < SimWorld.DamageTypeCount; defender++)
+        {
+            for (int attack = 0; attack < SimWorld.DamageTypeCount; attack++)
+            {
+                toHit[defender, attack] = 100;
+            }
+        }
+
+        // Pierce against shock troops: half as much again.
+        toHit[0, 2] = 150;
+        world.DefineToHitTable(toHit);
+        const int Pikeman = 901;
+        const int Knight = 902;
+        const int Gunner = 903;
+        world.DefineDefence(Pikeman, 2, new[] { 0, 0, 0, 0 });
+        world.DefineDefence(Knight, 0, new[] { 4, 0, 0, 3 });
+        world.DefineDefence(Gunner, 3, new[] { 0, 0, 0, 0 });
+        Assert.Equal(30, world.AfterArmour(Pikeman, Knight, 20));
+        Assert.Equal(17, world.AfterArmour(Gunner, Knight, 20));
+        Assert.Equal(16, world.AfterArmour(Knight, Knight, 20));
+        Assert.Equal(1, world.AfterArmour(Gunner, Knight, 2));
+        Assert.Equal(20, world.AfterArmour(Knight, Pikeman, 20));
+        Assert.Equal(20, world.AfterArmour(999, Knight, 20));
+    }
+
+    [Fact]
+    public void ARocketLauncherReloadsAfterItsMagazine()
+    {
+        int HealthLeft(bool magazine)
+        {
+            SimWorld world = World();
+            if (magazine)
+            {
+                world.DefineMagazine(Soldier, 2, 30 * SimWorld.TicksPerSecond);
+            }
+
+            int shooter = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats);
+            int target = world.SpawnUnit(2, Citizen, NavGrid.CellCenter(11, 10), Fix64.Zero, SoldierStats with { HitPoints = 100000, AttackDamage = 0 });
+            Assert.Equal(magazine ? 2 : -1, world.GetShotsLeft(shooter));
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { shooter }, default, target));
+            Run(world, 20 * SimWorld.TicksPerSecond);
+            Assert.Equal(magazine ? 2 : -1, world.GetShotsLeft(shooter));
+            return world.GetHitPoints(target);
+        }
+
+        int without = HealthLeft(false);
+        int with = HealthLeft(true);
+        Assert.True(with > without);
+        Assert.True(with < 100000);
+    }
+
+    [Fact]
     public void APriestHealsAWoundedSoldierOfItsSide()
     {
         int HealthAfterFight(bool withPriest)

@@ -927,6 +927,7 @@ public sealed partial class SimWorld
             Mix(_sightRange[unit].Raw);
             Mix(_cooldownTicks[unit]);
             Mix(_cooldownLeft[unit]);
+            Mix(_shotsLeft.TryGetValue(unit, out int shotsLeft) ? shotsLeft : 0);
             Mix(_target[unit]);
             Mix(_repathLeft[unit]);
             Mix(_lastAttackTick[unit]);
@@ -1618,6 +1619,7 @@ public sealed partial class SimWorld
     private void Strike(int unit, int target, Fix64 gap)
     {
         _cooldownLeft[unit] = _cooldownTicks[unit];
+        UseMagazine(unit);
         OnSubmarineFired(unit);
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         if (weapon is { Bomber: true } && IsAircraft(unit))
@@ -1781,6 +1783,11 @@ public sealed partial class SimWorld
         {
             // Aircraft in a hangar cannot be hurt; they die only with it.
             return;
+        }
+
+        if (_hitter >= 0 && _hitter < _typeId.Count)
+        {
+            amount = AfterArmour(_typeId[_hitter], _typeId[unit], amount);
         }
 
         amount = HerdDamageTaken(unit, DamageTaken(unit, amount));

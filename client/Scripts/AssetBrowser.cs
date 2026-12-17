@@ -580,7 +580,20 @@ public partial class AssetBrowser : Control
             GD.PushWarning($"Family damage table could not be read: {ex.Message}");
         }
 
-        _terrainView.SetCombatTables(damage, WeaponFor);
+        int[,]? toHit = null;
+        try
+        {
+            if (_fileSystem.TryGetFile("db/dbweapontohit.dat", out GameFile? toHitFile))
+            {
+                toHit = WeaponToHitTable.Read(_fileSystem.ReadAllBytes(toHitFile));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Weapon to-hit table could not be read: {ex.Message}");
+        }
+
+        _terrainView.SetCombatTables(damage, WeaponFor, toHit);
     }
 
     /// <summary>
