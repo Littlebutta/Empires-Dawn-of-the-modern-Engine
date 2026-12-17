@@ -23,8 +23,16 @@ public sealed class DiplomacyMenu : IMenuFormHost
     public const string CancelButton = "D Cancel Button";
     public const string ClearButton = "D Clear Tributes Button";
 
-    /// <summary>What one click on a tribute button adds.</summary>
+    /// <summary>What one click on a tribute button adds (a right click takes it away).</summary>
     public const int TributeStep = 100;
+
+    /// <summary>What one click adds or takes away with Shift held.</summary>
+    public const int TributeShiftStep = 500;
+
+    /// <summary>The colour swatch put before each player's name.</summary>
+    private const string SwatchPrefix = "D Player Colour ";
+    private const string OwnSwatch = "D Player Colour Own";
+    private const int SwatchKind = 31;
 
     // The form's own rows are numbered 2 to 16; row 1 is the player's own line. Only the first
     // eight fit inside the window above its buttons, so those show the players scrolled into view.
@@ -43,6 +51,7 @@ public sealed class DiplomacyMenu : IMenuFormHost
     private readonly IReadOnlyList<int> _others;
     private readonly Func<int, string> _nameOf;
     private readonly Func<int, string> _nationOf;
+    private readonly Func<int, Color>? _colorOf;
     private readonly Dictionary<int, bool> _ally = new();
     private readonly Dictionary<(int Player, ResourceKind Kind), int> _tribute = new();
 
@@ -52,12 +61,14 @@ public sealed class DiplomacyMenu : IMenuFormHost
     /// <param name="players">Every player of the match, the human player included.</param>
     /// <param name="nameOf">The name shown for a player.</param>
     /// <param name="nationOf">The nation shown for a player.</param>
-    public DiplomacyMenu(SimWorld world, int human, IEnumerable<int> players, Func<int, string> nameOf, Func<int, string> nationOf)
+    /// <param name="colorOf">A player's colour, shown before the name; null shows none.</param>
+    public DiplomacyMenu(SimWorld world, int human, IEnumerable<int> players, Func<int, string> nameOf, Func<int, string> nationOf, Func<int, Color>? colorOf = null)
     {
         _world = world;
         _human = human;
         _nameOf = nameOf;
         _nationOf = nationOf;
+        _colorOf = colorOf;
         var others = new List<int>();
         foreach (int player in players)
         {
@@ -108,25 +119,83 @@ public sealed class DiplomacyMenu : IMenuFormHost
             string prefix = $"D {name} Button ";
             if (control.Name.StartsWith(prefix, StringComparison.Ordinal) && PlayerOfRow(control.Name[prefix.Length..]) is int player)
             {
-                // Each click adds a step, up to what the player has.
-                int planned = 0;
-                foreach (((int to, ResourceKind what), int amount) in _tribute)
+                // A left click adds a step, up to what the player has; a right click takes a
+                // step away. With Shift held the step is 500 instead of 100.
+                int step = Input.IsKeyPressed(Key.Shift) ? TributeShiftStep : TributeStep;
+                if (OriginalMenu.LastClickWasRight)
                 {
-                    planned += what == kind ? amount : 0;
+                    int left = Math.Max(0, _tribute.GetValueOrDefault((player, kind)) - step);
+                    if (left > 0)
+                    {
+                        _tribute[(player, kind)] = left;
+                    }
+                    else
+                    {
+                        _tribute.Remove((player, kind));
+                    }
+
+                    return true;
                 }
 
-                int stock = _world.GetStockpile(_human, kind);
-                int add = Math.Min(TributeStep, stock - planned);
-                if (add > 0)
-                {
-                    _tribute[(player, kind)] = _tribute.GetValueOrDefault((player, kind)) + add;
-                }
-
+                Add(player, kind, step);
                 return true;
             }
         }
 
         return false;
+    }
+
+    /// <summary>Plans a tribute of a resource to a player, up to what is left of the stock after the other plans.</summary>
+    public void Add(int player, ResourceKind kind, int step)
+    {
+        int planned = 0;
+        foreach (((int _, ResourceKind what), int amount) in _tribute)
+        {
+            planned += what == kind ? amount : 0;
+        }
+
+        int add = Math.Min(step, _world.GetStockpile(_human, kind) - planned);
+        if (add > 0)
+        {
+            _tribute[(player, kind)] = _tribute.GetValueOrDefault((player, kind)) + add;
+        }
+    }
+
+    /// <summary>What is planned for a player of a resource.</summary>
+    public int Planned(int player, ResourceKind kind) => _tribute.GetValueOrDefault((player, kind));
+
+    /// <inheritdoc/>
+    public bool TakesRightClick(UiControl control)
+    {
+        foreach ((string name, ResourceKind _) in Resources)
+        {
+            if (control.Name.StartsWith($"D {name} Button ", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A colour swatch before a name label, the name moved right to make room, so each player is
+    /// known by colour as on the map.
+    /// </summary>
+    private void AddSwatch(List<UiControl> shown, UiControl label, string swatchName)
+    {
+        float height = label.Rect.Bottom - label.Rect.Top;
+        float side = height * 0.75f;
+        float top = label.Rect.Top + ((height - side) / 2f);
+        // The window is wider than tall: a square swatch is about half as wide, in form units.
+        float wide = side * 0.75f;
+        shown.Add(label with { Rect = label.Rect with { Left = label.Rect.Left + wide + 0.004f } });
+        shown.Add(label with
+        {
+            Name = swatchName,
+            Kind = SwatchKind,
+            Rect = new UiRect(label.Rect.Left, top, label.Rect.Left + wide, top + side),
+        });
     }
 
     /// <inheritdoc/>
@@ -151,6 +220,14 @@ public sealed class DiplomacyMenu : IMenuFormHost
             else if (control.Kind == 31)
             {
                 shown.Add(control with { Kind = UiControlKind.Button });
+            }
+            else if (_colorOf is not null && control.Name == "D Player's Name Label")
+            {
+                AddSwatch(shown, control, OwnSwatch);
+            }
+            else if (_colorOf is not null && control.Name.StartsWith("D Player Name Label ", StringComparison.Ordinal))
+            {
+                AddSwatch(shown, control, SwatchPrefix + control.Name["D Player Name Label ".Length..]);
             }
             else
             {
@@ -293,7 +370,20 @@ public sealed class DiplomacyMenu : IMenuFormHost
     }
 
     /// <inheritdoc/>
-    public Color? ColorOf(UiControl control) => null;
+    public Color? ColorOf(UiControl control)
+    {
+        if (_colorOf is null || !control.Name.StartsWith(SwatchPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (control.Name == OwnSwatch)
+        {
+            return _colorOf(_human);
+        }
+
+        return PlayerOfRow(control.Name[SwatchPrefix.Length..]) is int player ? _colorOf(player) : null;
+    }
 
     /// <inheritdoc/>
     public string? PictureOf(UiControl control, out bool dimmed)

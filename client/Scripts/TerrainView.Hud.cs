@@ -572,7 +572,10 @@ public partial class TerrainView : IHudSource
 
         return new DiplomacyMenu(_world, _humanPlayer, players,
             player => player == _humanPlayer ? "You" : PlayerNames?.Invoke(player) ?? $"Player {player}",
-            player => PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? nation) ? nation.Name : "England");
+            player => PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? nation) ? nation.Name : "England",
+            player => _objects is not null && player >= 0 && player < _objects.Players.Count
+                ? new Color(_objects.Players[player].Red, _objects.Players[player].Green, _objects.Players[player].Blue)
+                : Colors.White);
     }
 
     /// <summary>Gives a player's name as the lobby had it; null names them by number.</summary>
