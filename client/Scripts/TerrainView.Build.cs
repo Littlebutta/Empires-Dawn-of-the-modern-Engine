@@ -671,8 +671,9 @@ public partial class TerrainView
                 _typeNames.TryAdd(item.TypeId, item.Name);
                 if (trap)
                 {
-                    // Spike pits set themselves again after their reload; mines go off once.
-                    world.DefineTrapType(item.TypeId, oneShot: armed.ReloadSeconds <= 0f);
+                    // Every trap is spent when it springs: the spike pit too (Devin, 2026-12-17: it
+                    // should trigger and destroy itself), although its table row has a 50 s reload.
+                    world.DefineTrapType(item.TypeId, oneShot: true);
                 }
 
                 if (item.IsWall)
@@ -1642,6 +1643,20 @@ public partial class TerrainView
                 {
                     Mesh = mesh,
                     Transform = local,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                });
+            }
+
+            if (_world is not null && _world.IsTrapType(_placingType))
+            {
+                // A trap is a patch of dug ground with the spikes in it: the preview shows both,
+                // spikes up, so the player sees what the pit will be.
+                float side = 1.35f * GridSpacing / scale;
+                _ghostModel.AddChild(new MeshInstance3D
+                {
+                    Mesh = new PlaneMesh { Size = new Vector2(side, side) },
+                    MaterialOverride = TrapGroundMaterial(),
+                    Position = new Vector3(0f, 0.05f / scale, 0f),
                     CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 });
             }

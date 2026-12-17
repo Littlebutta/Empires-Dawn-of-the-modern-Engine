@@ -106,7 +106,8 @@ void fragment() {
 
             int type = _world.GetTypeId(id);
             int owner = _world.GetOwner(id);
-            if (owner <= SimWorld.NeutralPlayer || IsWallOrGateType(type) || IsRoadHub(unit) || _world.IsMobileBuilding(id))
+            // Hidden traps and mines get no road to give them away.
+            if (owner <= SimWorld.NeutralPlayer || IsWallOrGateType(type) || IsRoadHub(unit) || _world.IsMobileBuilding(id) || _world.IsTrap(id))
             {
                 _roadDone.Add(id);
                 continue;

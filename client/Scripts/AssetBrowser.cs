@@ -1608,6 +1608,12 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunEnigmaTest(GetArgument("--play-enigma=") == "economy"));
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-trap"))
+        {
+            // The camera needs a moment before the ground can be picked under the view.
+            GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunTrapTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-leftovers"))
         {
             GD.Print(_terrainView.RunLeftoverTest());

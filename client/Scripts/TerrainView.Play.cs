@@ -382,6 +382,7 @@ public partial class TerrainView
             StepTechTest();
             StepEnigma();
             StepEnigmaTest();
+            StepTrapTest();
             ProfileEnd("StepTechTest");
             ProfileStart();
             StepWallTest();
