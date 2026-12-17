@@ -72,7 +72,8 @@ public sealed partial class SimWorld
             return 100;
         }
 
-        return PercentAgainst(GetWeapon(_typeId[attacker])?.WeaponClass ?? -1, target);
+        int bombClass = FusedWeaponClassOf(attacker);
+        return PercentAgainst(bombClass >= 0 ? bombClass : GetWeapon(_typeId[attacker])?.WeaponClass ?? -1, target);
     }
 
     /// <summary>True when a unit's weapon can hurt another unit at all.</summary>
@@ -382,6 +383,7 @@ public sealed partial class SimWorld
             radius = radius * Fix64.FromRatio(100 + wider, 100);
         }
 
+        SeeWhereStruck(shot.Type, shot.Owner, centre);
         _hitter = shot.Shooter;
         for (int other = 0; other < _alive.Count; other++)
         {

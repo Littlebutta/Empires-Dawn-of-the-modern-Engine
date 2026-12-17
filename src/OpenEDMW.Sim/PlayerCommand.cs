@@ -794,6 +794,9 @@ public readonly record struct Projectile(int Shooter, int Target, int Type, FixV
 
     /// <summary>True for a shot aimed at the place <see cref="TargetAt"/> and not at a unit.</summary>
     public bool AtGround { get; init; }
+
+    /// <summary>True for a bomb with a timed fuse lying where it came down (the Korean grenade): it bursts at <see cref="Projectile.ArriveTick"/>.</summary>
+    public bool Fused { get; init; }
 }
 
 /// <summary>

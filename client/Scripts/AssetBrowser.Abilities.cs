@@ -17,6 +17,29 @@ public partial class AssetBrowser
     private IReadOnlyList<AbilityInfo>? _abilityInfos;
     private IReadOnlyDictionary<int, Calamity>? _calamityRows;
 
+    /// <summary>
+    /// What an object leaves where it comes down, from the object the table names at +820: a
+    /// bomb with a timed fuse (one that does harm and lasts a while) or a look at the place (one
+    /// that does no harm but sees, for a while). Null for anything else, rubble and stumps among it.
+    /// </summary>
+    private Aftermath? FindAftermath(int objectId)
+    {
+        if (_objectsById is null || !_objectsById.TryGetValue(objectId, out GameObject? item) || item.LandingObjectId <= 0
+            || !_objectsById.TryGetValue(item.LandingObjectId, out GameObject? landing) || landing.LifetimeMilliseconds <= 0)
+        {
+            return null;
+        }
+
+        if (landing.Attack > 0 && landing.BlastRadius > 0f)
+        {
+            return new Aftermath(landing.LifetimeMilliseconds, landing.Attack, landing.BlastRadius, landing.BlastEdgeShare, landing.WeaponClass, 0f, 0);
+        }
+
+        return landing.Attack <= 0 && landing.LineOfSight > 0f
+            ? new Aftermath(0, 0, 0f, 0f, -1, landing.LineOfSight, landing.LifetimeMilliseconds)
+            : null;
+    }
+
     /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>
     private Calamity? FindCalamity(string namePrefix)
     {

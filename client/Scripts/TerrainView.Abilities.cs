@@ -21,6 +21,9 @@ public partial class TerrainView
     /// <summary>Gives the first row of the game's ability table whose name starts with a text; null for none.</summary>
     public Func<string, Calamity?>? CalamityLookup { get; set; }
 
+    /// <summary>Finds what an object leaves where it comes down (a timed bomb, a look at the place); set by the browser.</summary>
+    public Func<int, Aftermath?>? AftermathLookup { get; set; }
+
     /// <summary>
     /// The Arson project's fire, from its row of the ability table ("Q Arson (1 shot)": a fire
     /// of 45 s that takes 250 every 2 s). Which of the row's other numbers is the reach of a

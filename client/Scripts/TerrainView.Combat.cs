@@ -173,7 +173,7 @@ public partial class TerrainView
         _shotsNow.Clear();
         foreach (Projectile shot in shots)
         {
-            if (shot.Shooter >= 0 && shot.Shooter < _playUnits.Count && !shot.Dropped)
+            if (shot.Shooter >= 0 && shot.Shooter < _playUnits.Count && !shot.Dropped && !shot.Fused)
             {
                 // Every shot is heard as it leaves: towers and ships included, which have no
                 // fighting animation of their own to carry the sound.
@@ -247,6 +247,18 @@ public partial class TerrainView
                 continue;
             }
 
+            if (shot.Fused)
+            {
+                // A grenade with a timed fuse lies still where it came down; it bursts when it is gone.
+                Vector2 lies = ToVector(shot.From);
+                Vector3 spot = ToWorld(lies.X, lies.Y, GroundHeight(lies.X, lies.Y) + 0.05f);
+                node.Visible = true;
+                node.Position = spot;
+                node.Basis = new Basis(Vector3.Up, shot.LaunchTick * 0.37f) * new Basis(Vector3.Right, Mathf.Pi / 2f) * Basis.FromScale(Vector3.One * ShotScale(shot.Type));
+                _shotsNow[(shot.Shooter, shot.LaunchTick * 64)] = (spot, spot, shot.Type, -1, Math.Max(0.75f, BlastSize(shot)));
+                continue;
+            }
+
             if (shot.Dropped)
             {
                 // A bomb falls from the plane, keeping its forward speed and dropping ever faster, nose turning down.
@@ -280,7 +292,8 @@ public partial class TerrainView
             Vector3 here = Along(part);
             // Where it will come down if it misses: where the target stood when it was fired.
             Vector2 aimed = NearTile(ToVector(shot.TargetAt), from);
-            _shotsNow[(shot.Shooter, shot.LaunchTick * 64)] = (end, ToWorld(aimed.X, aimed.Y, GroundHeight(aimed.X, aimed.Y)), shot.Type, shot.Target, BlastSize(shot));
+            // A grenade with a timed fuse does not burst as it lands (a size below zero): it lies there first.
+            _shotsNow[(shot.Shooter, shot.LaunchTick * 64)] = (end, ToWorld(aimed.X, aimed.Y, GroundHeight(aimed.X, aimed.Y)), shot.Type, shot.Target, _world.IsFusedShotType(shot.Type) ? -1f : BlastSize(shot));
             Vector3 ahead = Along(Math.Min(1f, part + 0.02f)) - here;
             node.Visible = true;
             node.Position = here;

@@ -315,6 +315,7 @@ public partial class AssetBrowser
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.AbilityLookup = FindAbilities;
         _terrainView.CalamityLookup = FindCalamity;
+        _terrainView.AftermathLookup = FindAftermath;
         _terrainView.EpochChanged -= OnEpochChanged;
         _terrainView.EpochChanged += OnEpochChanged;
         _terrainView.NationChanged -= OnNationChanged;

@@ -1869,6 +1869,15 @@ public partial class TerrainView
             notes.Add($"blows up for {model.ExplosionDamage} within {model.ExplosionBlast:0.##} tiles");
         }
 
+        // What its shots, its bomb or the unit itself (a V-2) leave where they come down.
+        foreach (int landing in new[] { type, model.ProjectileId, model.ExplosionId })
+        {
+            if (landing > 0 && AftermathLookup?.Invoke(landing) is { } left && DefineAftermathOf(world, landing, left) is { } note)
+            {
+                notes.Add(note);
+            }
+        }
+
         if (model.SurvivorId > 0)
         {
             // A parachute stands for the soldier under it (French aircraft name their crew that way).
@@ -1923,6 +1932,39 @@ public partial class TerrainView
             model.ExplosionWeaponClass,
             model.ExplosionId);
         return true;
+    }
+
+    /// <summary>
+    /// What a shot, bomb or missile leaves where it comes down, from the object it names at +820:
+    /// a timed bomb (the Korean Grenade Slinger's grenade lies 5 seconds, then bursts for 150
+    /// within a tile) or a look at the place it struck (the V-2's: sight 6 for 20 seconds). Null
+    /// when it leaves neither.
+    /// </summary>
+    private static string? DefineAftermathOf(SimWorld world, int objectId, Aftermath left)
+    {
+        if (left.FuseMilliseconds > 0)
+        {
+            if (!world.IsFusedShotType(objectId))
+            {
+                world.DefineFusedShot(
+                    objectId,
+                    Math.Max(1, left.FuseMilliseconds * SimWorld.TicksPerSecond / 1000),
+                    left.Damage,
+                    Fix64.FromFloatData(left.Blast),
+                    (int)Math.Round(Math.Clamp(left.EdgeShare, 0f, 1f) * 100f),
+                    left.WeaponClass);
+            }
+
+            return $"timed bomb {left.Damage} within {left.Blast:0.##} tiles after {left.FuseMilliseconds} ms";
+        }
+
+        if (left.Sight > 0f && left.SightMilliseconds > 0)
+        {
+            world.DefineLandingSight(objectId, Fix64.FromFloatData(left.Sight), Math.Max(1, left.SightMilliseconds * SimWorld.TicksPerSecond / 1000));
+            return $"sees {left.Sight:0.#} tiles around where it strikes for {left.SightMilliseconds} ms";
+        }
+
+        return null;
     }
 
     /// <summary>What each type's special is, in a few words, for the check tools.</summary>
