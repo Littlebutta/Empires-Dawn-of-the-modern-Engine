@@ -176,6 +176,46 @@ public sealed partial class SimWorld
 
     private readonly SortedDictionary<int, (int Shots, int RefillTicks)> _magazines = new();
     private readonly SortedDictionary<int, int> _shotsLeft = new();
+    private readonly SortedDictionary<int, (int Shots, int Power)> _barrages = new();
+
+    /// <summary>
+    /// A weapon that fires only in barrages paid for with the unit's Power, as the Cho-ku-nu's
+    /// Arrow Barrage is in the game's tables: sixty Power looses its magazine of fifty bolts,
+    /// and with the Power gone it waits. A type with no Power of its own fires freely.
+    /// </summary>
+    public void DefineBarrage(int typeId, int shots, int power)
+    {
+        if (shots > 1 && power > 0)
+        {
+            _barrages[typeId] = (shots, power);
+        }
+    }
+
+    /// <summary>
+    /// Whether a unit has a shot to fire now. A barrage weapon with an empty magazine pays for
+    /// the next one here, and holds its fire while it lacks the Power.
+    /// </summary>
+    private bool HasShotReady(int unit)
+    {
+        if (!_barrages.TryGetValue(_typeId[unit], out (int Shots, int Power) barrage) || GetUnitPowerMax(unit) == 0)
+        {
+            return true;
+        }
+
+        if (_shotsLeft.TryGetValue(unit, out int left) && left > 0)
+        {
+            return true;
+        }
+
+        if (GetUnitPower(unit) < barrage.Power)
+        {
+            return false;
+        }
+
+        _powerSpent[unit] = (_powerSpent.TryGetValue(unit, out Fix64 spent) ? spent : Fix64.Zero) + Fix64.FromInt(barrage.Power);
+        _shotsLeft[unit] = barrage.Shots;
+        return true;
+    }
 
     /// <summary>
     /// A weapon that fires a magazine and then reloads, as the game's table gives the Katyusha
@@ -192,6 +232,11 @@ public sealed partial class SimWorld
     /// <summary>Shots a unit has before it must reload; -1 for a unit without a magazine.</summary>
     public int GetShotsLeft(int unit)
     {
+        if (unit >= 0 && unit < _typeId.Count && _barrages.ContainsKey(_typeId[unit]) && GetUnitPowerMax(unit) > 0)
+        {
+            return _shotsLeft.TryGetValue(unit, out int loaded) ? loaded : 0;
+        }
+
         if (unit < 0 || unit >= _typeId.Count || !_magazines.TryGetValue(_typeId[unit], out (int Shots, int RefillTicks) magazine))
         {
             return -1;
@@ -203,6 +248,12 @@ public sealed partial class SimWorld
     /// <summary>One shot leaves the magazine; after the last the unit waits out the reload.</summary>
     private void UseMagazine(int unit)
     {
+        if (_barrages.ContainsKey(_typeId[unit]) && GetUnitPowerMax(unit) > 0)
+        {
+            _shotsLeft[unit] = Math.Max(0, (_shotsLeft.TryGetValue(unit, out int loaded) ? loaded : 0) - 1);
+            return;
+        }
+
         if (!_magazines.TryGetValue(_typeId[unit], out (int Shots, int RefillTicks) magazine))
         {
             return;

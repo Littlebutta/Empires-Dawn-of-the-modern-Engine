@@ -146,6 +146,12 @@ public enum CommandType
     DropTroops = 33,
 
     /// <summary>
+    /// The Town Bell: with <c>TargetUnitId</c> 1 every citizen of the player goes into the
+    /// nearest house with room; with 0 they come out and go back to what they did.
+    /// </summary>
+    TownBell = 34,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

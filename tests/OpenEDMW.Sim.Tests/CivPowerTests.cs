@@ -344,6 +344,28 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void ABarrageWeaponFiresOnlyWhatItsPowerPaysFor()
+    {
+        SimWorld world = World();
+        // Five bolts for sixty Power; the unit holds a hundred and wins one back each second.
+        world.DefineUnitPower(Soldier, 100, Fix64.One);
+        world.DefineBarrage(Soldier, 5, 60);
+        int shooter = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats);
+        int target = world.SpawnUnit(2, Citizen, NavGrid.CellCenter(11, 10), Fix64.Zero, SoldierStats with { HitPoints = 100000, AttackDamage = 0 });
+        Assert.Equal(0, world.GetShotsLeft(shooter));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { shooter }, default, target));
+        Run(world, 10 * SimWorld.TicksPerSecond);
+        // One barrage of five, and not enough Power yet for the next (40 left, 10 won back).
+        Assert.Equal(100000 - 50, world.GetHitPoints(target));
+        Assert.Equal(0, world.GetShotsLeft(shooter));
+        Assert.InRange(world.GetUnitPower(shooter), 45, 52);
+
+        // After the Power is back the next five fly.
+        Run(world, 20 * SimWorld.TicksPerSecond);
+        Assert.Equal(100000 - 100, world.GetHitPoints(target));
+    }
+
+    [Fact]
     public void APriestHealsAWoundedSoldierOfItsSide()
     {
         int HealthAfterFight(bool withPriest)

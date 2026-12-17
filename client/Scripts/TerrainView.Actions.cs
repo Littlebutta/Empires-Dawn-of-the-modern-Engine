@@ -298,6 +298,10 @@ public partial class TerrainView
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LaunchAircraft, new[] { value }, FixVector2.Zero));
                 PlayOrderSound();
                 return true;
+            case 'B':
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.TownBell, Array.Empty<int>(), FixVector2.Zero, value));
+                Sounds?.Play("game-select building");
+                return true;
             case 'U':
                 // Ashore at the land nearest where the ship lies now.
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Unload, new[] { value }, _world.GetPosition(value)));

@@ -1112,6 +1112,9 @@ public sealed partial class SimWorld
                 case CommandType.Unload:
                     RunUnload(command);
                     break;
+                case CommandType.TownBell:
+                    RunTownBell(command);
+                    break;
                 case CommandType.DropTroops:
                     RunDropTroops(command);
                     break;
@@ -1624,7 +1627,7 @@ public sealed partial class SimWorld
                 return;
             }
 
-            if (_cooldownLeft[unit] == 0 && aimed)
+            if (_cooldownLeft[unit] == 0 && aimed && HasShotReady(unit))
             {
                 _lastAttackTick[unit] = Tick;
                 if (_windupTicks[unit] == 0)

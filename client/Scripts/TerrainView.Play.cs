@@ -2592,8 +2592,8 @@ void fragment() {
             if (site >= 0 && _world is not null && _world.GetTransportCapacity(site) > 0)
             {
                 // Land units sent to their own transport go on board.
-                int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && !_world.IsShip(id) && !_world.IsAircraft(id)
-                    && _world.GetOwner(id) == _humanPlayer).ToArray();
+                int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && _world.GetOwner(id) == _humanPlayer
+                    && _world.MayRide(id, site)).ToArray();
                 if (riders.Length > 0)
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Board, riders, FixVector2.Zero, site));
@@ -3077,7 +3077,8 @@ void fragment() {
             return false;
         }
 
-        int[] transports = _selected.FindAll(id => _world.IsAlive(id) && _world.GetTransportCapacity(id) > 0 && _world.GetOwner(id) == _humanPlayer).ToArray();
+        // Ships only: an APC or a Zeppelin drives or flies on with its load and unloads from its button.
+        int[] transports = _selected.FindAll(id => _world.IsAlive(id) && _world.IsShip(id) && _world.GetTransportCapacity(id) > 0 && _world.GetOwner(id) == _humanPlayer).ToArray();
         int column = Mathf.FloorToInt(tile.X);
         int row = Mathf.FloorToInt(tile.Y);
         if (transports.Length == 0 || !_world.Grid.IsWalkable(column, row))

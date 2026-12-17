@@ -259,6 +259,9 @@ public partial class TerrainView
         return false;
     }
 
+    /// <summary>Power one Arrow Barrage costs (dbcalamity "Q Chokunu Arrow Barrage" +224).</summary>
+    private const int ArrowBarragePower = 60;
+
     /// <summary>Tells the simulation that a unit type's cannon must be aimed, and that its shells burst.</summary>
     private void DefineGunHandling(SimWorld world, int typeId, SceneryModel model)
     {
@@ -279,6 +282,12 @@ public partial class TerrainView
         if (!model.Flies && model.Magazine > 1 && model.RefillSeconds > 0f)
         {
             world.DefineMagazine(typeId, model.Magazine, (int)MathF.Round(model.RefillSeconds * SimWorld.TicksPerSecond));
+        }
+        else if (!model.Flies && model.Magazine > 1 && model.PowerMax > 0 && model.PowerRecharge > 0f && model.FamilyId != BuildingFamily)
+        {
+            // A magazine with no reload time and Power to spend: the Cho-ku-nu's Arrow Barrage,
+            // fifty bolts for sixty Power (the calamity table's "Chokunu Arrow Barrage").
+            world.DefineBarrage(typeId, model.Magazine, ArrowBarragePower);
         }
 
         if (!model.Flies && model.Speed > 0f && model.FamilyId != WarshipFamily

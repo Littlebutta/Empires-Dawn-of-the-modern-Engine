@@ -1566,6 +1566,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunFishingTest());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-garrison"))
+        {
+            GD.Print(_terrainView.RunGarrisonTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-naval"))
         {
             GD.Print(_terrainView.RunNavalTest(int.TryParse(GetArgument("--play-epoch="), out int navalEpoch) ? navalEpoch : 0));

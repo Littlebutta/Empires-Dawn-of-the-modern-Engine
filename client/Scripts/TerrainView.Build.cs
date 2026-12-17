@@ -647,7 +647,8 @@ public partial class TerrainView
                 {
                     Width = wide,
                     Depth = deep,
-                    Weapon = armed.Attack > 0 && armed.AttackRange > 0f ? StatsFor(armed) : null,
+                    // A pillbox has a reach and a rate of fire but no weapon: those inside are its weapon.
+                    Weapon = (armed.Attack > 0 || FiresWithGarrison(armed)) && armed.AttackRange > 0f ? StatsFor(armed) : null,
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
@@ -1298,6 +1299,7 @@ public partial class TerrainView
         {
             AddAirbaseActionButtons();
             AddMissileButtons();
+            AddGarrisonButtons();
         }
 
         AddPowerButtons(first, building, used);
@@ -1868,6 +1870,7 @@ public partial class TerrainView
         }
 
         GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near");
+        DefineGarrisons(world, models);
     }
 
     private static bool IsShipModel(SceneryModel model) =>

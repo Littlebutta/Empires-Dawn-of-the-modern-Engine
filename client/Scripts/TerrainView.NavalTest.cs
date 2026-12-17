@@ -63,6 +63,7 @@ public partial class TerrainView
     private void StepNavalTest()
     {
         StepFishingTest();
+        StepGarrisonTest();
         if (!_navalTest || _world is null)
         {
             return;
@@ -117,7 +118,7 @@ public partial class TerrainView
             case 0:
                 for (int id = 0; id < _playUnits.Count; id++)
                 {
-                    if (_world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer && _world.GetTransportCapacity(id) > 0)
+                    if (_world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer && _world.IsShip(id) && _world.GetTransportCapacity(id) > 0)
                     {
                         _navalTestShip = id;
                         Vector2 shipAt = ToVector(_world.GetPosition(id));

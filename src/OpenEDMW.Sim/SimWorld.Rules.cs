@@ -307,13 +307,13 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>People a player has: every living unit that is not a building.</summary>
+    /// <summary>People a player has: every living unit that is not a building, less those garrisoned in a fortress.</summary>
     public int GetPopulation(int player)
     {
         int people = 0;
         for (int unit = 0; unit < _alive.Count; unit++)
         {
-            if (_alive[unit] && _owner[unit] == player && !_buildingTypes.ContainsKey(_typeId[unit]))
+            if (_alive[unit] && _owner[unit] == player && !_buildingTypes.ContainsKey(_typeId[unit]) && !IsOffTheCount(unit))
             {
                 people += _populationCost.TryGetValue(_typeId[unit], out int cost) ? cost : 1;
             }
