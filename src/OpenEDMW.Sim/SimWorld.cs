@@ -1035,6 +1035,7 @@ public sealed partial class SimWorld
         MixMomentumState(Mix);
         MixNavalState(Mix);
         MixAbilityState(Mix);
+        MixGroundAttackState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1107,6 +1108,7 @@ public sealed partial class SimWorld
 
             ForgetBoarding(command);
             ForgetCasts(command);
+            ForgetGroundTargets(command);
             switch (command.Type)
             {
                 case CommandType.Board:
@@ -1293,6 +1295,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.UseAbility:
                     RunAbility(command);
+                    break;
+                case CommandType.AttackGround:
+                    RunAttackGround(command);
                     break;
                 case CommandType.Replant:
                     if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId)
@@ -1516,6 +1521,12 @@ public sealed partial class SimWorld
         if (_attackDamage[unit] <= 0 || _missileTargets.ContainsKey(unit) || _landedAt.ContainsKey(unit) || _rolling.ContainsKey(unit) || _flyingHome.ContainsKey(unit))
         {
             // Aircraft in a hangar or on a runway look for nothing; those going home for fuel fight no more.
+            return;
+        }
+
+        if (GroundAttackStep(unit))
+        {
+            // Told to fire at a place, it looks for no other target.
             return;
         }
 
@@ -1772,7 +1783,7 @@ public sealed partial class SimWorld
                 else if (shot.Dropped || shot.BlastRadius > Fix64.Zero)
                 {
                     // Bombs burst where they fall; shells with a blast burst on their target, or where it stood.
-                    bool hit = !shot.Dropped && _alive[shot.Target] && !Misses(shot);
+                    bool hit = !shot.Dropped && !shot.AtGround && _alive[shot.Target] && !Misses(shot);
                     Blast(shot, hit ? new FixVector2(_x[shot.Target], _y[shot.Target]) : shot.TargetAt);
                 }
                 else if (_alive[shot.Target] && !Misses(shot))

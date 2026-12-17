@@ -159,6 +159,12 @@ public enum CommandType
     UseAbility = 35,
 
     /// <summary>
+    /// The chosen units keep firing at <c>Target</c>, a place on the map, whether or not anything
+    /// stands there. Only weapons whose shot bursts take the order (catapults, cannon, artillery).
+    /// </summary>
+    AttackGround = 36,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

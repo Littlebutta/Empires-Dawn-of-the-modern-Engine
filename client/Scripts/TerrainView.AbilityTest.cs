@@ -28,6 +28,9 @@ public partial class TerrainView
     }
 
     private readonly List<AbilityLane> _abilityLanes = new();
+    private readonly List<int> _groundLaneTargets = new();
+    private int _groundLaneCaster = -1;
+    private string _groundLaneNote = string.Empty;
     private int _abilityTestTick = -1;
     private int _abilityTestStage;
 
@@ -238,6 +241,55 @@ public partial class TerrainView
             Issue(new PlayerCommand(_world.Tick + 2, _humanPlayer, CommandType.UseAbility, new[] { lane.Caster }, place, id));
         }
 
+        // One more lane for Attack Ground: the first field weapon whose shot bursts fires at a
+        // place beside three enemy soldiers who stand outside its sight.
+        _groundLaneCaster = -1;
+        _groundLaneTargets.Clear();
+        foreach ((int type, _) in _typeNames)
+        {
+            if (!Shown(type) || _resolveScenery(type) is not { Speed: > 0f, Flies: false, Attack: > 0, AttackRange: > 4f } gun || IsShipModel(gun)
+                || _buildingFootprints.ContainsKey(type) || _world.GetWeapon(type) is not { } weapon || weapon.BlastRadius <= Fix64.Zero || weapon.Bomber
+                || !Strip(false, out Vector2 corner))
+            {
+                continue;
+            }
+
+            Vector2 left = corner + new Vector2(2.5f, 2.5f);
+            int unit = Spawn(_humanPlayer, type, left, passive: false);
+            if (!_world.CanAttackGround(unit))
+            {
+                continue;
+            }
+
+            int soldierType = -1;
+            foreach ((int other, _) in _typeNames)
+            {
+                if (Shown(other) && _resolveScenery(other) is { Speed: > 0f, Flies: false, Attack: > 0, HitPoints: > 200 } soldier && !IsShipModel(soldier)
+                    && !_buildingFootprints.ContainsKey(other) && soldier.FamilyId != BuildingFamily)
+                {
+                    soldierType = other;
+                    break;
+                }
+            }
+
+            if (soldierType < 0)
+            {
+                break;
+            }
+
+            float away = Math.Min(13f, gun.AttackRange + 4f);
+            Vector2 right = left + new Vector2(away, 0f);
+            for (int i = 0; i < 3; i++)
+            {
+                _groundLaneTargets.Add(Spawn(enemy, soldierType, right + new Vector2(i == 1 ? 0.6f : 0f, i == 2 ? 0.6f : 0f), passive: true));
+            }
+
+            _groundLaneCaster = unit;
+            _groundLaneNote = $"{gun.Name}, range {gun.AttackRange:0.#}, blast {weapon.BlastRadius.ToFloat():0.##}, on {_resolveScenery(soldierType)!.Name} {away:0.#} tiles off";
+            Issue(new PlayerCommand(_world.Tick + 2, _humanPlayer, CommandType.AttackGround, new[] { unit }, new FixVector2(Fix64.FromFloatData(right.X), Fix64.FromFloatData(right.Y))));
+            break;
+        }
+
         AddTrainedUnits();
         _abilityTestTick = _world.Tick;
         _abilityTestStage = 0;
@@ -322,6 +374,18 @@ public partial class TerrainView
             }
 
             GD.Print($"Ability test: {used} of {_abilityLanes.Count} abilities were used by {seconds} s");
+            if (_groundLaneCaster >= 0)
+            {
+                var states = new List<string>();
+                foreach (int target in _groundLaneTargets)
+                {
+                    states.Add(_world.IsAlive(target) ? $"{_world.GetHitPoints(target)}/{_world.GetMaxHitPoints(target)}" : "dead");
+                }
+
+                string gunState = !_world.IsAlive(_groundLaneCaster) ? "gun dead"
+                    : _world.GetGroundTarget(_groundLaneCaster) is null ? "order gone" : "still firing at the place";
+                GD.Print($"Ability test: Attack Ground ({_groundLaneNote}) at {seconds} s: {gunState}, targets {string.Join(", ", states)}");
+            }
             if (_abilityTestStage == 2)
             {
                 _abilityTestTick = -1;

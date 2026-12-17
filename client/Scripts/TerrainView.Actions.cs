@@ -18,6 +18,7 @@ public partial class TerrainView
     private const string StopActionName = "ACTION - Stop";
     private const string AttackMoveActionName = "ACTION - Attack Move";
     private const string PatrolActionName = "ACTION - Patrol";
+    private const string AttackGroundActionName = "ACTION - Attack Ground";
     private const string ExploreActionName = "ACTION - Explore";
     private const string BehaviourActionName = "ACTION - Set Unit Behavior";
 
@@ -103,9 +104,15 @@ public partial class TerrainView
         }
 
         AddActionButton(1, 'x', (int)CommandType.Stop, StopActionName, GameText(6004, "Stop"), 24079, -1f);
-        AddActionButton(2, 'o', (int)CommandType.AttackMove, AttackMoveActionName, GameText(7494, "Attack-Move"), 24081, _orderMode == CommandType.AttackMove ? 1f : -1f);
+        AddActionButton(2, 'o', (int)CommandType.AttackMove, AttackMoveActionName, GameText(7494, "Attack-Move"), 24275, _orderMode == CommandType.AttackMove ? 1f : -1f);
         AddActionButton(3, 'o', (int)CommandType.Patrol, PatrolActionName, GameText(6019, "Patrol"), 24077, _orderMode == CommandType.Patrol ? 1f : -1f);
         AddActionButton(4, 'e', (int)CommandType.Explore, ExploreActionName, GameText(6024, "Explore"), 24076, -1f);
+
+        // Attack Ground, for weapons whose shot bursts: "Order selected units to attack a point on the map."
+        if (Array.Exists(fighters, id => _world.CanAttackGround(id)))
+        {
+            AddActionButton(6, 'o', (int)CommandType.AttackGround, AttackGroundActionName, GameText(6007, "Attack Ground"), 24081, _orderMode == CommandType.AttackGround ? 1f : -1f);
+        }
 
         // Change Mode, named and pictured after what the unit becomes.
         int changer = Array.FindIndex(fighters, id => _world.GetOtherMode(_world.GetTypeId(id)) >= 0);
