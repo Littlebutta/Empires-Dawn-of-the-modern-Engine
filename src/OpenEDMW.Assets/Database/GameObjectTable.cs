@@ -110,6 +110,18 @@ public sealed record GameObject(
     /// <summary>+540: bombs a bomber drops on one pass (B-17 and Caproni 8, Heinkel 4, Lancaster 3, Katyusha 12 rockets).</summary>
     public int ShotsPerAttack { get; init; }
 
+    /// <summary>People this unit counts as toward the population limit (infantry 1, cavalry and tanks 2, the King Tiger 4).</summary>
+    public int PopulationCost { get; init; } = 1;
+
+    /// <summary>Seconds a unit with a magazine (rocket launchers, repeating crossbows) takes to refill it; 0 for none.</summary>
+    public float RefillSeconds { get; init; }
+
+    /// <summary>What kind of damage the unit deals: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile.</summary>
+    public int DamageType { get; init; }
+
+    /// <summary>Armour against shock, arrow, pierce and gun damage.</summary>
+    public IReadOnlyList<int> Armour { get; init; } = Array.Empty<int>();
+
     /// <summary>+128: probably the shortest range it can fire at, in tiles (2 or 3 for siege guns and artillery).</summary>
     public float MinimumRange { get; init; }
 
@@ -136,6 +148,10 @@ public static class GameObjectTable
     private const int BlastRadiusOffset = 144;
     private const int BlastEdgeOffset = 872;
     private const int ShotsPerAttackOffset = 540;
+    private const int PopulationCostOffset = 432;
+    private const int RefillOffset = 536;
+    private const int DamageTypeOffset = 192;
+    private const int ArmourOffset = 200;
     private const int MinimumRangeOffset = 128;
     private const int YieldKindOffset = 412;
     private const int YieldAmountOffset = 416;
@@ -205,6 +221,16 @@ public static class GameObjectTable
                 BlastRadius = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastRadiusOffset..])),
                 BlastEdgeShare = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastEdgeOffset..])),
                 ShotsPerAttack = BinaryPrimitives.ReadInt32LittleEndian(bytes[ShotsPerAttackOffset..]),
+                PopulationCost = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[PopulationCostOffset..]), 1, 20),
+                RefillSeconds = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[RefillOffset..])),
+                DamageType = BinaryPrimitives.ReadInt32LittleEndian(bytes[DamageTypeOffset..]),
+                Armour = new[]
+                {
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[ArmourOffset..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 4)..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 8)..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 12)..]),
+                },
                 MinimumRange = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[MinimumRangeOffset..])),
             });
         }

@@ -134,7 +134,7 @@ public partial class TerrainView
 
             foreach (Research research in offered)
             {
-                if (research.FromEpoch == fromEpoch && research.Effect is null && (research.Becomes is null || own is null || research.Becomes.Side == own.Side)
+                if (research.FromEpoch == fromEpoch && research.Effect is null && (research.Becomes is null || own is null || own.MayBecome(research.Becomes))
                     && !choices.Exists(other => other.Id == research.Id))
                 {
                     choices.Add(research);

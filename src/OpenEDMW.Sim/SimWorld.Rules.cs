@@ -294,7 +294,7 @@ public sealed partial class SimWorld
         {
             if (_alive[unit] && _owner[unit] == player && !_buildingTypes.ContainsKey(_typeId[unit]))
             {
-                people++;
+                people += _populationCost.TryGetValue(_typeId[unit], out int cost) ? cost : 1;
             }
         }
 
@@ -341,6 +341,27 @@ public sealed partial class SimWorld
     /// <summary>True when a player has room for one more person.</summary>
     public bool HasRoomForOneMore(int player) => GetPopulation(player) < GetPopulationCapacity(player);
 
+    private readonly SortedDictionary<int, int> _populationCost = new();
+
+    /// <summary>A unit type that counts as more than one person (cavalry and tanks 2, the heaviest tanks 3 or 4).</summary>
+    public void DefinePopulationCost(int typeId, int people)
+    {
+        if (people > 1)
+        {
+            _populationCost[typeId] = people;
+        }
+    }
+
+    /// <summary>People a unit type counts as toward the population limit.</summary>
+    public int GetPopulationCost(int typeId) => _populationCost.TryGetValue(typeId, out int cost) ? cost : 1;
+
+    /// <summary>True when a player has room for a unit of this type.</summary>
+    public bool HasRoomFor(int player, int typeId)
+    {
+        int room = GetPopulationCapacity(player);
+        return room == int.MaxValue || GetPopulation(player) + GetPopulationCost(typeId) <= room;
+    }
+
     /// <summary>Gathering speed of the variant, in percent: Action gathers faster (by a quarter, my guess).</summary>
     private int VariantGatherPercent => Rules.Variant == GameVariant.Action ? 125 : 100;
 
@@ -365,6 +386,13 @@ public sealed partial class SimWorld
         {
             mix(player);
             mix(since);
+        }
+
+        mix(_populationCost.Count);
+        foreach ((int type, int people) in _populationCost)
+        {
+            mix(type);
+            mix(people);
         }
 
         mix(_housing.Count);

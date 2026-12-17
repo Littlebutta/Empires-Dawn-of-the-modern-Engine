@@ -75,6 +75,21 @@ public sealed record SceneryModel(
     /// <summary>dbobjects +644: room for people it gives (10 for town centres and houses).</summary>
     public int Housing { get; init; }
 
+    /// <summary>People the unit counts as toward the population limit.</summary>
+    public int PopulationCost { get; init; } = 1;
+
+    /// <summary>Shots in the unit's magazine as the table gives them (0 for none), and seconds to refill it.</summary>
+    public int Magazine { get; init; }
+
+    /// <inheritdoc cref="Magazine"/>
+    public float RefillSeconds { get; init; }
+
+    /// <summary>Damage type dealt (0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile) and armour against the first four.</summary>
+    public int DamageType { get; init; }
+
+    /// <inheritdoc cref="DamageType"/>
+    public IReadOnlyList<int> Armour { get; init; } = Array.Empty<int>();
+
     /// <summary>True for aircraft, kites and balloons.</summary>
     public bool Flies { get; init; }
 

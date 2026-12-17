@@ -241,6 +241,7 @@ public partial class TerrainView
     /// <summary>Tells the simulation that a unit type's cannon must be aimed, and that its shells burst.</summary>
     private void DefineGunHandling(SimWorld world, int typeId, SceneryModel model)
     {
+        world.DefinePopulationCost(typeId, model.PopulationCost);
         if (!model.Flies && model.Speed > 0f && model.FamilyId != WarshipFamily
             && (HasPartOfKind(model.Model, MovingPart.Turret) || HasPartOfKind(model.Model, MovingPart.Wheel)))
         {
