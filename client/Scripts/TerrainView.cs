@@ -54,6 +54,9 @@ public sealed record SceneryModel(
     /// <summary>The citizen's farming animation (unit slot 6).</summary>
     public AnimationRange Farm { get; init; }
 
+    /// <summary>The swimming stroke of a soldier that swims (unit slot 6 of the SAS Operative: the body lies level, lifted to where the water is).</summary>
+    public AnimationRange Swim { get; init; }
+
     /// <summary>dbobjects +412: the resource it holds (2 food, 3 wood, 4 stone, 5 gold, 6 iron); 1 on mine shafts and drop-offs that take everything.</summary>
     public int YieldKind { get; init; }
 

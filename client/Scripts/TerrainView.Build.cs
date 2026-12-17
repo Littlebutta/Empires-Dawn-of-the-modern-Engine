@@ -1770,6 +1770,15 @@ public partial class TerrainView
             notes.Add($"blow {Percent(special.Second)}% to 100% by Power");
         }
 
+        if (special is not null && row.Contains("Swimming", StringComparison.OrdinalIgnoreCase) && special.Share > 0f && model.Speed > 0f)
+        {
+            // The SAS Operative "swims"; the Amphibious Tank "traverses both land and water". Both
+            // rows hold 0.6, read as the share of its speed a unit keeps in the water; the second
+            // number (1 for the man, 2 for the tank) is not used.
+            world.DefineSwimmer(type, Math.Clamp(Percent(special.Share), 1, 100));
+            notes.Add($"crosses water at {Percent(special.Share)}% of its speed");
+        }
+
         if (model.FinishingShare > 0f)
         {
             // The Koryo Hwarang: "able to kill an enemy in one blow if the enemy is below 50% health".

@@ -714,6 +714,7 @@ public partial class AssetBrowser : Control
                 AnimationRange forage = default;
                 AnimationRange hammer = default;
                 AnimationRange farm = default;
+                AnimationRange swim = default;
                 IReadOnlyList<string> attackSounds = Array.Empty<string>();
                 IReadOnlyList<string> moveSounds = Array.Empty<string>();
                 IReadOnlyList<UnitEffect> effects = Array.Empty<UnitEffect>();
@@ -741,6 +742,11 @@ public partial class AssetBrowser : Control
                         hammer = unit.Build;
                         farm = unit.Farm;
                     }
+                    else if (item.SpecialUnitRow > 0)
+                    {
+                        // Slot 6 is the citizen's farming; the SAS Operative has its swimming stroke there.
+                        swim = unit.Farm;
+                    }
                 }
                 else if (graphic.ModelPath.Length > 0)
                 {
@@ -759,6 +765,7 @@ public partial class AssetBrowser : Control
                         ReloadSeconds = item.ReloadSeconds,
                         ProjectileId = item.ProjectileId,
                         Farm = farm,
+                        Swim = swim,
                         YieldKind = item.YieldKind,
                         YieldAmount = item.YieldAmount,
                         CarryCapacity = item.CarryCapacity,
@@ -1587,6 +1594,11 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-formation"))
         {
             GD.Print(_terrainView.RunFormationTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-swim"))
+        {
+            GD.Print(_terrainView.RunSwimTest());
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-abilities"))

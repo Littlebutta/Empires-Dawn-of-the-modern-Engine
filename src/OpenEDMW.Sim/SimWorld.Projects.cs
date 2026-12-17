@@ -306,7 +306,7 @@ public sealed partial class SimWorld
                     }
                 }
 
-                Grid.OpenCells(opened);
+                OpenLand(opened);
                 return opened.Count > 0;
             }
 
@@ -363,7 +363,7 @@ public sealed partial class SimWorld
 
                 int node = AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(cellX, cellY), _prospectReach, _prospectAmount);
                 _prospected.Add(node);
-                Grid.BlockCells(new[] { (cellX, cellY) });
+                BlockLand(new[] { (cellX, cellY) });
                 return true;
             }
 
@@ -446,7 +446,7 @@ public sealed partial class SimWorld
             _planted.Add(AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(x, y), _treeReach, _treeAmount));
         }
 
-        Grid.BlockCells(cells);
+        BlockLand(cells);
         return cells.Count > 0;
     }
 

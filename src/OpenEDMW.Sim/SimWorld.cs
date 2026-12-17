@@ -1042,6 +1042,7 @@ public sealed partial class SimWorld
         MixSpecialState(Mix);
         MixAutoAbilities(Mix);
         MixFormations(Mix);
+        MixSwimmers(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1429,7 +1430,7 @@ public sealed partial class SimWorld
             int startY = _y[unit].FloorToInt();
             var waypoints = new List<FixVector2>();
             NavGrid grid = GridOf(unit);
-            int passMask = grid == Grid ? GatePassMask(_owner[unit]) : 0;
+            int passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
             if (!grid.CanEnter(startX, startY, passMask))
             {
                 if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
@@ -2093,7 +2094,7 @@ public sealed partial class SimWorld
         if (!_trapTypes.ContainsKey(type.TypeId))
         {
             // A trap lies flat on the ground: people walk over it (that is the point).
-            _heldCells[building] = Grid.BlockCells(cells);
+            _heldCells[building] = BlockLand(cells);
             HoldWaterCells(building, cells);
             StepAside(building, left, top, type.CellsWide, type.CellsDeep);
         }
@@ -3001,7 +3002,7 @@ public sealed partial class SimWorld
         int startY = _y[unit].FloorToInt();
         var waypoints = new List<FixVector2>();
         NavGrid grid = GridOf(unit);
-        int passMask = grid == Grid ? GatePassMask(_owner[unit]) : 0;
+        int passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
         if (!grid.CanEnter(startX, startY, passMask))
         {
             if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
@@ -3054,8 +3055,8 @@ public sealed partial class SimWorld
         }
 
         // Slopes slow a unit down; the ground under it at the start of the tick decides by how much.
-        int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) || IgnoresSlope(unit) ? NavGrid.FullSpeed : GridOf(unit).GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
-        Fix64 remaining = StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed);
+        int groundSpeed = IsFlying(unit) || _missileTargets.ContainsKey(unit) || IgnoresSlope(unit) ? NavGrid.FullSpeed : (IsSwimmer(unit) ? Grid : GridOf(unit)).GetSpeedPermille(_x[unit].FloorToInt(), _y[unit].FloorToInt());
+        Fix64 remaining = SwimStep(unit, StepOf(unit) * Fix64.FromRatio(groundSpeed, NavGrid.FullSpeed));
         if (!IsFlying(unit) && !_missileTargets.ContainsKey(unit))
         {
             FixVector2 next = waypoints[_waypointIndex[unit]];

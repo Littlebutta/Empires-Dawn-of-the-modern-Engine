@@ -440,7 +440,7 @@ public sealed partial class SimWorld
     /// <summary>What follows a death: Bondservants, Reissue Equipment, crews and the Garde Nationale.</summary>
     private void OnKilled(int unit)
     {
-        ReleaseWallCells(unit);
+        ReleaseHeldCells(unit);
         RememberFallen(unit);
         OnWonderOwnerLost(unit);
         int killer = _hitter;

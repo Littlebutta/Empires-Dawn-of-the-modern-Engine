@@ -141,27 +141,35 @@ public partial class SimWorld
 
         foreach ((int x, int y) in cells)
         {
-            Grid.SetGate(x, y, _owner[unit]);
+            SetLandGate(x, y, _owner[unit]);
         }
     }
 
-    /// <summary>A wall section or gate that is destroyed frees its ground.</summary>
-    private void ReleaseWallCells(int unit)
+    /// <summary>
+    /// A building that is destroyed frees its ground: a wall section or gate at once, and any
+    /// other building too, so that people can walk and build where it stood; a dock frees the
+    /// water under it for ships.
+    /// </summary>
+    private void ReleaseHeldCells(int unit)
     {
-        if (!_wallTypes.Contains(_typeId[unit]) && !_gateTypes.Contains(_typeId[unit]))
-        {
-            return;
-        }
-
         _risingGates.Remove(unit);
         if (_heldCells.Remove(unit, out List<(int X, int Y)>? cells))
         {
-            foreach ((int x, int y) in cells)
+            if (_gateTypes.Contains(_typeId[unit]))
             {
-                Grid.SetGate(x, y, -1);
+                foreach ((int x, int y) in cells)
+                {
+                    SetLandGate(x, y, -1);
+                }
             }
 
-            Grid.OpenCells(cells);
+            OpenLand(cells);
+        }
+
+        if (_heldWaterCells.Remove(unit, out List<(int X, int Y)>? wet) && _waterGrid is not null)
+        {
+            _waterGrid.OpenCells(wet);
+            _shoreGrid?.OpenCells(wet);
         }
     }
 

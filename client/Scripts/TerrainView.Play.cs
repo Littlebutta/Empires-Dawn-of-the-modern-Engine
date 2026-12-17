@@ -1784,6 +1784,16 @@ public partial class TerrainView
 
             SceneryModel model = unit.Group.Model;
             AnimationRange action = default;
+            bool swimming = _world.IsSwimming(id) && IsUsable(model.Swim, model);
+            if (swimming)
+            {
+                // Afloat a swimmer keeps to its stroke, under way or treading water.
+                unit.AnimationTime += delta;
+                ShowAnimation(unit, model.Swim, unit.AnimationTime);
+                PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
+                continue;
+            }
+
             if (moving)
             {
                 // Citizens walk differently with a load on their back.
@@ -1891,6 +1901,12 @@ public partial class TerrainView
     /// <summary>How much of a submarine's height lies under the water while it runs submerged.</summary>
     private const float SubmergedShare = 0.75f;
 
+    /// <summary>How much of a standing swimmer's height is under the water while he swims (his stroke is drawn about that high off the ground).</summary>
+    private const float SwimmerSunkShare = 0.65f;
+
+    /// <summary>How much of an amphibious vehicle's height is under the water while it floats.</summary>
+    private const float FloatingHullSunkShare = 0.35f;
+
     /// <summary>How fast a fighter on foot turns, in radians per second (a half turn in about 0.6 s).</summary>
     private const float FighterTurnRate = 5f;
 
@@ -1909,6 +1925,19 @@ public partial class TerrainView
                 : (TryGroundBox(_playUnits[id], out _, out Vector3 top) ? top.Y : 0.5f * GridSpacing) * SubmergedShare;
             float sunk = _altitude.TryGetValue(id, out float was) ? was : -depth;
             sunk = Mathf.MoveToward(sunk, -depth, GridSpacing * 0.5f * delta);
+            _altitude[id] = sunk;
+            return ground + sunk;
+        }
+
+        if (_world is not null && _world.IsSwimmer(id))
+        {
+            // Afloat a swimmer lies low in the water: a man with a swimming stroke (drawn level,
+            // at chest height) by most of his height, a vehicle by a third of its hull. It
+            // settles in and climbs out over a moment instead of dropping at the water's edge.
+            float tall = TryGroundBox(_playUnits[id], out _, out Vector3 top) ? top.Y : 0.5f * GridSpacing;
+            float depth = !_world.IsSwimming(id) ? 0f : tall * (IsUsable(_playUnits[id].Group.Model.Swim, _playUnits[id].Group.Model) ? SwimmerSunkShare : FloatingHullSunkShare);
+            float sunk = _altitude.TryGetValue(id, out float was) ? was : -depth;
+            sunk = Mathf.MoveToward(sunk, -depth, GridSpacing * 1.5f * delta);
             _altitude[id] = sunk;
             return ground + sunk;
         }

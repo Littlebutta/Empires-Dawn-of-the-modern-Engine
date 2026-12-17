@@ -347,7 +347,12 @@ public sealed partial class SimWorld
     {
         if (_waterGrid is not null && _shoreTypes.Contains(_typeId[building]))
         {
-            _heldWaterCells[building] = _waterGrid.BlockCells(cells);
+            List<(int X, int Y)> held = _waterGrid.BlockCells(cells);
+            _heldWaterCells[building] = held;
+            if (held.Count > 0)
+            {
+                _shoreGrid?.BlockCells(held);
+            }
         }
     }
 

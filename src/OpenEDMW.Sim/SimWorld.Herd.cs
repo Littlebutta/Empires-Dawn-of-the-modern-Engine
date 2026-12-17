@@ -304,6 +304,12 @@ public sealed partial class SimWorld
             return _waterGrid;
         }
 
+        if (_swimmerTypes.Count > 0 && _shoreGrid is not null && _swimmerTypes.ContainsKey(_typeId[unit]))
+        {
+            // Swimmers and amphibious vehicles: land and water alike.
+            return _shoreGrid;
+        }
+
         if (_herdAnimals.Count == 0 || !_herdAnimals.TryGetValue(_typeId[unit], out HerdAnimal? animal))
         {
             return Grid;

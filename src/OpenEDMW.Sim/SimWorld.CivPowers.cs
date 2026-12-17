@@ -56,7 +56,7 @@ public sealed partial class SimWorld
 
         if (_heldCells.Remove(site, out List<(int X, int Y)>? cells))
         {
-            Grid.OpenCells(cells);
+            OpenLand(cells);
         }
 
         _radius[site] = Fix64.Zero;
