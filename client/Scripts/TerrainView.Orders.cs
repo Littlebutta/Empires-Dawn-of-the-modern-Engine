@@ -207,6 +207,48 @@ public partial class TerrainView
             && made.Exists(item => !_buildingFootprints.ContainsKey(item.TypeId));
     }
 
+    /// <summary>The selected armed buildings (towers, forts, ships at anchor are not buildings) that can hurt a unit.</summary>
+    private List<int> TowersThatCanHit(int target)
+    {
+        var towers = new List<int>();
+        if (_world is null || !_world.IsAlive(target))
+        {
+            return towers;
+        }
+
+        foreach (int id in _selected)
+        {
+            int owner = _world.GetOwner(id);
+            if (_playUnits[id].Building && _world.IsAlive(id) && (_humanPlayer < 0 || owner == _humanPlayer)
+                && _world.GetAttackDamage(id) > 0 && owner != _world.GetOwner(target) && !_world.AreAllies(owner, _world.GetOwner(target))
+                && _world.CanHarm(id, target))
+            {
+                towers.Add(id);
+            }
+        }
+
+        return towers;
+    }
+
+    /// <summary>
+    /// Sends the selected towers at an enemy the player picked (Devin: "allow towers to
+    /// selectively attack enemy units"): they shoot it while it is in range, before anything
+    /// else. False when none of them can hurt it.
+    /// </summary>
+    private bool OrderTowersToAttack(int target)
+    {
+        List<int> towers = TowersThatCanHit(target);
+        if (_world is null || towers.Count == 0)
+        {
+            return false;
+        }
+
+        int owner = _world.GetOwner(towers[0]);
+        Issue(new PlayerCommand(_world.Tick + 1, owner, CommandType.Attack, towers.ToArray(), _world.GetPosition(target), target));
+        Sounds?.Play("game-rally point");
+        return true;
+    }
+
     /// <summary>Gives the selected buildings a rally point: the units they train walk there.</summary>
     private void OrderRally(Vector2 tile, float lift = 0f)
     {

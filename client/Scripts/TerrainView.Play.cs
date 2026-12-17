@@ -2744,7 +2744,11 @@ void fragment() {
                 // top of it, to show that the point is the thing and not the ground under it.
                 int onUnit = PickUnit(button.Position, ownOnly: false);
                 int onNode = onUnit >= 0 ? -1 : PickNode(button.Position);
-                if (onUnit >= 0)
+                if (onUnit >= 0 && OrderTowersToAttack(onUnit))
+                {
+                    // Towers (and other armed buildings) fire at the enemy the player picks.
+                }
+                else if (onUnit >= 0)
                 {
                     OrderRally(_playUnits[onUnit].Current, TopOf(_playUnits[onUnit].Group));
                 }

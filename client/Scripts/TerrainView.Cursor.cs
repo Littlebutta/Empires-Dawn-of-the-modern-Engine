@@ -121,7 +121,13 @@ public partial class TerrainView
             // The flag only where a right-click would set a rally point: a building that trains
             // units, with the mouse over open ground rather than over a unit or building.
             Vector2 at = GetLocalMousePosition();
-            return _selected.Exists(TrainsUnits) && PickUnit(at, ownOnly: false) < 0
+            int pointed = PickUnit(at, ownOnly: false);
+            if (pointed >= 0 && TowersThatCanHit(pointed).Count > 0)
+            {
+                return "cur_xpointerattack";
+            }
+
+            return _selected.Exists(TrainsUnits) && pointed < 0
                 ? "cur_xpointerrallyflag"
                 : PlainPointer;
         }
