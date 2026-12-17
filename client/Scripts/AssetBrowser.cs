@@ -1608,6 +1608,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunEnigmaTest(GetArgument("--play-enigma=") == "economy"));
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-leftovers"))
+        {
+            GD.Print(_terrainView.RunLeftoverTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-climb"))
         {
             GD.Print(_terrainView.RunClimbTest());

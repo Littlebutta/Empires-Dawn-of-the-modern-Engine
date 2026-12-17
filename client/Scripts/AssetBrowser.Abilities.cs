@@ -40,6 +40,17 @@ public partial class AssetBrowser
             : null;
     }
 
+    /// <summary>
+    /// The leftover an object lays where it is destroyed or used up: the object it names at +820
+    /// when that one is a look only (no attack, no lifetime, no sight): building rubble, a tree
+    /// stump, a mine's rubble. 0 for none.
+    /// </summary>
+    private int FindLeftover(int objectId) =>
+        _objectsById is not null && _objectsById.TryGetValue(objectId, out GameObject? item) && item.LandingObjectId > 0
+        && _objectsById.TryGetValue(item.LandingObjectId, out GameObject? left) && left.Attack <= 0 && left.LifetimeMilliseconds <= 0 && left.LineOfSight <= 0f
+            ? left.Id
+            : 0;
+
     /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>
     private Calamity? FindCalamity(string namePrefix)
     {

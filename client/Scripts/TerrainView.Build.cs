@@ -886,6 +886,12 @@ public partial class TerrainView
     /// <summary>Gives a building that the simulation has just started a body in the view.</summary>
     private void AddBuiltBuilding(int id, PlacedGroup group, Vector2 at)
     {
+        if (_world is not null && _buildingFootprints.TryGetValue(_world.GetTypeId(id), out (int Wide, int Deep) ground))
+        {
+            // Rubble and stumps on its ground are cleared away.
+            ClearLeftoversUnder(at, (Math.Max(ground.Wide, ground.Deep) * 0.5f) + 0.5f);
+        }
+
         if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
         {
             _itemCounts.Add((group, group.Items.Count));
@@ -1187,6 +1193,7 @@ public partial class TerrainView
         }
 
         _runtimeNodes.Clear();
+        ResetLeftovers();
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();

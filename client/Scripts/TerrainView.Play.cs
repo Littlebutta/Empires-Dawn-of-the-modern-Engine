@@ -1099,6 +1099,13 @@ public partial class TerrainView
                 _nodeShown[node] = false;
                 FellTree(node);
                 (PlacedGroup group, int index) = _nodeObjects[node];
+                if (index >= 0 && index < group.Items.Count)
+                {
+                    // A stump, or the rubble of a worked-out mine, is left in its place.
+                    FixVector2 spot = _world.GetNodePosition(node);
+                    LayLeftover(group.Items[index].TypeId, new Vector2(spot.X.ToFloat(), spot.Y.ToFloat()), group.Items[index].Angle);
+                }
+
                 foreach ((MultiMesh instances, _) in group.Parts)
                 {
                     instances.SetInstanceTransform(index, hidden);

@@ -229,6 +229,12 @@ public partial class TerrainView
     /// <summary>A destroyed building disappears from the map.</summary>
     private void RemoveBuilding(PlayUnit unit, int id)
     {
+        if (_world is not null && !_world.HasLeftMap(id))
+        {
+            // Its rubble stays where it stood.
+            LayLeftover(_world.GetTypeId(id), unit.Current, unit.Yaw);
+        }
+
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
         foreach ((MultiMesh instances, _) in unit.Group.Parts)
         {
