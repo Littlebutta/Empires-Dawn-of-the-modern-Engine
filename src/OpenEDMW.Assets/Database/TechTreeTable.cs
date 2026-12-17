@@ -103,6 +103,19 @@ public sealed record TechEntry(
     /// only set on projects.
     /// </summary>
     public int UsesPerPurchase { get; init; }
+
+    /// <summary>
+    /// +148: the <see cref="Key"/> of the entry a player must have first (a Tank Factory needs
+    /// the Barracks, a Highlander the Armory); 0 for none. Many entries name only their own
+    /// civilization here.
+    /// </summary>
+    public int PrerequisiteKey { get; init; }
+
+    /// <summary>
+    /// +284..+304: every object an upgrade turns into <see cref="UpgradeTo"/> (up to six; the
+    /// first is <see cref="UpgradeFrom"/>). Empty for entries that are not upgrades.
+    /// </summary>
+    public IReadOnlyList<int> UpgradeSources { get; init; } = Array.Empty<int>();
 }
 
 /// <summary>
@@ -134,6 +147,8 @@ public static class TechTreeTable
     private const int UpgradeToOffset = 308;
     private const int HelpStringOffset = 240;
     private const int UsesOffset = 212;
+    private const int PrerequisiteOffset = 148;
+    private const int UpgradeSourceCount = 6;
     private const int MaxListLength = 4096;
 
     /// <summary>Reads every entry in file order.</summary>
@@ -185,6 +200,8 @@ public static class TechTreeTable
                     UpgradeTo = BinaryPrimitives.ReadInt32LittleEndian(record[UpgradeToOffset..]),
                     UsesPerPurchase = BinaryPrimitives.ReadInt32LittleEndian(record[UsesOffset..]),
                     HelpStringId = BinaryPrimitives.ReadInt32LittleEndian(record[HelpStringOffset..]),
+                    PrerequisiteKey = BinaryPrimitives.ReadInt32LittleEndian(record[PrerequisiteOffset..]),
+                    UpgradeSources = ReadSources(record),
                 });
             }
 
@@ -192,6 +209,21 @@ public static class TechTreeTable
         }
 
         return entries;
+    }
+
+    private static int[] ReadSources(ReadOnlySpan<byte> record)
+    {
+        var sources = new List<int>(UpgradeSourceCount);
+        for (int i = 0; i < UpgradeSourceCount; i++)
+        {
+            int id = BinaryPrimitives.ReadInt32LittleEndian(record[(UpgradeFromOffset + (i * 4))..]);
+            if (id > 0 && !sources.Contains(id))
+            {
+                sources.Add(id);
+            }
+        }
+
+        return sources.ToArray();
     }
 
     private static int[] ReadList(ReadOnlySpan<byte> data, ref int position)

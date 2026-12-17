@@ -114,10 +114,36 @@ public class ScenarioTests
         Assert.Throws<InvalidDataException>(() => TechTreeTable.Read(stream.ToArray().AsSpan(0, 500)));
     }
 
+    [Fact]
+    public void TechTreeTable_reads_the_prerequisite_and_every_upgrade_source()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(1);
+        WriteTechEntry(writer, "Epoch WW2", 12, 2, -1, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>());
+        WriteTechEntry(
+            writer, "UP-Fleet Upgrade 3 (ENG)", 900, 7, 0, 0, 0, 0, 100, 30000, Array.Empty<int>(), Array.Empty<int>(),
+            prerequisite: 4321, sources: new[] { 828, 831, 828, 0, 0, 0 });
+
+        TechEntry upgrade = TechTreeTable.Read(stream.ToArray())[1];
+
+        Assert.Equal(4321, upgrade.PrerequisiteKey);
+        Assert.Equal(828, upgrade.UpgradeFrom);
+        // Empty slots and repeats are left out.
+        Assert.Equal(new[] { 828, 831 }, upgrade.UpgradeSources);
+    }
+
     private static void WriteTechEntry(
-        BinaryWriter writer, string name, int id, int kind, int objectId, int wood, int stone, int food, int gold, int time, int[] builtBy, int[] extra)
+        BinaryWriter writer, string name, int id, int kind, int objectId, int wood, int stone, int food, int gold, int time, int[] builtBy, int[] extra,
+        int prerequisite = 0, int[]? sources = null)
     {
         var record = new byte[436];
+        BitConverter.TryWriteBytes(record.AsSpan(148), prerequisite);
+        for (int i = 0; sources is not null && i < sources.Length; i++)
+        {
+            BitConverter.TryWriteBytes(record.AsSpan(284 + (i * 4)), sources[i]);
+        }
+
         Encoding.Latin1.GetBytes(name, record);
         BitConverter.TryWriteBytes(record.AsSpan(100), id);
         BitConverter.TryWriteBytes(record.AsSpan(124), wood);

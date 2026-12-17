@@ -154,4 +154,42 @@ public class RulesTests
         Assert.False(world.IsDefeated(3));
         Assert.False(world.IsOver);
     }
+
+    [Fact]
+    public void A_type_that_needs_a_building_waits_until_one_is_finished()
+    {
+        SimWorld world = World(out int hall);
+        world.DefineRequiredBuilding(Worker, House);
+        world.Step();
+        Assert.Equal(House, world.GetRequiredBuilding(Worker));
+        Assert.True(world.IsTypeOnOffer(1, Worker));
+        Assert.False(world.IsTypeAvailable(1, Worker));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, Worker));
+        world.Step();
+        Assert.Equal(0, world.GetTrainQueueLength(hall));
+
+        // Another player's house does not count, and neither does a house still going up.
+        world.SpawnUnit(2, House, NavGrid.CellCenter(25, 25), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        world.Step();
+        Assert.False(world.IsTypeAvailable(1, Worker));
+
+        int house = world.SpawnUnit(1, House, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        world.Step();
+        Assert.True(world.IsTypeAvailable(1, Worker));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Train, new[] { hall }, FixVector2.Zero, Worker));
+        world.Step();
+        Assert.Equal(1, world.GetTrainQueueLength(hall));
+
+        // Losing the house locks the type again.
+        int raider = world.SpawnUnit(2, Worker, NavGrid.CellCenter(7, 5), Fix64.Zero, new UnitStats(400, 100, Fix64.FromInt(3), Fix64.FromInt(4), 5));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Attack, new[] { raider }, default, house));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 6 && world.IsAlive(house); tick++)
+        {
+            world.Step();
+        }
+
+        world.Step();
+        Assert.False(world.IsAlive(house));
+        Assert.False(world.IsTypeAvailable(1, Worker));
+    }
 }

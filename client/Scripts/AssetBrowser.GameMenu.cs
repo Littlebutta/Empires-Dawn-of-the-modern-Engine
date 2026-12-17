@@ -487,10 +487,41 @@ public partial class AssetBrowser
             {
                 Help = HelpOf(entry),
                 IsWall = entry.Kind == TechKind.Wall,
+                RequiredTypeId = RequiredBuildingOf(entry),
             });
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// The building an entry waits for: its prerequisite key (+148) when that names an object
+    /// entry, as a Tank Factory's names its nation's Barracks. 0 when it waits for none, or for
+    /// an upgrade or a nation power (those are handled as unlocks).
+    /// </summary>
+    private int RequiredBuildingOf(TechEntry entry)
+    {
+        if (entry.PrerequisiteKey <= 0)
+        {
+            return 0;
+        }
+
+        _techByKey ??= TechEntries().GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.ToList());
+        if (!_techByKey.TryGetValue(entry.PrerequisiteKey, out List<TechEntry>? needed))
+        {
+            return 0;
+        }
+
+        foreach (TechEntry item in needed)
+        {
+            if (item.Kind == TechKind.Object && item.ObjectId > 0 && item.ObjectId != entry.ObjectId
+                && item.Name.StartsWith("b ", StringComparison.Ordinal))
+            {
+                return item.ObjectId;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>
@@ -789,9 +820,13 @@ public partial class AssetBrowser
         _techByKey ??= TechEntries().GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.ToList());
         var conversions = new Dictionary<int, int>();
         var unlocks = new List<int>();
-        if (entry.UpgradeFrom > 0 && entry.UpgradeTo > 0)
+        // Up to six old types turn into the new one ("Fleet Upgrade 3" takes two kinds of ship).
+        if (entry.UpgradeTo > 0)
         {
-            conversions[entry.UpgradeFrom] = entry.UpgradeTo;
+            foreach (int source in entry.UpgradeSources)
+            {
+                conversions[source] = entry.UpgradeTo;
+            }
         }
 
         foreach (int key in entry.ExtraValues)
@@ -805,7 +840,10 @@ public partial class AssetBrowser
             {
                 if (part.Kind == TechKind.Upgrade && part.UpgradeFrom > 0 && part.UpgradeTo > 0)
                 {
-                    conversions[part.UpgradeFrom] = part.UpgradeTo;
+                    foreach (int source in part.UpgradeSources)
+                    {
+                        conversions[source] = part.UpgradeTo;
+                    }
                 }
                 else if (part.Kind is TechKind.Object or TechKind.Wall && part.ObjectId > 0)
                 {

@@ -22,6 +22,12 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
 
     /// <summary>True for a wall section (the technology table's wall entries), which is put down as a line.</summary>
     public bool IsWall { get; init; }
+
+    /// <summary>
+    /// The building type that must stand before this can be made (the technology table's
+    /// prerequisite, +148): a Barracks for a Tank Factory, an Armory for special units. 0 for none.
+    /// </summary>
+    public int RequiredTypeId { get; init; }
 }
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
@@ -754,6 +760,22 @@ public partial class TerrainView
             list.Add(item);
         }
 
+        // Prerequisites last, once every type is known: one that names a building nobody can
+        // put up would lock its unit for good, so those are left out.
+        int gated = 0;
+        foreach (List<Production> list in _makes.Values)
+        {
+            foreach (Production item in list)
+            {
+                if (item.RequiredTypeId > 0 && item.RequiredTypeId != item.TypeId && _buildingFootprints.ContainsKey(item.RequiredTypeId))
+                {
+                    world.DefineRequiredBuilding(item.TypeId, item.RequiredTypeId);
+                    gated++;
+                }
+            }
+        }
+
+        GD.Print($"Prerequisites: {gated} types wait for a building");
         if (_handMade.Count > 0)
         {
             GD.Print($"Siege Craft: citizens make {string.Join(", ", _handMade.ConvertAll(id => _typeNames.GetValueOrDefault(id, id.ToString())))}");
@@ -1222,11 +1244,13 @@ public partial class TerrainView
         {
             // A commoner of China makes its siege weapons the way a building trains units.
             bool trains = gestates || _handMade.Contains(item.TypeId);
-            if (!_world.IsTypeAvailable(_humanPlayer, item.TypeId))
+            if (!_world.IsTypeOnOffer(_humanPlayer, item.TypeId))
             {
                 continue;
             }
 
+            // Still waiting for a building: the button shows, greyed, and says what it needs.
+            bool locked = !_world.HasRequiredBuilding(_humanPlayer, item.TypeId);
             int slot = item.Slot > 0 ? item.Slot : 1;
             while (!used.Add(slot))
             {
@@ -1243,8 +1267,11 @@ public partial class TerrainView
             }
 
             _hudButtons.Add(new HudButton(
-                slot, item.Icon, item.Name, $"{(IsGestator(first) ? "Gestate" : building ? "Train" : trains ? "Make" : "Build")} {item.Name} ({CostText(item.Cost)})",
-                CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
+                slot, item.Icon, item.Name,
+                locked
+                    ? $"{item.Name}: requires {_typeNames.GetValueOrDefault(_world.GetRequiredBuilding(item.TypeId), "another building")}"
+                    : $"{(IsGestator(first) ? "Gestate" : building ? "Train" : trains ? "Make" : "Build")} {item.Name} ({CostText(item.Cost)})",
+                !locked && CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
                 trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,

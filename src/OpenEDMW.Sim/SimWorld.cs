@@ -271,7 +271,13 @@ public sealed partial class SimWorld
     public int GetResearchInProgress(int unitId) => _trainQueue[unitId].Count > 0 && _trainQueue[unitId][0] < 0 ? -_trainQueue[unitId][0] : 0;
 
     /// <summary>True when a player may train or build a type in their present epoch.</summary>
-    public bool IsTypeAvailable(int player, int typeId) =>
+    public bool IsTypeAvailable(int player, int typeId) => IsTypeOnOffer(player, typeId) && HasRequiredBuilding(player, typeId);
+
+    /// <summary>
+    /// True when a type belongs to the player's present epoch and no upgrade keeps it back;
+    /// it may still wait for a building (<see cref="HasRequiredBuilding"/>).
+    /// </summary>
+    public bool IsTypeOnOffer(int player, int typeId) =>
         (!_typeEpochs.TryGetValue(typeId, out (int First, int Last) epochs) || (GetEpoch(player) >= epochs.First && GetEpoch(player) <= epochs.Last))
         && IsTypeUnlocked(player, typeId);
 
@@ -826,6 +832,7 @@ public sealed partial class SimWorld
     public void Step()
     {
         TopUpCheaters();
+        StepPrerequisites();
         RunCommands();
         StepAircraft();
         StepQueuedOrders();
