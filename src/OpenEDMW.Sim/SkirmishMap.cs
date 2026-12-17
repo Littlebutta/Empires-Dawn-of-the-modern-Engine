@@ -316,14 +316,14 @@ public sealed partial class SkirmishMap
     /// island. Other map types ignore it.
     /// </param>
     /// <param name="actionStart">True for an Action game: 20 citizens and a scout each instead of 5 citizens.</param>
-    /// <param name="winter">True makes the map a winter map whatever the seed rolls (looks only).</param>
-    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false, IReadOnlyList<int>? teams = null, bool actionStart = false, bool winter = false)
+    /// <param name="biome">The land the lobby asked for; Random lets the seed choose (looks only).</param>
+    public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false, IReadOnlyList<int>? teams = null, bool actionStart = false, MapBiome biome = MapBiome.Random)
     {
         players = Math.Clamp(players, MinPlayers, MaxPlayers);
         tiles = globe
             ? Math.Clamp(((Math.Max(tiles, SmallestSide(players)) + 7) / 8) * 8, MinTiles, MaxGlobeTiles)
             : Math.Clamp(Math.Max(tiles, SmallestSide(players)), MinTiles, MaxTiles);
-        var map = new SkirmishMap(tiles) { Type = type, Wraps = globe, ActionStart = actionStart, ForceWinter = winter };
+        var map = new SkirmishMap(tiles) { Type = type, Wraps = globe, ActionStart = actionStart, Biome = biome };
         var random = new SimRandom(seed);
         int hillSeed = random.Next(1 << 20);
         int sandSeed = random.Next(1 << 20);

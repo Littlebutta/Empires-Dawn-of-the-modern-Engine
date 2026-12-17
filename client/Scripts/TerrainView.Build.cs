@@ -612,8 +612,10 @@ public partial class TerrainView
 
                     items.Add(item);
                     _typeNames.TryAdd(item.TypeId, item.Name);
-                    if (gathers)
+                    if (gathers || model.FamilyId == CarrierFamily)
                     {
+                        // Citizens put up buildings; a carrier builds its own planes (Devin: it
+                        // had no buttons, so nothing could be bought or sent out from it).
                         waiting.Enqueue((item.TypeId, true));
                     }
 
@@ -798,6 +800,12 @@ public partial class TerrainView
             DefineMovingUnit(item, model, maker, gathers: false);
             _typeNames.TryAdd(item.TypeId, item.Name);
             _handMade.Add(item.TypeId);
+            if (model.Flies && _resolveScenery(maker) is { FamilyId: CarrierFamily })
+            {
+                // A carrier builds its own planes, keeps them in its hangar until they are sent
+                // out, and is an airbase only for them (Devin: other planes cannot land on it).
+                world.DefineAirbaseServes(maker, item.TypeId);
+            }
             if (!_makes.TryGetValue(maker, out List<Production>? list))
             {
                 list = new List<Production>();

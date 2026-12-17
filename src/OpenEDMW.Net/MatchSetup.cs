@@ -178,6 +178,7 @@ public sealed class MatchSetup
             }
 
             writer.WriteVarInt(Rules.DayCycleMinutes);
+            writer.WriteByte((byte)Rules.Biome);
         }
     }
 
@@ -248,7 +249,14 @@ public sealed class MatchSetup
             }
 
             int dayCycle = Math.Clamp(reader.ReadVarInt(), 0, 24 * 60);
-            setup.Rules = new MatchRules(start, end, population, variant, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, teams, dayCycle);
+            // A host from before the biome choice sends none: the seed then chooses, as it did.
+            var biome = reader.Remaining > 0 ? (MapBiome)reader.ReadByte() : MapBiome.Random;
+            if (!Enum.IsDefined(biome))
+            {
+                biome = MapBiome.Random;
+            }
+
+            setup.Rules = new MatchRules(start, end, population, variant, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, teams, dayCycle, biome);
         }
 
         return setup;
