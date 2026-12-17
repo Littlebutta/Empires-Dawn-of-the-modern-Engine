@@ -172,6 +172,7 @@ public sealed partial class SimWorld
             }
 
             _hitter = -1;
+            SeeWhereStruck(_typeId[missile], _owner[missile], target);
             _missileBursts.Add((_owner[missile], target, _typeId[missile]));
             _hitPoints[missile] = 0;
             _alive[missile] = false;

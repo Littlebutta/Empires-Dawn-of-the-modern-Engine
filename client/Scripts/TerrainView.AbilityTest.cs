@@ -360,6 +360,12 @@ public partial class TerrainView
         foreach ((int type, string note) in _specialNotes.OrderBy(pair => pair.Value.StartsWith("survivors", StringComparison.Ordinal) ? 1 : 0).ThenBy(pair => pair.Key))
         {
             bool dies = note.StartsWith("survivors", StringComparison.Ordinal);
+            if (note.StartsWith("sees", StringComparison.Ordinal))
+            {
+                // A missile that only looks at its crater has no duel to fight.
+                continue;
+            }
+
             if (!Shown(type) || _resolveScenery(type) is not { Speed: > 0f, Flies: false } piece || IsShipModel(piece) || _buildingFootprints.ContainsKey(type)
                 || dummyType < 0 || (dies && wrecks >= 3) || !Strip(false, out Vector2 corner))
             {
@@ -510,7 +516,16 @@ public partial class TerrainView
                     }
                 }
 
-                GD.Print($"Specials test: {note} at {seconds} s: own {mine}, enemy {theirs}{(came > 0 ? $", {came} came out beside it" : string.Empty)}");
+                string shots = string.Empty;
+                if (note.Contains("timed bomb", StringComparison.Ordinal))
+                {
+                    // The grenades it has thrown that lie waiting to go off, and those still in the air.
+                    int lying = _world.Projectiles.Count(shot => shot.Shooter == own && shot.Fused);
+                    int flying = _world.Projectiles.Count(shot => shot.Shooter == own && !shot.Fused);
+                    shots = $", {lying} lying, {flying} in the air, aiming at {_world.GetTarget(own)} (enemy {foe})";
+                }
+
+                GD.Print($"Specials test: {note} at {seconds} s: own {mine}, enemy {theirs}{shots}{(came > 0 ? $", {came} came out beside it" : string.Empty)}");
             }
 
             ReportAutoattack(seconds);

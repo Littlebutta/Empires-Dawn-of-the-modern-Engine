@@ -152,6 +152,16 @@ public sealed record GameObject(
     /// </summary>
     public int ExplosionId { get; init; }
 
+    /// <summary>
+    /// +820: the object that comes out where this one comes down or falls: the Korean grenade's
+    /// timed bomb, the V-2's and the atomic bomb's look at the crater ("V2 LOS death bomb"), the
+    /// caltrops' mine, a tree's stump, a building's rubble. 0 for none.
+    /// </summary>
+    public int LandingObjectId { get; init; }
+
+    /// <summary>+648: how long the object lasts once it is made, in milliseconds (5000 for the grenade's bomb, 20000 for the V-2's look); 0 for always. Reading it as milliseconds is ours.</summary>
+    public int LifetimeMilliseconds { get; init; }
+
     /// <summary>+744 (one byte): the object moves over land.</summary>
     public bool MovesOnLand { get; init; }
 
@@ -296,6 +306,8 @@ public static class GameObjectTable
                 FinishingShare = Share(BinaryPrimitives.ReadSingleLittleEndian(bytes[788..])),
                 SurvivorId = BinaryPrimitives.ReadInt32LittleEndian(bytes[968..]) is > 0 and < 100000 and var survivor ? survivor : 0,
                 ExplosionId = BinaryPrimitives.ReadInt32LittleEndian(bytes[912..]) is > 0 and < 100000 and var explosion ? explosion : 0,
+                LandingObjectId = BinaryPrimitives.ReadInt32LittleEndian(bytes[820..]) is > 0 and < 100000 and var landing ? landing : 0,
+                LifetimeMilliseconds = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[648..]), 0, 10_000_000),
                 MovesOnLand = bytes[744] == 1,
                 MovesOnWater = bytes[745] == 1,
                 CrossesCliffs = bytes[755] == 1,

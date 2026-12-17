@@ -100,6 +100,9 @@ public sealed partial class SimWorld
         unitId >= 0 && unitId < _typeId.Count && _buildingTypes.ContainsKey(_typeId[unitId]) && !_settlementTypes.ContainsKey(_typeId[unitId])
         && _garrisonRule.TryGetValue(_typeId[unitId], out GarrisonRiders rule) && rule == GarrisonRiders.Citizens;
 
+    /// <summary>True for a citizen in a house, or on its way to one, because of the Town Bell.</summary>
+    public bool IsSheltering(int unitId) => _bellJobs.ContainsKey(unitId);
+
     /// <summary>True while any of a player's citizens is in a house, or on its way to one, because of the Town Bell.</summary>
     public bool HasRungBell(int player)
     {

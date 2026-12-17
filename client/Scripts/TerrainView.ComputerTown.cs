@@ -1,0 +1,303 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using OpenEDMW.Sim;
+
+namespace OpenEDMW.Client;
+
+/// <summary>
+/// Two things a town does that computer players did not: ring the Town Bell when an enemy army
+/// is at the door and its own soldiers are too few (and send everyone back to work once the
+/// danger is gone), and spread out: a Settlement by good gold, stone or wood away from home,
+/// filled with six citizens so that it becomes a Town Centre, as the manual describes.
+/// </summary>
+public partial class TerrainView
+{
+    /// <summary>Enemy soldiers near home that make a computer player ring the bell when its own are fewer.</summary>
+    private const int BellThreat = 4;
+
+    /// <summary>Citizens a computer player has before it founds a first new town, and for each one after.</summary>
+    private const int CitizensPerTown = 20;
+
+    /// <summary>The most towns (Town Centres, Settlements and Capitols) a computer player keeps.</summary>
+    private const int MostComputerTowns = 4;
+
+    /// <summary>How near and how far from home a new town may be, and how far from any building already standing, in tiles.</summary>
+    private const float NearestTown = 16f;
+    private const float FarthestTown = 48f;
+    private const float TownGap = 14f;
+
+    /// <summary>The longest a computer player's citizens shelter before they go back to work, and how long it then waits before it rings again.</summary>
+    private const int BellTicks = 60 * SimWorld.TicksPerSecond;
+
+    /// <summary>When each computer player last rang the bell.</summary>
+    private readonly Dictionary<int, int> _bellRungAt = new();
+
+    /// <summary>For each settlement a computer player is filling, the citizens sent into it.</summary>
+    private readonly Dictionary<int, List<int>> _settlersSent = new();
+
+    /// <summary>The match clock, minutes and seconds, for the log.</summary>
+    private string ClockText()
+    {
+        int seconds = (_world?.Tick ?? 0) / SimWorld.TicksPerSecond;
+        return $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    /// <summary>A new match: no settlements are being filled.</summary>
+    private void ResetComputerTowns()
+    {
+        _settlersSent.Clear();
+        _bellRungAt.Clear();
+    }
+
+    /// <summary>
+    /// Rings the Town Bell when known enemy soldiers near home outnumber the player's own there by
+    /// <see cref="BellThreat"/> or more, and sends the citizens back to work when no enemy is near or
+    /// its soldiers there are as many as the enemy's, or after a minute at most (a town under siege
+    /// that hid for good would starve), not ringing again for another minute.
+    /// </summary>
+    private void ComputerBell(int player)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        Vector2? home = null;
+        bool houses = false;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) == player && _playUnits[id].Building && !_world.IsUnderConstruction(id))
+            {
+                home ??= _playUnits[id].Current;
+                houses |= _world.IsBellHouse(id);
+            }
+        }
+
+        if (home is null || !houses)
+        {
+            return;
+        }
+
+        int enemies = 0;
+        int guards = 0;
+        float reach = DefenceRange * DefenceRange;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsGatherer(id) || _world.IsStowed(id)
+                || _playUnits[id].Current.DistanceSquaredTo(home.Value) > reach)
+            {
+                continue;
+            }
+
+            if (_world.GetOwner(id) == player)
+            {
+                guards++;
+            }
+            else if (IsKnownEnemy(player, id) && _world.GetAttackDamage(id) > 0)
+            {
+                enemies++;
+            }
+        }
+
+        bool rung = _world.HasRungBell(player);
+        int since = _bellRungAt.TryGetValue(player, out int rangAt) ? _world.Tick - rangAt : int.MaxValue;
+        if (!rung && enemies >= BellThreat && enemies > guards && since > 2 * BellTicks)
+        {
+            _bellRungAt[player] = _world.Tick;
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.TownBell, Array.Empty<int>(), FixVector2.Zero, 1));
+            GD.Print($"Computer player {player} rings the Town Bell at {ClockText()}: {enemies} enemy soldiers near home against {guards}");
+        }
+        else if (rung && (enemies == 0 || guards >= enemies || since > BellTicks))
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.TownBell, Array.Empty<int>(), FixVector2.Zero, 0));
+            GD.Print($"Computer player {player} sends its citizens back to work at {ClockText()}");
+        }
+    }
+
+    /// <summary>
+    /// Fills the player's unfinished settlements with citizens, or founds a new one when the town
+    /// has grown enough. True when it gave a building order this turn.
+    /// </summary>
+    private bool ComputerExpand(int player, TrainCost reserve)
+    {
+        if (_world is null || _world.HasRungBell(player))
+        {
+            return false;
+        }
+
+        int towns = 0;
+        var buildings = new List<Vector2>();
+        Vector2? home = null;
+        var citizens = new List<int>();
+        List<Production>? can = null;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
+            {
+                continue;
+            }
+
+            if (_playUnits[id].Building)
+            {
+                if (_world.IsUnderConstruction(id))
+                {
+                    // One thing at a time: a building going up is finished first.
+                    return false;
+                }
+
+                buildings.Add(_playUnits[id].Current);
+                home ??= _playUnits[id].Current;
+                string name = _playUnits[id].Group.Model.Name;
+                if (_world.IsSettlement(id) || name.Contains("Town Center", StringComparison.OrdinalIgnoreCase) || name.Contains("Capitol", StringComparison.OrdinalIgnoreCase))
+                {
+                    towns++;
+                }
+
+                continue;
+            }
+
+            if (_world.IsGatherer(id) && !_world.IsStowed(id) && !_world.IsConstructing(id))
+            {
+                citizens.Add(id);
+                if (can is null && _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? makes) && makes.Count > 0)
+                {
+                    can = makes;
+                }
+            }
+        }
+
+        if (home is null)
+        {
+            return false;
+        }
+
+        // A settlement standing ready: six citizens go in (those nearest it), and it becomes a Town Centre.
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_world.IsAlive(id) || _world.GetOwner(id) != player || !_world.IsSettlement(id) || _world.IsUnderConstruction(id))
+            {
+                continue;
+            }
+
+            if (!_settlersSent.TryGetValue(id, out List<int>? sent))
+            {
+                sent = new List<int>();
+                _settlersSent[id] = sent;
+            }
+
+            sent.RemoveAll(unit => !_world.IsAlive(unit) || _world.IsStowed(unit) || !_world.IsMoving(unit));
+            int wanted = SimWorld.SettlementCitizens - _world.GetSettlers(id) - sent.Count;
+            Vector2 at = _playUnits[id].Current;
+            citizens.RemoveAll(sent.Contains);
+            citizens.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(at).CompareTo(_playUnits[b].Current.DistanceSquaredTo(at)));
+            var going = new List<int>();
+            foreach (int unit in citizens)
+            {
+                if (going.Count >= wanted)
+                {
+                    break;
+                }
+
+                if (_world.MayRide(unit, id))
+                {
+                    going.Add(unit);
+                }
+            }
+
+            if (going.Count > 0)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Board, going.ToArray(), FixVector2.Zero, id));
+                sent.AddRange(going);
+                GD.Print($"Computer player {player} sends {going.Count} citizens into its settlement at {ClockText()} ({_world.GetSettlers(id)} inside)");
+                return true;
+            }
+
+            // Not enough citizens left to fill it: nothing new is founded meanwhile.
+            return false;
+        }
+
+        if (can is null || towns >= MostComputerTowns || citizens.Count < CitizensPerTown * towns)
+        {
+            return false;
+        }
+
+        Production? settlement = can.Find(item => item.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
+        if (settlement is null || !CanPay(player, Add(settlement.Cost, reserve)))
+        {
+            return false;
+        }
+
+        // The richest seen gold, stone or wood away from home and from every building of anyone.
+        var others = new List<Vector2>();
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsAlive(id) && _playUnits[id].Building && _world.GetOwner(id) != player && IsKnownEnemy(player, id))
+            {
+                others.Add(_playUnits[id].Current);
+            }
+        }
+
+        int best = -1;
+        float bestScore = float.MaxValue;
+        for (int node = 0; node < _nodeObjects.Count; node++)
+        {
+            int amount = _world.GetNodeAmount(node);
+            ResourceKind kind = _world.GetNodeKind(node);
+            if (amount <= 0 || _world.IsWaterNode(node) || kind is not (ResourceKind.Gold or ResourceKind.Stone or ResourceKind.Wood))
+            {
+                continue;
+            }
+
+            FixVector2 spot = _world.GetNodePosition(node);
+            var at = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
+            float fromHome = at.DistanceTo(home.Value);
+            if (fromHome < NearestTown || fromHome > FarthestTown || !_world.IsTileExplored(player, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y))
+                || buildings.Exists(own => own.DistanceTo(at) < TownGap) || others.Exists(theirs => theirs.DistanceTo(at) < TownGap * 1.5f))
+            {
+                continue;
+            }
+
+            // Mines first, then the nearest.
+            float score = fromHome + (kind == ResourceKind.Wood ? 20f : 0f);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = node;
+            }
+        }
+
+        if (best < 0)
+        {
+            return false;
+        }
+
+        FixVector2 near = _world.GetNodePosition(best);
+        var centre = new Vector2(near.X.ToFloat(), near.Y.ToFloat());
+        Vector2 toward = (home.Value - centre).Normalized();
+        for (int ring = 3; ring <= 6; ring++)
+        {
+            for (int step = 0; step < 12; step++)
+            {
+                // Start on the side that faces home, so that the town stands between its people and the work.
+                float angle = Mathf.Atan2(toward.Y, toward.X) + ((step % 2 == 0 ? 1 : -1) * ((step + 1) / 2) * Mathf.Tau / 12f);
+                var spot = new FixVector2(
+                    Fix64.FromInt((int)MathF.Floor(centre.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
+                    Fix64.FromInt((int)MathF.Floor(centre.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
+                if (!_world.CanPlaceBuilding(settlement.TypeId, spot))
+                {
+                    continue;
+                }
+
+                var target = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
+                citizens.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(target).CompareTo(_playUnits[b].Current.DistanceSquaredTo(target)));
+                int[] builders = citizens.GetRange(0, Math.Min(3, citizens.Count)).ToArray();
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders, spot, settlement.TypeId));
+                GD.Print($"Computer player {player} founds a settlement by the {_world.GetNodeKind(best)} {target.DistanceTo(home.Value):0} tiles from home at {ClockText()} ({towns} towns, {citizens.Count} citizens)");
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

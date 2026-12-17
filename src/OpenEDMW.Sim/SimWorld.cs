@@ -938,6 +938,7 @@ public sealed partial class SimWorld
             Mix(shot.Target);
             Mix(shot.ArriveTick);
             Mix(shot.Damage);
+            Mix(shot.Fused ? 1 : 0);
         }
 
         MixProjectState(Mix);
@@ -1857,12 +1858,18 @@ public sealed partial class SimWorld
     private void LandProjectiles()
     {
         int kept = 0;
+        List<Projectile>? lying = null;
         for (int i = 0; i < _projectiles.Count; i++)
         {
             Projectile shot = _projectiles[i];
             if (shot.ArriveTick <= Tick)
             {
-                if (shot.TroopType > 0)
+                if (!shot.Fused && shot.TroopType == 0 && shot.Ability == 0 && _fusedShots.TryGetValue(shot.Type, out TimedFuse fuse))
+                {
+                    // A grenade with a timed fuse lies where it came down until it goes off.
+                    (lying ??= new List<Projectile>()).Add(LayFusedBomb(shot, fuse));
+                }
+                else if (shot.TroopType > 0)
                 {
                     // A paratrooper touches down.
                     LandTrooper(shot);
@@ -1900,6 +1907,10 @@ public sealed partial class SimWorld
         }
 
         _projectiles.RemoveRange(kept, _projectiles.Count - kept);
+        if (lying is not null)
+        {
+            _projectiles.AddRange(lying);
+        }
     }
 
     private int FindEnemyInSight(int unit)
