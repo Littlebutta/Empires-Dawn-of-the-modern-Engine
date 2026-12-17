@@ -75,6 +75,9 @@ public sealed record SceneryModel(
     /// <summary>dbobjects +644: room for people it gives (10 for town centres and houses).</summary>
     public int Housing { get; init; }
 
+    /// <summary>Put before every texture name of the model: empty, or one of <see cref="SnowArt"/>'s prefixes for a winter look.</summary>
+    public string TexturePrefix { get; init; } = string.Empty;
+
     /// <summary>People the unit counts as toward the population limit.</summary>
     public int PopulationCost { get; init; } = 1;
 
@@ -435,7 +438,7 @@ void fragment() {
                 ? new Color(set.Players[playerIndex].Red, set.Players[playerIndex].Green, set.Players[playerIndex].Blue)
                 : new Color(0.75f, 0.75f, 0.75f);
             var parts = new List<(ArrayMesh Mesh, Transform3D Local)>();
-            CollectParts(model.Model, 0, model.TextureName, textureLoader, null, teamColor, parts);
+            CollectParts(model.Model, 0, model.TextureName, LoaderFor(model, textureLoader), null, teamColor, parts);
             if (parts.Count == 0)
             {
                 continue;
@@ -541,6 +544,12 @@ void fragment() {
         _shotRoot = null;
         _shotNodes.Clear();
     }
+
+    /// <summary>The texture loader for a model: the plain one, or one that asks for the model's winter pictures.</summary>
+    private static Func<string, Texture2D?> LoaderFor(SceneryModel model, Func<string, Texture2D?> loader) =>
+        model.TexturePrefix.Length == 0
+            ? loader
+            : name => string.IsNullOrWhiteSpace(name) ? null : loader(model.TexturePrefix + name) ?? loader(name);
 
     private void CollectParts(
         CemModel model,
@@ -903,6 +912,11 @@ void fragment() {
         if (lower.Contains("cliff") || lower.Contains("xsp"))
         {
             return new Color(0.45f, 0.42f, 0.38f);
+        }
+
+        if (lower.StartsWith("snow ", StringComparison.Ordinal))
+        {
+            return new Color(0.6f, 0.63f, 0.68f);
         }
 
         if (lower.Contains("sand"))

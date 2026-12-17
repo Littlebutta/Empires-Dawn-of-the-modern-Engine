@@ -740,7 +740,12 @@ public partial class TerrainView : IHudSource
                 else
                 {
                     float shade = 0.75f + (0.35f * height / highest);
-                    color = new Color(0.27f * shade, 0.42f * shade, 0.2f * shade);
+                    int id = terrain.GetTerrainId(column, row);
+                    string ground = id < _terrainTypes.Count ? _terrainTypes[id].Name : string.Empty;
+                    Color land = ground.StartsWith("Snow ", StringComparison.Ordinal)
+                        ? new Color(0.8f, 0.83f, 0.88f)
+                        : ground.Contains("sand", StringComparison.OrdinalIgnoreCase) ? new Color(0.62f, 0.55f, 0.36f) : new Color(0.27f, 0.42f, 0.2f);
+                    color = new Color(land.R * shade, land.G * shade, land.B * shade);
                 }
 
                 // Rows run away from the viewer; the picture's first line is the far edge.

@@ -553,8 +553,8 @@ public partial class AssetBrowser
         }
 
         LoadSceneryTables();
-        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams, _terrainView.Rules.Variant == GameVariant.Action);
-        IReadOnlyList<TerrainType> types = TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable));
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams, _terrainView.Rules.Variant == GameVariant.Action, GetArgument("--winter") is not null);
+        var types = new List<TerrainType>(TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable)));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte cliff = grass;
         foreach (TerrainType terrainType in types)
@@ -572,6 +572,7 @@ public partial class AssetBrowser
 
 
         byte[] groundIds = GroundTypeIds(types, grass);
+        byte[] snowIds = SnowTypeIds(types, groundIds);
         byte grassShallows = FindTerrain(types, "Grass Shallows", groundIds[(int)MapGround.SandWet]);
         byte sandShallows = FindTerrain(types, "Sand Shallows", grassShallows);
 
@@ -583,12 +584,14 @@ public partial class AssetBrowser
             for (int column = 0; column < side; column++)
             {
                 heights[(row * side) + column] = map.GetHeight(column, row) / (float)SkirmishMap.HeightScale;
-                bool dry = map.GetClimate(column, row) is MapClimate.Dry or MapClimate.Desert;
+                MapClimate climateHere = map.GetClimate(column, row);
+                bool dry = climateHere is MapClimate.Dry or MapClimate.Desert;
                 ground[(row * side) + column] = map.GetGround(column, row) switch
                 {
                     // Painted ground is looks only, but cliffs must stay cliffs: the play rules read them.
                     _ when map.IsCliff(column, row) => cliff,
                     MapGround.Shallows => dry ? sandShallows : grassShallows,
+                    MapGround painted when climateHere == MapClimate.Snow => snowIds[(int)painted],
                     MapGround painted => groundIds[(int)painted],
                 };
             }
@@ -604,6 +607,22 @@ public partial class AssetBrowser
             List<int> found = FindObjects(item => item.FamilyId == TreeFamily && Array.Exists(kinds, kind => IsNumberedName(item.Name, kind)), 16);
             treesOf[climate] = found.Count > 0 ? found : trees;
         }
+
+        // Winter woods: firs and pines keep their needles under a dusting of snow, the broadleaf
+        // trees stand bare (the game's dead trees, frosted), about half and half.
+        List<int> needled = FindObjects(item => item.FamilyId == TreeFamily && Array.Exists(SnowNeedleTrees, kind => IsNumberedName(item.Name, kind)), 16);
+        List<int> bare = FindObjects(item => item.FamilyId == TreeFamily && IsNumberedName(item.Name, "Dead Tree"), 16);
+        var snowTrees = new List<int>();
+        for (int i = 0; i < Math.Max(needled.Count, bare.Count) * 2; i++)
+        {
+            List<int> from = i % 2 == 0 ? needled : bare;
+            if (from.Count > 0)
+            {
+                snowTrees.Add(from[(i / 2) % from.Count] + (i % 2 == 0 ? DustedTypeOffset : FrostedTypeOffset));
+            }
+        }
+
+        treesOf[MapClimate.Snow] = snowTrees.Count > 0 ? snowTrees : treesOf[MapClimate.Cold];
 
         var typeFor = new Dictionary<MapObjectKind, int>
         {
@@ -679,8 +698,25 @@ public partial class AssetBrowser
         // Small scenery: flowers, rocks, bushes, cacti, kelp. Looks only; nothing walks into it.
         var decorTypes = new Dictionary<MapDecorKind, List<int>>();
         int decorId = map.Objects.Count + 100000;
-        foreach (MapDecor decor in map.Decor)
+        foreach (MapDecor placedDecor in map.Decor)
         {
+            MapDecor decor = placedDecor;
+            bool snowy = map.GetClimate(Math.Clamp(decor.X16 / 16, 0, side - 1), Math.Clamp(decor.Y16 / 16, 0, side - 1)) == MapClimate.Snow;
+            if (snowy)
+            {
+                // Nothing flowers under snow and no starfish lie on a frozen shore: dry bushes
+                // stand where the flowers would, and the rest wears snow.
+                if (decor.Kind is MapDecorKind.Starfish or MapDecorKind.LilyPads)
+                {
+                    continue;
+                }
+
+                if (decor.Kind is MapDecorKind.Flower or MapDecorKind.WildFlower)
+                {
+                    decor = decor with { Kind = MapDecorKind.DryBush };
+                }
+            }
+
             if (!decorTypes.TryGetValue(decor.Kind, out List<int>? choices))
             {
                 string name = DecorNames[(int)decor.Kind];
@@ -696,7 +732,8 @@ public partial class AssetBrowser
             float x = decor.X16 / 16f;
             float y = decor.Y16 / 16f;
             float angle = (((decor.X16 * 73856093) ^ (decor.Y16 * 19349663)) & 1023) * (Mathf.Tau / 1024f);
-            placed.Add(new ScenarioObject(choices[decor.Variant % choices.Count], decorId++, x, y, GroundHeight(heights, side, x, y), angle, false, 0));
+            int decorType = choices[decor.Variant % choices.Count] + (snowy && decor.Kind < MapDecorKind.Kelp ? FrostedTypeOffset : 0);
+            placed.Add(new ScenarioObject(decorType, decorId++, x, y, GroundHeight(heights, side, x, y), angle, false, 0));
         }
 
         PlaceHerds(placed, herdStarts, heights, side, map.Objects.Count + 5000);
@@ -848,6 +885,47 @@ public partial class AssetBrowser
         (MapClimate.Desert, new[] { "Palm", "PalmTwo", "Double Palm", "Coconut Palm" }),
     };
 
+    /// <summary>The trees that keep their needles in the snow.</summary>
+    private static readonly string[] SnowNeedleTrees = { "Spruce", "Balsam Fir", "Pinyon Pine" };
+
+    /// <summary>
+    /// Adds a snow-covered twin of every land ground type to the terrain types (the game has no
+    /// snow ground: the twin's picture is made from the ground's own, see <see cref="SnowArt"/>)
+    /// and returns the twin's id for each painted ground. Water and cliffs keep their own type.
+    /// </summary>
+    private static byte[] SnowTypeIds(List<TerrainType> types, byte[] groundIds)
+    {
+        var ids = new byte[groundIds.Length];
+        var twinOf = new Dictionary<byte, byte>();
+        for (int i = 0; i < groundIds.Length; i++)
+        {
+            byte plain = groundIds[i];
+            var painted = (MapGround)i;
+            ids[i] = plain;
+            if (painted >= MapGround.Shallows || plain >= types.Count || types[plain].TextureName.Length == 0 || types[plain].IsCliff)
+            {
+                continue;
+            }
+
+            if (!twinOf.TryGetValue(plain, out byte twin))
+            {
+                if (types.Count > byte.MaxValue)
+                {
+                    continue;
+                }
+
+                twin = (byte)types.Count;
+                TerrainType source = types[plain];
+                types.Add(source with { Id = twin, Name = "Snow " + source.Name, TextureName = SnowArt.GroundPrefix + source.TextureName });
+                twinOf[plain] = twin;
+            }
+
+            ids[i] = twin;
+        }
+
+        return ids;
+    }
+
     /// <summary>The family of the game's small scenery objects ("Q Amb - ...").</summary>
     private const int DecorFamily = 35;
 
@@ -859,6 +937,14 @@ public partial class AssetBrowser
     {
         int dash = name.LastIndexOf(" - ", StringComparison.Ordinal);
         string rest = (dash >= 0 ? name[(dash + 3)..] : name).Trim();
+        // Trees are named "Res - Tree [Maple 3]": the kind is what stands in the brackets.
+        int open = rest.IndexOf('[');
+        int close = rest.LastIndexOf(']');
+        if (open >= 0 && close > open)
+        {
+            rest = rest[(open + 1)..close].Trim();
+        }
+
         if (!rest.StartsWith(kind, StringComparison.OrdinalIgnoreCase))
         {
             return false;
