@@ -892,6 +892,7 @@ public sealed partial class SimWorld
         LandProjectiles();
         StepStorms();
         StepAbilities();
+        StepAutoAbilities();
         StepUnitPower();
         StepAreaEffects();
         StepPowers();
@@ -1038,6 +1039,7 @@ public sealed partial class SimWorld
         MixAbilityState(Mix);
         MixGroundAttackState(Mix);
         MixSpecialState(Mix);
+        MixAutoAbilities(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1309,6 +1311,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.SelfDestruct:
                     RunSelfDestruct(command);
+                    break;
+                case CommandType.AutoAbility:
+                    RunAutoAbility(command);
                     break;
                 case CommandType.Replant:
                     if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId)

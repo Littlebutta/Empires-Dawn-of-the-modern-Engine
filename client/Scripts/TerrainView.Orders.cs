@@ -76,6 +76,17 @@ public partial class TerrainView
             return;
         }
 
+        if (key.Keycode == Key.F1)
+        {
+            // The first special action of what is selected.
+            if (UseFirstSpecialAction())
+            {
+                GetViewport().SetInputAsHandled();
+            }
+
+            return;
+        }
+
         int number = key.Keycode switch
         {
             >= Key.Key0 and <= Key.Key9 => (int)(key.Keycode - Key.Key0),

@@ -513,10 +513,87 @@ public partial class TerrainView
                 GD.Print($"Specials test: {note} at {seconds} s: own {mine}, enemy {theirs}{(came > 0 ? $", {came} came out beside it" : string.Empty)}");
             }
 
+            ReportAutoattack(seconds);
             if (_abilityTestStage == 2)
             {
                 _abilityTestTick = -1;
             }
         }
+    }
+
+    private readonly Dictionary<int, (int Ability, int Uses, string Name)> _autoLanes = new();
+
+    /// <summary>
+    /// At the first report every living caster's ability button is right-clicked, as a player
+    /// would for Autoattack; at the second, how many of them used the ability again unasked.
+    /// </summary>
+    private void ReportAutoattack(int seconds)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        int UsesOf(int caster, int ability)
+        {
+            int uses = 0;
+            foreach (SimWorld.AbilityUse use in _world.AbilityUses)
+            {
+                uses += use.Caster == caster && use.AbilityId == ability ? 1 : 0;
+            }
+
+            return uses;
+        }
+
+        if (_abilityTestStage == 1)
+        {
+            _autoLanes.Clear();
+            int clicked = 0;
+            int circles = 0;
+            var before = new List<int>(_selected);
+            foreach (AbilityLane lane in _abilityLanes)
+            {
+                if (lane.Caster < 0 || !_world.IsAlive(lane.Caster) || _world.GetOwner(lane.Caster) != _humanPlayer || !_world.GetAbilities(lane.Caster).Contains(lane.AbilityId))
+                {
+                    continue;
+                }
+
+                _selected.Clear();
+                _selected.Add(lane.Caster);
+                CollectHudButtons();
+                int button = _hudActions.FindIndex(action => action.Kind == 'y' && action.TypeId == lane.AbilityId);
+                if (button < 0)
+                {
+                    continue;
+                }
+
+                clicked++;
+                HudAltPress(button);
+                if (_world.MayAutoAbility(lane.AbilityId))
+                {
+                    _autoLanes[lane.Caster] = (lane.AbilityId, UsesOf(lane.Caster, lane.AbilityId), lane.Name);
+                    circles++;
+                }
+            }
+
+            _selected.Clear();
+            _selected.AddRange(before);
+            GD.Print($"Autoattack test at {seconds} s: right-clicked {clicked} ability buttons, {circles} of them take Autoattack");
+            return;
+        }
+
+        int on = 0;
+        var again = new List<string>();
+        foreach ((int caster, (int ability, int uses, string name)) in _autoLanes)
+        {
+            on += _world.IsAutoAbility(caster, ability) ? 1 : 0;
+            int now = UsesOf(caster, ability);
+            if (now > uses)
+            {
+                again.Add($"{name} +{now - uses}");
+            }
+        }
+
+        GD.Print($"Autoattack test at {seconds} s: {on} casters on Autoattack; used again unasked: {(again.Count > 0 ? string.Join(", ", again) : "none")}");
     }
 }

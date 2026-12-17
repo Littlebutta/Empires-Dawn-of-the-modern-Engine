@@ -603,9 +603,78 @@ public partial class TerrainView
                 : _aimingAbility == id ? $"{info.Name}: now click on {AimWords(ability)} (right click to cancel)"
                 : price.Length > 0 ? $"{info.Name} ({price})" : info.Name;
             float progress = !powered && ability.Power > 0 ? most / (float)ability.Power : _aimingAbility == id ? 1f : -1f;
-            _hudButtons.Add(new HudButton(slot, info.Icon, info.Name, tip, powered && paid, 0, progress) { Help = info.Help });
+            bool auto = AutoAbilityUsers(id, out int[] users) && Array.TrueForAll(users, unit => _world.IsAutoAbility(unit, id));
+            if (_world.MayAutoAbility(id))
+            {
+                tip += auto ? " - Autoattack is on (right click to turn it off)" : " - right click for Autoattack";
+            }
+
+            _hudButtons.Add(new HudButton(slot, info.Icon, info.Name, tip, powered && paid, 0, progress) { Help = info.Help, Auto = auto });
             _hudActions.Add(('y', id));
         }
+    }
+
+    /// <summary>The selected units of the human player that have an ability; false when there are none.</summary>
+    private bool AutoAbilityUsers(int ability, out int[] users)
+    {
+        var found = new List<int>();
+        if (_world is not null)
+        {
+            foreach (int unit in _selected)
+            {
+                if (_world.IsAlive(unit) && _world.GetOwner(unit) == _humanPlayer && _world.GetAbilities(unit).Contains(ability))
+                {
+                    found.Add(unit);
+                }
+            }
+        }
+
+        users = found.ToArray();
+        return users.Length > 0;
+    }
+
+    /// <summary>
+    /// A right click on an ability's button: Autoattack on for the selected units that have it,
+    /// or off when all of them already use it on their own.
+    /// </summary>
+    private void ToggleAutoAbility(int ability)
+    {
+        if (_world is null || !_world.MayAutoAbility(ability) || !AutoAbilityUsers(ability, out int[] users))
+        {
+            Sounds?.Play("game-error");
+            return;
+        }
+
+        bool on = !Array.TrueForAll(users, unit => _world.IsAutoAbility(unit, ability));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.AutoAbility, users, new FixVector2(on ? Fix64.One : Fix64.Zero, Fix64.Zero), ability));
+        Sounds?.Play("game-select building");
+    }
+
+    /// <summary>
+    /// F1: "A unit's special action (or first special action if there's more than one) can be
+    /// activated by selecting the unit and pressing the F1 hotkey." True when the key was taken.
+    /// </summary>
+    private bool UseFirstSpecialAction()
+    {
+        if (_world is null || _selected.Count == 0 || _humanPlayer < 0)
+        {
+            return false;
+        }
+
+        CollectHudButtons();
+        foreach (char wanted in "yGc")
+        {
+            for (int i = 0; i < _hudActions.Count; i++)
+            {
+                if (_hudActions[i].Kind == wanted && i < _hudButtons.Count && _hudButtons[i].Enabled)
+                {
+                    PressHudButton(i);
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static string AimWords(AbilityDefinition ability) => ability.Target switch

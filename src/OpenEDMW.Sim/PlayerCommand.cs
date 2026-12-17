@@ -182,6 +182,12 @@ public enum CommandType
     GiveUnits = 39,
 
     /// <summary>
+    /// Autoattack: the chosen units use the ability <c>TargetUnitId</c> on their own whenever
+    /// they can (<c>Target.X</c> above zero), or stop doing so (zero).
+    /// </summary>
+    AutoAbility = 40,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

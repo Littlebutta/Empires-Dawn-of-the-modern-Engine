@@ -515,4 +515,72 @@ public class AbilityTests
 
         Assert.Equal(Play(), Play());
     }
+
+    [Fact]
+    public void A_unit_on_Autoattack_uses_its_ability_whenever_it_can_until_it_is_turned_off()
+    {
+        SimWorld world = Land();
+        world.DefineAbility(new AbilityDefinition(1, AbilityKind.Whirl, AbilityTarget.None) { Power = 100, Range = Fix64.One, Damage = 30 });
+        world.DefineAbility(new AbilityDefinition(2, AbilityKind.Revive, AbilityTarget.Ground) { Power = 10, Range = Fix64.FromInt(4) });
+        world.DefineCaster(Caster, 1);
+        world.DefineCaster(Caster, 2);
+        // Its Power comes back in five seconds.
+        world.DefineUnitPower(Caster, 100, Fix64.FromInt(20));
+        int highlander = world.SpawnUnit(1, Caster, NavGrid.CellCenter(10, 10), Walk, Quiet);
+        int plain = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(30, 30), Walk, Quiet);
+        int near = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(11, 10), Fix64.Zero, Quiet);
+        Assert.True(world.MayAutoAbility(1));
+        Assert.False(world.MayAutoAbility(2));
+        Assert.False(world.MayAutoAbility(99));
+
+        // Left alone, it does not use it.
+        Run(world, 3 * Second);
+        Assert.Equal(400, world.GetHitPoints(near));
+
+        // Another player cannot switch it on, a unit without the ability does not take it,
+        // and an ability that needs the player's choice stays off.
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.AutoAbility, new[] { highlander }, new FixVector2(Fix64.One, Fix64.Zero), 1));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.AutoAbility, new[] { plain }, new FixVector2(Fix64.One, Fix64.Zero), 1));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.AutoAbility, new[] { highlander }, new FixVector2(Fix64.One, Fix64.Zero), 2));
+        world.Step();
+        Assert.False(world.IsAutoAbility(highlander, 1));
+        Assert.False(world.IsAutoAbility(plain, 1));
+        Assert.False(world.IsAutoAbility(highlander, 2));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.AutoAbility, new[] { highlander }, new FixVector2(Fix64.One, Fix64.Zero), 1));
+        Run(world, 2 * Second);
+        Assert.True(world.IsAutoAbility(highlander, 1));
+        Assert.Equal(370, world.GetHitPoints(near));
+        Assert.Single(world.AbilityUses);
+
+        // Once its Power is back it strikes again, without being told.
+        Run(world, 5 * Second);
+        Assert.Equal(340, world.GetHitPoints(near));
+
+        // Turned off, it stops.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.AutoAbility, new[] { highlander }, FixVector2.Zero, 1));
+        Run(world, 6 * Second);
+        Assert.False(world.IsAutoAbility(highlander, 1));
+        Assert.Equal(340, world.GetHitPoints(near));
+    }
+
+    [Fact]
+    public void Autoattack_aims_an_ability_at_the_enemy_in_sight_and_only_at_what_it_works_on()
+    {
+        SimWorld world = Land();
+        world.DefineAbility(new AbilityDefinition(3, AbilityKind.Ram, AbilityTarget.Enemy) { Power = 100, Damage = 150, TargetTypes = new SortedSet<int> { Tank } });
+        world.DefineCaster(Caster, 3);
+        int sergeant = world.SpawnUnit(1, Caster, NavGrid.CellCenter(10, 10), Walk, Quiet);
+        int soldier = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(13, 10), Fix64.Zero, Quiet);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.AutoAbility, new[] { sergeant }, new FixVector2(Fix64.One, Fix64.Zero), 3));
+        Run(world, 4 * Second);
+        // A foot soldier is nothing the ability works on: it is kept.
+        Assert.Equal(400, world.GetHitPoints(soldier));
+        Assert.Empty(world.AbilityUses);
+
+        int tank = world.SpawnUnit(2, Tank, NavGrid.CellCenter(10, 14), Fix64.Zero, Quiet);
+        Run(world, 8 * Second);
+        Assert.Equal(249, world.GetHitPoints(tank));
+        Assert.Equal(400, world.GetHitPoints(soldier));
+    }
 }

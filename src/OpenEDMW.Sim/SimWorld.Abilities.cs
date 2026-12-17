@@ -348,7 +348,7 @@ public sealed partial class SimWorld
     /// <summary>Any order other than an ability takes a unit off its way to use one.</summary>
     private void ForgetCasts(PlayerCommand command)
     {
-        if (_casts.Count == 0 || command.Type is CommandType.UseAbility or CommandType.Shield)
+        if (_casts.Count == 0 || command.Type is CommandType.UseAbility or CommandType.Shield or CommandType.AutoAbility)
         {
             return;
         }
