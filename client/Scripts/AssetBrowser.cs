@@ -1579,6 +1579,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunGarrisonTest());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-tribute"))
+        {
+            GD.Print(_terrainView.RunTributeTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-abilities"))
         {
             GD.Print(_terrainView.RunAbilityTest());

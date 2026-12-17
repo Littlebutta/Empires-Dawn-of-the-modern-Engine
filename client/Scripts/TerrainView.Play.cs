@@ -625,8 +625,10 @@ public partial class TerrainView
 
             _world.SetEpoch(player, FirstEpoch);
             _world.AddToStockpile(player, ResourceKind.Wood, StartingWood);
-            _world.AddToStockpile(player, ResourceKind.Food, StartingFood);
-            _world.AddToStockpile(player, ResourceKind.Stone, StartingStone);
+            // The Exchequer: England starts with more food and stone than the others.
+            Nation? starts = PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? chosen) ? chosen : null;
+            _world.AddToStockpile(player, ResourceKind.Food, StartingFood * (starts?.StartFoodPercent ?? 100) / 100);
+            _world.AddToStockpile(player, ResourceKind.Stone, StartingStone * (starts?.StartStonePercent ?? 100) / 100);
             _world.AddToStockpile(player, ResourceKind.Gold, StartingGold);
             if (PlayerPowers is not null && PlayerPowers.TryGetValue(player, out CivPowers powers))
             {

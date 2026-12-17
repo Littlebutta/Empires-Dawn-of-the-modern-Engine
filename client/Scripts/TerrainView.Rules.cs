@@ -69,7 +69,7 @@ public partial class TerrainView
             {
                 string nation = PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? known) ? known.Name : "?";
                 int room = _world.GetPopulationCapacity(player);
-                told.Add($"{player}: {nation}, epoch {_world.GetEpoch(player)}, team {_world.GetTeam(player)}, people {_world.GetPopulation(player)}/{(room == int.MaxValue ? "-" : room.ToString(System.Globalization.CultureInfo.InvariantCulture))}, wood {_world.GetStockpile(player, ResourceKind.Wood)}");
+                told.Add($"{player}: {nation}, epoch {_world.GetEpoch(player)}, team {_world.GetTeam(player)}, people {_world.GetPopulation(player)}/{(room == int.MaxValue ? "-" : room.ToString(System.Globalization.CultureInfo.InvariantCulture))}, wood {_world.GetStockpile(player, ResourceKind.Wood)}, food {_world.GetStockpile(player, ResourceKind.Food)}, stone {_world.GetStockpile(player, ResourceKind.Stone)}");
             }
         }
 

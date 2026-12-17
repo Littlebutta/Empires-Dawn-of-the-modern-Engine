@@ -256,6 +256,36 @@ public sealed partial class SimWorld
         return (IsTired(unit) && Tick % 4 == 0 ? 0 : 1) + haste;
     }
 
+    /// <summary>
+    /// Tiles of sight each worker inside adds to a Frankish or French town centre: "Workers
+    /// inside Town Centres provide the building with an extended line of sight." The manual gives
+    /// the rule and no number; half a tile a worker is my guess.
+    /// </summary>
+    public static readonly Fix64 WatchmenSightPerWorker = Fix64.FromRatio(1, 2);
+
+    /// <summary>What the workers sheltering in a town centre add to how far it sees (Watchmen, French Underground).</summary>
+    private Fix64 WatchmenSight(int unit)
+    {
+        if (_landedAt.Count == 0 || !_buildingTypes.ContainsKey(_typeId[unit]) || !HasPower(_owner[unit], CivPowers.Watchmen) || !IsTownCentre(unit))
+        {
+            return Fix64.Zero;
+        }
+
+        int inside = 0;
+        foreach ((int other, int at) in _landedAt)
+        {
+            if (at == unit && _alive[other] && _carryCapacity[other] > 0)
+            {
+                inside++;
+            }
+        }
+
+        return WatchmenSightPerWorker * Fix64.FromInt(inside);
+    }
+
+    /// <summary>How far a unit sees now, in tiles: its own view, less by night or in a smokescreen, more for a town centre with watchmen inside.</summary>
+    public Fix64 GetSight(int unitId) => IsAlive(unitId) ? SightOf(unitId) : Fix64.Zero;
+
     /// <summary>How far a unit sees (the table already gives Frankish citizens their Watchmen view).</summary>
     private Fix64 SightOf(int unit)
     {
@@ -266,7 +296,7 @@ public sealed partial class SimWorld
             return Fix64.Zero;
         }
 
-        Fix64 sight = _sightRange[unit];
+        Fix64 sight = _sightRange[unit] + WatchmenSight(unit);
         if (IsNight)
         {
             // Everyone sees a tenth less by night.

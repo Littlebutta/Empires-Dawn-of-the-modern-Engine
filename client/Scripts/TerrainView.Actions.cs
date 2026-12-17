@@ -22,6 +22,8 @@ public partial class TerrainView
     private const string EngageActionName = "ACTION - Toggle Engage Mode (All Civs)";
     private const string ExploreActionName = "ACTION - Explore";
     private const string SelfDestructActionName = "ACTION - Self Destruct";
+    private const string TributeActionName = "ACTION - Unit Tribute";
+    private const string CitizenTributeActionName = "ACTION - Unit Tribute - Villager";
     private const string BehaviourActionName = "ACTION - Set Unit Behavior";
 
     /// <summary>True while the behaviour buttons are open (after Set Unit Behavior was pressed).</summary>
@@ -82,8 +84,89 @@ public partial class TerrainView
         return fighters.Length > 0 ? fighters : SelectedBoats();
     }
 
-    /// <summary>Adds the action buttons (the game's 3 by 3 action grid) when soldiers are selected.</summary>
+    /// <summary>The selected units the human player could hand to an ally.</summary>
+    private int[] SelectedGivable()
+    {
+        var units = new List<int>();
+        if (_world is not null && _humanPlayer > SimWorld.NeutralPlayer)
+        {
+            foreach (int id in _selected)
+            {
+                if (_world.MayGive(id, _humanPlayer))
+                {
+                    units.Add(id);
+                }
+            }
+        }
+
+        return units.ToArray();
+    }
+
+    /// <summary>The human player's allies still in the match, at most as many as the action grid has places beside Cancel.</summary>
+    private int[] TributeAllies()
+    {
+        var allies = new List<int>();
+        if (_world is not null && _humanPlayer > SimWorld.NeutralPlayer)
+        {
+            for (int player = 1; player < _objects.Players.Count && allies.Count < 8; player++)
+            {
+                if (player != _humanPlayer && _world.AreAllies(_humanPlayer, player) && _world.AreAllies(player, _humanPlayer)
+                    && !_world.IsDefeated(player) && !_world.IsHerdPlayer(player))
+                {
+                    allies.Add(player);
+                }
+            }
+        }
+
+        return allies.ToArray();
+    }
+
+    /// <summary>
+    /// The action grid of the selected units. With Unit Tribute pressed it shows the allies to
+    /// choose from instead ("click the Unit Tribute button and then select the player to give
+    /// them to"); otherwise the orders, and Unit Tribute itself when there is an ally to give to.
+    /// </summary>
     private void AddUnitActionButtons()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        int[] givable = SelectedGivable();
+        int[] allies = givable.Length > 0 ? TributeAllies() : Array.Empty<int>();
+        if (allies.Length == 0)
+        {
+            _tributeOpen = false;
+        }
+
+        if (_tributeOpen)
+        {
+            _orderMode = null;
+            _behaviourOpen = false;
+            for (int place = 0; place < allies.Length; place++)
+            {
+                string name = NameOfPlayer(allies[place]);
+                AddActionButton(place + 1, 'T', allies[place], TributeActionName, $"Give the selected units to {name}", 24088, -1f);
+                _hudButtons[^1] = _hudButtons[^1] with { Name = name };
+            }
+
+            AddActionButton(9, 'T', 0, StopActionName, "Cancel", 0, -1f);
+            return;
+        }
+
+        AddOrderButtons();
+        if (allies.Length > 0 && !_behaviourOpen)
+        {
+            AddActionButton(9, 'T', -1, SelectedFighters().Length > 0 ? TributeActionName : CitizenTributeActionName, GameText(6041, "Unit Tribute"), 24088, -1f);
+        }
+    }
+
+    /// <summary>True while the allies to give units to are shown (after Unit Tribute was pressed).</summary>
+    private bool _tributeOpen;
+
+    /// <summary>Adds the order buttons (the game's 3 by 3 action grid) when soldiers are selected.</summary>
+    private void AddOrderButtons()
     {
         if (_world is null)
         {
@@ -318,6 +401,29 @@ public partial class TerrainView
 
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.ChangeMode, changing, FixVector2.Zero));
                 PlayOrderSound();
+                return true;
+            case 'T':
+                _orderMode = null;
+                if (value < 0)
+                {
+                    _tributeOpen = true;
+                    Sounds?.Play("game-select building");
+                    return true;
+                }
+
+                _tributeOpen = false;
+                if (value > 0)
+                {
+                    int[] given = SelectedGivable();
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.GiveUnits, given, FixVector2.Zero, value));
+                    _selected.RemoveAll(id => Array.IndexOf(given, id) >= 0);
+                    PlayOrderSound();
+                }
+                else
+                {
+                    Sounds?.Play("game-select building");
+                }
+
                 return true;
             case 'X':
                 _orderMode = null;

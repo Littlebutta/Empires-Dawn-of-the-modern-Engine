@@ -97,6 +97,50 @@ public sealed partial class SimWorld
         AddToStockpile(other, (ResourceKind)kind, amount * TributeKeptPercent / 100);
     }
 
+    /// <summary>True when a player could hand a unit to an ally: its own, alive, finished, on the map, and neither a building nor a herd's animal.</summary>
+    public bool MayGive(int unitId, int player) =>
+        IsAlive(unitId) && _owner[unitId] == player && player > NeutralPlayer && !_buildingTypes.ContainsKey(_typeId[unitId]) && _buildLeft[unitId] == 0
+        && !_landedAt.ContainsKey(unitId) && !_missileTargets.ContainsKey(unitId) && !IsFlagship(unitId) && !_herdPlayers.Contains(player);
+
+    /// <summary>
+    /// Carries out <see cref="CommandType.GiveUnits"/>, the manual's Unit Tribute: "Give the
+    /// selected unit(s) to an allied player of your choice." The units drop what they were doing
+    /// and are the ally's from then on; nothing is given to a player who is not an ally, has
+    /// been defeated, or is a herd.
+    /// </summary>
+    private void GiveUnits(PlayerCommand command)
+    {
+        int other = command.TargetUnitId;
+        int giver = command.PlayerId;
+        if (other <= NeutralPlayer || other == giver || giver <= NeutralPlayer || !AreAllies(giver, other) || !AreAllies(other, giver)
+            || IsDefeated(other) || _herdPlayers.Contains(other))
+        {
+            return;
+        }
+
+        bool any = false;
+        foreach (int unit in command.UnitIds)
+        {
+            if (!MayGive(unit, giver))
+            {
+                continue;
+            }
+
+            ChangeSides(unit, other);
+            ForgetStandingOrders(unit);
+            _casts.Remove(unit);
+            _groundTargets.Remove(unit);
+            _bellJobs.Remove(unit);
+            _gatherNode[unit] = -1;
+            any = true;
+        }
+
+        if (any)
+        {
+            FogVersion++;
+        }
+    }
+
     /// <summary>How long a flare shows, in ticks.</summary>
     public const int FlareTicks = 8 * TicksPerSecond;
 

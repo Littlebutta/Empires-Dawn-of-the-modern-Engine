@@ -210,4 +210,37 @@ public class GarrisonTests
         Assert.True(world.GetPosition(first).X > Fix64.FromInt(28));
         Assert.True(world.GetPosition(first).Y > Fix64.FromInt(28));
     }
+
+    [Fact]
+    public void Watchmen_inside_a_town_centre_let_it_see_farther()
+    {
+        SimWorld world = World();
+        world.DefineGarrison(Hall, 10, GarrisonRiders.Citizens);
+        world.DefineGarrison(House, 10, GarrisonRiders.Citizens);
+        world.SetCivPowers(1, CivPowers.Watchmen);
+        var stats = new UnitStats(3000, 0, Fix64.Zero, Fix64.FromInt(9), 1);
+        int hall = world.SpawnUnit(1, Hall, NavGrid.CellCenter(20, 20), Fix64.Zero, stats);
+        int house = world.SpawnUnit(1, House, NavGrid.CellCenter(30, 20), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        int other = world.SpawnUnit(2, Hall, NavGrid.CellCenter(8, 8), Fix64.Zero, stats);
+        var inHall = new[] { Citizen(world, 18, 23), Citizen(world, 19, 23), Citizen(world, 20, 23), Citizen(world, 21, 23) };
+        var inHouse = new[] { Citizen(world, 30, 23), Citizen(world, 31, 23) };
+        int soldier = Soldier(world, 1, 22, 23);
+        world.Step();
+        Assert.Equal(Fix64.FromInt(9), world.GetSight(hall));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Board, inHall, FixVector2.Zero, hall));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Board, inHouse, FixVector2.Zero, house));
+        Run(world, 200);
+        Assert.Equal(4, world.GetPassengers(hall).Count);
+        Assert.Equal(2, world.GetPassengers(house).Count);
+        // Four workers, half a tile each; a house sees no farther for those in it.
+        Assert.Equal(Fix64.FromInt(11), world.GetSight(hall));
+        Assert.Equal(Fix64.FromInt(2), world.GetSight(house));
+        Assert.Equal(Fix64.FromInt(9), world.GetSight(other));
+        Assert.True(world.IsAlive(soldier));
+
+        // Without the power the workers inside change nothing.
+        world.SetCivPowers(1, CivPowers.None);
+        Assert.Equal(Fix64.FromInt(9), world.GetSight(hall));
+    }
 }

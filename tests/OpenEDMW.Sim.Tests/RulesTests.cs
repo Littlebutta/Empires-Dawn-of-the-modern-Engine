@@ -236,6 +236,49 @@ public class RulesTests
     }
 
     [Fact]
+    public void The_Mining_Guild_puts_eight_miners_on_a_mine_but_not_on_a_forest()
+    {
+        SimWorld world = World(out _);
+        int mine = world.AddResourceNode(ResourceKind.Stone, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), 1000);
+        int second = world.AddResourceNode(ResourceKind.Stone, NavGrid.CellCenter(8, 5), Fix64.FromInt(2), 1000);
+        int wood = world.AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(20, 5), Fix64.FromInt(2), 1000);
+        world.AddDropSite(1, NavGrid.CellCenter(15, 15), Fix64.FromInt(3));
+        world.SetCivPowers(1, CivPowers.MiningGuild);
+        world.ApplyRules(new MatchRules(), 2);
+        Assert.Equal(8, world.GatherersAllowedAt(mine, 1));
+        Assert.Equal(6, world.GatherersAllowedAt(mine, 2));
+        Assert.Equal(6, world.GatherersAllowedAt(wood, 1));
+
+        var miners = new int[10];
+        for (int i = 0; i < miners.Length; i++)
+        {
+            miners[i] = world.SpawnUnit(1, Worker, NavGrid.CellCenter(3 + i, 9), Fix64.FromInt(2), new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+            world.MakeGatherer(miners[i], 10, 20);
+        }
+
+        world.Step();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Gather, miners, FixVector2.Zero, mine));
+        world.Step();
+        int atFirst = 0;
+        int atSecond = 0;
+        foreach (int miner in miners)
+        {
+            atFirst += world.GetGatherNode(miner) == mine ? 1 : 0;
+            atSecond += world.GetGatherNode(miner) == second ? 1 : 0;
+        }
+
+        Assert.Equal(8, atFirst);
+        Assert.Equal(2, atSecond);
+
+        // In an Action game sixteen work a site whoever they are.
+        SimWorld action = World(out _);
+        action.SetCivPowers(1, CivPowers.MiningGuild);
+        int gold = action.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), 1000);
+        action.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
+        Assert.Equal(16, action.GatherersAllowedAt(gold, 1));
+    }
+
+    [Fact]
     public void Communal_Living_adds_room_and_War_Footing_halves_building_prices()
     {
         const int CommunalLiving = 9001;

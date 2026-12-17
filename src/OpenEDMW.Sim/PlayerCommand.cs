@@ -177,6 +177,11 @@ public enum CommandType
     SelfDestruct = 38,
 
     /// <summary>
+    /// Unit Tribute: the chosen units go over to the allied player <c>TargetUnitId</c> for good.
+    /// </summary>
+    GiveUnits = 39,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

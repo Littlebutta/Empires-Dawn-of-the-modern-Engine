@@ -36,6 +36,8 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
             // Capture Equipment is in the nation table's power list for England and the United Kingdom.
             Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety | CivPowers.Ballistics
                 | CivPowers.CaptureEquipment,
+            StartFoodPercent = 150,
+            StartStonePercent = 250,
         },
         new Nation("Franks", "Q Citizen (France)", "fk", "06", 5)
         {
@@ -75,6 +77,8 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
             Side = 1,
             // The nation table also gives the United Kingdom England's surveyors ("Exploration").
             Powers = CivPowers.MasonsGuild | CivPowers.SecretService | CivPowers.CaptureEquipment | CivPowers.RoyalGeologicalSociety,
+            StartFoodPercent = 150,
+            StartStonePercent = 250,
         },
         new Nation("United States", "Q Citizen (USA)", "us", "09", 11) { AdvanceName = "USA", Side = 1 },
         new Nation("France", "Q Citizen (French)", "f", "09", 9)
@@ -142,6 +146,17 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
 
     /// <summary>Citizens a player of this nation starts with beyond everyone's (Korea's Kinship); the number is my guess.</summary>
     public int ExtraCitizens { get; init; }
+
+    /// <summary>
+    /// Food and stone a player of this nation starts with, in percent of everyone's. The manual's
+    /// Exchequer: "England begins with a cache of additional food and stone." The nation table
+    /// holds 1.5 and 2.5 for England and the United Kingdom where most nations have 1 and 1; that
+    /// these two numbers are the Exchequer's food and stone is my reading of that match.
+    /// </summary>
+    public int StartFoodPercent { get; init; } = 100;
+
+    /// <inheritdoc cref="StartFoodPercent"/>
+    public int StartStonePercent { get; init; } = 100;
 
     /// <summary>The last word of the advance that leads to this nation, for the modern ones.</summary>
     public string AdvanceName { get; init; } = string.Empty;

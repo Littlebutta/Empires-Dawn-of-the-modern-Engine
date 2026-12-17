@@ -1134,6 +1134,9 @@ public sealed partial class SimWorld
                 case CommandType.Tribute:
                     SendTribute(command);
                     break;
+                case CommandType.GiveUnits:
+                    GiveUnits(command);
+                    break;
                 case CommandType.Flare:
                     FireFlare(command);
                     break;
