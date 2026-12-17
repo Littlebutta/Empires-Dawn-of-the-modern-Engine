@@ -40,6 +40,11 @@ public partial class TerrainView
         /// <summary>A prop that stands still (a building's barrels and crates): placed once, it does not move, fade or shrink.</summary>
         public bool Still { get; init; }
 
+        /// <summary>
+        /// Part of the atomic bomb's cloud, which climbs, spreads and swells by <see cref="TowerReach"/>.
+        /// </summary>
+        public bool Towering { get; init; }
+
         /// <summary>Turn of the copy in the world: its parent's times its own turn, tilt and roll.</summary>
         public Basis Frame { get; set; }
 
@@ -160,7 +165,8 @@ public partial class TerrainView
         }
 
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
-        Spawn(effect.Root, at, facing.Orthonormalized(), scale, Vector3.Zero, 0, lifeShare);
+        bool towering = Array.IndexOf(NukeEffects, name.ToLowerInvariant()) >= 0;
+        Spawn(effect.Root, at, facing.Orthonormalized(), scale, Vector3.Zero, 0, lifeShare, towering: towering);
         return true;
     }
 
@@ -239,8 +245,16 @@ public partial class TerrainView
         loop.Facing = turned;
     }
 
+    /// <summary>
+    /// How much further the atomic bomb's cloud climbs, spreads and swells than its file's numbers
+    /// alone give: the square root of each puff's drag (1.9 for the cap). The numbers alone left a low
+    /// dark puff under the flash (Devin: "only the light shows up"); the drag in full sent the cap
+    /// some 20 tiles up, out of the view. MY READING: about 11 tiles high and 8 across for the B-29's bomb.
+    /// </summary>
+    private static float TowerReach(bool towering, EffectNode node) => towering && node.Drag > 1f ? MathF.Sqrt(node.Drag) : 1f;
+
     /// <summary>Starts one copy of a node and, through its bursts, its children.</summary>
-    private void Spawn(EffectNode node, Vector3 parentAt, Basis parentFrame, float scale, Vector3 velocity, int loop, float lifeShare = 1f, bool still = false)
+    private void Spawn(EffectNode node, Vector3 parentAt, Basis parentFrame, float scale, Vector3 velocity, int loop, float lifeShare = 1f, bool still = false, bool towering = false)
     {
         // Lasting loops (chimney smoke, fires, wakes) stop at the cap; a one-off blast (a shell, the
         // atomic bomb's mushroom cloud) may go past it, so that a busy map never swallows it.
@@ -250,7 +264,8 @@ public partial class TerrainView
         }
 
         Basis frame = parentFrame * new Basis(Vector3.Up, node.Turn) * new Basis(Vector3.Right, node.Tilt) * new Basis(Vector3.Back, node.Roll);
-        Vector3 offset = parentFrame * FromEffectSpace(node.Offset) * scale;
+        // The atomic cloud's puffs stand as far apart as they climb, so its cap spreads with its height.
+        Vector3 offset = parentFrame * FromEffectSpace(node.Offset) * scale * TowerReach(towering, node);
         float life = (node.LifeMs + (node.ExtraLifeMs * (float)_effectRandom.NextDouble())) / 1000f;
         if (life <= 0f)
         {
@@ -277,6 +292,7 @@ public partial class TerrainView
             Life = Math.Max(0.001f, life),
             LifeShare = lifeShare,
             Still = still,
+            Towering = towering,
             Loop = loop,
             Seed = (float)_effectRandom.NextDouble(),
             // The ground pictures under buildings are "Grass Tuft Base" nodes; the USA wonder's picture
@@ -449,8 +465,9 @@ public partial class TerrainView
         // The move is made over the node's damping time when it has one (a mushroom cloud's cap
         // climbs in a few seconds and then hangs for a minute), otherwise over its whole life.
         float moveShare = node.Drag > 0f ? Math.Clamp(copy.Age / node.Drag, 0f, 1f) : share;
+        float reach = TowerReach(copy.Towering, node);
         Vector3 move = node.Move != (0f, 0f, 0f) && !copy.Still
-            ? copy.Frame * FromEffectSpace(node.Move) * copy.Scale * Curve(Math.Max(1, node.MoveCurve), moveShare)
+            ? copy.Frame * FromEffectSpace(node.Move) * copy.Scale * reach * Curve(Math.Max(1, node.MoveCurve), moveShare)
             : Vector3.Zero;
         copy.Position = copy.Origin + copy.Drift + move;
 
@@ -531,7 +548,7 @@ public partial class TerrainView
                     velocity = frame * local * copy.Scale;
                 }
 
-                Spawn(child, copy.Position, frame, copy.Scale, copy.Still ? Vector3.Zero : velocity, copy.Loop, copy.LifeShare, copy.Still);
+                Spawn(child, copy.Position, frame, copy.Scale, copy.Still ? Vector3.Zero : velocity, copy.Loop, copy.LifeShare, copy.Still, copy.Towering);
             }
         }
     }
@@ -551,7 +568,7 @@ public partial class TerrainView
     {
         EffectNode node = copy.Node;
         float size = node.SizeCurve > 0 ? Mathf.Lerp(node.SizeStart, node.SizeEnd, Curve(node.SizeCurve, share)) : node.SizeStart;
-        size *= copy.Scale;
+        size *= copy.Scale * TowerReach(copy.Towering, node);
         float opacity = node.OpacityCurve switch
         {
             0 => node.OpacityStart,
