@@ -175,6 +175,12 @@ public partial class TerrainView
 
             citizens++;
             citizenTypes.Add(_world.GetTypeId(id));
+            if (_world.IsStowed(id) || _world.IsSheltering(id))
+            {
+                // Sheltering in a house from the Town Bell: left there until the bell is answered.
+                continue;
+            }
+
             int node = _world.GetGatherNode(id);
             if (node >= 0)
             {
@@ -265,8 +271,13 @@ public partial class TerrainView
             }
         }
 
-        ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
+        if (!ComputerExpand(player, reserve))
+        {
+            ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
+        }
+
         bool threatened = ComputerArmy(player);
+        ComputerBell(player);
         ComputerProjects(player, threatened, reserve);
         ComputerPowers(player, threatened, reserve);
         ComputerAbilities(player);
@@ -478,7 +489,7 @@ public partial class TerrainView
                     return;
                 }
 
-                if (builders.Count < 2 && (idle is null || idle.Contains(id) || builders.Count == 0))
+                if (builders.Count < 2 && !_world.IsStowed(id) && !_world.IsSheltering(id) && (idle is null || idle.Contains(id) || builders.Count == 0))
                 {
                     builders.Add(id);
                 }

@@ -1194,6 +1194,7 @@ public partial class TerrainView
 
         _runtimeNodes.Clear();
         ResetLeftovers();
+        ResetComputerTowns();
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
