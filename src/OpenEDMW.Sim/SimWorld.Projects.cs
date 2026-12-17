@@ -118,7 +118,7 @@ public sealed partial class SimWorld
     public void GrantBallistics(int player) => _ballistics.Add(player);
 
     /// <summary>True when a player's shots hit moving targets.</summary>
-    public bool HasBallistics(int player) => _ballistics.Contains(player);
+    public bool HasBallistics(int player) => _ballistics.Contains(player) || HasPower(player, CivPowers.Ballistics);
 
     /// <summary>True while a unit hits twice as hard.</summary>
     public bool IsRaging(int unitId) => Until(_rageUntil, unitId) > Tick;
@@ -167,7 +167,7 @@ public sealed partial class SimWorld
             amount /= 10;
         }
 
-        return AbilityDamageTaken(unit, amount);
+        return MoraleDamageTaken(unit, AbilityDamageTaken(unit, amount));
     }
 
     /// <summary>A unit's blow, doubled while it rages.</summary>

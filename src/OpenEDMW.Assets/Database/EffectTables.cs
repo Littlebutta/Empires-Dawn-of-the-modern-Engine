@@ -11,6 +11,15 @@ public enum AreaEffectKind
     /// <summary>Gives hit points back: so many every interval, inside the radius.</summary>
     Heal = 1,
 
+    /// <summary>
+    /// Morale from a building: friendly units inside the radius take less battle damage
+    /// (American houses; the Capitol of the original's forerunner).
+    /// </summary>
+    BuildingMorale = 5,
+
+    /// <summary>Morale from a unit: the same, around a Sergeant, a Drummer Boy or a hero.</summary>
+    UnitMorale = 6,
+
     /// <summary>Gives Power back to the units around: so much every interval (English houses, the supply wagon).</summary>
     Resupply = 9,
 
@@ -39,13 +48,18 @@ public enum AreaEffectKind
 /// <param name="IntervalMilliseconds">+144: how often the amount is given.</param>
 /// <param name="Radius">+156: reach in tiles.</param>
 /// <param name="Factor">+164: the multiplier of speed effects (1.5 for the Drummer Boy, 0.25 under rain).</param>
-public sealed record AreaEffect(int Index, string Name, AreaEffectKind Kind, int UnitSet, int Amount, int IntervalMilliseconds, float Radius, float Factor);
+public sealed record AreaEffect(int Index, string Name, AreaEffectKind Kind, int UnitSet, int Amount, int IntervalMilliseconds, float Radius, float Factor)
+{
+    /// <summary>+136: the strength of a morale effect in levels (2 for a house, a Sergeant or a hero; 4 for the Capitol).</summary>
+    public int Level { get; init; }
+}
 
 /// <summary>Reads <c>db/dbareaeffect.dat</c>: healing, morale, cloaking and speed effects that buildings and units spread around them.</summary>
 public static class AreaEffectTable
 {
     private const int KindOffset = 108;
     private const int UnitSetOffset = 120;
+    private const int LevelOffset = 136;
     private const int AmountOffset = 140;
     private const int IntervalOffset = 144;
     private const int RadiusOffset = 156;
@@ -81,7 +95,10 @@ public static class AreaEffectTable
                 Math.Clamp(record.GetInt32(AmountOffset), 0, 100000),
                 Math.Clamp(record.GetInt32(IntervalOffset), 0, 3600000),
                 float.IsFinite(radius) ? Math.Clamp(radius, 0f, 100f) : 0f,
-                float.IsFinite(factor) ? Math.Clamp(factor, 0f, 100f) : 0f);
+                float.IsFinite(factor) ? Math.Clamp(factor, 0f, 100f) : 0f)
+            {
+                Level = Math.Clamp(record.GetInt32(LevelOffset), 0, 100000),
+            };
         }
 
         return rows;

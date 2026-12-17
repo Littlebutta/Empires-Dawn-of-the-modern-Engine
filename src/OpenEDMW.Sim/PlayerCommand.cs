@@ -241,6 +241,9 @@ public enum CivPowers
 
     /// <summary>Franks, Militia: peasants can join the militia, which makes them infantrymen for good.</summary>
     Militia = 1 << 19,
+
+    /// <summary>England, Ballistics: archers, cannon and towers hit moving targets without having to research it.</summary>
+    Ballistics = 1 << 20,
 }
 
 /// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>

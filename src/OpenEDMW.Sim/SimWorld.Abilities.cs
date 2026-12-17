@@ -161,6 +161,9 @@ public sealed record AbilityDefinition(int Id, AbilityKind Kind, AbilityTarget T
     /// <summary>True when the friendly target dies for the others' sake (Encouragement).</summary>
     public bool Sacrifice { get; init; }
 
+    /// <summary>The caster does not live through its own ability (the Revolutionary's bomb). Its blast reaches buildings too.</summary>
+    public bool CasterDies { get; init; }
+
     /// <summary>The unit types it can be aimed at and works on; null for any.</summary>
     public IReadOnlySet<int>? TargetTypes { get; init; }
 }
@@ -260,6 +263,10 @@ public sealed partial class SimWorld
     /// <summary>The abilities a unit's type has, in the order they were given.</summary>
     public IReadOnlyList<int> GetAbilities(int unitId) =>
         unitId >= 0 && unitId < _typeId.Count && _casterAbilities.TryGetValue(_typeId[unitId], out List<int>? list) ? list : Array.Empty<int>();
+
+    /// <summary>True when units of a type have an ability.</summary>
+    public bool IsCasterType(int typeId, int abilityId) =>
+        _casterAbilities.TryGetValue(typeId, out List<int>? list) && list.Contains(abilityId);
 
     /// <summary>True when a unit has an ability and can pay for it now.</summary>
     public bool CanUseAbility(int unitId, int abilityId)
@@ -370,6 +377,7 @@ public sealed partial class SimWorld
                     {
                         Pay(unit, ability);
                         _abilityUses.Add(new AbilityUse(player, ability.Id, unit, here, Tick));
+                        EndCaster(unit, ability);
                     }
                 }
             }
@@ -430,6 +438,16 @@ public sealed partial class SimWorld
             _target[caster] = -1;
             _buildJob[caster] = -1;
             ForgetStandingOrders(caster);
+        }
+    }
+
+    /// <summary>A caster whose ability is its own end (the Revolutionary) dies with it.</summary>
+    private void EndCaster(int unit, AbilityDefinition ability)
+    {
+        if (ability.CasterDies && _alive[unit])
+        {
+            _hitter = -1;
+            Damage(unit, _hitPoints[unit] * 20);
         }
     }
 
@@ -535,6 +553,7 @@ public sealed partial class SimWorld
                 _abilityUses.Add(new AbilityUse(_owner[unit], ability.Id, unit, at, Tick));
                 OnCloakedFired(unit);
                 OnSubmarineFired(unit);
+                EndCaster(unit, ability);
             }
         }
     }
@@ -576,13 +595,27 @@ public sealed partial class SimWorld
                 Fix64 reach = ability.Range > Fix64.Zero ? ability.Range : _attackRange[unit];
                 bool any = false;
                 _hitter = unit;
-                foreach (int other in UnitsNear(at, reach + _radius[unit]))
+                // A bomb reaches the walls of the buildings beside it, not only their middles.
+                Fix64 wide = ability.CasterDies ? Fix64.FromInt(4) : Fix64.Zero;
+                foreach (int other in UnitsNear(at, reach + _radius[unit] + wide))
                 {
-                    if (Suffers(ability, owner, other) && !_buildingTypes.ContainsKey(_typeId[other]) && !IsFlying(other))
+                    bool building = _buildingTypes.ContainsKey(_typeId[other]);
+                    if (!Suffers(ability, owner, other) || (building && !ability.CasterDies) || IsFlying(other))
                     {
-                        Damage(other, ability.Damage);
-                        any = true;
+                        continue;
                     }
+
+                    if (wide > Fix64.Zero)
+                    {
+                        Fix64 gap = new FixVector2(DeltaX(at.X, _x[other]), DeltaY(at.Y, _y[other])).Length;
+                        if (gap > reach + _radius[unit] + (building ? _radius[other] : Fix64.Zero))
+                        {
+                            continue;
+                        }
+                    }
+
+                    Damage(other, ability.Damage);
+                    any = true;
                 }
 
                 _hitter = -1;
@@ -702,7 +735,9 @@ public sealed partial class SimWorld
                 {
                     Fallen fallen = _fallen[i];
                     Fix64 gap = new FixVector2(DeltaX(at.X, fallen.At.X), DeltaY(at.Y, fallen.At.Y)).Length;
-                    if (fallen.Owner == owner && Tick - fallen.Tick <= FallenTicks && gap <= reach && _unitTypes.ContainsKey(fallen.TypeId) && (found < 0 || gap < best))
+                    // "Revives mortally wounded ones. Revived enemies join your side": whose it was does not matter.
+                    if (Tick - fallen.Tick <= FallenTicks && gap <= reach && _unitTypes.ContainsKey(fallen.TypeId)
+                        && (ability.TargetTypes is null || ability.TargetTypes.Contains(fallen.TypeId)) && (found < 0 || gap < best))
                     {
                         found = i;
                         best = gap;
@@ -1202,12 +1237,15 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>True when a unit of the player fell near a place a short while ago and a surgeon could bring it back.</summary>
+    /// <summary>
+    /// True when a unit fell near a place a short while ago and a surgeon could bring it back:
+    /// one of <paramref name="player"/>'s, or anybody's when that is below 0.
+    /// </summary>
     public bool HasFallenNear(int player, FixVector2 at, Fix64 reach)
     {
         foreach (Fallen fallen in _fallen)
         {
-            if (fallen.Owner == player && Tick - fallen.Tick <= FallenTicks
+            if ((player < 0 || fallen.Owner == player) && Tick - fallen.Tick <= FallenTicks
                 && new FixVector2(DeltaX(at.X, fallen.At.X), DeltaY(at.Y, fallen.At.Y)).Length <= reach)
             {
                 return true;

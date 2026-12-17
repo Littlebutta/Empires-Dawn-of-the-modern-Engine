@@ -28,6 +28,8 @@ public partial class TerrainView
     private static readonly (string Words, string Cast, string Zone, string Sound)[] AbilityLooks =
     {
         ("Whirling Thunder", "sfx_xbladetrail", "", "pow-battlecry"),
+        ("CivPowSappers", "sfx_xsasbomb", "", "exp-rock 1"),
+        ("Banzai", "sfx_xbanzai", "", "pow-battlecry"),
         ("Bulldoze", "sfx_xstampede", "", "exp-rock 1"),
         ("Stampede", "sfx_xstampedecast1", "", "pow-battlecry"),
         ("Noble Charge", "noble charge", "", "pow-battlecry"),
@@ -129,6 +131,18 @@ public partial class TerrainView
                     continue;
                 }
 
+                if (info.EntryName.StartsWith("CivPowSappers", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("(Russia)", StringComparison.OrdinalIgnoreCase))
+                {
+                    // The table lists every citizen under it; the Revolutionaries are Russia's power.
+                    continue;
+                }
+
+                if (info.EntryName.Contains("Banzai", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("(USA)", StringComparison.OrdinalIgnoreCase))
+                {
+                    // The table lists one set of foot soldiers under both Banzai rows; Charge! is the Americans'.
+                    continue;
+                }
+
                 if (ability.Power > 0 && model.PowerMax <= 0)
                 {
                     // A caster the table gives no Power cannot pay for it.
@@ -196,6 +210,34 @@ public partial class TerrainView
             ProjectileSpeedPerTick = Fix64.FromFloatData((info.ShotSpeed > 0.01f ? info.ShotSpeed * ProjectileSpeedScale : 10f) / SimWorld.TicksPerSecond),
             WeaponClass = info.ShotDamage > 0 ? info.ShotWeaponClass : -1,
         };
+
+        if (Has("CivPowSappers"))
+        {
+            // Russia's Revolutionary: the citizen blows itself up among the enemy. The blast is the
+            // sapper bomb's in the object table (500, one tile); nothing happens with no enemy in it.
+            return info.ShotDamage <= 0
+                ? null
+                : Basic(AbilityKind.Whirl, AbilityTarget.None) with
+                {
+                    Damage = info.ShotDamage,
+                    Range = Tiles(Math.Max(1f, info.ShotBlast)),
+                    CasterDies = true,
+                };
+        }
+
+        if (Has("Banzai Calamity (USA)"))
+        {
+            // "Charge!", the Americans' power: the table's Banzai row gives 60 s and the shares
+            // 0.25 and 0.5. Reading them as a quarter more speed and half again the rate of
+            // attack follows the help text of its Korean twin ("increase speed and rate of
+            // attack"); which share is which is my reading, not a label in the table.
+            return Basic(AbilityKind.Boost, AbilityTarget.None) with
+            {
+                Range = Fix64.Zero,
+                SpeedPercent = 100 + Math.Clamp(Mathf.RoundToInt(row.First * 100f), 0, 300),
+                HastePercent = 100 + Math.Clamp(Mathf.RoundToInt(row.Second * 100f), 0, 300),
+            };
+        }
 
         if (name.StartsWith("zzz", StringComparison.OrdinalIgnoreCase) || Has("DON'T DELETE") || Has("Meteorology") || Has("Banzai")
             || Has("Field Report") || Has("Fanaticism") || Has("Arrow Barrage"))
@@ -369,7 +411,8 @@ public partial class TerrainView
         if (Has("Raise Dead"))
         {
             // "Life-saving surgery on a mortally wounded unit": the unit comes back with half its hit points (guess).
-            return Basic(AbilityKind.Revive, AbilityTarget.Ground) with { Range = Fix64.FromRatio(3, 2), Radius = Fix64.FromInt(2), SharePercent = 50 };
+            // The manual: revived enemies join your side. Troops only, not machines.
+            return Basic(AbilityKind.Revive, AbilityTarget.Ground) with { Range = Fix64.FromRatio(3, 2), Radius = Fix64.FromInt(2), SharePercent = 50, TargetTypes = humans };
         }
 
         if (Has("Sonar"))
@@ -733,6 +776,12 @@ public partial class TerrainView
 
                 if (place is null || ability.Sacrifice || ability.Kind is AbilityKind.Revive or AbilityKind.Rubble)
                 {
+                    continue;
+                }
+
+                if (ability.CasterDies && _world.GetHitPoints(id) * 2 > _world.GetMaxHitPoints(id))
+                {
+                    // A computer's citizen turns Revolutionary only when it is about to be killed anyway.
                     continue;
                 }
 

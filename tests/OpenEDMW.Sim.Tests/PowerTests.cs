@@ -195,4 +195,40 @@ public class PowerTests
         Assert.Equal(100, world.GetAreaSpeedPercent(far));
         Assert.Equal(100, world.GetAreaSpeedPercent(enemy));
     }
+
+    [Fact]
+    public void ASergeantsMoraleTakesAShareOffTheDamageOfThoseNearHim()
+    {
+        const int Sergeant = 1357;
+        const int Capitol = 41;
+        SimWorld world = World();
+        world.DefineAreaMorale(Sergeant, 20, Fix64.FromInt(7), new[] { Soldier });
+        world.DefineAreaMorale(Capitol, 40, Fix64.FromInt(10), new[] { Soldier });
+        var quiet = new UnitStats(1000, 0, Fix64.One, Fix64.FromInt(5), 20);
+        var striker = new UnitStats(1000, 50, Fix64.One, Fix64.FromInt(5), 20);
+        world.SpawnUnit(1, Sergeant, NavGrid.CellCenter(10, 13), Fix64.Zero, quiet);
+        int near = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, quiet);
+        int far = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(40, 40), Fix64.Zero, quiet);
+        int citizen = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(11, 12), Fix64.Zero, quiet);
+        // Morale reaches those around within half a second; then the enemy comes.
+        Run(world, SimWorld.TicksPerSecond);
+        int foe = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(10, 9), Fix64.Zero, striker);
+        world.SpawnUnit(2, Soldier, NavGrid.CellCenter(40, 39), Fix64.Zero, striker);
+        Run(world, 10 * SimWorld.TicksPerSecond);
+
+        Assert.Equal(20, world.GetMoralePercent(near));
+        Assert.Equal(0, world.GetMoralePercent(far));
+        // Not his own side's, and not in the effect's unit set.
+        Assert.Equal(0, world.GetMoralePercent(foe));
+        Assert.Equal(0, world.GetMoralePercent(citizen));
+        int lostNear = 1000 - world.GetHitPoints(near);
+        int lostFar = 1000 - world.GetHitPoints(far);
+        Assert.True(lostFar >= 100, $"the far soldier lost {lostFar}");
+        Assert.Equal(lostFar * 80 / 100, lostNear);
+
+        // Two sources do not add up: the stronger one counts.
+        world.SpawnUnit(1, Capitol, NavGrid.CellCenter(14, 14), Fix64.Zero, quiet);
+        Run(world, 2 * SimWorld.TicksPerSecond);
+        Assert.Equal(40, world.GetMoralePercent(near));
+    }
 }

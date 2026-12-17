@@ -336,6 +336,82 @@ public class AbilityTests
     }
 
     [Fact]
+    public void A_revolutionary_blows_itself_up_with_the_enemies_and_buildings_beside_it_for_its_price_in_wood()
+    {
+        SimWorld world = Land();
+        world.DefineBuildingType(new BuildingType(Barracks, 1500, Fix64.FromInt(1), Fix64.FromInt(4), Soldier, 0, 0, 0, 0, 10, 1, 1, false));
+        world.DefineAbility(new AbilityDefinition(20, AbilityKind.Whirl, AbilityTarget.None) { Wood = 175, Range = Fix64.One, Damage = 500, CasterDies = true });
+        world.DefineCaster(Caster, 20);
+        int had = world.GetStockpile(1, ResourceKind.Wood);
+        world.AddToStockpile(1, ResourceKind.Wood, 200 - had);
+        int comrade = world.SpawnUnit(1, Caster, NavGrid.CellCenter(10, 10), Walk, Quiet);
+        int lonely = world.SpawnUnit(1, Caster, NavGrid.CellCenter(30, 30), Walk, Quiet);
+        int near = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(11, 10), Fix64.Zero, Quiet);
+        int far = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(15, 10), Fix64.Zero, Quiet);
+        int friend = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 11), Fix64.Zero, Quiet);
+        // A building two tiles across, its middle three tiles off: its wall is within the blast.
+        int hall = world.SpawnUnit(2, Barracks, NavGrid.CellCenter(7, 10), Fix64.Zero, new UnitStats(1500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SetRadius(hall, Fix64.FromInt(2));
+
+        // With nobody to hurt, nothing happens and nothing is paid.
+        Use(world, 20, FixVector2.Zero, lonely);
+        Run(world, 3);
+        Assert.True(world.IsAlive(lonely));
+        Assert.Equal(200, world.GetStockpile(1, ResourceKind.Wood));
+
+        Use(world, 20, FixVector2.Zero, comrade);
+        Run(world, 3);
+        Assert.False(world.IsAlive(comrade));
+        Assert.False(world.IsAlive(near));
+        Assert.Equal(400, world.GetHitPoints(far));
+        Assert.Equal(400, world.GetHitPoints(friend));
+        Assert.Equal(1000, world.GetHitPoints(hall));
+        Assert.Equal(25, world.GetStockpile(1, ResourceKind.Wood));
+
+        // The second comrade cannot pay.
+        world.SpawnUnit(2, Soldier, NavGrid.CellCenter(31, 30), Fix64.Zero, Quiet);
+        Assert.False(world.CanUseAbility(lonely, 20));
+    }
+
+    [Fact]
+    public void A_fallen_enemy_soldier_joins_the_surgeon_but_a_wrecked_tank_stays_wrecked()
+    {
+        SimWorld world = Land();
+        world.DefineUnitType(new UnitType(Soldier, Quiet, Walk, 0, 0, Barracks, 0, 0, 50, 0, 100));
+        world.DefineUnitType(new UnitType(Tank, Quiet, Walk, 0, 0, Barracks, 0, 0, 50, 0, 100));
+        world.DefineAbility(new AbilityDefinition(12, AbilityKind.Revive, AbilityTarget.Ground)
+        {
+            Power = 0,
+            Range = Fix64.FromInt(3),
+            SharePercent = 50,
+            TargetTypes = new SortedSet<int> { Soldier },
+        });
+        world.DefineAbility(new AbilityDefinition(14, AbilityKind.Ram, AbilityTarget.Enemy) { Power = 0, Range = Fix64.FromInt(30), Damage = 5000 });
+        world.DefineCaster(Caster, 12);
+        world.DefineCaster(Caster, 14);
+        int surgeon = world.SpawnUnit(1, Caster, NavGrid.CellCenter(10, 10), Walk, Quiet);
+        int tank = world.SpawnUnit(2, Tank, NavGrid.CellCenter(13, 10), Fix64.Zero, Quiet);
+        Use(world, 14, world.GetPosition(tank), surgeon);
+        Run(world, 3);
+        Assert.False(world.IsAlive(tank));
+        int before = world.UnitCount;
+        Use(world, 12, NavGrid.CellCenter(13, 10), surgeon);
+        Run(world, 3);
+        Assert.Equal(before, world.UnitCount);
+
+        int soldier = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(10, 13), Fix64.Zero, Quiet);
+        Use(world, 14, world.GetPosition(soldier), surgeon);
+        Run(world, 3);
+        Assert.False(world.IsAlive(soldier));
+        Assert.True(world.HasFallenNear(-1, NavGrid.CellCenter(10, 13), Fix64.FromInt(2)));
+        Use(world, 12, NavGrid.CellCenter(10, 13), surgeon);
+        Run(world, 3);
+        Assert.Equal(before + 2, world.UnitCount);
+        Assert.Equal(1, world.GetOwner(before + 1));
+        Assert.Equal(Soldier, world.GetTypeId(before + 1));
+    }
+
+    [Fact]
     public void A_surgeon_brings_back_a_unit_that_just_fell_and_a_keg_buries_a_mine()
     {
         SimWorld world = Land();

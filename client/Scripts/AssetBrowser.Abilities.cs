@@ -81,6 +81,33 @@ public partial class AssetBrowser
             });
         }
 
+        // Russia's Revolutionaries are an action of the citizen with no row in the ability table
+        // ("CivPowSappers": 175 wood, "Suicide attack damages surrounding enemies"). The blast is
+        // that of the table's "Bomb for Explosive unit (sapper)".
+        foreach (TechEntry entry in TechEntries().Where(entry => entry.Kind == TechKind.Action && entry.Name.StartsWith("CivPowSappers", StringComparison.OrdinalIgnoreCase)).Take(1))
+        {
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? picture) ? picture : null;
+            GameObject? bomb = _objectsById?.Values.FirstOrDefault(item => item.Name.Contains("Bomb for Explosive unit", StringComparison.OrdinalIgnoreCase));
+            string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : "Revolutionary";
+            found.Add(new AbilityInfo(
+                entry.Id,
+                entry.Name,
+                name,
+                HelpOf(entry),
+                button?.TextureName,
+                button?.Slot ?? 0,
+                entry.BuiltByObjectIds.Distinct().OrderBy(id => id).ToArray(),
+                Math.Max(0, entry.Wood),
+                Math.Max(0, entry.Gold),
+                new Calamity(-1, entry.Name, 0, 0f, 0f, 0f, 0f, 0, 0f, 0, 0, 0, 0, 0, 0, bomb?.Id ?? 0))
+            {
+                ShotDamage = bomb?.Attack ?? 0,
+                ShotBlast = bomb?.BlastRadius ?? 0f,
+                ShotEdgeShare = bomb?.BlastEdgeShare ?? 0f,
+                ShotWeaponClass = bomb?.WeaponClass ?? -1,
+            });
+        }
+
         return found;
     }
 }

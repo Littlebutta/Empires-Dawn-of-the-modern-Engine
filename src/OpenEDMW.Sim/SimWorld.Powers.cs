@@ -67,6 +67,22 @@ public sealed partial class SimWorld
     /// <summary>Marks a building type as a mining camp, for Welsh Mining Camps.</summary>
     public void DefineMiningCampType(int typeId) => _miningCampTypes.Add(typeId);
 
+    /// <summary>
+    /// Marks a building type as a mining camp that pays <paramref name="amount"/> at a time:
+    /// gold every <paramref name="goldEveryTicks"/> and stone every <paramref name="stoneEveryTicks"/>
+    /// (the object table's payment and its work times for gold and stone).
+    /// </summary>
+    public void DefineMiningCampType(int typeId, int amount, int goldEveryTicks, int stoneEveryTicks)
+    {
+        _miningCampTypes.Add(typeId);
+        if (amount > 0 && goldEveryTicks > 0 && stoneEveryTicks > 0)
+        {
+            _miningCampRates[typeId] = (amount, goldEveryTicks, stoneEveryTicks);
+        }
+    }
+
+    private readonly SortedDictionary<int, (int Amount, int GoldEvery, int StoneEvery)> _miningCampRates = new();
+
     /// <summary>Ticks until an ability can be used again; 0 when ready.</summary>
     public int GetPowerRest(int player, PowerKind power) =>
         Math.Max(0, (_powerReadyAt.TryGetValue((player, (int)power), out int ready) ? ready : 0) - Tick);
@@ -307,9 +323,22 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            if (building && (powers & CivPowers.WelshMiningCamps) != 0 && _miningCampTypes.Contains(_typeId[unit]) && (Tick + 1) % MiningCampEvery == 0)
+            if (building && (powers & CivPowers.WelshMiningCamps) != 0 && _miningCampTypes.Contains(_typeId[unit]))
             {
-                MineBeneath(unit);
+                if (_miningCampRates.TryGetValue(_typeId[unit], out (int Amount, int GoldEvery, int StoneEvery) rate))
+                {
+                    // The camp works the mine it stands on: at the gold pace on gold, at the stone pace on stone.
+                    int node = MineOf(unit);
+                    if (node >= 0 && (Tick + 1) % ((ResourceKind)_nodeKind[node] == ResourceKind.Gold ? rate.GoldEvery : rate.StoneEvery) == 0)
+                    {
+                        TakeFromMine(unit, node, rate.Amount);
+                    }
+                }
+                else if ((Tick + 1) % MiningCampEvery == 0)
+                {
+                    MineBeneath(unit);
+                }
+
                 continue;
             }
 
@@ -338,6 +367,23 @@ public sealed partial class SimWorld
     /// <summary>A Welsh mining camp takes gold or stone from the mine under or beside it.</summary>
     private void MineBeneath(int camp)
     {
+        int found = MineOf(camp);
+        if (found >= 0)
+        {
+            TakeFromMine(camp, found, MiningCampAmount);
+        }
+    }
+
+    private void TakeFromMine(int camp, int node, int most)
+    {
+        int amount = Math.Min(_nodeAmount[node], most);
+        _nodeAmount[node] -= amount;
+        AddToStockpile(_owner[camp], (ResourceKind)_nodeKind[node], amount);
+    }
+
+    /// <summary>The nearest gold or stone mine with something left under or beside a camp; -1 for none.</summary>
+    private int MineOf(int camp)
+    {
         int found = -1;
         Fix64 best = (MiningCampReach + _radius[camp]) * (MiningCampReach + _radius[camp]);
         for (int node = 0; node < _nodeKind.Count; node++)
@@ -358,14 +404,7 @@ public sealed partial class SimWorld
             }
         }
 
-        if (found < 0)
-        {
-            return;
-        }
-
-        int amount = Math.Min(_nodeAmount[found], MiningCampAmount);
-        _nodeAmount[found] -= amount;
-        AddToStockpile(_owner[camp], (ResourceKind)_nodeKind[found], amount);
+        return found;
     }
 
     /// <summary>What follows a death: Bondservants and the Garde Nationale.</summary>

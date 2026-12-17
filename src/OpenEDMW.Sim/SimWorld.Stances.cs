@@ -452,5 +452,13 @@ public sealed partial class SimWorld
             mix(until);
             mix(percent);
         }
+
+        mix(_heartened.Count);
+        foreach ((int unit, (int until, int percent)) in _heartened)
+        {
+            mix(unit);
+            mix(until);
+            mix(percent);
+        }
     }
 }

@@ -20,6 +20,8 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, List<AreaHeal>> _areaPowers = new();
     private readonly SortedDictionary<int, AreaSpeed> _areaSpeeds = new();
     private readonly SortedDictionary<int, (int Until, int Percent)> _hastened = new();
+    private readonly SortedDictionary<int, List<AreaSpeed>> _areaMorale = new();
+    private readonly SortedDictionary<int, (int Until, int Percent)> _heartened = new();
 
     /// <summary>
     /// A type heals around it: <paramref name="amount"/> hit points every
@@ -81,6 +83,46 @@ public sealed partial class SimWorld
         _areaSpeeds[typeId] = new AreaSpeed(percent, radius, targets);
     }
 
+    /// <summary>The most that morale can take off the damage of a blow, in percent.</summary>
+    public const int MostMoralePercent = 80;
+
+    /// <summary>
+    /// A type gives morale to the friendly units of <paramref name="targetTypes"/> within
+    /// <paramref name="radius"/> tiles: they take <paramref name="percent"/> percent less
+    /// battle damage (a Sergeant, a Drummer Boy, an American house). A unit under several
+    /// sources has the strongest one, not their sum.
+    /// </summary>
+    public void DefineAreaMorale(int typeId, int percent, Fix64 radius, IEnumerable<int> targetTypes)
+    {
+        var targets = new SortedSet<int>(targetTypes);
+        if (percent <= 0 || radius <= Fix64.Zero || targets.Count == 0)
+        {
+            return;
+        }
+
+        if (!_areaMorale.TryGetValue(typeId, out List<AreaSpeed>? sources))
+        {
+            sources = new List<AreaSpeed>();
+            _areaMorale[typeId] = sources;
+        }
+
+        sources.Add(new AreaSpeed(Math.Min(MostMoralePercent, percent), radius, targets));
+    }
+
+    /// <summary>True when a type gives morale around it.</summary>
+    public bool HasAreaMorale(int typeId) => _areaMorale.ContainsKey(typeId);
+
+    /// <summary>The percent less battle damage a unit takes from the morale around it; 0 for none.</summary>
+    public int GetMoralePercent(int unitId) =>
+        _heartened.TryGetValue(unitId, out (int Until, int Percent) morale) && morale.Until > Tick ? morale.Percent : 0;
+
+    /// <summary>A blow on a unit after its morale has taken its share off; never less than 1.</summary>
+    private int MoraleDamageTaken(int unit, int amount)
+    {
+        int percent = _heartened.Count > 0 ? GetMoralePercent(unit) : 0;
+        return percent <= 0 || amount <= 1 ? amount : Math.Max(1, (int)((long)amount * (100 - percent) / 100));
+    }
+
     /// <summary>True when a type heals around it.</summary>
     public bool HasAreaHeal(int typeId) => _areaHeals.ContainsKey(typeId);
 
@@ -91,7 +133,7 @@ public sealed partial class SimWorld
     /// <summary>Once a tick: the healing and speed effects of every finished building and living unit that has one.</summary>
     private void StepAreaEffects()
     {
-        if (_areaHeals.Count == 0 && _areaSpeeds.Count == 0 && _areaPowers.Count == 0)
+        if (_areaHeals.Count == 0 && _areaSpeeds.Count == 0 && _areaPowers.Count == 0 && _areaMorale.Count == 0)
         {
             return;
         }
@@ -134,6 +176,40 @@ public sealed partial class SimWorld
                     {
                         _hastened[other] = (Tick + AreaSpeedEvery + 2, speed.Percent);
                     }
+                }
+            }
+
+            if ((Tick + source) % AreaSpeedEvery == 0 && _areaMorale.TryGetValue(type, out List<AreaSpeed>? morale))
+            {
+                foreach (AreaSpeed give in morale)
+                {
+                    foreach (int other in UnitsNear(new FixVector2(_x[source], _y[source]), give.Radius))
+                    {
+                        if (other == source || !_alive[other] || !AreAllies(_owner[other], _owner[source]) || !give.Targets.Contains(_typeId[other]))
+                        {
+                            continue;
+                        }
+
+                        int until = Tick + AreaSpeedEvery + 2;
+                        if (_heartened.TryGetValue(other, out (int Until, int Percent) had) && had.Until > Tick && had.Percent > give.Percent)
+                        {
+                            // The stronger source stays in force for as long as it lasts.
+                            continue;
+                        }
+
+                        _heartened[other] = (until, give.Percent);
+                    }
+                }
+            }
+        }
+
+        if (_heartened.Count > 0 && Tick % (AreaSpeedEvery * 8) == 0)
+        {
+            foreach (int unit in new List<int>(_heartened.Keys))
+            {
+                if (_heartened[unit].Until <= Tick)
+                {
+                    _heartened.Remove(unit);
                 }
             }
         }

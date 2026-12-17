@@ -111,7 +111,7 @@ public partial class TerrainView
             int casterType = -1;
             foreach (int type in info.Casters)
             {
-                if (Shown(type) && !type.Equals(0))
+                if (Shown(type) && _world.IsCasterType(type, id))
                 {
                     casterType = type;
                     break;
@@ -193,7 +193,7 @@ public partial class TerrainView
             }
 
             bool beside = ability.Kind is AbilityKind.Whirl or AbilityKind.Trample or AbilityKind.Ram;
-            float away = beside ? 1.2f : ability.Kind == AbilityKind.Detect ? 4f : fixedCaster ? Math.Min(4f, Math.Max(2f, ability.Range.ToFloat() - 1f)) : 11f;
+            float away = ability.CasterDies ? 0.8f : beside ? 1.2f : ability.Kind == AbilityKind.Detect ? 4f : fixedCaster ? Math.Min(4f, Math.Max(2f, ability.Range.ToFloat() - 1f)) : 11f;
             Vector2 right = left + new Vector2(away, 0f);
             FixVector2 place = new(Fix64.FromFloatData(right.X), Fix64.FromFloatData(right.Y));
             if (ability.Target == AbilityTarget.Node)

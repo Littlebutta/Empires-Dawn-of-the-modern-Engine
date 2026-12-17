@@ -705,7 +705,23 @@ public partial class TerrainView
 
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
                 {
-                    world.DefineMiningCampType(item.TypeId);
+                    // The table gives the Mine Shaft 10 a payment (+416) and a work time for each unit
+                    // of gold (872 ms) and of stone (1250 ms), like a citizen's. Read as: it works at
+                    // that pace and pays ten at a time, so 10 gold every 8.7 s or 10 stone every 12.5 s.
+                    IReadOnlyList<float> pace = model.WorkMilliseconds;
+                    if (model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount) && pace.Count > 4 && pace[3] >= 1f && pace[4] >= 1f)
+                    {
+                        int lot = (int)model.YieldAmount;
+                        world.DefineMiningCampType(
+                            item.TypeId,
+                            lot,
+                            Math.Max(1, Mathf.RoundToInt(pace[3] * lot * SimWorld.TicksPerSecond / 1000f)),
+                            Math.Max(1, Mathf.RoundToInt(pace[4] * lot * SimWorld.TicksPerSecond / 1000f)));
+                    }
+                    else
+                    {
+                        world.DefineMiningCampType(item.TypeId);
+                    }
                 }
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Carrier", StringComparison.OrdinalIgnoreCase))
@@ -728,8 +744,19 @@ public partial class TerrainView
 
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
-                    // England's food warehouse: the game gives the amount, not how often; every 10 s is my guess.
-                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, IncomeIntervalSeconds * SimWorld.TicksPerSecond));
+                    // England's food warehouse: the table gives 10 a payment (+416) and one work time
+                    // (1430 ms a unit, in the third work slot). Read like the Mine Shaft: it works at
+                    // that pace and pays ten at a time, every 14.3 s. With no work time, every 10 s.
+                    float unitTime = 0f;
+                    foreach (float slot in model.WorkMilliseconds)
+                    {
+                        unitTime = slot >= 1f && float.IsFinite(slot) && unitTime < 1f ? slot : unitTime;
+                    }
+
+                    int every = unitTime >= 1f
+                        ? Math.Max(1, Mathf.RoundToInt(unitTime * (int)model.YieldAmount * SimWorld.TicksPerSecond / 1000f))
+                        : IncomeIntervalSeconds * SimWorld.TicksPerSecond;
+                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, every));
                 }
 
                 world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
@@ -1848,15 +1875,21 @@ public partial class TerrainView
     /// <summary>The ambulance's area effect in the table gives 15 hit points every 2 seconds; used when the effect tables are missing.</summary>
     private const int AmbulanceHealPerSecond = 8;
 
-    /// <summary>
-    /// Power and area effects from the game's tables, once every type of the match is known:
-    /// each caster's store of Power (object table +916, +168), and the healing and speed a
-    /// building or unit spreads around it (object table +764..+792 into the area effect table),
-    /// for the types its unit set names.
-    /// </summary>
     /// <summary>Unit set "Q All Units w/ no resource &amp; projectile 1": any unit reveals.</summary>
     private const int AnyUnitSet = 296;
 
+    /// <summary>
+    /// Percent less battle damage for each level of morale. The original keeps this number in
+    /// its program, not in its tables; 10 a level is a guess (20% beside a Sergeant or a house).
+    /// </summary>
+    private const int MoralePercentPerLevel = 10;
+
+    /// <summary>
+    /// Power and area effects from the game's tables, once every type of the match is known:
+    /// each caster's store of Power (object table +916, +168), and the healing, speed and morale
+    /// a building or unit spreads around it (object table +764..+792 into the area effect table),
+    /// for the types its unit set names.
+    /// </summary>
     private void DefineTableEffects(SimWorld world, HashSet<int> unitTypes)
     {
         var all = new SortedSet<int>(unitTypes);
@@ -1876,6 +1909,7 @@ public partial class TerrainView
         int healing = 0;
         int quickening = 0;
         int supplying = 0;
+        int heartening = 0;
         int stealthy = 0;
         int detecting = 0;
         foreach ((int type, SceneryModel model) in models)
@@ -1930,7 +1964,8 @@ public partial class TerrainView
                     continue;
                 }
 
-                if (effect.Radius <= 0f || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed or AreaEffectKind.Resupply))
+                if (effect.Radius <= 0f || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed or AreaEffectKind.Resupply
+                    or AreaEffectKind.BuildingMorale or AreaEffectKind.UnitMorale))
                 {
                     continue;
                 }
@@ -1955,6 +1990,14 @@ public partial class TerrainView
                     world.DefineAreaSpeed(type, Mathf.RoundToInt(effect.Factor * 100f), radius, targets);
                     quickening++;
                 }
+                else if (effect.Kind is (AreaEffectKind.BuildingMorale or AreaEffectKind.UnitMorale) && effect.Level > 0)
+                {
+                    // "Gives morale to nearby units, who take less battle damage": the Sergeant, the
+                    // Drummer Boy, American houses. The table gives the strength in levels; how much
+                    // a level takes off is in the program, and MoralePercentPerLevel is a guess.
+                    world.DefineAreaMorale(type, effect.Level * MoralePercentPerLevel, radius, targets);
+                    heartening++;
+                }
                 else if (effect.Kind == AreaEffectKind.Resupply && effect.Amount > 0 && effect.IntervalMilliseconds > 0)
                 {
                     // English houses, the supply wagon and the ambulance: Power comes back faster near them.
@@ -1964,7 +2007,7 @@ public partial class TerrainView
             }
         }
 
-        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {stealthy} are stealthy, {detecting} detect");
+        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {heartening} give morale, {stealthy} are stealthy, {detecting} detect");
         DefineGarrisons(world, models);
         DefineAbilities(world, models);
     }

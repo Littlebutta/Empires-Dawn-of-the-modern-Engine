@@ -302,6 +302,17 @@ public partial class TerrainView : IHudSource
                     details.Add(new HudDetail(null, garrison));
                 }
 
+                // The area effects on it, by the original's own words for them.
+                if (_world.GetMoralePercent(id) > 0)
+                {
+                    details.Add(new HudDetail(null, GameStrings?.Invoke(18002) is { Length: > 0 } morale ? morale : "Morale"));
+                }
+
+                if (_world.GetAreaSpeedPercent(id) > 100)
+                {
+                    details.Add(new HudDetail(null, GameStrings?.Invoke(18005) is { Length: > 0 } quick ? quick : "Speed"));
+                }
+
                 if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)
                 {
                     details.Add(new HudDetail(null, $"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}"));
