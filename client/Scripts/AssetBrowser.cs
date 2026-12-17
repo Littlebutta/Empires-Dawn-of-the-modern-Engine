@@ -792,6 +792,8 @@ public partial class AssetBrowser : Control
                         FinishingShare = item.FinishingShare,
                         SurvivorId = item.SurvivorId,
                         ExplosionId = item.ExplosionId,
+                        CrossesWater = item.MovesOnLand && item.MovesOnWater,
+                        CrossesCliffs = item.CrossesCliffs,
                         ExplosionDamage = item.ExplosionId > 0 && _objectsById.TryGetValue(item.ExplosionId, out GameObject? bomb) ? bomb.Attack : 0,
                         ExplosionBlast = item.ExplosionId > 0 && _objectsById.TryGetValue(item.ExplosionId, out GameObject? burst) ? burst.BlastRadius : 0f,
                         ExplosionEdgeShare = item.ExplosionId > 0 && _objectsById.TryGetValue(item.ExplosionId, out GameObject? rim) ? rim.BlastEdgeShare : 0f,
@@ -1599,6 +1601,11 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-swim"))
         {
             GD.Print(_terrainView.RunSwimTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-climb"))
+        {
+            GD.Print(_terrainView.RunClimbTest());
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-abilities"))

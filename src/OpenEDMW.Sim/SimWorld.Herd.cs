@@ -310,6 +310,12 @@ public sealed partial class SimWorld
             return _shoreGrid;
         }
 
+        if ((_typePass.Count > 0 || _humanTypes.Count > 0) && RoughGridOf(unit) is { } rough)
+        {
+            // Climbers and those who cross forests.
+            return rough;
+        }
+
         if (_herdAnimals.Count == 0 || !_herdAnimals.TryGetValue(_typeId[unit], out HerdAnimal? animal))
         {
             return Grid;

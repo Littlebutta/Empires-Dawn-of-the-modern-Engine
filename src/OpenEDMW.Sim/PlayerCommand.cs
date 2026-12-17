@@ -295,6 +295,9 @@ public enum CivPowers
 
     /// <summary>Russia, Reissue Equipment: part of the price of each lost soldier or weapon comes back.</summary>
     ReissueEquipment = 1 << 23,
+
+    /// <summary>France's Partisans: "All human units can walk through forests."</summary>
+    Partisans = 1 << 24,
 }
 
 /// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>

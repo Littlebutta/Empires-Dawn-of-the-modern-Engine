@@ -41,33 +41,51 @@ public sealed partial class SimWorld
             ? step * Fix64.FromRatio(percent, 100)
             : step;
 
-    /// <summary>Closes land cells (under a building, a wall, a planted tree) on the land and on the land-and-water ground.</summary>
-    private List<(int X, int Y)> BlockLand(IEnumerable<(int X, int Y)> cells)
+    /// <summary>
+    /// Closes land cells (under a building, a wall, a new mine) on every ground that has them.
+    /// Planted trees stay open on the grounds of units that cross forests.
+    /// </summary>
+    private List<(int X, int Y)> BlockLand(IEnumerable<(int X, int Y)> cells, bool trees = false)
     {
         List<(int X, int Y)> held = Grid.BlockCells(cells);
         if (held.Count > 0)
         {
             _shoreGrid?.BlockCells(held);
+            for (int pass = 1; pass < _roughGrids.Length; pass++)
+            {
+                if (!trees || ((GroundPass)pass & GroundPass.Forests) == 0)
+                {
+                    _roughGrids[pass]?.BlockCells(held);
+                }
+            }
         }
 
         return held;
     }
 
-    /// <summary>Opens land cells again on the land and on the land-and-water ground.</summary>
+    /// <summary>Opens land cells again on every ground that has them.</summary>
     private void OpenLand(IReadOnlyCollection<(int X, int Y)> cells)
     {
         Grid.OpenCells(cells);
         if (cells.Count > 0)
         {
             _shoreGrid?.OpenCells(cells);
+            foreach (NavGrid? rough in _roughGrids)
+            {
+                rough?.OpenCells(cells);
+            }
         }
     }
 
-    /// <summary>Makes a closed cell a player's gate, or takes the gate away, on both grounds.</summary>
+    /// <summary>Makes a closed cell a player's gate, or takes the gate away, on every ground that has it.</summary>
     private void SetLandGate(int x, int y, int owner)
     {
         Grid.SetGate(x, y, owner);
         _shoreGrid?.SetGate(x, y, owner);
+        foreach (NavGrid? rough in _roughGrids)
+        {
+            rough?.SetGate(x, y, owner);
+        }
     }
 
     private void MixSwimmers(Action<long> mix)

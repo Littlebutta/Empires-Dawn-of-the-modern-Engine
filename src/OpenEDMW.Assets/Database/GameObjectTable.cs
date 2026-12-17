@@ -152,6 +152,18 @@ public sealed record GameObject(
     /// </summary>
     public int ExplosionId { get; init; }
 
+    /// <summary>+744 (one byte): the object moves over land.</summary>
+    public bool MovesOnLand { get; init; }
+
+    /// <summary>+745 (one byte): the object moves over water: ships, and with <see cref="MovesOnLand"/> the SAS Operative and the Amphibious Tank.</summary>
+    public bool MovesOnWater { get; init; }
+
+    /// <summary>
+    /// +755 (one byte): ground that stops others does not stop it. Set on aircraft and on the
+    /// two soldiers the manual says scale cliffs, the Commando and the Army Ranger.
+    /// </summary>
+    public bool CrossesCliffs { get; init; }
+
     /// <summary>+916: the most Power the unit holds for its abilities (100 on most casters, 200 on the Cardinal); 0 for none.</summary>
     public int PowerMax { get; init; }
 
@@ -284,6 +296,9 @@ public static class GameObjectTable
                 FinishingShare = Share(BinaryPrimitives.ReadSingleLittleEndian(bytes[788..])),
                 SurvivorId = BinaryPrimitives.ReadInt32LittleEndian(bytes[968..]) is > 0 and < 100000 and var survivor ? survivor : 0,
                 ExplosionId = BinaryPrimitives.ReadInt32LittleEndian(bytes[912..]) is > 0 and < 100000 and var explosion ? explosion : 0,
+                MovesOnLand = bytes[744] == 1,
+                MovesOnWater = bytes[745] == 1,
+                CrossesCliffs = bytes[755] == 1,
                 PowerMax = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[916..]), 0, 100000),
                 PowerRecharge = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[168..])), 0f, 1000f),
                 Acceleration = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[152..])), 0f, 1000f),

@@ -446,7 +446,7 @@ public sealed partial class SimWorld
             _planted.Add(AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(x, y), _treeReach, _treeAmount));
         }
 
-        BlockLand(cells);
+        BlockLand(cells, trees: true);
         return cells.Count > 0;
     }
 

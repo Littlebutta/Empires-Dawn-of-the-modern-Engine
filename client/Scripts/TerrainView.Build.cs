@@ -1779,6 +1779,24 @@ public partial class TerrainView
             notes.Add($"crosses water at {Percent(special.Share)}% of its speed");
         }
 
+        bool soldier = model.Speed > 0f && !model.Flies && model.HitPoints > 0 && model.FamilyId != BuildingFamily && !_buildingFootprints.ContainsKey(type)
+            && !IsShipModel(model) && _unitSetTable is not null && _unitSetTable.Contains(HumanUnitSet, model.FamilyId, type);
+        if (soldier)
+        {
+            // People: the ones France's Partisans lets through forests ("All human units").
+            world.DefineHumanType(type);
+        }
+
+        if (soldier && model.CrossesCliffs)
+        {
+            // The object table marks the Commando and the Army Ranger like aircraft: ground that
+            // stops others does not stop them. "Commandos climb cliffs and cross forests"; the
+            // Ranger is "capable of scaling cliffs". The forests are from the manual alone.
+            bool forests = row.Contains("Commando", StringComparison.OrdinalIgnoreCase);
+            world.DefineGroundPass(type, forests ? GroundPass.Cliffs | GroundPass.Forests : GroundPass.Cliffs);
+            notes.Add(forests ? "climbs cliffs and crosses forests" : "climbs cliffs");
+        }
+
         if (model.FinishingShare > 0f)
         {
             // The Koryo Hwarang: "able to kill an enemy in one blow if the enemy is below 50% health".

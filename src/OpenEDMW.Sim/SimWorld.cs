@@ -1043,6 +1043,7 @@ public sealed partial class SimWorld
         MixAutoAbilities(Mix);
         MixFormations(Mix);
         MixSwimmers(Mix);
+        MixGround(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1446,7 +1447,7 @@ public sealed partial class SimWorld
             // (sea animals and amphibious ones have ground of their own, kept apart by the grid's hash).
             // Own and allied gates open for the unit; players see different ground through gates.
             int gridRegion = grid.GetRegion(startX, startY, passMask);
-            int region = grid == Grid ? gridRegion : (gridRegion * 4) + (grid == _waterGrid ? 1 : 2);
+            int region = (gridRegion * 8) + GroundIndex(grid);
             if (!anchors.TryGetValue(region, out (int X, int Y) anchor))
             {
                 if (!grid.TryFindNearestInRegion(targetX, targetY, gridRegion, passMask, out int anchorX, out int anchorY))

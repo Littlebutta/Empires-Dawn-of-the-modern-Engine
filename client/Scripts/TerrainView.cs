@@ -132,6 +132,12 @@ public sealed record SceneryModel(
     /// <summary>The type that comes out when it is destroyed (a crew, a rider, a guard); 0 for none.</summary>
     public int SurvivorId { get; init; }
 
+    /// <summary>The object table says it moves over land and over water alike (the SAS Operative, the Amphibious Tank).</summary>
+    public bool CrossesWater { get; init; }
+
+    /// <summary>The object table says ground that stops others does not stop it (aircraft, and the Commando and Army Ranger who scale cliffs).</summary>
+    public bool CrossesCliffs { get; init; }
+
     /// <summary>The bomb it is, as an object type of its own (the Revolutionary, the Fire Ox, the Thunder Boat); 0 for none.</summary>
     public int ExplosionId { get; init; }
 

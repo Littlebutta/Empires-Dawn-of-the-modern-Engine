@@ -90,7 +90,7 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
             // (citizens see far) and Crew (tank and aircraft crews survive) are the Franks'
             // Buttressed Defenses, Garde Nationale, Watchmen and Crew under new names.
             Powers = CivPowers.Colonialism | CivPowers.Militia | CivPowers.MedicalSchool | CivPowers.MiningGuild
-                | CivPowers.ButtressedDefenses | CivPowers.GardeNationale | CivPowers.Watchmen | CivPowers.Crew,
+                | CivPowers.ButtressedDefenses | CivPowers.GardeNationale | CivPowers.Watchmen | CivPowers.Crew | CivPowers.Partisans,
         },
         new Nation("Germany", "Q Citizen (German)", "g", "09", 7) { AdvanceName = "Germany", Side = 0 },
         new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8)

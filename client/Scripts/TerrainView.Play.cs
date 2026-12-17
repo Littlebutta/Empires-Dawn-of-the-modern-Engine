@@ -693,6 +693,11 @@ public partial class TerrainView
         ScenarioTerrain terrain = _terrain;
         int size = terrain.GridSize;
         var walkable = new bool[size * size];
+        // The same ground for those who cross what stops others: with the cliff faces, with the
+        // forests, and with both (the Commando, the Army Ranger, France's Partisans).
+        var withCliffs = new bool[size * size];
+        var withForests = new bool[size * size];
+        var withBoth = new bool[size * size];
         var groundSpeed = new int[size * size];
         Array.Fill(groundSpeed, NavGrid.FullSpeed);
         for (int row = 0; row < size - 1; row++)
@@ -700,8 +705,12 @@ public partial class TerrainView
             for (int column = 0; column < size - 1; column++)
             {
                 bool land = IsLandCell(terrain, column, row);
+                bool climbable = land || IsLandCell(terrain, column, row, cliffsToo: true);
                 walkable[(row * size) + column] = land;
-                if (land)
+                withForests[(row * size) + column] = land;
+                withCliffs[(row * size) + column] = climbable;
+                withBoth[(row * size) + column] = climbable;
+                if (climbable)
                 {
                     // Steeper ground is slower to cross, as in the original game.
                     groundSpeed[(row * size) + column] = NavGrid.SpeedForSlope(
@@ -728,9 +737,16 @@ public partial class TerrainView
                 continue;
             }
 
+            bool tree = group.Model.FamilyId == TreeFamily;
             foreach (ScenarioObject item in group.Items)
             {
                 BlockFootprint(walkable, size, group, item);
+                BlockFootprint(withCliffs, size, group, item);
+                if (!tree)
+                {
+                    BlockFootprint(withForests, size, group, item);
+                    BlockFootprint(withBoth, size, group, item);
+                }
             }
         }
 
@@ -747,10 +763,27 @@ public partial class TerrainView
             }
 
             _world = new SimWorld(new NavGrid(cells, cells, wrappedWalkable, wrappedSpeed, wraps: true));
+            NavGrid Wrapped(bool[] open)
+            {
+                var wrapped = new bool[cells * cells];
+                for (int row = 0; row < cells; row++)
+                {
+                    Array.Copy(open, row * size, wrapped, row * cells, cells);
+                }
+
+                return new NavGrid(cells, cells, wrapped, wrappedSpeed, wraps: true);
+            }
+
+            _world.SetRoughGrid(GroundPass.Cliffs, Wrapped(withCliffs));
+            _world.SetRoughGrid(GroundPass.Forests, Wrapped(withForests));
+            _world.SetRoughGrid(GroundPass.Cliffs | GroundPass.Forests, Wrapped(withBoth));
         }
         else
         {
             _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
+            _world.SetRoughGrid(GroundPass.Cliffs, new NavGrid(size, size, withCliffs, groundSpeed));
+            _world.SetRoughGrid(GroundPass.Forests, new NavGrid(size, size, withForests, groundSpeed));
+            _world.SetRoughGrid(GroundPass.Cliffs | GroundPass.Forests, new NavGrid(size, size, withBoth, groundSpeed));
         }
 
         DefineCombat(_world);
@@ -1253,7 +1286,7 @@ public partial class TerrainView
     /// Whether land units may stand on a cell. As in the original game this depends on the kind of
     /// ground, not on how steep it is: cliff faces and water block, everything else is open.
     /// </summary>
-    private bool IsLandCell(ScenarioTerrain terrain, int column, int row)
+    private bool IsLandCell(ScenarioTerrain terrain, int column, int row, bool cliffsToo = false)
     {
         int blockedCorners = 0;
         for (int dy = 0; dy <= 1; dy++)
@@ -1268,7 +1301,7 @@ public partial class TerrainView
                 int id = terrain.GetTerrainId(column + dx, row + dy);
                 TerrainType? type = id < _terrainTypes.Count ? _terrainTypes[id] : null;
                 bool water = type is not null && type.IsWater && terrain.GetHeight(column + dx, row + dy) < WaterLine;
-                if (type is not null && (type.IsCliff || water))
+                if (type is not null && ((type.IsCliff && !cliffsToo) || water))
                 {
                     blockedCorners++;
                 }
