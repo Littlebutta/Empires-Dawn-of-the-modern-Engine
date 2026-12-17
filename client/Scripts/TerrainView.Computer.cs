@@ -512,10 +512,22 @@ public partial class TerrainView
         }
 
         plan.AddRange(BuildOrderOf(StyleOf(player)));
+        AddFortifications(player, home, plan);
         int entry = 0;
+        int towersStanding = 0;
         foreach ((string name, int count) in plan)
         {
             entry++;
+            if (name == "Wall")
+            {
+                if (ComputerWall(player, home, can, builders))
+                {
+                    return;
+                }
+
+                continue;
+            }
+
             Production? choice = null;
             foreach (string kind in BuildingNamesFor(name))
             {
@@ -541,14 +553,18 @@ public partial class TerrainView
                 standing += n;
             }
 
-            for (int ring = 6; ring < 18; ring += 2)
+            // A tower goes beside a building that trains the army; the rest round the town.
+            bool tower = name == "Tower";
+            towersStanding = tower ? have.GetValueOrDefault(choice.TypeId) : towersStanding;
+            Vector2 centre = tower ? ProductionSpot(player, home, towersStanding) : home;
+            for (int ring = tower ? 4 : 6; ring < 18; ring += 2)
             {
                 for (int step = 0; step < 12; step++)
                 {
                     float angle = ((step + (standing * 5)) % 12) * Mathf.Tau / 12f;
                     var spot = new FixVector2(
-                        Fix64.FromInt((int)MathF.Floor(home.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
-                        Fix64.FromInt((int)MathF.Floor(home.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
+                        Fix64.FromInt((int)MathF.Floor(centre.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
+                        Fix64.FromInt((int)MathF.Floor(centre.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
                     if (_world.CanPlaceBuilding(choice.TypeId, spot))
                     {
                         Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));

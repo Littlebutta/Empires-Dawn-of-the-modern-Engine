@@ -1766,6 +1766,7 @@ public partial class AssetBrowser : Control
         {
             GD.Print(_terrainView.EffectReport());
             GD.Print(_terrainView.AlarmSummary());
+            GD.Print(_terrainView.FortifySummary());
         }
 
         if (GetArgument("--tip-at=")?.Split(',') is [string tipX, string tipY]
