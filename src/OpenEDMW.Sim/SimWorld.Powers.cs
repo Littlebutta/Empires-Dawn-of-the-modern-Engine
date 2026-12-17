@@ -10,7 +10,8 @@ public sealed partial class SimWorld
     public const int PowerRestTicks = 90 * TicksPerSecond;
 
     private const int MasonsGuildEvery = 3;
-    private const int PlannedCitiesEvery = 4;
+    /// <summary>Korean citizens build in 640 ms a step against 750: about one step in six more.</summary>
+    private const int PlannedCitiesEvery = 6;
     private const int MedicalHealEvery = 2 * TicksPerSecond;
     private const int MiningCampEvery = 5 * TicksPerSecond;
     private const int MiningCampAmount = 3;
@@ -47,51 +48,13 @@ public sealed partial class SimWorld
         }
     }
 
-    /// <summary>Gives a player its nation's powers; call before the player's starting units are placed.</summary>
-    public void SetCivPowers(int player, CivPowers powers)
-    {
-        // A nation left behind takes its gathering bonuses with it.
-        if (_civPowers.TryGetValue(player, out CivPowers before))
-        {
-            ApplyPowerBonuses(player, before, -1);
-        }
-
-        _civPowers[player] = powers;
-        ApplyPowerBonuses(player, powers, 1);
-    }
-
-    private void ApplyPowerBonuses(int player, CivPowers powers, int sign)
-    {
-        void Bonus(GatherGroup group, int percent)
-        {
-            if (!_gatherBonus.TryGetValue(player, out int[]? bonus))
-            {
-                bonus = new int[GatherGroupCount];
-                _gatherBonus[player] = bonus;
-            }
-
-            bonus[(int)group] += sign * percent;
-        }
-
-        if ((powers & CivPowers.AncientDynasties) != 0)
-        {
-            Bonus(GatherGroup.Farm, 10);
-            Bonus(GatherGroup.Forage, 10);
-            Bonus(GatherGroup.Fish, 10);
-        }
-
-        if ((powers & CivPowers.ProvincialMarkets) != 0)
-        {
-            Bonus(GatherGroup.Forage, 20);
-            Bonus(GatherGroup.Fish, 20);
-            Bonus(GatherGroup.Gold, 20);
-        }
-
-        if ((powers & CivPowers.MiningGuild) != 0)
-        {
-            Bonus(GatherGroup.Stone, 20);
-        }
-    }
+    /// <summary>
+    /// Gives a player its nation's powers; call before the player's starting units are placed.
+    /// The gathering powers (Ancient Dynasties, Provincial Markets, Mining Guild) and Watchmen change
+    /// nothing here: the game's own table already gives those nations' citizens and fishing boats
+    /// shorter work times and a longer view, so adding them again would count them twice.
+    /// </summary>
+    public void SetCivPowers(int player, CivPowers powers) => _civPowers[player] = powers;
 
     /// <summary>The powers a player's nation has.</summary>
     public CivPowers GetCivPowers(int player) => _civPowers.TryGetValue(player, out CivPowers powers) ? powers : CivPowers.None;
@@ -236,7 +199,7 @@ public sealed partial class SimWorld
         return IsTired(unit) && Tick % 4 == 0 ? 0 : 1;
     }
 
-    /// <summary>How far a unit sees: Watchmen let Frankish citizens see half as far again.</summary>
+    /// <summary>How far a unit sees (the table already gives Frankish citizens their Watchmen view).</summary>
     private Fix64 SightOf(int unit)
     {
         if (_buildLeft[unit] > 0)
@@ -247,11 +210,6 @@ public sealed partial class SimWorld
         }
 
         Fix64 sight = _sightRange[unit];
-        if (_carryCapacity[unit] > 0 && HasPower(_owner[unit], CivPowers.Watchmen))
-        {
-            sight = sight * Fix64.FromRatio(3, 2);
-        }
-
         if (IsNight)
         {
             // Everyone sees a tenth less by night.

@@ -237,7 +237,7 @@ public class CivPowerTests
         const int ToWorldWar = 4200;
         SimWorld world = World();
         world.SetCivPowers(1, CivPowers.Bondservants | CivPowers.ProvincialMarkets);
-        Assert.Equal(20, world.GetGatherBonus(1, GatherGroup.Gold));
+        Assert.Equal(0, world.GetGatherBonus(1, GatherGroup.Gold));
         world.DefineResearch(new ResearchType(ToWorldWar, new[] { TownCenter }, 8, 9, 0, 0, 0, 0, 10));
         world.DefineAdvancePowers(ToWorldWar, CivPowers.None);
         world.GrantAdvance(1, ToWorldWar);
@@ -288,23 +288,35 @@ public class CivPowerTests
         long gold = world.GetStockpile(1, ResourceKind.Gold);
         Run(world, 10 * SimWorld.TicksPerSecond + 1);
         Assert.True(world.HoldsWonder(1, WonderKind.BrandenburgGate));
-        Assert.True(world.GetStockpile(1, ResourceKind.Gold) >= gold + (9 * SimWorld.WonderGoldPerSecond));
+        Assert.True(world.GetStockpile(1, ResourceKind.Gold) >= gold + (3 * SimWorld.WonderGoldPerPayment));
 
-        // A Russian soldier falls; the Kremlin sends another.
+        // Three Russian soldiers fall; the Kremlin sends back about a third of them, all at once.
         world.SetEpoch(2, 1);
-        int doomed = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 20), Fix64.Zero, SoldierStats with { HitPoints = 5 });
         int killer = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(21, 20), Fix64.Zero, SoldierStats);
-        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { killer }, default, doomed));
-        Run(world, 3 * SimWorld.TicksPerSecond);
-        Assert.False(world.IsAlive(doomed));
-        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { killer }, default));
-        Run(world, 3 * SimWorld.TicksPerSecond);
-        int russians = 0;
-        for (int id = 0; id < 10; id++)
+        for (int fallen = 0; fallen < 3; fallen++)
         {
-            russians += world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 2 ? 1 : 0;
+            int doomed = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 20), Fix64.Zero, SoldierStats with { HitPoints = 5 });
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { killer }, default, doomed));
+            Run(world, 3 * SimWorld.TicksPerSecond);
+            Assert.False(world.IsAlive(doomed));
         }
 
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { killer }, default));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { killer }, NavGrid.CellCenter(5, 8)));
+        int Russians()
+        {
+            int count = 0;
+            for (int id = 0; id < world.UnitCount; id++)
+            {
+                count += world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 2 ? 1 : 0;
+            }
+
+            return count;
+        }
+
+        Assert.Equal(0, Russians());
+        Run(world, SimWorld.KremlinTicks);
+        int russians = Russians();
         Assert.Equal(1, russians);
     }
 
