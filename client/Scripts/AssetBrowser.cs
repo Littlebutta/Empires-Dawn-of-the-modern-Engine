@@ -1584,6 +1584,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunTributeTest());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-formation"))
+        {
+            GD.Print(_terrainView.RunFormationTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-abilities"))
         {
             GD.Print(_terrainView.RunAbilityTest());

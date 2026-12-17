@@ -900,6 +900,9 @@ public partial class TerrainView
         _dragBox?.QueueFree();
         _dragBox = null;
         _dragging = false;
+        _facingArrow?.QueueFree();
+        _facingArrow = null;
+        _facingDrag = false;
         _helpLabel.Text = ViewHelp;
         if (_playBox.ButtonPressed)
         {
@@ -2499,6 +2502,10 @@ void fragment() {
                 _pitch += motion.Relative.Y * 0.01f;
                 UpdateCamera();
             }
+            else if (_facingDrag && (motion.ButtonMask & MouseButtonMask.Right) != 0)
+            {
+                MoveFacingDrag(motion.Position);
+            }
             else if (_dragging && _dragBox is not null)
             {
                 Rect2 box = new Rect2(_dragStart, motion.Position - _dragStart).Abs();
@@ -2513,6 +2520,17 @@ void fragment() {
         if (inputEvent is not InputEventMouseButton button)
         {
             return;
+        }
+
+        if (button.ButtonIndex == MouseButton.Right && !button.Pressed)
+        {
+            EndFacingDrag(button.Position);
+            return;
+        }
+
+        if (button.ButtonIndex == MouseButton.Left && button.Pressed)
+        {
+            DropFacingDrag();
         }
 
         if (button.ButtonIndex == MouseButton.WheelUp && button.Pressed)
@@ -2667,6 +2685,11 @@ void fragment() {
             {
                 OrderMove(tile, button.ShiftPressed);
                 PlayOrderSound();
+                if (!button.ShiftPressed)
+                {
+                    // Held and dragged, the right button also says which way to face there.
+                    BeginFacingDrag(button.Position, tile);
+                }
             }
         }
     }
@@ -3107,7 +3130,7 @@ void fragment() {
         return true;
     }
 
-    private void OrderMove(Vector2 tile, bool queued = false)
+    private void OrderMove(Vector2 tile, bool queued = false, int facing = -1)
     {
         if (_world is null || _selected.Count == 0)
         {
@@ -3136,7 +3159,9 @@ void fragment() {
         foreach ((int owner, List<int> units) in byOwner)
         {
             // With Shift held the move waits until the units have done what they were told before.
-            Issue(new PlayerCommand(_world.Tick + 1, owner, queued ? CommandType.QueueMove : CommandType.Move, units, target));
+            Issue(facing >= 0 && !queued
+                ? new PlayerCommand(_world.Tick + 1, owner, CommandType.MoveFacing, units, target, facing)
+                : new PlayerCommand(_world.Tick + 1, owner, queued ? CommandType.QueueMove : CommandType.Move, units, target));
         }
 
         if (byOwner.Count > 0 && ShowMoveArrows(tile))

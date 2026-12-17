@@ -893,6 +893,7 @@ public sealed partial class SimWorld
         StepStorms();
         StepAbilities();
         StepAutoAbilities();
+        StepFormationMoves();
         StepUnitPower();
         StepAreaEffects();
         StepPowers();
@@ -1040,6 +1041,7 @@ public sealed partial class SimWorld
         MixGroundAttackState(Mix);
         MixSpecialState(Mix);
         MixAutoAbilities(Mix);
+        MixFormations(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1083,7 +1085,7 @@ public sealed partial class SimWorld
             PlayerCommand command = _missileTargets.Count > 0 && given.Type != CommandType.LaunchMissile
                 ? given with { UnitIds = given.UnitIds.Where(unit => !_missileTargets.ContainsKey(unit)).ToArray() }
                 : given;
-            if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather
+            if (command.Type is CommandType.Move or CommandType.MoveFacing or CommandType.Stop or CommandType.Attack or CommandType.Gather
                 or CommandType.Build or CommandType.Assist or CommandType.AttackMove or CommandType.Patrol or CommandType.Explore)
             {
                 // An order given without Shift throws away the waiting ones.
@@ -1096,7 +1098,7 @@ public sealed partial class SimWorld
                 }
             }
 
-            if (command.Type is CommandType.Move or CommandType.Stop or CommandType.Attack or CommandType.Gather)
+            if (command.Type is CommandType.Move or CommandType.MoveFacing or CommandType.Stop or CommandType.Attack or CommandType.Gather)
             {
                 // Any other order takes a builder off its building site.
                 foreach (int unit in command.UnitIds)
@@ -1113,6 +1115,7 @@ public sealed partial class SimWorld
             ForgetBoarding(command);
             ForgetCasts(command);
             ForgetGroundTargets(command);
+            ForgetFormationMove(command);
             switch (command.Type)
             {
                 case CommandType.Board:
@@ -1160,6 +1163,13 @@ public sealed partial class SimWorld
                 case CommandType.Move:
                     PackForMove(command);
                     RunMove(command);
+                    break;
+                case CommandType.MoveFacing:
+                    PackForMove(command);
+                    RunMove(command with { TargetUnitId = -1 }, UnpackFacing(command.TargetUnitId));
+                    break;
+                case CommandType.SetFormation:
+                    RunSetFormation(command);
                     break;
                 case CommandType.Stop:
                     foreach (int unit in command.UnitIds)
@@ -1365,7 +1375,7 @@ public sealed partial class SimWorld
         }
     }
 
-    private void RunMove(PlayerCommand command)
+    private void RunMove(PlayerCommand command, FixVector2? facing = null)
     {
         if (Wraps)
         {
@@ -1378,6 +1388,23 @@ public sealed partial class SimWorld
         var anchors = new Dictionary<int, (int X, int Y)>();
         int flown = 0;
         bool first = true;
+
+        // The group on the ground: it may line up in a formation, face a given way once there,
+        // and (sent with a facing) keep to the pace of its slowest.
+        var marchers = new List<int>();
+        Fix64 slowest = Fix64.Zero;
+        foreach (int unit in command.UnitIds)
+        {
+            if (IsAlive(unit) && _owner[unit] == command.PlayerId && _speedPerTick[unit] > Fix64.Zero && !IsAircraft(unit))
+            {
+                marchers.Add(unit);
+                slowest = marchers.Count == 1 ? _speedPerTick[unit] : Fix64.Min(slowest, _speedPerTick[unit]);
+            }
+        }
+
+        bool faced = facing is { } given && (given.X != Fix64.Zero || given.Y != Fix64.Zero);
+        FixVector2 heading = faced ? UnitVector(facing!.Value) : HeadingOf(marchers, command.Target);
+        Dictionary<int, (int X, int Y, FixVector2 Face)>? formation = _formations.Count > 0 ? PlanFormation(marchers, command.Target, heading) : null;
         foreach (int unit in command.UnitIds)
         {
             if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _speedPerTick[unit] <= Fix64.Zero)
@@ -1430,8 +1457,11 @@ public sealed partial class SimWorld
                 anchors[region] = anchor;
             }
 
-            // Each unit of a group gets its own cell near the target, so they do not pile up.
-            if (!TryFindFreeCell(grid, anchor.X, anchor.Y, gridRegion, taken, out int goalX, out int goalY, passMask))
+            // Each unit of a group gets its own cell near the target, so they do not pile up;
+            // one in a formation gets the cell nearest its place in it.
+            bool placed = formation is not null && formation.ContainsKey(unit);
+            (int X, int Y) aim = placed ? (grid.WrapX(formation![unit].X), grid.WrapY(formation[unit].Y)) : anchor;
+            if (!TryFindFreeCell(grid, aim.X, aim.Y, gridRegion, taken, out int goalX, out int goalY, passMask))
             {
                 continue;
             }
@@ -1449,7 +1479,7 @@ public sealed partial class SimWorld
             }
 
             // The first unit walks to the exact point that was clicked when that point is reachable.
-            if (first && goalX == targetX && goalY == targetY)
+            if (first && !placed && goalX == targetX && goalY == targetY)
             {
                 if (waypoints.Count > 0 && path.Count > 0)
                 {
@@ -1466,6 +1496,28 @@ public sealed partial class SimWorld
             _gatherPhase[unit] = GatherIdle;
             _waypoints[unit] = waypoints;
             _waypointIndex[unit] = 0;
+            _arriveFacing.Remove(unit);
+            _pace.Remove(unit);
+            _formationSpot.Remove(unit);
+            if (placed)
+            {
+                _arriveFacing[unit] = formation![unit].Face;
+                if (goalX == aim.X && goalY == aim.Y)
+                {
+                    // Its own place in the formation: it comes back to it when others push it off.
+                    _formationSpot[unit] = (NavGrid.CellCenter(goalX, goalY), formation[unit].Face, FormationReturns);
+                }
+            }
+            else if (faced)
+            {
+                _arriveFacing[unit] = heading;
+            }
+
+            if (faced && marchers.Count > 1)
+            {
+                // "Move to the destination at the same speed, so they won't get separated en route."
+                _pace[unit] = slowest;
+            }
         }
     }
 

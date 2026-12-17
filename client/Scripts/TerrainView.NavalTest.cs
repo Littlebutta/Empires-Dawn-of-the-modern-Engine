@@ -66,6 +66,7 @@ public partial class TerrainView
         StepGarrisonTest();
         StepAbilityTest();
         StepTributeTest();
+        StepFormationTest();
         if (!_navalTest || _world is null)
         {
             return;

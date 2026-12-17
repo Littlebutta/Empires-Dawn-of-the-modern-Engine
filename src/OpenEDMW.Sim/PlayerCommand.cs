@@ -188,6 +188,19 @@ public enum CommandType
     AutoAbility = 40,
 
     /// <summary>
+    /// The chosen units keep a formation from now on: <c>TargetUnitId</c> is the
+    /// <see cref="Formation"/> (0 for none). Sent somewhere as a group, they line up in it there.
+    /// </summary>
+    SetFormation = 41,
+
+    /// <summary>
+    /// A move with an arrow drawn (the right mouse button dragged): the units go to
+    /// <c>Target</c> at the pace of the slowest of them and face the arrow's way once there.
+    /// <c>TargetUnitId</c> holds the direction, packed by <see cref="SimWorld.PackFacing"/>.
+    /// </summary>
+    MoveFacing = 42,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>
