@@ -122,4 +122,77 @@ public class PowerTests
         Assert.Empty(world.Storms);
         Assert.False(world.IsRainedOn(enemy));
     }
+
+    [Fact]
+    public void ACasterPaysForItsAbilitiesFromItsOwnPower()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.Monsoon);
+        // A Chinese citizen: 100 Power, half a point back each second; a Monsoon costs 75.
+        world.DefineUnitPower(Citizen, 100, Fix64.FromRatio(1, 2));
+        int first = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), SoldierStats);
+        int second = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 12), Fix64.FromInt(2), SoldierStats);
+        world.MakeGatherer(first, 10, 20);
+        world.MakeGatherer(second, 10, 20);
+        Assert.Equal(100, world.GetUnitPower(first));
+        Assert.True(world.CanUsePower(first, PowerKind.Monsoon));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UsePower, new[] { first }, NavGrid.CellCenter(12, 10), (int)PowerKind.Monsoon));
+        world.Step();
+        Assert.Single(world.Storms);
+        Assert.Equal(25, world.GetUnitPower(first));
+        Assert.False(world.CanUsePower(first, PowerKind.Monsoon));
+        // The player has no rest to sit out: the other citizen still has its Power.
+        Assert.Equal(0, world.GetPowerRest(1, PowerKind.Monsoon));
+        Assert.True(world.CanUsePower(second, PowerKind.Monsoon));
+
+        // Too little Power: nothing happens.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UsePower, new[] { first }, NavGrid.CellCenter(12, 10), (int)PowerKind.Monsoon));
+        world.Step();
+        Assert.Single(world.Storms);
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UsePower, new[] { second }, NavGrid.CellCenter(12, 12), (int)PowerKind.Monsoon));
+        world.Step();
+        Assert.Equal(2, world.Storms.Count);
+
+        // 50 more Power takes a hundred seconds.
+        Run(world, 99 * SimWorld.TicksPerSecond);
+        Assert.False(world.CanUsePower(first, PowerKind.Monsoon));
+        Run(world, 2 * SimWorld.TicksPerSecond);
+        Assert.True(world.CanUsePower(first, PowerKind.Monsoon));
+    }
+
+    [Fact]
+    public void AnAmbulanceHealsThoseAroundItAndADrummerQuickensThem()
+    {
+        const int Ambulance = 1361;
+        const int Drummer = 1363;
+        SimWorld world = World();
+        world.DefineAreaHeal(Ambulance, 15, 2 * SimWorld.TicksPerSecond, Fix64.FromInt(6), new[] { Soldier });
+        world.DefineAreaSpeed(Drummer, 150, Fix64.FromInt(5), new[] { Soldier });
+        var idle = new UnitStats(100, 0, Fix64.One, Fix64.FromInt(5), 20);
+        world.SpawnUnit(1, Ambulance, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), idle);
+        int near = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(13, 10), Fix64.FromInt(2), idle);
+        int far = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(25, 25), Fix64.FromInt(2), idle);
+        int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(10, 13), Fix64.FromInt(2), idle);
+        int other = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(11, 11), Fix64.FromInt(2), idle);
+        foreach (int unit in new[] { near, far, enemy, other })
+        {
+            world.SetHitPoints(unit, 40);
+        }
+
+        Run(world, 4 * SimWorld.TicksPerSecond);
+        Assert.Equal(70, world.GetHitPoints(near));
+        Assert.Equal(40, world.GetHitPoints(far));
+        Assert.Equal(40, world.GetHitPoints(enemy));
+        // Not in the effect's unit set.
+        Assert.Equal(40, world.GetHitPoints(other));
+
+        Assert.Equal(100, world.GetAreaSpeedPercent(near));
+        world.SpawnUnit(1, Drummer, NavGrid.CellCenter(14, 10), Fix64.FromInt(2), idle);
+        Run(world, SimWorld.TicksPerSecond);
+        Assert.Equal(150, world.GetAreaSpeedPercent(near));
+        Assert.Equal(100, world.GetAreaSpeedPercent(far));
+        Assert.Equal(100, world.GetAreaSpeedPercent(enemy));
+    }
 }

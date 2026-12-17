@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Scenarios;
 using OpenEDMW.Sim;
 
@@ -776,6 +777,7 @@ public partial class TerrainView
         }
 
         GD.Print($"Prerequisites: {gated} types wait for a building");
+        DefineTableEffects(world, unitTypes);
         if (_handMade.Count > 0)
         {
             GD.Print($"Siege Craft: citizens make {string.Join(", ", _handMade.ConvertAll(id => _typeNames.GetValueOrDefault(id, id.ToString())))}");
@@ -1623,8 +1625,41 @@ public partial class TerrainView
             _typeNames.TryAdd(otherId, item.Name);
         }
 
-        world.DefineModeChange(item.TypeId, otherId);
-        world.DefineModeChange(otherId, item.TypeId);
+        // The special unit table times the change (digging in 5 s, sandbags 10 s, a pavise or a
+        // gun's other kind of fire 1 s) and gives the dug-in forms their cover.
+        SpecialUnit? own = SpecialOf(model);
+        SpecialUnit? theirs = SpecialOf(other);
+        world.DefineModeChange(item.TypeId, otherId, ModeTicks(own, theirs));
+        world.DefineModeChange(otherId, item.TypeId, ModeTicks(theirs, own));
+        DefineCoverOf(world, item.TypeId, own, theirs);
+        DefineCoverOf(world, otherId, theirs, own);
+    }
+
+    private SpecialUnit? SpecialOf(SceneryModel model) =>
+        model.SpecialUnitRow > 0 && _specialUnitTable is not null && _specialUnitTable.TryGetValue(model.SpecialUnitRow, out SpecialUnit? row) ? row : null;
+
+    /// <summary>Ticks to go from a form to the other: the time to take the other's form, or to leave one's own.</summary>
+    private static int ModeTicks(SpecialUnit? from, SpecialUnit? to)
+    {
+        int milliseconds = to is not null ? to.EnterMilliseconds
+            : from is not null ? (from.LeaveMilliseconds > 0 ? from.LeaveMilliseconds : from.EnterMilliseconds)
+            : 0;
+        return milliseconds * SimWorld.TicksPerSecond / 1000;
+    }
+
+    /// <summary>Cover for the form that alone carries an entrenchment, sandbag or pavise row; the table's share is what the cover keeps off.</summary>
+    private static void DefineCoverOf(SimWorld world, int typeId, SpecialUnit? own, SpecialUnit? other)
+    {
+        if (own is null || other is not null || own.Share <= 0f || own.Share >= 1f)
+        {
+            return;
+        }
+
+        if (own.Name.Contains("Entrench", StringComparison.OrdinalIgnoreCase) || own.Name.Contains("Sandbag", StringComparison.OrdinalIgnoreCase)
+            || own.Name.Contains("Pavice", StringComparison.OrdinalIgnoreCase))
+        {
+            world.DefineCover(typeId, Mathf.RoundToInt(own.Share * 100f));
+        }
     }
 
     /// <summary>The Korean Falcon (object family 56).</summary>
@@ -1743,7 +1778,7 @@ public partial class TerrainView
                 : HealerKind.Medic;
             world.DefineHealerType(typeId, model.HealRate, kind);
         }
-        else if (model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase))
+        else if (model.AreaEffects.Count == 0 && model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase))
         {
             world.DefineHealerType(typeId, AmbulanceHealPerSecond);
         }
@@ -1754,8 +1789,79 @@ public partial class TerrainView
         }
     }
 
-    /// <summary>The ambulance's area effect in the table gives 15 hit points every 2 seconds.</summary>
+    /// <summary>The ambulance's area effect in the table gives 15 hit points every 2 seconds; used when the effect tables are missing.</summary>
     private const int AmbulanceHealPerSecond = 8;
+
+    /// <summary>
+    /// Power and area effects from the game's tables, once every type of the match is known:
+    /// each caster's store of Power (object table +916, +168), and the healing and speed a
+    /// building or unit spreads around it (object table +764..+792 into the area effect table),
+    /// for the types its unit set names.
+    /// </summary>
+    private void DefineTableEffects(SimWorld world, HashSet<int> unitTypes)
+    {
+        var all = new SortedSet<int>(unitTypes);
+        all.UnionWith(_buildingFootprints.Keys);
+        all.UnionWith(_makes.Keys);
+        all.UnionWith(_typeNames.Keys);
+        var models = new SortedDictionary<int, SceneryModel>();
+        foreach (int type in all)
+        {
+            if (_resolveScenery?.Invoke(type) is { } model)
+            {
+                models[type] = model;
+            }
+        }
+
+        int powered = 0;
+        int healing = 0;
+        int quickening = 0;
+        foreach ((int type, SceneryModel model) in models)
+        {
+            if (model.PowerMax > 0 && model.PowerRecharge > 0f)
+            {
+                world.DefineUnitPower(type, model.PowerMax, Fix64.FromFloatData(model.PowerRecharge));
+                powered++;
+            }
+
+            if (_areaEffectTable is null)
+            {
+                continue;
+            }
+
+            foreach (int row in model.AreaEffects)
+            {
+                if (!_areaEffectTable.TryGetValue(row, out AreaEffect? effect) || effect.Radius <= 0f
+                    || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed))
+                {
+                    continue;
+                }
+
+                var targets = new List<int>();
+                foreach ((int other, SceneryModel otherModel) in models)
+                {
+                    if (_unitSetTable is null || _unitSetTable.Contains(effect.UnitSet, otherModel.FamilyId, other))
+                    {
+                        targets.Add(other);
+                    }
+                }
+
+                Fix64 radius = Fix64.FromFloatData(effect.Radius);
+                if (effect.Kind == AreaEffectKind.Heal && effect.Amount > 0 && effect.IntervalMilliseconds > 0)
+                {
+                    world.DefineAreaHeal(type, effect.Amount, Math.Max(1, effect.IntervalMilliseconds * SimWorld.TicksPerSecond / 1000), radius, targets);
+                    healing++;
+                }
+                else if (effect.Kind == AreaEffectKind.Speed && effect.Factor > 0f)
+                {
+                    world.DefineAreaSpeed(type, Mathf.RoundToInt(effect.Factor * 100f), radius, targets);
+                    quickening++;
+                }
+            }
+        }
+
+        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near");
+    }
 
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);

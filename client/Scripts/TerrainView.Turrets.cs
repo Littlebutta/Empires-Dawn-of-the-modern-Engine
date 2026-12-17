@@ -285,7 +285,14 @@ public partial class TerrainView
             && (HasPartOfKind(model.Model, MovingPart.Turret) || HasPartOfKind(model.Model, MovingPart.Wheel)))
         {
             // Tanks, armoured cars and towed guns swing round to their path before they drive off.
-            world.DefineTurnsInPlace(typeId, VehicleTurnRate);
+            world.DefineTurnsInPlace(typeId, model.TurnRate > 0.05f ? model.TurnRate : VehicleTurnRate);
+        }
+
+        if (!model.Flies && model.Speed > 0f && model.Acceleration > 0.01f)
+        {
+            // Time from standing to full speed: the table's speed over its acceleration (a
+            // knight a quarter of a second, a tank nearly one, a battleship two).
+            world.DefineAcceleration(typeId, Math.Clamp((int)MathF.Round(model.Speed / model.Acceleration * SimWorld.TicksPerSecond), 1, 10 * SimWorld.TicksPerSecond));
         }
 
         int shot = StatsFor(model).ProjectileType;
@@ -301,7 +308,13 @@ public partial class TerrainView
         }
         else if (IsCannon(model))
         {
-            world.DefineAimingGun(typeId, HasTurretPart(model.Model) ? TurretAimRate : GunAimRate, AimTolerance);
+            // A turret turns at the table's traverse (tanks 0.87 rad/s, a battleship's 3.5); a gun
+            // without one is swung round whole, at half the pace its carriage turns on the move.
+            bool turret = HasTurretPart(model.Model);
+            float rate = turret && model.GunTraverse > 0.05f ? model.GunTraverse
+                : !turret && model.TurnRate > 0.05f ? model.TurnRate / 2f
+                : turret ? TurretAimRate : GunAimRate;
+            world.DefineAimingGun(typeId, rate, AimTolerance);
         }
     }
 }

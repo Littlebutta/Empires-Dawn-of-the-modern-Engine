@@ -938,8 +938,65 @@ public partial class AssetBrowser
             }
         }
 
+        // The table's own list for the new nation ("UP-UK Civ ..." upgrades): soldiers with guns,
+        // ships, siege weapons and healers of the old nations and what each becomes.
+        foreach (TechEntry entry in TechEntries())
+        {
+            if (entry.Kind != TechKind.Upgrade || entry.UpgradeTo <= 0 || !IsNationUpgrade(entry, to) || ResolveScenery(entry.UpgradeTo) is null)
+            {
+                continue;
+            }
+
+            foreach (int source in entry.UpgradeSources)
+            {
+                if (source != entry.UpgradeTo)
+                {
+                    conversions.TryAdd(source, entry.UpgradeTo);
+                }
+            }
+        }
+
         return conversions;
     }
+
+    /// <summary>
+    /// True for an upgrade that comes free with becoming a modern nation: the table files them
+    /// in the first World War epoch with no price and no building to research them, named
+    /// after the nation ("UP-UK Civ Barracks Upgrade", "UP-Tommy Upgrade (UK)",
+    /// "UP-Bouvet Upgrade (FRE)-Part of Fleet UP").
+    /// </summary>
+    private static bool IsNationUpgrade(TechEntry entry, Nation nation)
+    {
+        string name = entry.Name;
+        if (entry.BuiltByObjectIds.Count > 0 || entry.Wood + entry.Stone + entry.Food + entry.Gold > 0
+            || name.Contains("disable", StringComparison.OrdinalIgnoreCase) || name.StartsWith("CivPow", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] codes = nation.AdvanceName switch
+        {
+            "UK" => new[] { "UK" },
+            "USA" => new[] { "USA", "US" },
+            "France" => new[] { "FRE" },
+            "Germany" => new[] { "GER" },
+            "Russia" => new[] { "RUS" },
+            _ => Array.Empty<string>(),
+        };
+        foreach (string code in codes)
+        {
+            if (name.StartsWith($"UP-{code} Civ ", StringComparison.OrdinalIgnoreCase)
+                || (entry.Epoch == NationUpgradeEpoch && name.Contains($"({code})", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The technology table's number for the first World War epoch, where the free upgrades of a new nation are filed.</summary>
+    private const int NationUpgradeEpoch = 8;
 
     /// <summary>
     /// The name of an epoch from the game's files: the technology table has one entry per epoch

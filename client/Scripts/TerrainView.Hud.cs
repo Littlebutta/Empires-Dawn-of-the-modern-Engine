@@ -14,6 +14,12 @@ public sealed record HudSelection(
 {
     /// <summary>For a plane, how full its tank is (0 to 1), shown as a yellow gauge under the health bar; below 0 for anything else.</summary>
     public float Fuel { get; init; } = -1f;
+
+    /// <summary>For a unit or building with abilities, the Power it has; below 0 for one with none.</summary>
+    public int Power { get; init; } = -1;
+
+    /// <summary>The most Power it holds.</summary>
+    public int MaxPower { get; init; }
 }
 
 /// <summary>One stat line beside the selection's picture.</summary>
@@ -313,6 +319,8 @@ public partial class TerrainView : IHudSource
                 name, Math.Max(0, _world.GetHitPoints(id)), _world.GetMaxHitPoints(id), icon, _selected.Count, details, progress)
             {
                 Fuel = _world.NeedsFuel(id) ? Math.Clamp(_world.GetFuelPermille(id) / 1000f, 0f, 1f) : -1f,
+                Power = ShowsPower(id) ? _world.GetUnitPower(id) : -1,
+                MaxPower = _world.GetUnitPowerMax(id),
             };
         }
     }

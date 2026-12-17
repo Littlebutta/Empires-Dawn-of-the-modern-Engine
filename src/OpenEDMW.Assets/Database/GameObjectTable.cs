@@ -128,6 +128,27 @@ public sealed record GameObject(
     /// <summary>+924: row of the behaviour table the unit starts in (1 Stand Ground, 2 Guard, 5 Aggressive, 8 No Fight No Flee).</summary>
     public int DefaultBehaviour { get; init; }
 
+    /// <summary>+764..+792: rows of the area effect table the object spreads around it (healing, morale, speed); empty for none.</summary>
+    public IReadOnlyList<int> AreaEffects { get; init; } = Array.Empty<int>();
+
+    /// <summary>+1092: row of the special unit table for a unit's special form (dug in, behind a pavise); 0 for none.</summary>
+    public int SpecialUnitRow { get; init; }
+
+    /// <summary>+916: the most Power the unit holds for its abilities (100 on most casters, 200 on the Cardinal); 0 for none.</summary>
+    public int PowerMax { get; init; }
+
+    /// <summary>+168: Power won back each second (0.25 to 1).</summary>
+    public float PowerRecharge { get; init; }
+
+    /// <summary>+152: acceleration (infantry 2, cavalry 4, tanks 0.8, ships 0.3), in the units of the speed field per second.</summary>
+    public float Acceleration { get; init; }
+
+    /// <summary>+156: how fast the unit turns, in radians a second.</summary>
+    public float TurnRate { get; init; }
+
+    /// <summary>+164: how fast its gun turns, in radians a second (tanks 0.87, anti-aircraft guns 5.2).</summary>
+    public float GunTraverse { get; init; }
+
     /// <summary>What kind of damage the unit deals: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile.</summary>
     public int DamageType { get; init; }
 
@@ -239,6 +260,13 @@ public static class GameObjectTable
                 HealRate = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[484..]), 0, 10000),
                 ConvertPower = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[796..])),
                 DefaultBehaviour = BinaryPrimitives.ReadInt32LittleEndian(bytes[924..]),
+                AreaEffects = ReadAreaEffects(bytes),
+                SpecialUnitRow = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[1092..]), 0, 10000),
+                PowerMax = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[916..]), 0, 100000),
+                PowerRecharge = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[168..])), 0f, 1000f),
+                Acceleration = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[152..])), 0f, 1000f),
+                TurnRate = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[156..])), 0f, 1000f),
+                GunTraverse = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[164..])), 0f, 1000f),
                 DamageType = BinaryPrimitives.ReadInt32LittleEndian(bytes[DamageTypeOffset..]),
                 Armour = new[]
                 {
@@ -284,5 +312,20 @@ public static class GameObjectTable
     }
 
     /// <summary>A float field that holds a small distance or share; anything else (an int in that slot) reads as 0.</summary>
+    private static int[] ReadAreaEffects(ReadOnlySpan<byte> bytes)
+    {
+        var rows = new List<int>(8);
+        for (int offset = 764; offset <= 792; offset += 4)
+        {
+            int row = BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]);
+            if (row > 0 && row < 10000 && !rows.Contains(row))
+            {
+                rows.Add(row);
+            }
+        }
+
+        return rows.ToArray();
+    }
+
     private static float Sane(float value) => float.IsFinite(value) && value > 0f && value < 100f ? value : 0f;
 }

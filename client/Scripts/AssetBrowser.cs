@@ -595,6 +595,33 @@ public partial class AssetBrowser : Control
         }
 
         _terrainView.SetCombatTables(damage, WeaponFor, toHit);
+
+        IReadOnlyDictionary<int, AreaEffect>? areaEffects = null;
+        UnitSetTable? unitSets = null;
+        IReadOnlyDictionary<int, SpecialUnit>? specialUnits = null;
+        try
+        {
+            if (_fileSystem.TryGetFile("db/dbareaeffect.dat", out GameFile? areaFile))
+            {
+                areaEffects = AreaEffectTable.Read(_fileSystem.ReadAllBytes(areaFile));
+            }
+
+            if (_fileSystem.TryGetFile("db/dbunitset.dat", out GameFile? setFile))
+            {
+                unitSets = UnitSetTable.Read(_fileSystem.ReadAllBytes(setFile));
+            }
+
+            if (_fileSystem.TryGetFile("db/dbspecialunittable.dat", out GameFile? specialFile))
+            {
+                specialUnits = SpecialUnitTable.Read(_fileSystem.ReadAllBytes(specialFile));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Effect tables could not be read: {ex.Message}");
+        }
+
+        _terrainView.SetEffectTables(areaEffects, unitSets, specialUnits);
     }
 
     /// <summary>
@@ -752,6 +779,13 @@ public partial class AssetBrowser : Control
                         FuelSeconds = item.FuelSeconds,
                         ShotsPerAttack = Math.Max(1, item.ShotsPerAttack),
                         ModeChangeId = item.ModeChangeId,
+                        AreaEffects = item.AreaEffects,
+                        SpecialUnitRow = item.SpecialUnitRow,
+                        PowerMax = item.PowerMax,
+                        PowerRecharge = item.PowerRecharge,
+                        Acceleration = item.Acceleration,
+                        TurnRate = item.TurnRate,
+                        GunTraverse = item.GunTraverse,
                         ModelFile = System.IO.Path.GetFileNameWithoutExtension(modelPath),
                     };
                 }

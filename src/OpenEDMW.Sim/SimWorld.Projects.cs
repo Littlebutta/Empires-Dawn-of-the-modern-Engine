@@ -331,7 +331,12 @@ public sealed partial class SimWorld
 
                 return true;
             case ProjectKind.WarDrums:
-                Mark(_panicUntil, at, enemyOf: player, ShortEffectTicks, AreaRadius);
+                // The drums frighten the enemy for a moment and empty the Power of its casters.
+                foreach (int other in Mark(_panicUntil, at, enemyOf: player, ShortEffectTicks, AreaRadius))
+                {
+                    DrainPower(other);
+                }
+
                 return true;
             case ProjectKind.Rage:
                 foreach (int other in UnitsNear(at, AreaRadius))
@@ -378,6 +383,7 @@ public sealed partial class SimWorld
                     if (_alive[unit] && _owner[unit] == player)
                     {
                         _cooldownLeft[unit] = 0;
+                        RestorePower(unit);
                         if (IsAircraft(unit))
                         {
                             _fuelLeft[unit] = FullTank(unit);

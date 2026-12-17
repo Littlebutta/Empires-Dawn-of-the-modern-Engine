@@ -126,15 +126,15 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (!Enum.IsDefined(power) || !HasPower(player, PowerFlag(power)) || GetPowerRest(player, power) > 0)
+        if (!Enum.IsDefined(power) || !HasPower(player, PowerFlag(power)))
         {
             return;
         }
 
-        bool used = false;
-        if (UseMorePowers(command, power, out bool usedMore))
+        // Each caster pays from its own Power; one with none shares the player's rest (rested).
+        bool rested = false;
+        if (UseMorePowers(command, power, ref rested))
         {
-            used = usedMore;
         }
         else
         {
@@ -143,11 +143,11 @@ public sealed partial class SimWorld
             case PowerKind.MartialArts:
                 foreach (int unit in command.UnitIds)
                 {
-                    if (IsAlive(unit) && _owner[unit] == player && _attackDamage[unit] > 0 && _carryCapacity[unit] == 0 && !_buildingTypes.ContainsKey(_typeId[unit]))
+                    if (IsAlive(unit) && _owner[unit] == player && _attackDamage[unit] > 0 && _carryCapacity[unit] == 0 && !_buildingTypes.ContainsKey(_typeId[unit])
+                        && !IsDrilled(unit) && PayPower(unit, power, ref rested))
                     {
                         _drillUntil[unit] = Tick + DrillTicks;
                         _tiredUntil[unit] = Tick + DrillTicks + TiredTicks;
-                        used = true;
                     }
                 }
 
@@ -157,13 +157,16 @@ public sealed partial class SimWorld
                 {
                     if (IsAlive(temple) && _owner[temple] == player && _buildLeft[temple] == 0)
                     {
-                        foreach (int other in UnitsNear(new FixVector2(_x[temple], _y[temple]), ZenRadius))
+                        var near = UnitsNear(new FixVector2(_x[temple], _y[temple]), ZenRadius);
+                        near.RemoveAll(other => _owner[other] != player || _buildingTypes.ContainsKey(_typeId[other]));
+                        if (near.Count == 0 || !PayPower(temple, power, ref rested))
                         {
-                            if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
-                            {
-                                _toughUntil[other] = Tick + ZenTicks;
-                                used = true;
-                            }
+                            continue;
+                        }
+
+                        foreach (int other in near)
+                        {
+                            _toughUntil[other] = Tick + ZenTicks;
                         }
 
                         break;
@@ -176,7 +179,7 @@ public sealed partial class SimWorld
                 // gets it at the edge of that reach, on the way there.
                 foreach (int citizen in command.UnitIds)
                 {
-                    if (IsAlive(citizen) && _owner[citizen] == player && _carryCapacity[citizen] > 0)
+                    if (IsAlive(citizen) && _owner[citizen] == player && _carryCapacity[citizen] > 0 && PayPower(citizen, power, ref rested))
                     {
                         var from = new FixVector2(_x[citizen], _y[citizen]);
                         var gap = new FixVector2(DeltaX(from.X, command.Target.X), DeltaY(from.Y, command.Target.Y));
@@ -185,7 +188,6 @@ public sealed partial class SimWorld
                             ? command.Target
                             : new FixVector2(from.X + (gap.X * MonsoonCastRange / length), from.Y + (gap.Y * MonsoonCastRange / length));
                         _storms.Add(new Storm(player, at, Tick + MonsoonTicks, Naval: false, Rain: true));
-                        used = true;
                         break;
                     }
                 }
@@ -194,7 +196,7 @@ public sealed partial class SimWorld
         }
         }
 
-        if (used && PowerRests(power))
+        if (rested && PowerRests(power))
         {
             _powerReadyAt[(player, (int)power)] = Tick + PowerRestTicks;
         }
@@ -215,6 +217,11 @@ public sealed partial class SimWorld
         if (_storms.Count > 0 && IsRainedOn(unit))
         {
             step = step * Fix64.FromRatio(1, 4);
+        }
+
+        if (_hastened.Count > 0 && GetAreaSpeedPercent(unit) is var percent and not 100)
+        {
+            step = step * Fix64.FromRatio(percent, 100);
         }
 
         return step;

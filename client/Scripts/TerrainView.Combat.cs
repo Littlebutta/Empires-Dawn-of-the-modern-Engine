@@ -43,6 +43,22 @@ public partial class TerrainView
         _weaponLookup = weaponLookup;
     }
 
+    private IReadOnlyDictionary<int, AreaEffect>? _areaEffectTable;
+    private UnitSetTable? _unitSetTable;
+    private IReadOnlyDictionary<int, SpecialUnit>? _specialUnitTable;
+
+    /// <summary>
+    /// The game's tables of area effects (healing and speed around a building or unit), of the
+    /// unit sets that say whom an effect works on, and of the special forms of units (dug in,
+    /// behind a pavise). Null for a table the install does not have.
+    /// </summary>
+    public void SetEffectTables(IReadOnlyDictionary<int, AreaEffect>? areaEffects, UnitSetTable? unitSets, IReadOnlyDictionary<int, SpecialUnit>? specialUnits)
+    {
+        _areaEffectTable = areaEffects;
+        _unitSetTable = unitSets;
+        _specialUnitTable = specialUnits;
+    }
+
     /// <summary>Hands a new world the combat tables.</summary>
     private void DefineCombat(SimWorld world)
     {

@@ -30,7 +30,9 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         {
             Side = 1,
             Becomes = new[] { "UK", "USA", "Germany" },
-            Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety | CivPowers.Bombardment,
+            // Bombardment is the Culverin's own second mode in the object table (it sets up to
+            // fire high), so it needs no flag here.
+            Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety,
         },
         new Nation("Franks", "Q Citizen (France)", "fk", "06", 5)
         {
@@ -60,9 +62,22 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
     /// </summary>
     public static IReadOnlyList<Nation> Modern { get; } = new[]
     {
-        new Nation("United Kingdom", "Q Citizen (UK)", "gb", "09", 6) { AdvanceName = "UK", Side = 1 },
+        // The game's nation table gives the United Kingdom self-building buildings and secret
+        // agents, and France colonialism, militia, medical training and advanced mining: the
+        // powers they share with England and the Franks. Their other powers have no code yet.
+        new Nation("United Kingdom", "Q Citizen (UK)", "gb", "09", 6)
+        {
+            AdvanceName = "UK",
+            Side = 1,
+            Powers = CivPowers.MasonsGuild | CivPowers.SecretService,
+        },
         new Nation("United States", "Q Citizen (USA)", "us", "09", 11) { AdvanceName = "USA", Side = 1 },
-        new Nation("France", "Q Citizen (French)", "f", "09", 9) { AdvanceName = "France", Side = 0 },
+        new Nation("France", "Q Citizen (French)", "f", "09", 9)
+        {
+            AdvanceName = "France",
+            Side = 0,
+            Powers = CivPowers.Colonialism | CivPowers.Militia | CivPowers.MedicalSchool | CivPowers.MiningGuild,
+        },
         new Nation("Germany", "Q Citizen (German)", "g", "09", 7) { AdvanceName = "Germany", Side = 0 },
         new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8) { AdvanceName = "Russia", Side = 1 },
     };

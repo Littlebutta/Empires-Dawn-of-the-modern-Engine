@@ -1,0 +1,130 @@
+namespace OpenEDMW.Sim;
+
+/// <summary>
+/// Effects a building or unit spreads around it, from the game's area effect table: healing
+/// (an ambulance, a dock for ships, an airport for landed planes, the Korean temple) and speed
+/// (the Drummer Boy). Each works on its own side and its allies, and only on the types its
+/// unit set names.
+/// </summary>
+public sealed partial class SimWorld
+{
+    /// <summary>How often the speed effects look for units around them, in ticks.</summary>
+    private const int AreaSpeedEvery = 10;
+
+    private sealed record AreaHeal(int Amount, int IntervalTicks, Fix64 Radius, SortedSet<int> Targets);
+
+    private sealed record AreaSpeed(int Percent, Fix64 Radius, SortedSet<int> Targets);
+
+    private readonly SortedDictionary<int, List<AreaHeal>> _areaHeals = new();
+    private readonly SortedDictionary<int, AreaSpeed> _areaSpeeds = new();
+    private readonly SortedDictionary<int, (int Until, int Percent)> _hastened = new();
+
+    /// <summary>
+    /// A type heals around it: <paramref name="amount"/> hit points every
+    /// <paramref name="intervalTicks"/> to wounded units of <paramref name="targetTypes"/>
+    /// within <paramref name="radius"/> tiles. A type can have several such effects.
+    /// </summary>
+    public void DefineAreaHeal(int typeId, int amount, int intervalTicks, Fix64 radius, IEnumerable<int> targetTypes)
+    {
+        var targets = new SortedSet<int>(targetTypes);
+        if (amount <= 0 || radius <= Fix64.Zero || targets.Count == 0)
+        {
+            return;
+        }
+
+        if (!_areaHeals.TryGetValue(typeId, out List<AreaHeal>? heals))
+        {
+            heals = new List<AreaHeal>();
+            _areaHeals[typeId] = heals;
+        }
+
+        heals.Add(new AreaHeal(amount, Math.Max(1, intervalTicks), radius, targets));
+    }
+
+    /// <summary>
+    /// A type makes units of <paramref name="targetTypes"/> within <paramref name="radius"/>
+    /// tiles move at <paramref name="percent"/> of their speed (150 for the Drummer Boy).
+    /// </summary>
+    public void DefineAreaSpeed(int typeId, int percent, Fix64 radius, IEnumerable<int> targetTypes)
+    {
+        var targets = new SortedSet<int>(targetTypes);
+        if (percent <= 0 || percent == 100 || radius <= Fix64.Zero || targets.Count == 0)
+        {
+            _areaSpeeds.Remove(typeId);
+            return;
+        }
+
+        _areaSpeeds[typeId] = new AreaSpeed(percent, radius, targets);
+    }
+
+    /// <summary>True when a type heals around it.</summary>
+    public bool HasAreaHeal(int typeId) => _areaHeals.ContainsKey(typeId);
+
+    /// <summary>The percent of its speed a unit moves at because of a speed effect near it; 100 for none.</summary>
+    public int GetAreaSpeedPercent(int unitId) =>
+        _hastened.TryGetValue(unitId, out (int Until, int Percent) haste) && haste.Until > Tick ? haste.Percent : 100;
+
+    /// <summary>Once a tick: the healing and speed effects of every finished building and living unit that has one.</summary>
+    private void StepAreaEffects()
+    {
+        if (_areaHeals.Count == 0 && _areaSpeeds.Count == 0)
+        {
+            return;
+        }
+
+        for (int source = 0; source < _alive.Count; source++)
+        {
+            if (!_alive[source] || _buildLeft[source] > 0 || _owner[source] == NeutralPlayer)
+            {
+                continue;
+            }
+
+            int type = _typeId[source];
+            if (_areaHeals.TryGetValue(type, out List<AreaHeal>? heals))
+            {
+                foreach (AreaHeal heal in heals)
+                {
+                    if ((Tick + source) % heal.IntervalTicks == 0)
+                    {
+                        HealAround(source, heal);
+                    }
+                }
+            }
+
+            if ((Tick + source) % AreaSpeedEvery == 0 && _areaSpeeds.TryGetValue(type, out AreaSpeed? speed))
+            {
+                foreach (int other in UnitsNear(new FixVector2(_x[source], _y[source]), speed.Radius))
+                {
+                    if (other != source && AreAllies(_owner[other], _owner[source]) && speed.Targets.Contains(_typeId[other]))
+                    {
+                        _hastened[other] = (Tick + AreaSpeedEvery + 2, speed.Percent);
+                    }
+                }
+            }
+        }
+
+        if (_hastened.Count > 0 && Tick % (AreaSpeedEvery * 8) == 0)
+        {
+            foreach (int unit in new List<int>(_hastened.Keys))
+            {
+                if (_hastened[unit].Until <= Tick)
+                {
+                    _hastened.Remove(unit);
+                }
+            }
+        }
+    }
+
+    private void HealAround(int source, AreaHeal heal)
+    {
+        foreach (int other in UnitsNear(new FixVector2(_x[source], _y[source]), heal.Radius))
+        {
+            if (other != source && _alive[other] && _buildLeft[other] == 0 && _hitPoints[other] < _maxHitPoints[other]
+                && AreAllies(_owner[other], _owner[source]) && heal.Targets.Contains(_typeId[other])
+                && (!IsAircraft(other) || _landedAt.ContainsKey(other)))
+            {
+                _hitPoints[other] = Math.Min(_maxHitPoints[other], _hitPoints[other] + heal.Amount);
+            }
+        }
+    }
+}

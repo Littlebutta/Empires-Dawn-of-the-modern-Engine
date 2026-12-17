@@ -35,6 +35,7 @@ public partial class TerrainView
         (int own, int ownSize) = BiggestKnownCrowd(player, buildings: false, enemies: false);
         bool fighting = threatened || (crowd >= 0 && own >= 0 && _playUnits[crowd].Current.DistanceTo(_playUnits[own].Current) < CrowdRadius * 3f);
 
+        // Casters with Power of their own are checked one by one where they are picked (CanUsePower).
         bool Ready(PowerKind power, CivPowers flag) => _world.HasPower(player, flag) && _world.GetPowerRest(player, power) == 0;
         void Use(PowerKind power, int[] units, FixVector2 place) =>
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.UsePower, units, place, (int)power));
@@ -52,7 +53,8 @@ public partial class TerrainView
         if (fighting && Ready(PowerKind.ZenMaster, CivPowers.ZenMaster))
         {
             int temple = OwnBuildingNamed(player, "Temple");
-            if (temple >= 0 && OwnSoldiersNear(player, _playUnits[temple].Current, 6f, gatherers: false).Length >= ProjectCrowd)
+            if (temple >= 0 && _world.CanUsePower(temple, PowerKind.ZenMaster)
+                && OwnSoldiersNear(player, _playUnits[temple].Current, 6f, gatherers: false).Length >= ProjectCrowd)
             {
                 Use(PowerKind.ZenMaster, new[] { temple }, FixVector2.Zero);
             }
@@ -67,7 +69,7 @@ public partial class TerrainView
             for (int id = 0; id < _playUnits.Count; id++)
             {
                 if (_world.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.IsGatherer(id)
-                    && _playUnits[id].Current.DistanceTo(enemyAt) < nearest)
+                    && _world.CanUsePower(id, PowerKind.Monsoon) && _playUnits[id].Current.DistanceTo(enemyAt) < nearest)
                 {
                     nearest = _playUnits[id].Current.DistanceTo(enemyAt);
                     commoner = id;
@@ -84,16 +86,15 @@ public partial class TerrainView
         {
             // The agent looks where the player has not been, toward the enemy.
             int centre = OwnBuildingNamed(player, "Town Center");
-            if (centre >= 0 && FindUnexplored(player, _playUnits[centre].Current) is { } dark)
+            if (centre >= 0 && _world.CanUsePower(centre, PowerKind.SecretService)
+                && _world.GetStockpile(player, ResourceKind.Gold) >= SimWorld.SecretServiceGold + 50
+                && FindUnexplored(player, _playUnits[centre].Current) is { } dark)
             {
                 Use(PowerKind.SecretService, new[] { centre }, NavGrid.CellCenter((int)dark.X, (int)dark.Y));
             }
         }
 
-        if (_world.HasPower(player, CivPowers.Bombardment))
-        {
-            ComputerBombard(player);
-        }
+        ComputerSetUp(player);
 
         if (threatened && _world.HasPower(player, CivPowers.Militia) && CountSoldiers(player) < ComputerArmySize(player) / 2)
         {
@@ -127,40 +128,36 @@ public partial class TerrainView
         NoteComputerEpoch(player);
     }
 
-    /// <summary>Guns dig in when a known enemy is close, and limber up again when none is left near.</summary>
-    private void ComputerBombard(int player)
+    /// <summary>
+    /// Units with a set-up mode (field guns that fire high, machine gun teams that dig in) take it
+    /// when a known enemy is close and they stand still, and pack up again when none is left near.
+    /// </summary>
+    private void ComputerSetUp(int player)
     {
-        var digIn = new List<int>();
-        var limber = new List<int>();
+        var changing = new List<int>();
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (!_world!.IsAlive(id) || _world.GetOwner(id) != player || !_world.IsFieldWeapon(id))
+            if (!_world!.IsAlive(id) || _world.GetOwner(id) != player || _playUnits[id].Building || _world.IsChangingMode(id))
             {
                 continue;
             }
 
-            bool near = NearestKnownEnemy(player, _playUnits[id].Current, BombardReach * 1.4f) >= 0;
-            if (_world.IsBombarding(id))
+            if (_world.IsSetUp(id))
             {
-                if (!near)
+                if (NearestKnownEnemy(player, _playUnits[id].Current, BombardReach * 1.4f) < 0)
                 {
-                    limber.Add(id);
+                    changing.Add(id);
                 }
             }
-            else if (!_world.IsMoving(id) && NearestKnownEnemy(player, _playUnits[id].Current, BombardReach) >= 0)
+            else if (_world.CanSetUp(id) && !_world.IsMoving(id) && NearestKnownEnemy(player, _playUnits[id].Current, BombardReach) >= 0)
             {
-                digIn.Add(id);
+                changing.Add(id);
             }
         }
 
-        if (digIn.Count > 0)
+        if (changing.Count > 0)
         {
-            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.UsePower, digIn.ToArray(), FixVector2.Zero, (int)PowerKind.Bombardment));
-        }
-
-        if (limber.Count > 0)
-        {
-            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.UsePower, limber.ToArray(), FixVector2.Zero, (int)PowerKind.Bombardment));
+            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.ChangeMode, changing.ToArray(), FixVector2.Zero));
         }
     }
 

@@ -39,6 +39,31 @@ public partial class TerrainView
                 slot--;
             }
 
+            // Casters with Power of their own pay from it; the button fills as the Power comes back.
+            int price = SimWorld.PowerCost(power);
+            int most = -1;
+            if (price > 0)
+            {
+                foreach (int id in _selected)
+                {
+                    if (_world.GetOwner(id) == _humanPlayer && _world.GetUnitPowerMax(id) > 0)
+                    {
+                        most = Math.Max(most, _world.GetUnitPower(id));
+                    }
+                }
+            }
+
+            if (most >= 0)
+            {
+                bool ready = most >= price;
+                string powerTip = !ready
+                    ? $"{name}: needs {price} Power (has {most})"
+                    : _aimingPower == power ? $"{name}: now click on the map (right click to cancel)" : $"{name}: {use} ({price} Power)";
+                _hudButtons.Add(new HudButton(slot, icon, name, powerTip, ready && enabled, 0, ready ? (_aimingPower == power ? 1f : -1f) : most / (float)price));
+                _hudActions.Add(('w', (int)power));
+                return;
+            }
+
             int rest = _world.GetPowerRest(_humanPlayer, power);
             string tip = rest > 0
                 ? $"{name}: ready again in {(rest + SimWorld.TicksPerSecond - 1) / SimWorld.TicksPerSecond} s"
@@ -71,7 +96,7 @@ public partial class TerrainView
         if (building && _world.HasPower(_humanPlayer, CivPowers.SecretService) && !_world.IsUnderConstruction(first)
             && _playUnits[first].Group.Model.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase))
         {
-            Add(PowerKind.SecretService, Icon("Secret Service", "but_xsecretservice"), "Secret Service", "an agent of the Crown lifts the fog of war over a place you choose for a while (click, then click on the map)");
+            Add(PowerKind.SecretService, Icon("Secret Service", "but_xsecretservice"), "Secret Service", $"an agent of the Crown lifts the fog of war over a place you choose for a while, for {SimWorld.SecretServiceGold} gold (click, then click on the map)", _world.GetStockpile(_humanPlayer, ResourceKind.Gold) >= SimWorld.SecretServiceGold);
         }
 
         if (!building && _world.HasPower(_humanPlayer, CivPowers.Bombardment) && _world.IsFieldWeapon(first))
@@ -106,6 +131,22 @@ public partial class TerrainView
             string becomes = _typeNames.GetValueOrDefault(soldier.TypeId, "infantry");
             Add(PowerKind.Militia, Icon("Militia", "but_xmilitiat"), "Militia", $"the chosen peasants join the militia and become {becomes} for good ({CostText(cost)} each)", CanAfford(_humanPlayer, cost));
         }
+    }
+
+    /// <summary>Whether the bar shows a unit's Power: it has some, and its owner's nation has an ability it could spend it on.</summary>
+    private bool ShowsPower(int id)
+    {
+        if (_world is null || _world.GetUnitPowerMax(id) <= 0)
+        {
+            return false;
+        }
+
+        int owner = _world.GetOwner(id);
+        bool building = _playUnits[id].Building;
+        bool gatherer = _world.IsGatherer(id);
+        return (!building && gatherer && _world.HasPower(owner, CivPowers.Monsoon))
+            || (!building && !gatherer && _world.GetAttackDamage(id) > 0 && _world.HasPower(owner, CivPowers.MartialArts))
+            || (building && (_world.HasPower(owner, CivPowers.SecretService) || _world.HasPower(owner, CivPowers.ZenMaster)));
     }
 
     private void UsePowerButton(PowerKind power)

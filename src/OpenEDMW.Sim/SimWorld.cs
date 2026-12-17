@@ -359,10 +359,24 @@ public sealed partial class SimWorld
 
             _typeId[unit] = to;
             int full = _maxHitPoints[unit];
-            if (_unitTypes.TryGetValue(to, out UnitType type))
+            bool isUnit = _unitTypes.TryGetValue(to, out UnitType type);
+            if (isUnit)
             {
+                // The new type's weapon as well as its strength: an upgraded archer shoots as the new one does.
                 full = Math.Max(1, type.Stats.HitPoints);
                 _speedPerTick[unit] = Fix64.Max(Fix64.Zero, type.SpeedPerSecond) / Fix64.FromInt(TicksPerSecond);
+                _attackDamage[unit] = Math.Max(0, type.Stats.AttackDamage);
+                _attackRange[unit] = Fix64.Max(MeleeReach, type.Stats.AttackRange);
+                _sightRange[unit] = Fix64.Max(Fix64.Zero, type.Stats.SightRange);
+                _cooldownTicks[unit] = Math.Max(1, type.Stats.AttackCooldownTicks);
+                _cooldownLeft[unit] = Math.Min(_cooldownLeft[unit], _cooldownTicks[unit]);
+                _windupTicks[unit] = Math.Max(0, type.Stats.AttackWindupTicks);
+                _projectileSpeed[unit] = Fix64.Max(Fix64.Zero, type.Stats.ProjectileSpeedPerTick);
+                _projectileType[unit] = type.Stats.ProjectileType;
+                if (_typeRadius.TryGetValue(to, out Fix64 radius))
+                {
+                    _radius[unit] = radius;
+                }
                 if (_carryCapacity[unit] > 0 && type.CarryCapacity > 0)
                 {
                     _carryCapacity[unit] = type.CarryCapacity;
@@ -377,6 +391,10 @@ public sealed partial class SimWorld
 
             _hitPoints[unit] = Math.Max(1, (int)((long)_hitPoints[unit] * full / Math.Max(1, _maxHitPoints[unit])));
             _maxHitPoints[unit] = full;
+            if (isUnit)
+            {
+                ApplyInnovation(unit);
+            }
         }
     }
 
@@ -792,6 +810,18 @@ public sealed partial class SimWorld
     /// <summary>True while a unit still has somewhere to walk to.</summary>
     public bool IsMoving(int unitId) => _waypointIndex[unitId] < _waypoints[unitId].Count;
 
+    /// <summary>
+    /// Sets how many hit points a living unit has left, between 1 and its full strength: for
+    /// maps and scenarios that begin with wounded units or damaged buildings.
+    /// </summary>
+    public void SetHitPoints(int unitId, int hitPoints)
+    {
+        if (IsAlive(unitId))
+        {
+            _hitPoints[unitId] = Math.Clamp(hitPoints, 1, _maxHitPoints[unitId]);
+        }
+    }
+
     /// <summary>Hit points a unit has left; 0 once it is dead.</summary>
     public int GetHitPoints(int unitId) => _hitPoints[unitId];
 
@@ -837,6 +867,7 @@ public sealed partial class SimWorld
         StepAircraft();
         StepQueuedOrders();
         StepStandingOrders();
+        StepModeChanges();
         StepHerds();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
@@ -858,6 +889,8 @@ public sealed partial class SimWorld
         StepTroopDrops();
         LandProjectiles();
         StepStorms();
+        StepUnitPower();
+        StepAreaEffects();
         StepPowers();
         StepWonders();
         StepWonderFlight();
@@ -1795,6 +1828,11 @@ public sealed partial class SimWorld
         if (_hitter >= 0 && _hitter < _typeId.Count)
         {
             amount = AfterArmour(_typeId[_hitter], _typeId[unit], amount);
+            if (_coverPercent.Count > 0 && amount > 0 && _coverPercent.TryGetValue(_typeId[unit], out int cover) && _projectileSpeed[_hitter] > Fix64.Zero)
+            {
+                // Dug in or behind a pavise: shots from afar lose part of their force.
+                amount = Math.Max(1, amount * (100 - cover) / 100);
+            }
         }
 
         amount = HerdDamageTaken(unit, DamageTaken(unit, amount));
