@@ -33,7 +33,9 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
             // Bombardment is the Culverin's own second mode in the object table (it sets up to
             // fire high), so it needs no flag here.
             // Ballistics is England's from the start (the manual's list of its inherent abilities).
-            Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety | CivPowers.Ballistics,
+            // Capture Equipment is in the nation table's power list for England and the United Kingdom.
+            Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety | CivPowers.Ballistics
+                | CivPowers.CaptureEquipment,
         },
         new Nation("Franks", "Q Citizen (France)", "fk", "06", 5)
         {
@@ -70,7 +72,7 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         {
             AdvanceName = "UK",
             Side = 1,
-            Powers = CivPowers.MasonsGuild | CivPowers.SecretService,
+            Powers = CivPowers.MasonsGuild | CivPowers.SecretService | CivPowers.CaptureEquipment,
         },
         new Nation("United States", "Q Citizen (USA)", "us", "09", 11) { AdvanceName = "USA", Side = 1 },
         new Nation("France", "Q Citizen (French)", "f", "09", 9)

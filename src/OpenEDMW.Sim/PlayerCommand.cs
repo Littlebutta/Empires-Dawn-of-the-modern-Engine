@@ -250,6 +250,9 @@ public enum CivPowers
 
     /// <summary>England, Ballistics: archers, cannon and towers hit moving targets without having to research it.</summary>
     Ballistics = 1 << 20,
+
+    /// <summary>England and the United Kingdom, Capture Equipment: a battered, unguarded enemy siege or field weapon goes over to them.</summary>
+    CaptureEquipment = 1 << 21,
 }
 
 /// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>

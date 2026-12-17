@@ -895,6 +895,7 @@ public sealed partial class SimWorld
         StepUnitPower();
         StepAreaEffects();
         StepPowers();
+        StepCaptures();
         StepWonders();
         StepWonderFlight();
         StepGunRest();

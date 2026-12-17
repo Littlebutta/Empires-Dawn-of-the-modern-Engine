@@ -1884,6 +1884,9 @@ public partial class TerrainView
     /// </summary>
     private const int MoralePercentPerLevel = 10;
 
+    /// <summary>Unit set "Q Captureable Units": the siege and field weapons Capture Equipment takes.</summary>
+    private const int CapturableUnitSet = 196;
+
     /// <summary>
     /// Power and area effects from the game's tables, once every type of the match is known:
     /// each caster's store of Power (object table +916, +168), and the healing, speed and morale
@@ -1912,8 +1915,16 @@ public partial class TerrainView
         int heartening = 0;
         int stealthy = 0;
         int detecting = 0;
+        int takeable = 0;
         foreach ((int type, SceneryModel model) in models)
         {
+            if (_unitSetTable is not null && model.Speed > 0f && !_buildingFootprints.ContainsKey(type)
+                && _unitSetTable.Contains(CapturableUnitSet, model.FamilyId, type))
+            {
+                world.DefineCapturableType(type);
+                takeable++;
+            }
+
             if (model.PowerMax > 0 && model.PowerRecharge > 0f)
             {
                 world.DefineUnitPower(type, model.PowerMax, Fix64.FromFloatData(model.PowerRecharge));
@@ -2007,7 +2018,7 @@ public partial class TerrainView
             }
         }
 
-        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {heartening} give morale, {stealthy} are stealthy, {detecting} detect");
+        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {heartening} give morale, {stealthy} are stealthy, {detecting} detect, {takeable} can be captured");
         DefineGarrisons(world, models);
         DefineAbilities(world, models);
     }

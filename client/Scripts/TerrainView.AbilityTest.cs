@@ -31,6 +31,8 @@ public partial class TerrainView
     private readonly List<int> _groundLaneTargets = new();
     private int _groundLaneCaster = -1;
     private string _groundLaneNote = string.Empty;
+    private int _captureLaneWeapon = -1;
+    private string _captureLaneNote = string.Empty;
     private int _abilityTestTick = -1;
     private int _abilityTestStage;
 
@@ -290,6 +292,44 @@ public partial class TerrainView
             break;
         }
 
+        // And one for Capture Equipment: an enemy field weapon at two fifths of its hit points,
+        // nobody of its own near, with one of this player's units beside it.
+        _captureLaneWeapon = -1;
+        if (_world.HasPower(_humanPlayer, CivPowers.CaptureEquipment))
+        {
+            foreach ((int type, _) in _typeNames)
+            {
+                if (!Shown(type) || !_world.IsCapturableType(type) || _resolveScenery(type) is not { Speed: > 0f, Flies: false } piece
+                    || IsShipModel(piece) || !Strip(false, out Vector2 corner))
+                {
+                    continue;
+                }
+
+                Vector2 spot = corner + new Vector2(4f, 2.5f);
+                int weapon = Spawn(enemy, type, spot, passive: true);
+                _world.SetHitPoints(weapon, Math.Max(1, _world.GetMaxHitPoints(weapon) * 2 / 5));
+                int taker = -1;
+                foreach ((int other, _) in _typeNames)
+                {
+                    if (Shown(other) && _resolveScenery(other) is { Speed: > 0f, Flies: false, Attack: > 0 } soldier && !IsShipModel(soldier)
+                        && !_buildingFootprints.ContainsKey(other) && soldier.FamilyId != BuildingFamily && other != type)
+                    {
+                        taker = other;
+                        break;
+                    }
+                }
+
+                if (taker >= 0)
+                {
+                    Spawn(_humanPlayer, taker, spot + new Vector2(1.5f, 0f), passive: true);
+                    _captureLaneWeapon = weapon;
+                    _captureLaneNote = $"{piece.Name} at {_world.GetHitPoints(weapon)}/{_world.GetMaxHitPoints(weapon)} beside {_resolveScenery(taker)!.Name}";
+                }
+
+                break;
+            }
+        }
+
         AddTrainedUnits();
         _abilityTestTick = _world.Tick;
         _abilityTestStage = 0;
@@ -386,6 +426,14 @@ public partial class TerrainView
                     : _world.GetGroundTarget(_groundLaneCaster) is null ? "order gone" : "still firing at the place";
                 GD.Print($"Ability test: Attack Ground ({_groundLaneNote}) at {seconds} s: {gunState}, targets {string.Join(", ", states)}");
             }
+
+            if (_captureLaneWeapon >= 0)
+            {
+                string owner = !_world.IsAlive(_captureLaneWeapon) ? "weapon dead"
+                    : _world.GetOwner(_captureLaneWeapon) == _humanPlayer ? "now this player's" : $"still player {_world.GetOwner(_captureLaneWeapon)}'s";
+                GD.Print($"Ability test: Capture Equipment ({_captureLaneNote}) at {seconds} s: {owner}");
+            }
+
             if (_abilityTestStage == 2)
             {
                 _abilityTestTick = -1;
