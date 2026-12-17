@@ -1376,13 +1376,23 @@ public partial class TerrainView
 
     private static void BlockFootprint(bool[] walkable, int size, PlacedGroup group, ScenarioObject item)
     {
+        foreach ((int column, int row) in FootprintCells(group, item))
+        {
+            Block(walkable, size, column, row);
+        }
+    }
+
+    /// <summary>The cells an object on the map closes: those whose centre lies inside a building's outline, else its own cell.</summary>
+    private static List<(int Column, int Row)> FootprintCells(PlacedGroup group, ScenarioObject item)
+    {
         int centerColumn = (int)MathF.Floor(item.X);
         int centerRow = (int)MathF.Floor(item.Y);
+        var cells = new List<(int Column, int Row)>();
         CemModel model = group.Model.Model;
         if (!item.IsUnit || model.Frames.Count == 0)
         {
-            Block(walkable, size, centerColumn, centerRow);
-            return;
+            cells.Add((centerColumn, centerRow));
+            return cells;
         }
 
         // Buildings block the cells whose centre lies inside the model's outline, turned to its facing.
@@ -1393,7 +1403,6 @@ public partial class TerrainView
         int radius = Math.Min(12, (int)MathF.Ceiling(reach * 1.5f));
         float cos = MathF.Cos(item.Angle);
         float sin = MathF.Sin(item.Angle);
-        bool any = false;
         for (int row = centerRow - radius; row <= centerRow + radius; row++)
         {
             for (int column = centerColumn - radius; column <= centerColumn + radius; column++)
@@ -1404,16 +1413,17 @@ public partial class TerrainView
                 float localY = (-dx * sin) + (dy * cos);
                 if (localX > min.X + Margin && localX < max.X - Margin && localY > min.Y + Margin && localY < max.Y - Margin)
                 {
-                    Block(walkable, size, column, row);
-                    any = true;
+                    cells.Add((column, row));
                 }
             }
         }
 
-        if (!any)
+        if (cells.Count == 0)
         {
-            Block(walkable, size, centerColumn, centerRow);
+            cells.Add((centerColumn, centerRow));
         }
+
+        return cells;
     }
 
     private static void Block(bool[] walkable, int size, int column, int row)

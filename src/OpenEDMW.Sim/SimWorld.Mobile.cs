@@ -43,6 +43,32 @@ public sealed partial class SimWorld
         Settle(unitId, mobile.HalfWidth, mobile.HalfDepth);
     }
 
+    /// <summary>
+    /// Tells the world which closed cells a building placed on the map at the start stands on,
+    /// so that they open again when it is destroyed, as a building built in play does. Cells
+    /// that are open (or off the map) are left out: the building does not close new ground.
+    /// </summary>
+    public void HoldStartGround(int unitId, IEnumerable<(int X, int Y)> cells)
+    {
+        if (_heldCells.ContainsKey(unitId))
+        {
+            return;
+        }
+
+        var held = new List<(int X, int Y)>();
+        foreach ((int x, int y) in cells)
+        {
+            int column = Grid.WrapX(x);
+            int row = Grid.WrapY(y);
+            if (column >= 0 && row >= 0 && column < Grid.Width && row < Grid.Height && !Grid.IsWalkable(column, row) && !held.Contains((column, row)))
+            {
+                held.Add((column, row));
+            }
+        }
+
+        _heldCells[unitId] = held;
+    }
+
     /// <summary>Packs up the finished mobile buildings among a move order's units, so that the move takes them along.</summary>
     private void PackForMove(PlayerCommand command)
     {
