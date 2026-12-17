@@ -471,9 +471,11 @@ public partial class TerrainView
                     world.DefineSubmarine(item.TypeId);
                 }
 
-                if (model.Name.Contains("Transport", StringComparison.OrdinalIgnoreCase))
+                if (model.FamilyId != CarrierFamily && (model.Capacity > 0 || model.Name.Contains("Transport", StringComparison.OrdinalIgnoreCase)))
                 {
-                    world.DefineTransport(item.TypeId, TransportCapacity);
+                    // The table's own capacity: 14 on the transports, and on China's and Korea's
+                    // battleships, which carry troops as well as fight.
+                    world.DefineTransport(item.TypeId, model.Capacity > 0 ? model.Capacity : TransportCapacity);
                 }
                 else if (model.FamilyId == CarrierFamily)
                 {
@@ -482,23 +484,7 @@ public partial class TerrainView
             }
 
             DefineOtherMode(world, item, model, unitTypes);
-            if (IsPriestModel(model))
-            {
-                // Priests (England's Vicar among them) heal their side's wounded and preach to
-                // enemies to win them over, carrying no weapon.
-                world.DefineHealerType(item.TypeId);
-                world.DefineConverterType(item.TypeId);
-            }
-            else if (model.Name.Contains("Monk", StringComparison.OrdinalIgnoreCase) && model.Attack <= 0)
-            {
-                // Monks convert enemies instead of fighting them (the manual's Korean Monk).
-                world.DefineConverterType(item.TypeId);
-            }
-            else if (IsMedicModel(model))
-            {
-                // Medics and doctors tend the wounded.
-                world.DefineHealerType(item.TypeId);
-            }
+            DefineHealing(world, item.TypeId, model);
         }
 
         var standsFor = new Dictionary<int, int>();
@@ -1709,18 +1695,40 @@ public partial class TerrainView
         model.Flies && model.ProjectileId > 0 && _resolveScenery?.Invoke(model.ProjectileId) is { } shot
         && shot.Name.Contains("Parachute", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>A priest: the "Pri" units of the table and England's Vicar.</summary>
-    private static bool IsPriestModel(SceneryModel model) =>
-        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Priest", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Vicar", StringComparison.OrdinalIgnoreCase)
-            || model.Name.Contains("Sorcerer", StringComparison.OrdinalIgnoreCase)
-            || (model.Name.Contains("Prophet", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("Boiling", StringComparison.OrdinalIgnoreCase)));
+    /// <summary>
+    /// Healers and converters as the game's table marks them: a heal rate (+484) makes a unit
+    /// without a weapon tend the wounded (priests and medics people, the engineer machines, the
+    /// repair ship ships), and a conversion value (+796) makes it win enemies over. The Franks'
+    /// priest has neither, and so does neither. The ambulance heals through an area effect the
+    /// table keeps elsewhere; until those are read it tends the wounded like a medic.
+    /// </summary>
+    private static void DefineHealing(SimWorld world, int typeId, SceneryModel model)
+    {
+        if (model.FamilyId == BuildingFamily || model.Speed <= 0f || model.Attack > 0)
+        {
+            return;
+        }
 
-    /// <summary>A medic, battlefield surgeon or ambulance: heals, does not convert.</summary>
-    private static bool IsMedicModel(SceneryModel model) =>
-        model.Attack <= 0 && model.FamilyId != BuildingFamily && model.Speed > 0f
-        && (model.Name.Contains("Medic", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Doctor", StringComparison.OrdinalIgnoreCase)
-            || model.Name.Contains("Surgeon", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase));
+        if (model.HealRate > 0)
+        {
+            HealerKind kind = IsShipModel(model) ? HealerKind.Shipwright
+                : model.Name.Contains("Engineer", StringComparison.OrdinalIgnoreCase) ? HealerKind.Mechanic
+                : HealerKind.Medic;
+            world.DefineHealerType(typeId, model.HealRate, kind);
+        }
+        else if (model.Name.Contains("Ambulance", StringComparison.OrdinalIgnoreCase))
+        {
+            world.DefineHealerType(typeId, AmbulanceHealPerSecond);
+        }
+
+        if (model.ConvertPower > 0)
+        {
+            world.DefineConverterType(typeId);
+        }
+    }
+
+    /// <summary>The ambulance's area effect in the table gives 15 hit points every 2 seconds.</summary>
+    private const int AmbulanceHealPerSecond = 8;
 
     private static bool IsShipModel(SceneryModel model) =>
         model.Name.Length > 2 && model.Name[0] == 's' && char.IsDigit(model.Name[1]) && char.IsDigit(model.Name[2]);

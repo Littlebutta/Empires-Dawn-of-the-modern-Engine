@@ -125,6 +125,7 @@ public sealed partial class SimWorld
     private readonly SortedSet<int> _wonderTypes = new();
     private readonly SortedDictionary<int, int> _wonderSince = new();
     private readonly SortedSet<int> _defeated = new();
+    private readonly SortedSet<int> _everProduced = new();
     private readonly SortedSet<int> _victors = new();
     private int _playerCount;
 
@@ -171,8 +172,11 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
-    /// Once a second: players with nothing left are defeated; the last side standing, or the
-    /// holder of a wonder that stood long enough, wins with its allies.
+    /// Once a second: players with nothing left are defeated, and so, as the game's manual has it,
+    /// are players who have lost every building that makes units (town centres, settlements,
+    /// barracks, docks, airports; not walls, houses or farms). A side that never had such a
+    /// building, like a herd of animals, lasts as long as any of it lives. The last side
+    /// standing, or the holder of a wonder that stood long enough, wins with its allies.
     /// </summary>
     private void JudgeMatch()
     {
@@ -181,8 +185,18 @@ public sealed partial class SimWorld
             return;
         }
 
+        var makers = new SortedSet<int>();
+        foreach (UnitType type in _unitTypes.Values)
+        {
+            if (_buildingTypes.ContainsKey(type.TrainedAtTypeId))
+            {
+                makers.Add(type.TrainedAtTypeId);
+            }
+        }
+
         var holding = new SortedSet<int>();
         var standing = new SortedSet<int>();
+        var producing = new SortedSet<int>();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (!_alive[unit] || _owner[unit] < 1 || _owner[unit] > _playerCount)
@@ -191,6 +205,12 @@ public sealed partial class SimWorld
             }
 
             standing.Add(_owner[unit]);
+            if (makers.Contains(_typeId[unit]))
+            {
+                producing.Add(_owner[unit]);
+                _everProduced.Add(_owner[unit]);
+            }
+
             if (_buildLeft[unit] == 0 && _wonderTypes.Contains(_typeId[unit]))
             {
                 holding.Add(_owner[unit]);
@@ -199,7 +219,7 @@ public sealed partial class SimWorld
 
         for (int player = 1; player <= _playerCount; player++)
         {
-            if (!standing.Contains(player))
+            if (!standing.Contains(player) || (_everProduced.Contains(player) && !producing.Contains(player)))
             {
                 _defeated.Add(player);
             }
@@ -381,6 +401,7 @@ public sealed partial class SimWorld
         }
 
         mix(_defeated.Count);
+        mix(_everProduced.Count);
         mix(_victors.Count);
         foreach ((int player, int since) in _wonderSince)
         {

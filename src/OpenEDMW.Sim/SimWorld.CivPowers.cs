@@ -16,14 +16,17 @@ public sealed partial class SimWorld
 
     private static readonly Fix64 SecretServiceRadius = Fix64.FromInt(10);
     private static readonly Fix64 SurveyRadius = Fix64.FromInt(30);
-    private static readonly Fix64 ConvertRange = Fix64.FromInt(4);
+    private static readonly Fix64 ConvertRange = Fix64.FromInt(6);
     private static readonly Fix64 FortressReach = Fix64.FromInt(4);
     private const int BombardDamagePercent = 150;
     private const int BombardRangePercent = 125;
     private static readonly Fix64 BombardBlast = Fix64.FromInt(2);
 
-    /// <summary>What joining the militia costs, as a share of the infantryman's own price, in percent.</summary>
-    private const int MilitiaPricePercent = 50;
+    /// <summary>What joining the militia costs each peasant, from the game's "CivPow-Militia" entry.</summary>
+    public const int MilitiaGold = 75;
+
+    /// <inheritdoc cref="MilitiaGold"/>
+    public const int MilitiaFood = 50;
 
     private readonly SortedSet<int> _surveyed = new();
     private readonly SortedDictionary<int, Fix64> _bombarding = new();
@@ -136,12 +139,8 @@ public sealed partial class SimWorld
 
     /// <summary>What one peasant pays to join the militia.</summary>
     public TrainPrice MilitiaPrice(int player) =>
-        MilitiaTypeFor(player) is { } soldier
-            ? new TrainPrice(
-                soldier.Wood * MilitiaPricePercent / 100,
-                soldier.Stone * MilitiaPricePercent / 100,
-                soldier.Food * MilitiaPricePercent / 100,
-                soldier.Gold * MilitiaPricePercent / 100)
+        MilitiaTypeFor(player) is not null
+            ? new TrainPrice(0, 0, MilitiaFood, MilitiaGold)
             : default;
 
     /// <summary>Uses the powers added here; false when the power is not one of them.</summary>

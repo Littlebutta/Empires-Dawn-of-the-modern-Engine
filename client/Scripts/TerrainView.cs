@@ -87,6 +87,18 @@ public sealed record SceneryModel(
     /// <inheritdoc cref="Magazine"/>
     public float RefillSeconds { get; init; }
 
+    /// <summary>Units it can hold, hit points it heals a second, whether it converts (above 0) and its starting behaviour row, all from the table.</summary>
+    public int Capacity { get; init; }
+
+    /// <inheritdoc cref="Capacity"/>
+    public int HealRate { get; init; }
+
+    /// <inheritdoc cref="Capacity"/>
+    public int ConvertPower { get; init; }
+
+    /// <inheritdoc cref="Capacity"/>
+    public int DefaultBehaviour { get; init; }
+
     /// <summary>Damage type dealt (0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile) and armour against the first four.</summary>
     public int DamageType { get; init; }
 

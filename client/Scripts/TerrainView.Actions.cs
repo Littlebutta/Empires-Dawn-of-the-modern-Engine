@@ -121,7 +121,8 @@ public partial class TerrainView
         {
             // Closed, the button shows the behaviour in force.
             AddActionButton(7, 'h', 0, BehaviourActionName, GameText(6030, "Set Unit Behavior"), 24089, -1f);
-            int shown = Array.FindIndex(StanceButtons, entry => entry.Stance == current);
+            // "No Fight No Flee" has no button of its own; it shows as standing ground.
+            int shown = Math.Max(0, Array.FindIndex(StanceButtons, entry => entry.Stance == (current == UnitStance.Passive ? UnitStance.StandGround : current)));
             _hudButtons[^1] = _hudButtons[^1] with { Icon = StanceButtons[shown].Up };
             return;
         }

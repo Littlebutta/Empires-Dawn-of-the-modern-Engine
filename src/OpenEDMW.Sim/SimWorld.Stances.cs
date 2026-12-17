@@ -23,7 +23,28 @@ public sealed partial class SimWorld
     private readonly SortedSet<int> _toldToAttack = new();
 
     /// <summary>How a unit behaves on its own.</summary>
-    public UnitStance GetStance(int unitId) => _stance.TryGetValue(unitId, out int stance) ? (UnitStance)stance : UnitStance.Aggressive;
+    public UnitStance GetStance(int unitId) =>
+        _stance.TryGetValue(unitId, out int stance) ? (UnitStance)stance
+        : unitId >= 0 && unitId < _typeId.Count && _defaultStance.TryGetValue(_typeId[unitId], out int byType) ? (UnitStance)byType
+        : UnitStance.Aggressive;
+
+    private readonly SortedDictionary<int, int> _defaultStance = new();
+
+    /// <summary>
+    /// The behaviour units of a type start in, from the game's object table: submarines and
+    /// anti-aircraft guns stand their ground, a sergeant guards, rocket launchers hold their fire.
+    /// </summary>
+    public void DefineDefaultStance(int typeId, UnitStance stance)
+    {
+        if (stance == UnitStance.Aggressive)
+        {
+            _defaultStance.Remove(typeId);
+        }
+        else
+        {
+            _defaultStance[typeId] = (int)stance;
+        }
+    }
 
     /// <summary>True while a unit walks somewhere fighting on the way (attack-move or patrol).</summary>
     public bool IsMarching(int unitId) => _marchTo.ContainsKey(unitId);
@@ -272,9 +293,12 @@ public sealed partial class SimWorld
         return false;
     }
 
-    /// <summary>True when a unit may look for enemies on its own: scouts never do; marching units do even on the move.</summary>
+    /// <summary>
+    /// True when a unit may look for enemies on its own: scouts never do, units holding their fire
+    /// only on an attack-move; marching units do even on the move.
+    /// </summary>
     private bool MayAcquire(int unit) =>
-        GetStance(unit) != UnitStance.Scout && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
+        GetStance(unit) != UnitStance.Scout && (GetStance(unit) != UnitStance.Passive || _marchTo.ContainsKey(unit)) && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
 
     private void MixStanceState(Action<long> mix)
     {

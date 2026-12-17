@@ -1121,7 +1121,7 @@ public sealed partial class SimWorld
                     foreach (int unit in command.UnitIds)
                     {
                         if (IsAlive(unit) && _owner[unit] == command.PlayerId && unit != command.TargetUnitId && IsAlive(command.TargetUnitId)
-                            && (_converterTypes.Contains(_typeId[unit]) || _healerTypes.Contains(_typeId[unit])) && _attackDamage[unit] <= 0)
+                            && (_converterTypes.Contains(_typeId[unit]) || _healerTypes.ContainsKey(_typeId[unit])) && _attackDamage[unit] <= 0)
                         {
                             // A priest sent at an enemy preaches to it; a healer sent to a friend tends it.
                             OrderPriest(unit, command.TargetUnitId);
@@ -1418,7 +1418,7 @@ public sealed partial class SimWorld
             _cooldownLeft[unit] = Math.Max(0, _cooldownLeft[unit] - CooldownStep(unit));
         }
 
-        if (_healerTypes.Contains(_typeId[unit]) && HealStep(unit))
+        if (_healerTypes.ContainsKey(_typeId[unit]) && HealStep(unit))
         {
             // Priests and medics tend the wounded first.
             return;
@@ -1431,7 +1431,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (_healerTypes.Contains(_typeId[unit]))
+        if (_healerTypes.ContainsKey(_typeId[unit]))
         {
             return;
         }

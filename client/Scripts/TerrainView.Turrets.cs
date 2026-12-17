@@ -264,6 +264,18 @@ public partial class TerrainView
     {
         world.DefinePopulationCost(typeId, model.PopulationCost);
         world.DefineDefence(typeId, model.DamageType, model.Armour);
+        if (model.FamilyId != BuildingFamily && model.Speed > 0f)
+        {
+            // The behaviour the table starts the unit in.
+            world.DefineDefaultStance(typeId, model.DefaultBehaviour switch
+            {
+                1 => UnitStance.StandGround,
+                2 => UnitStance.Guard,
+                8 => UnitStance.Passive,
+                _ => UnitStance.Aggressive,
+            });
+        }
+
         if (!model.Flies && model.Magazine > 1 && model.RefillSeconds > 0f)
         {
             world.DefineMagazine(typeId, model.Magazine, (int)MathF.Round(model.RefillSeconds * SimWorld.TicksPerSecond));

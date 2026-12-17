@@ -624,6 +624,25 @@ public enum UnitStance
 
     /// <summary>Attacks nothing unless ordered; runs from those who hit it.</summary>
     Scout = 3,
+
+    /// <summary>
+    /// Attacks nothing unless ordered and does not run either: the game's "No Fight No Flee", the
+    /// behaviour rocket launchers and repeating crossbows start in. It cannot be chosen by the player.
+    /// </summary>
+    Passive = 4,
+}
+
+/// <summary>What a healer can mend.</summary>
+public enum HealerKind
+{
+    /// <summary>People and animals on land (priests, medics, surgeons).</summary>
+    Medic = 0,
+
+    /// <summary>Land vehicles and guns (the engineer).</summary>
+    Mechanic = 1,
+
+    /// <summary>Ships (the repair ship).</summary>
+    Shipwright = 2,
 }
 
 /// <summary>What a unit can take and deal in a fight.</summary>

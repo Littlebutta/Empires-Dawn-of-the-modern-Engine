@@ -611,7 +611,8 @@ public partial class AssetBrowser : Control
 
         // Aircraft whose shot falls on what is below them: every bomber, the B-29 and the Zeppelin.
         bool bomber = item.Flies && item.Attack > 0 && item.ProjectileId > 0 && item.AttackRange <= 2f;
-        float edge = item.BlastEdgeShare > 0f ? item.BlastEdgeShare : 0.5f;
+        // The table's own share at the rim of a blast: 0 on most guns (the harm falls away to nothing), 1 on the V-2.
+        float edge = Math.Clamp(item.BlastEdgeShare, 0f, 1f);
         // The blast is the shooter's (+144); a shot with a blast of its own (the Molotov cocktail) keeps it when the shooter names none.
         float blast = item.BlastRadius > 0f ? item.BlastRadius
             : item.ProjectileId > 0 && _objectsById.TryGetValue(item.ProjectileId, out GameObject? shot) ? shot.BlastRadius : 0f;
@@ -739,6 +740,10 @@ public partial class AssetBrowser : Control
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
                         PopulationCost = item.PopulationCost,
+                        Capacity = item.Capacity,
+                        HealRate = item.HealRate,
+                        ConvertPower = item.ConvertPower,
+                        DefaultBehaviour = item.DefaultBehaviour,
                         Magazine = item.ShotsPerAttack,
                         RefillSeconds = item.RefillSeconds,
                         DamageType = item.DamageType,

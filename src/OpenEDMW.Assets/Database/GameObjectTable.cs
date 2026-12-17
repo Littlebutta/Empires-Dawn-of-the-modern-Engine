@@ -116,6 +116,18 @@ public sealed record GameObject(
     /// <summary>Seconds a unit with a magazine (rocket launchers, repeating crossbows) takes to refill it; 0 for none.</summary>
     public float RefillSeconds { get; init; }
 
+    /// <summary>+436: units a transport, house, tower or fortress can hold (sea transports 14, the APC 8); 0 for none.</summary>
+    public int Capacity { get; init; }
+
+    /// <summary>+484: hit points a healer or repairer gives back each second (Vicar 10, Medic 15, Repair Ship 66); 0 for none.</summary>
+    public int HealRate { get; init; }
+
+    /// <summary>+796: above 0 for units that win enemies over (priests, monks).</summary>
+    public int ConvertPower { get; init; }
+
+    /// <summary>+924: row of the behaviour table the unit starts in (1 Stand Ground, 2 Guard, 5 Aggressive, 8 No Fight No Flee).</summary>
+    public int DefaultBehaviour { get; init; }
+
     /// <summary>What kind of damage the unit deals: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile.</summary>
     public int DamageType { get; init; }
 
@@ -223,6 +235,10 @@ public static class GameObjectTable
                 ShotsPerAttack = BinaryPrimitives.ReadInt32LittleEndian(bytes[ShotsPerAttackOffset..]),
                 PopulationCost = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[PopulationCostOffset..]), 1, 20),
                 RefillSeconds = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[RefillOffset..])),
+                Capacity = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[436..]), 0, 1000),
+                HealRate = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[484..]), 0, 10000),
+                ConvertPower = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[796..])),
+                DefaultBehaviour = BinaryPrimitives.ReadInt32LittleEndian(bytes[924..]),
                 DamageType = BinaryPrimitives.ReadInt32LittleEndian(bytes[DamageTypeOffset..]),
                 Armour = new[]
                 {

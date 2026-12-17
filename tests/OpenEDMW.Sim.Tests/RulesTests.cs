@@ -119,4 +119,39 @@ public class RulesTests
         Assert.True(world.IsDefeated(3));
         Assert.True(world.IsAlive(other));
     }
+
+    [Fact]
+    public void A_player_who_loses_every_building_that_makes_units_is_defeated()
+    {
+        SimWorld world = World(out _);
+        int theirHall = world.SpawnUnit(2, Hall, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(50, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SpawnUnit(2, Worker, NavGrid.CellCenter(25, 5), Fix64.Zero, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+        world.SpawnUnit(2, House, NavGrid.CellCenter(25, 8), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        // A side that never had such a building (a herd) lasts as long as any of it lives.
+        world.SpawnUnit(3, Worker, NavGrid.CellCenter(25, 25), Fix64.Zero, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+        world.ApplyRules(new MatchRules(), 3);
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsDefeated(2));
+        Assert.False(world.IsDefeated(3));
+        int raider = world.SpawnUnit(1, Worker, NavGrid.CellCenter(7, 5), Fix64.Zero, new UnitStats(400, 100, Fix64.FromInt(3), Fix64.FromInt(4), 5));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { raider }, default, theirHall));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 6 && world.IsAlive(theirHall); tick++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsAlive(theirHall));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsDefeated(2));
+        Assert.False(world.IsDefeated(3));
+        Assert.False(world.IsOver);
+    }
 }

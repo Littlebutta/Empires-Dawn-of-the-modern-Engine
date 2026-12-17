@@ -8,8 +8,15 @@ namespace OpenEDMW.Sim;
 /// </summary>
 public sealed partial class SimWorld
 {
-    /// <summary>How far a missile's burst reaches, in tiles (my guess; the tables do not say).</summary>
+    /// <summary>How far a missile's burst reaches when its type names no blast of its own, in tiles.</summary>
     public static readonly Fix64 MissileBlastRadius = Fix64.FromInt(3);
+
+    /// <summary>
+    /// How far a missile type's burst reaches: the blast in the game's table (V-2 4.5 tiles, V-1 2),
+    /// or <see cref="MissileBlastRadius"/> when the type has none.
+    /// </summary>
+    public Fix64 GetMissileBlastRadius(int typeId) =>
+        GetWeapon(typeId) is { } weapon && weapon.BlastRadius > Fix64.Zero ? weapon.BlastRadius : MissileBlastRadius;
 
     /// <summary>Speed of a missile, as many times the table's speed as planes fly faster than walkers (my guess).</summary>
     private static readonly Fix64 MissileSpeedFactor = Fix64.FromInt(3);
@@ -139,6 +146,11 @@ public sealed partial class SimWorld
 
             _missileTargets.Remove(missile);
             int damage = Math.Max(1, _attackDamage[missile]);
+            Fix64 blast = GetMissileBlastRadius(_typeId[missile]);
+            // The share of the harm left at the rim, from the table (all of it for the V-2); a
+            // quarter when the type has no blast of its own.
+            WeaponInfo? missileWeapon = GetWeapon(_typeId[missile]);
+            int rimPercent = missileWeapon is { } known && known.BlastRadius > Fix64.Zero ? Math.Clamp(known.BlastEdgePercent, 0, 100) : 25;
             _hitter = missile;
             for (int other = 0; other < _alive.Count; other++)
             {
@@ -147,15 +159,15 @@ public sealed partial class SimWorld
                     continue;
                 }
 
-                Fix64 reach = MissileBlastRadius + _radius[other];
+                Fix64 reach = blast + _radius[other];
                 Fix64 distance = new FixVector2(DeltaX(target.X, _x[other]), DeltaY(target.Y, _y[other])).Length;
                 if (distance >= reach)
                 {
                     continue;
                 }
 
-                // Full harm at the centre, falling off to a quarter at the edge.
-                Fix64 share = Fix64.One - (distance / reach * Fix64.FromRatio(3, 4));
+                // Full harm at the centre, falling off to the rim's share at the edge.
+                Fix64 share = Fix64.One - (distance / reach * Fix64.FromRatio(100 - rimPercent, 100));
                 Damage(other, Math.Max(1, (Fix64.FromInt(damage) * share).FloorToInt()));
             }
 
