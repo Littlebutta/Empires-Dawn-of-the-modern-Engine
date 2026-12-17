@@ -132,6 +132,9 @@ public sealed partial class SimWorld
             case ResearchEffectKind.BuildingPrice:
                 _buildingPricePercent[player] = Math.Clamp(effect.Percent, 1, 100);
                 break;
+            case ResearchEffectKind.Boosts:
+                GrantBoosts(player, research.Boosts);
+                break;
             case ResearchEffectKind.Innovation:
                 _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
 
@@ -158,13 +161,23 @@ public sealed partial class SimWorld
         {
             if (_alive[other] && _owner[other] == player && _typeId[other] == _typeId[unit])
             {
-                ApplyInnovation(other);
+                ApplyTypeInnovation(other);
             }
         }
     }
 
-    /// <summary>Gives a unit what the innovation of its type adds.</summary>
+    /// <summary>
+    /// Gives a new unit, or one that has just changed its type or its owner, what its player's
+    /// researches add: the innovation of its type and the technologies for its class.
+    /// </summary>
     private void ApplyInnovation(int unit)
+    {
+        ApplyTypeInnovation(unit);
+        ApplyBoosts(unit);
+    }
+
+    /// <summary>Gives a unit what the innovation of its type adds.</summary>
+    private void ApplyTypeInnovation(int unit)
     {
         if (!_innovated.TryGetValue((_owner[unit], _typeId[unit]), out int kind))
         {
@@ -207,10 +220,16 @@ public sealed partial class SimWorld
         _innovated.TryGetValue((player, typeId), out int held) && held == (int)kind;
 
     /// <summary>What training a type costs a player, after a cost-reduction innovation.</summary>
-    private UnitType CostFor(int player, UnitType type) =>
-        _innovated.TryGetValue((player, type.TypeId), out int kind) && kind == (int)InnovationKind.CostReduction
+    private UnitType CostFor(int player, UnitType type)
+    {
+        UnitType cost = _innovated.TryGetValue((player, type.TypeId), out int kind) && kind == (int)InnovationKind.CostReduction
             ? type with { Wood = type.Wood / 2, Stone = type.Stone / 2, Food = type.Food / 2, Gold = type.Gold / 2 }
             : type;
+        int share = GetBoost(player, BoostKind.Price, type.TypeId);
+        return share == 100
+            ? cost
+            : cost with { Wood = cost.Wood * share / 100, Stone = cost.Stone * share / 100, Food = cost.Food * share / 100, Gold = cost.Gold * share / 100 };
+    }
 
     /// <summary>The training cost of a type for a player, after innovations.</summary>
     public (int Wood, int Stone, int Food, int Gold) GetTrainCost(int player, int typeId)
@@ -226,6 +245,7 @@ public sealed partial class SimWorld
 
     private void MixResearchState(Action<long> mix)
     {
+        MixBoosts(mix);
         mix(_researched.Count);
         foreach ((int player, int research) in _researched)
         {

@@ -297,6 +297,12 @@ public sealed partial class SimWorld
         }
 
         Fix64 sight = _sightRange[unit] + WatchmenSight(unit);
+        int farther = GetBoost(_owner[unit], BoostKind.Sight, _typeId[unit]);
+        if (farther > 0)
+        {
+            sight = sight * Fix64.FromRatio(100 + farther, 100);
+        }
+
         if (IsNight)
         {
             // Everyone sees a tenth less by night.
@@ -315,7 +321,7 @@ public sealed partial class SimWorld
     private void StepPowers()
     {
         StepMorePowers();
-        if (_civPowers.Count == 0)
+        if (_civPowers.Count == 0 && _miningCampTypes.Count == 0)
         {
             return;
         }
@@ -329,7 +335,7 @@ public sealed partial class SimWorld
 
             int owner = _owner[unit];
             CivPowers powers = GetCivPowers(owner);
-            if (powers == CivPowers.None)
+            if (powers == CivPowers.None && !_miningCampTypes.Contains(_typeId[unit]))
             {
                 continue;
             }
@@ -353,13 +359,19 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            if (building && (powers & CivPowers.WelshMiningCamps) != 0 && _miningCampTypes.Contains(_typeId[unit]))
+            // A mine shaft works for whoever owns one: only the citizens the game's table allows can
+            // build it (England's, and the United Kingdom's own kind), and it stays at work when
+            // England becomes another nation.
+            if (building && _miningCampTypes.Contains(_typeId[unit]))
             {
                 if (_miningCampRates.TryGetValue(_typeId[unit], out (int Amount, int GoldEvery, int StoneEvery) rate))
                 {
                     // The camp works the mine it stands on: at the gold pace on gold, at the stone pace on stone.
                     int node = MineOf(unit);
-                    if (node >= 0 && (Tick + 1) % ((ResourceKind)_nodeKind[node] == ResourceKind.Gold ? rate.GoldEvery : rate.StoneEvery) == 0)
+                    int every = node >= 0 && (ResourceKind)_nodeKind[node] == ResourceKind.Gold
+                        ? Math.Max(1, rate.GoldEvery * 100 / (100 + GetBoost(owner, BoostKind.CampGold, _typeId[unit])))
+                        : rate.StoneEvery;
+                    if (node >= 0 && (Tick + 1) % every == 0)
                     {
                         TakeFromMine(unit, node, rate.Amount);
                     }
@@ -372,7 +384,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            if (!building && (powers & CivPowers.MedicalSchool) != 0 && (Tick + unit) % MedicalHealEvery == 0
+            if (!building && (powers & CivPowers.MedicalSchool) != 0
+                && (Tick + unit) % Math.Max(1, MedicalHealEvery * 100 / (100 + GetBoost(owner, BoostKind.SelfHeal, _typeId[unit]))) == 0
                 && _hitPoints[unit] < _maxHitPoints[unit] && !IsMoving(unit) && _target[unit] < 0 && _gatherPhase[unit] == GatherIdle && _buildJob[unit] < 0)
             {
                 _hitPoints[unit]++;

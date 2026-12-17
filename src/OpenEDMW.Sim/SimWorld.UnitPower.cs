@@ -139,7 +139,9 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 left = Fix64.Min(_powerSpent[unit], Fix64.FromInt(pool.Max)) - pool.PerTick;
+            int faster = GetBoost(_owner[unit], BoostKind.PowerRecharge, _typeId[unit]);
+            Fix64 back = faster > 0 ? pool.PerTick * Fix64.FromRatio(100 + faster, 100) : pool.PerTick;
+            Fix64 left = Fix64.Min(_powerSpent[unit], Fix64.FromInt(pool.Max)) - back;
             if (left <= Fix64.Zero)
             {
                 _powerSpent.Remove(unit);

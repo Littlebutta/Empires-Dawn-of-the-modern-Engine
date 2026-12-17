@@ -227,7 +227,7 @@ public enum CivPowers
     /// <summary>England, Masons Guild: buildings a worker has started go up on their own, more slowly than with builders.</summary>
     MasonsGuild = 1 << 0,
 
-    /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own.</summary>
+    /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own. (A camp works for whoever owns one; the flag only names the power.)</summary>
     WelshMiningCamps = 1 << 1,
 
     /// <summary>China, Ancient Dynasties: more food from farms, foraging and fishing.</summary>
@@ -476,6 +476,9 @@ public enum ResearchEffectKind
 
     /// <summary>Buildings other than walls and towers cost this percent of their price (War Footing: 50).</summary>
     BuildingPrice = 10,
+
+    /// <summary>A class of the player's units gets better: the research's <see cref="ResearchType.Boosts"/> say what, by how much and for whom.</summary>
+    Boosts = 11,
 }
 
 /// <summary>Which gatherers a gather-rate technology speeds up.</summary>
@@ -616,6 +619,9 @@ public sealed record ResearchType(
 
     /// <summary>For an upgrade, the types that cannot be made until a player has researched it.</summary>
     public IReadOnlyList<int>? Unlocks { get; init; }
+
+    /// <summary>For a technology of the <see cref="ResearchEffectKind.Boosts"/> kind, what it makes better.</summary>
+    public IReadOnlyList<ResearchBoost>? Boosts { get; init; }
 }
 
 /// <summary>A kind of building that units can put up.</summary>

@@ -300,9 +300,9 @@ public partial class TerrainView
 
             if (_researchAt.TryGetValue(type, out List<Research>? technologies))
             {
-                // Economy technologies, when there is enough to spare for twice their price.
+                // Economy technologies and those that better a class of units, when there is enough to spare for twice their price.
                 Research? tech = technologies.Find(item => item.FromEpoch == _world.GetEpoch(player)
-                    && item.Effect is { Kind: ResearchEffectKind.GatherRate or ResearchEffectKind.IncomeRate }
+                    && item.Effect is { Kind: ResearchEffectKind.GatherRate or ResearchEffectKind.IncomeRate or ResearchEffectKind.Boosts }
                     && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
                     && CanPay(player, Add(item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve)));
                 if (tech is not null)

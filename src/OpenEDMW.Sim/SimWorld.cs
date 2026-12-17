@@ -516,7 +516,7 @@ public sealed partial class SimWorld
             return 0;
         }
 
-        int total = Math.Max(1, queue[0] < 0 ? _researches[-queue[0]].Ticks : _unitTypes[queue[0]].TrainTicks);
+        int total = Math.Max(1, queue[0] < 0 ? _researches[-queue[0]].Ticks : TrainTicksFor(_owner[unitId], _unitTypes[queue[0]]));
         return (int)Math.Min(1000L, _trainProgress[unitId] * 1000L / total);
     }
 
@@ -2569,8 +2569,9 @@ public sealed partial class SimWorld
         }
 
         UnitType type = _unitTypes[queue[0]];
-        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? Math.Max(1, type.TrainTicks) : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
-        if (_trainProgress[unit] < type.TrainTicks)
+        int trainTicks = TrainTicksFor(_owner[unit], type);
+        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? trainTicks : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
+        if (_trainProgress[unit] < trainTicks)
         {
             return;
         }
@@ -2578,7 +2579,7 @@ public sealed partial class SimWorld
         if (!HasRoomFor(_owner[unit], type.TypeId) && !IsHerdLeaderType(type.TypeId))
         {
             // Finished, but waiting for room: a house, or a unit lost.
-            _trainProgress[unit] = type.TrainTicks;
+            _trainProgress[unit] = trainTicks;
             return;
         }
 

@@ -62,6 +62,9 @@ public sealed record Research(int Id, string Name, string? Icon, int Slot, Train
     /// <summary>For a technology or innovation, what it does; null for an advance to the next epoch.</summary>
     public ResearchEffect? Effect { get; init; }
 
+    /// <summary>For a technology that makes a class of units better: what gets better, by how much and for which of the game's unit groups.</summary>
+    public IReadOnlyList<ResearchBoost>? Boosts { get; init; }
+
     /// <summary>For an upgrade, the types that wait for it.</summary>
     public IReadOnlyList<int>? Unlocks { get; init; }
 }
@@ -107,6 +110,9 @@ public partial class TerrainView
     private readonly List<(char Kind, int TypeId)> _hudActions = new();
     private const string ReplantActionName = "ACTION - Replant Farms";
     private readonly Dictionary<int, List<Research>> _researchAt = new();
+
+    // The unit groups (rows of the game's unit set table) that the technologies on offer are for.
+    private readonly SortedSet<int> _boostScopes = new();
     private int _shownEpoch = -1;
 
     /// <summary>Lists the epoch advances a building type can research; set by the owner of the view.</summary>
@@ -399,6 +405,7 @@ public partial class TerrainView
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
+        _boostScopes.Clear();
         _wallSets.Clear();
         _wallSetOfGate.Clear();
         _shownEpoch = -1;
@@ -514,7 +521,14 @@ public partial class TerrainView
                         research.Id, research.Makers, research.FromEpoch, research.Effect is null ? research.FromEpoch + 1 : research.FromEpoch,
                         research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
                         Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
-                        research.Conversions) { Effect = research.Effect, Unlocks = research.Unlocks });
+                        research.Conversions) { Effect = research.Effect, Unlocks = research.Unlocks, Boosts = research.Boosts });
+                    foreach (ResearchBoost boost in research.Boosts ?? Array.Empty<ResearchBoost>())
+                    {
+                        if (boost.Scope > 0)
+                        {
+                            _boostScopes.Add(boost.Scope);
+                        }
+                    }
                     if (research.Becomes is { } nation)
                     {
                         // Joining a new nation trades the old nation's powers for the new one's.
@@ -1288,6 +1302,12 @@ public partial class TerrainView
             {
                 // War Footing: what the player really pays for a building.
                 cost = new TrainCost(cost.Wood * share / 100, cost.Stone * share / 100, cost.Food * share / 100, cost.Gold * share / 100, cost.Milliseconds);
+            }
+            else if (trains && _world.GetTrainCost(_humanPlayer, item.TypeId) is var real && (real.Wood, real.Stone, real.Food, real.Gold) != (0, 0, 0, 0)
+                && (real.Wood, real.Stone, real.Food, real.Gold) != (cost.Wood, cost.Stone, cost.Food, cost.Gold))
+            {
+                // A cost-reduction innovation or Lorraine Iron: what the player really pays for a unit.
+                cost = new TrainCost(real.Wood, real.Stone, real.Food, real.Gold, cost.Milliseconds);
             }
 
             int slot = item.Slot > 0 ? item.Slot : 1;
@@ -2205,6 +2225,34 @@ public partial class TerrainView
         GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {heartening} give morale, {stealthy} are stealthy, {detecting} detect, {takeable} can be captured, {specials} have a special of their own");
         DefineGarrisons(world, models);
         DefineAbilities(world, models);
+        DefineBoostScopes(world, models);
+    }
+
+    /// <summary>
+    /// Tells the simulation which types each technology is for: the members of the unit group the
+    /// technology names ("Q Advanced Training Tech", "Q Assembly Line Tech", "Q All Flying Units").
+    /// </summary>
+    private void DefineBoostScopes(SimWorld world, SortedDictionary<int, SceneryModel> models)
+    {
+        if (_unitSetTable is null)
+        {
+            return;
+        }
+
+        foreach (int scope in _boostScopes)
+        {
+            var members = new List<int>();
+            foreach ((int type, SceneryModel model) in models)
+            {
+                if (_unitSetTable.Contains(scope, model.FamilyId, type))
+                {
+                    members.Add(type);
+                }
+            }
+
+            world.DefineBoostScope(scope, members);
+            GD.Print($"Technology group {scope}: {members.Count} types");
+        }
     }
 
     private static bool IsShipModel(SceneryModel model) =>

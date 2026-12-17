@@ -669,6 +669,59 @@ public partial class AssetBrowser
         @"^1Shot-(?<what>[A-Za-z ]+?)\s*(-|$)",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// The technologies of the University and the Town Centre that make a class of units better,
+    /// by the start of their internal names. What each does is the game's own help text, and whom
+    /// it is for is the unit group the game's table names for it (the number after each amount is
+    /// a row of <c>db/dbunitset.dat</c>). THE AMOUNTS ARE MY ESTIMATES: no table and no text of
+    /// the game holds them (they are in the game's program). Prices and training times give the
+    /// percent that is left.
+    /// </summary>
+    private static readonly (string Prefix, ResearchBoost[] Gives)[] BoostTechnologies =
+    {
+        // Russian "Steamroller": "All Russian Conscripts are trained almost instantly." Group "Q Conscription Tech".
+        ("Tech-Conscription", new[] { new ResearchBoost(BoostKind.TrainTime, 10, 361) }),
+
+        // USO: "All units regenerate their Power faster."
+        ("Tech-Power Generation", new[] { new ResearchBoost(BoostKind.PowerRecharge, 50) }),
+
+        // Antiseptics: "Increases the rate at which your units self-heal."
+        ("Tech-Improved Medical Training", new[] { new ResearchBoost(BoostKind.SelfHeal, 100) }),
+
+        // Lorraine Iron: "Decreases the cost of your land vehicles and aircraft." Group "Q Assembly Line Tech".
+        ("Tech-Assembly Line", new[] { new ResearchBoost(BoostKind.Price, 80, 362) }),
+
+        // TNT: "Increases the Blast Radius of all area-effect weapons (except V-1 and V-2)."
+        ("Tech-Destructive Forces", new[] { new ResearchBoost(BoostKind.BlastRadius, 25) }),
+
+        // Motorized Transportation: "Increases movement Speed of all land units." Group "Q All Land Units (All Civs)".
+        ("Tech-Rapid Deployment", new[] { new ResearchBoost(BoostKind.Speed, 15, 293) }),
+
+        // RAF: "Increases the firepower of all aircraft." Group "Q All Flying Units".
+        ("Tech-Aviation Design", new[] { new ResearchBoost(BoostKind.Attack, 20, 7) }),
+
+        // Secret Police: "Increases line of sight of all your units and Buildings."
+        ("Tech-Reconnaissance", new[] { new ResearchBoost(BoostKind.Sight, 25) }),
+
+        // Physical Education: "Increases the Hit Points, Speed, and Attack strength of all citizens." Group "Q Citizens (All Civs)".
+        ("Tech-Civilian Training", new[]
+        {
+            new ResearchBoost(BoostKind.HitPoints, 20, 204), new ResearchBoost(BoostKind.Speed, 20, 204), new ResearchBoost(BoostKind.Attack, 20, 204),
+        }),
+
+        // Antibiotics: "Increases the Hit Points of all human units." Group "Q Advanced Training Tech".
+        ("Tech-Advanced Training", new[] { new ResearchBoost(BoostKind.HitPoints, 20, 330) }),
+
+        // Hydrometallurgy and Gold Standard: "Improves the gold mining rate of your Mining Camps." Group "Q Mining Camps".
+        ("Tech-Mining Camp", new[] { new ResearchBoost(BoostKind.CampGold, 25, 384) }),
+
+        // Call of Duty: "Decreases the cost of using Militia to turn Peasants into Infantry."
+        ("Tech-Reduce Militia Cost (FRA)", new[] { new ResearchBoost(BoostKind.MilitiaPrice, 67) }),
+
+        // Enlistment: "Sharply decreases the cost of using Militia to turn Citizens into Infantry."
+        ("Tech-Reduce Militia Cost (FRE)", new[] { new ResearchBoost(BoostKind.MilitiaPrice, 34) }),
+    };
+
     /// <summary>How much stronger Architecture (Guild Craftsmen) makes buildings, in percent. My guess; the manual gives no number.</summary>
     private const int ArchitecturePercent = 25;
 
@@ -787,6 +840,20 @@ public partial class AssetBrowser
                 effect = new ResearchEffect(ResearchEffectKind.HalfPriceResearch, 0, 0);
             }
 
+            IReadOnlyList<ResearchBoost>? boosts = null;
+            if (effect is null && entry.Kind == TechKind.Other)
+            {
+                foreach ((string prefix, ResearchBoost[] gives) in BoostTechnologies)
+                {
+                    if (entry.Name.StartsWith(prefix, StringComparison.Ordinal))
+                    {
+                        boosts = gives;
+                        effect = new ResearchEffect(ResearchEffectKind.Boosts, 0, 0);
+                        break;
+                    }
+                }
+            }
+
             Dictionary<int, int>? conversions = null;
             List<int>? unlocks = null;
             if (effect is null && entry.Kind == TechKind.Upgrade && entry.Name.StartsWith("UP-", StringComparison.Ordinal))
@@ -818,6 +885,7 @@ public partial class AssetBrowser
                 Help = HelpOf(entry),
                 Conversions = conversions,
                 Unlocks = unlocks,
+                Boosts = boosts,
             });
         }
 
