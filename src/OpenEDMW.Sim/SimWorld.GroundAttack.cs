@@ -40,7 +40,7 @@ public sealed partial class SimWorld
     /// <summary>Any other order ends the firing at a place.</summary>
     private void ForgetGroundTargets(PlayerCommand command)
     {
-        if (_groundTargets.Count == 0 || command.Type is CommandType.AttackGround or CommandType.SetStance or CommandType.Cheat)
+        if (_groundTargets.Count == 0 || command.Type is CommandType.AttackGround or CommandType.SetStance or CommandType.Shield or CommandType.Cheat)
         {
             return;
         }

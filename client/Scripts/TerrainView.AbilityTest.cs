@@ -32,6 +32,7 @@ public partial class TerrainView
     private int _groundLaneCaster = -1;
     private string _groundLaneNote = string.Empty;
     private int _captureLaneWeapon = -1;
+    private readonly List<(int Own, int Foe, int CountThen, string Note)> _specialLanes = new();
     private string _captureLaneNote = string.Empty;
     private int _abilityTestTick = -1;
     private int _abilityTestStage;
@@ -330,6 +331,65 @@ public partial class TerrainView
             }
         }
 
+        // And a duel for each unit type with a special of its own (stun, finishing blow, shield,
+        // crew that fights on...): one of them against a fitting enemy that does not hit back.
+        _specialLanes.Clear();
+        int dummyType = -1;
+        int horseType = -1;
+        foreach ((int other, _) in _typeNames)
+        {
+            if (!Shown(other) || _resolveScenery(other) is not { Speed: > 0f, Flies: false, Attack: > 0, HitPoints: > 200 } soldier || IsShipModel(soldier)
+                || _buildingFootprints.ContainsKey(other) || soldier.FamilyId == BuildingFamily || _specialNotes.ContainsKey(other))
+            {
+                continue;
+            }
+
+            bool horse = _unitSetTable is not null && _unitSetTable.Contains(CavalryUnitSet, soldier.FamilyId, other);
+            if (horse && horseType < 0)
+            {
+                horseType = other;
+            }
+            else if (!horse && dummyType < 0 && soldier.AttackRange < 2f)
+            {
+                dummyType = other;
+            }
+        }
+
+        // Those that only leave survivors are many (every tank); three of them are enough, after the others.
+        int wrecks = 0;
+        foreach ((int type, string note) in _specialNotes.OrderBy(pair => pair.Value.StartsWith("survivors", StringComparison.Ordinal) ? 1 : 0).ThenBy(pair => pair.Key))
+        {
+            bool dies = note.StartsWith("survivors", StringComparison.Ordinal);
+            if (!Shown(type) || _resolveScenery(type) is not { Speed: > 0f, Flies: false } piece || IsShipModel(piece) || _buildingFootprints.ContainsKey(type)
+                || dummyType < 0 || (dies && wrecks >= 3) || !Strip(false, out Vector2 corner))
+            {
+                continue;
+            }
+
+            wrecks += dies ? 1 : 0;
+            int against = note.Contains("stun", StringComparison.Ordinal) && horseType >= 0 ? horseType : dummyType;
+            Vector2 spot = corner + new Vector2(4f, 2.5f);
+            int own = Spawn(_humanPlayer, type, spot, passive: dies);
+            float away = dies || piece.AttackRange < 2f ? 1.2f : Math.Max(2f, piece.AttackRange - 1f);
+            int foe = Spawn(enemy, against, spot + new Vector2(away, 0f), passive: !dies);
+            if (note.Contains("finish", StringComparison.Ordinal))
+            {
+                _world.SetHitPoints(foe, _world.GetMaxHitPoints(foe) * 2 / 5);
+            }
+
+            if (dies)
+            {
+                _world.SetHitPoints(own, 1);
+            }
+
+            if (_world.HasShield(own))
+            {
+                Issue(new PlayerCommand(_world.Tick + 2, _humanPlayer, CommandType.Shield, new[] { own }, FixVector2.Zero, 1));
+            }
+
+            _specialLanes.Add((own, foe, _world.UnitCount, $"{piece.Name} [{note}] against {_resolveScenery(against)!.Name}"));
+        }
+
         AddTrainedUnits();
         _abilityTestTick = _world.Tick;
         _abilityTestStage = 0;
@@ -432,6 +492,24 @@ public partial class TerrainView
                 string owner = !_world.IsAlive(_captureLaneWeapon) ? "weapon dead"
                     : _world.GetOwner(_captureLaneWeapon) == _humanPlayer ? "now this player's" : $"still player {_world.GetOwner(_captureLaneWeapon)}'s";
                 GD.Print($"Ability test: Capture Equipment ({_captureLaneNote}) at {seconds} s: {owner}");
+            }
+
+            foreach ((int own, int foe, int countThen, string note) in _specialLanes)
+            {
+                string mine = !_world.IsAlive(own) ? "dead" : $"{_world.GetHitPoints(own)}/{_world.GetMaxHitPoints(own)}{(_world.IsShieldUp(own) ? " shield up" : string.Empty)}";
+                string theirs = !_world.IsAlive(foe) ? "dead"
+                    : $"{_world.GetHitPoints(foe)}/{_world.GetMaxHitPoints(foe)}{(_world.IsHeld(foe) ? " held" : string.Empty)}{(_world.IsSlowed(foe) ? " slowed" : string.Empty)}";
+                int came = 0;
+                for (int id = countThen; id < _world.UnitCount; id++)
+                {
+                    if (_world.GetOwner(id) == _humanPlayer && _world.IsAlive(id)
+                        && new Vector2(_world.GetPosition(id).X.ToFloat(), _world.GetPosition(id).Y.ToFloat()).DistanceTo(new Vector2(_world.GetPosition(own).X.ToFloat(), _world.GetPosition(own).Y.ToFloat())) < 3f)
+                    {
+                        came++;
+                    }
+                }
+
+                GD.Print($"Specials test: {note} at {seconds} s: own {mine}, enemy {theirs}{(came > 0 ? $", {came} came out beside it" : string.Empty)}");
             }
 
             if (_abilityTestStage == 2)

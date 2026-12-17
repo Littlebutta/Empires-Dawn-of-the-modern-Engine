@@ -120,6 +120,15 @@ public sealed record SceneryModel(
     /// <summary>Row of the special unit table for its special form (dug in, behind a pavise); 0 for none.</summary>
     public int SpecialUnitRow { get; init; }
 
+    /// <summary>Share of the harm its blows do that it wins back as hit points; 0 for none.</summary>
+    public float LifeStealShare { get; init; }
+
+    /// <summary>An enemy with less than this share of its hit points left dies from one of its blows; 0 for none.</summary>
+    public float FinishingShare { get; init; }
+
+    /// <summary>The type that comes out when it is destroyed (a crew, a rider, a guard); 0 for none.</summary>
+    public int SurvivorId { get; init; }
+
     /// <summary>The most Power it holds for abilities, and how much comes back a second; 0 for none.</summary>
     public int PowerMax { get; init; }
 

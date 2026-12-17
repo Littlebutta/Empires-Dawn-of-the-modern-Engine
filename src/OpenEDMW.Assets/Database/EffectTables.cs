@@ -228,11 +228,23 @@ public sealed class UnitSetTable
 /// <param name="Share">+108: for the forms that give cover, the share of damage kept off (0.25 dug in, 0.5 sandbags, 0.99 pavise).</param>
 /// <param name="EnterMilliseconds">+120: time to take the form.</param>
 /// <param name="LeaveMilliseconds">+124: time to leave it; 0 where the table gives none.</param>
-public sealed record SpecialUnit(int Index, string Name, float Share, int EnterMilliseconds, int LeaveMilliseconds);
+public sealed record SpecialUnit(int Index, string Name, float Share, int EnterMilliseconds, int LeaveMilliseconds)
+{
+    /// <summary>+112: a second number (the Longswordsman's raised shield: 0.25 more harm from blows; the Commando: 0.5).</summary>
+    public float Second { get; init; }
+
+    /// <summary>+116: a third number (the Commando: 30).</summary>
+    public float Third { get; init; }
+
+    /// <summary>+128: a count (French aircraft: 2 crew in a fighter, 4 in a bomber).</summary>
+    public int Count { get; init; }
+}
 
 /// <summary>Reads <c>db/dbspecialunittable.dat</c>.</summary>
 public static class SpecialUnitTable
 {
+    private static float Finite(float value) => float.IsFinite(value) ? Math.Clamp(value, 0f, 100000f) : 0f;
+
     private const int ShareOffset = 108;
     private const int EnterOffset = 120;
     private const int LeaveOffset = 124;
@@ -262,7 +274,12 @@ public static class SpecialUnitTable
                 record.Name,
                 float.IsFinite(share) ? Math.Clamp(share, 0f, 100f) : 0f,
                 Math.Clamp(record.GetInt32(EnterOffset), 0, 3600000),
-                Math.Clamp(record.GetInt32(LeaveOffset), 0, 3600000));
+                Math.Clamp(record.GetInt32(LeaveOffset), 0, 3600000))
+            {
+                Second = Finite(record.GetSingle(112)),
+                Third = Finite(record.GetSingle(116)),
+                Count = table.RecordSize >= 132 ? Math.Clamp(record.GetInt32(128), 0, 1000) : 0,
+            };
         }
 
         return rows;

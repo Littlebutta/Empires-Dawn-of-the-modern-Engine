@@ -196,6 +196,53 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void GameObjectTable_reads_who_survives_a_unit_and_the_shares_of_its_special_blows()
+    {
+        var data = new byte[4 + (GameObjectTable.RecordSize * 2)];
+        BitConverter.TryWriteBytes(data, 2);
+        Span<byte> record = data.AsSpan(4 + GameObjectTable.RecordSize, GameObjectTable.RecordSize);
+        Encoding.Latin1.GetBytes("Test Rider", record);
+        BitConverter.TryWriteBytes(record[116..], 1);
+        BitConverter.TryWriteBytes(record[784..], 0.4f);
+        BitConverter.TryWriteBytes(record[788..], 0.5f);
+        BitConverter.TryWriteBytes(record[968..], 861);
+
+        GameObject rider = Assert.Single(GameObjectTable.Read(data));
+
+        Assert.Equal(0.4f, rider.LifeStealShare);
+        Assert.Equal(0.5f, rider.FinishingShare);
+        Assert.Equal(861, rider.SurvivorId);
+        // The two shares sit where other objects keep whole numbers; those are not area effects.
+        Assert.Empty(rider.AreaEffects);
+
+        // A whole number in the same place (another object's use of the field) is no share.
+        BitConverter.TryWriteBytes(record[784..], 15f);
+        BitConverter.TryWriteBytes(record[968..], -1);
+        GameObject other = Assert.Single(GameObjectTable.Read(data));
+        Assert.Equal(0f, other.LifeStealShare);
+        Assert.Equal(0, other.SurvivorId);
+    }
+
+    [Fact]
+    public void SpecialUnitTable_reads_the_second_and_third_number_and_the_count()
+    {
+        const int size = 148;
+        var data = new byte[4 + (size * 2)];
+        BitConverter.TryWriteBytes(data, 2);
+        Span<byte> record = data.AsSpan(4 + size, size);
+        Encoding.Latin1.GetBytes("Q Test Crew", record);
+        BitConverter.TryWriteBytes(record[108..], 70f);
+        BitConverter.TryWriteBytes(record[112..], 0.25f);
+        BitConverter.TryWriteBytes(record[116..], 30f);
+        BitConverter.TryWriteBytes(record[120..], 5000);
+        BitConverter.TryWriteBytes(record[128..], 4);
+
+        SpecialUnit row = Assert.Single(SpecialUnitTable.Read(data)).Value;
+
+        Assert.Equal(new SpecialUnit(1, "Q Test Crew", 70f, 5000, 0) { Second = 0.25f, Third = 30f, Count = 4 }, row);
+    }
+
+    [Fact]
     public void CalamityTable_reads_an_ability_row_and_skips_unnamed_rows()
     {
         const int size = 264;

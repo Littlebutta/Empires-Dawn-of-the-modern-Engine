@@ -108,6 +108,63 @@ public partial class AssetBrowser
             });
         }
 
+        // The Montgolfier Balloon's leaflets are an action ("Fire Propaganda") whose numbers are
+        // the ability table's "Q Propaganda" row: 50 Power, 6 tiles around, 45 s, attacks 20% weaker.
+        foreach (TechEntry entry in TechEntries().Where(entry => entry.Kind == TechKind.Action && entry.Name.Contains("Fire Propaganda", StringComparison.OrdinalIgnoreCase)).Take(1))
+        {
+            Calamity? row = rows.Values.FirstOrDefault(item => item.Name.Equals("Q Propaganda", StringComparison.OrdinalIgnoreCase));
+            int[] balloons = _objectsById?.Values.Where(item => item.Name.Contains("Hot Air Balloon", StringComparison.OrdinalIgnoreCase)).Select(item => item.Id).OrderBy(id => id).ToArray() ?? Array.Empty<int>();
+            if (row is null || balloons.Length == 0)
+            {
+                continue;
+            }
+
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? picture) ? picture : null;
+            string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : "Drop Propaganda Leaflets";
+            found.Add(new AbilityInfo(entry.Id, entry.Name, name, HelpOf(entry), button?.TextureName, button?.Slot ?? 0, balloons, 0, 0, row));
+        }
+
+        // The Commando's Run is an action too; its numbers are his row of the special unit table
+        // (1.6, 0.5, 30.0, 50). Read here as 1.6 times his speed for 30 seconds at 50 Power, after
+        // the Knight's and the Cossack's charges in the same table (1.5 for 30000 ms at 50 and 75).
+        foreach (TechEntry entry in TechEntries().Where(entry => entry.Kind == TechKind.Action && entry.Name.Equals("ACTION - Run", StringComparison.OrdinalIgnoreCase)).Take(1))
+        {
+            SpecialUnit? commando = null;
+            if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbspecialunittable.dat", out GameFile? specialFile))
+            {
+                try
+                {
+                    commando = SpecialUnitTable.Read(_fileSystem.ReadAllBytes(specialFile)).Values.FirstOrDefault(item => item.Name.Contains("Commando", StringComparison.OrdinalIgnoreCase));
+                }
+                catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+                {
+                    GD.PushWarning($"The special unit table could not be read: {exception.Message}");
+                }
+            }
+
+            int[] runners = commando is null || _objectsById is null
+                ? Array.Empty<int>()
+                : _objectsById.Values.Where(item => item.SpecialUnitRow == commando.Index).Select(item => item.Id).OrderBy(id => id).ToArray();
+            if (commando is null || runners.Length == 0 || commando.Share <= 1f || commando.Third <= 0f)
+            {
+                continue;
+            }
+
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? picture) ? picture : null;
+            string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : "Run";
+            found.Add(new AbilityInfo(
+                entry.Id,
+                entry.Name,
+                name,
+                HelpOf(entry),
+                button?.TextureName,
+                button?.Slot ?? 0,
+                runners,
+                0,
+                0,
+                new Calamity(-1, entry.Name, 0, commando.Share, commando.Second, 0f, 0f, (int)Math.Round(commando.Third * 1000f), 0f, 0, 0, 0, 0, 0, commando.EnterMilliseconds, 0)));
+        }
+
         return found;
     }
 }

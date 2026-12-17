@@ -165,6 +165,12 @@ public enum CommandType
     AttackGround = 36,
 
     /// <summary>
+    /// The chosen units that carry a shield raise it (<c>TargetUnitId</c> 1) or lower it (0): the
+    /// Longswordsman's "Engage" mode, which blocks most of a shot but lets blows land harder.
+    /// </summary>
+    Shield = 37,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>
@@ -253,6 +259,12 @@ public enum CivPowers
 
     /// <summary>England and the United Kingdom, Capture Equipment: a battered, unguarded enemy siege or field weapon goes over to them.</summary>
     CaptureEquipment = 1 << 21,
+
+    /// <summary>Franks and France, Crew: a destroyed tank's or aircraft's crew, or a cavalryman whose horse was killed, fights on as a foot soldier.</summary>
+    Crew = 1 << 22,
+
+    /// <summary>Russia, Reissue Equipment: part of the price of each lost soldier or weapon comes back.</summary>
+    ReissueEquipment = 1 << 23,
 }
 
 /// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>

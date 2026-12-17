@@ -41,8 +41,9 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         {
             Side = 0,
             Becomes = new[] { "France", "Germany" },
+            // Crew: the Hussar "grabs his gun and fights on" when his horse dies (the nation table lists the power for the Franks too).
             Powers = CivPowers.MiningGuild | CivPowers.Watchmen | CivPowers.MedicalSchool | CivPowers.ButtressedDefenses | CivPowers.GardeNationale
-                | CivPowers.Colonialism | CivPowers.Militia,
+                | CivPowers.Colonialism | CivPowers.Militia | CivPowers.Crew,
         },
         new Nation("China", "Q Citizen (China)", "c", "06", 3) { Side = 1, Becomes = new[] { "UK", "Russia" }, Powers = CivPowers.AncientDynasties | CivPowers.Monsoon | CivPowers.SiegeCraft },
         new Nation("Korea", "Q Citizen (Korea)", "k", "06", 4)
@@ -72,17 +73,32 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         {
             AdvanceName = "UK",
             Side = 1,
-            Powers = CivPowers.MasonsGuild | CivPowers.SecretService | CivPowers.CaptureEquipment,
+            // The nation table also gives the United Kingdom England's surveyors ("Exploration").
+            Powers = CivPowers.MasonsGuild | CivPowers.SecretService | CivPowers.CaptureEquipment | CivPowers.RoyalGeologicalSociety,
         },
         new Nation("United States", "Q Citizen (USA)", "us", "09", 11) { AdvanceName = "USA", Side = 1 },
         new Nation("France", "Q Citizen (French)", "f", "09", 9)
         {
             AdvanceName = "France",
             Side = 0,
-            Powers = CivPowers.Colonialism | CivPowers.Militia | CivPowers.MedicalSchool | CivPowers.MiningGuild,
+            // The manual's French list: Maginot Line (walls and towers take more), Garde
+            // Républicaine (a destroyed building's guard may fight on), French Underground
+            // (citizens see far) and Crew (tank and aircraft crews survive) are the Franks'
+            // Buttressed Defenses, Garde Nationale, Watchmen and Crew under new names.
+            Powers = CivPowers.Colonialism | CivPowers.Militia | CivPowers.MedicalSchool | CivPowers.MiningGuild
+                | CivPowers.ButtressedDefenses | CivPowers.GardeNationale | CivPowers.Watchmen | CivPowers.Crew,
         },
         new Nation("Germany", "Q Citizen (German)", "g", "09", 7) { AdvanceName = "Germany", Side = 0 },
-        new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8) { AdvanceName = "Russia", Side = 1 },
+        new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8)
+        {
+            AdvanceName = "Russia",
+            Side = 1,
+            // Reissue Equipment: part of a lost unit's price comes back. Proletariat ("Russia
+            // starts with a large working class population"): the nation table gives Russia the
+            // same number as Korea's Kinship, so it gets the same two extra citizens.
+            Powers = CivPowers.ReissueEquipment,
+            ExtraCitizens = 2,
+        },
     };
 
     /// <summary>

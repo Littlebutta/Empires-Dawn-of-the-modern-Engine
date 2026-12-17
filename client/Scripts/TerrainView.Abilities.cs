@@ -29,6 +29,8 @@ public partial class TerrainView
     {
         ("Whirling Thunder", "sfx_xbladetrail", "", "pow-battlecry"),
         ("CivPowSappers", "sfx_xsasbomb", "", "exp-rock 1"),
+        ("Fire Propaganda", "sfx_xpropaganda", "", ""),
+        ("ACTION - Run", "sfx_xbanzai", "", ""),
         ("Banzai", "sfx_xbanzai", "", "pow-battlecry"),
         ("Bulldoze", "sfx_xstampede", "", "exp-rock 1"),
         ("Stampede", "sfx_xstampedecast1", "", "pow-battlecry"),
@@ -210,6 +212,24 @@ public partial class TerrainView
             ProjectileSpeedPerTick = Fix64.FromFloatData((info.ShotSpeed > 0.01f ? info.ShotSpeed * ProjectileSpeedScale : 10f) / SimWorld.TicksPerSecond),
             WeaponClass = info.ShotDamage > 0 ? info.ShotWeaponClass : -1,
         };
+
+        if (Has("ACTION - Run"))
+        {
+            // The Commando "bursts into a run": faster for a while, for Power.
+            return Basic(AbilityKind.Boost, AbilityTarget.None) with { Range = Fix64.Zero, SpeedPercent = Math.Max(100, (int)Math.Round(row.First * 100f)) };
+        }
+
+        if (Has("Fire Propaganda"))
+        {
+            // The balloon's leaflets: enemies around the place "do not attack as well". The row's
+            // 20 is read as the percent their blows lose. It is dropped from where the balloon is.
+            return Basic(AbilityKind.Weaken, AbilityTarget.Ground) with
+            {
+                Range = Tiles(Math.Max(row.Range, 1.5f)),
+                Radius = Tiles(row.Radius),
+                AttackPercent = Math.Clamp(100 - (int)Math.Round(row.First), 10, 100),
+            };
+        }
 
         if (Has("CivPowSappers"))
         {
@@ -752,6 +772,16 @@ public partial class TerrainView
                 continue;
             }
 
+            if (_world.HasShield(id) && _world.GetTarget(id) is var aim and >= 0 && _world.IsAlive(aim))
+            {
+                // A Longswordsman raises his shield against those who shoot and lowers it against blades.
+                bool shoots = _resolveScenery?.Invoke(_world.GetTypeId(aim)) is { AttackRange: > 2f };
+                if (shoots != _world.IsShieldUp(id))
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Shield, new[] { id }, FixVector2.Zero, shoots ? 1 : 0));
+                }
+            }
+
             foreach (int abilityId in _world.GetAbilities(id))
             {
                 if (!_world.CanUseAbility(id, abilityId) || _world.GetAbility(abilityId) is not { } ability)
@@ -770,7 +800,7 @@ public partial class TerrainView
                     AbilityKind.Trample when fights && here.DistanceTo(_playUnits[foe].Current) <= 3f => FixVector2.Zero,
                     AbilityKind.Detect when _world.IsShip(id) && _world.GetTarget(id) < 0 && _world.Tick % (SimWorld.TicksPerSecond * 90) < SimWorld.TicksPerSecond * 2 => FixVector2.Zero,
                     AbilityKind.Shell or AbilityKind.Cloud or AbilityKind.Hold or AbilityKind.Sicken or AbilityKind.Quake or AbilityKind.Volcano
-                        or AbilityKind.Barrage or AbilityKind.Ram or AbilityKind.Bomb or AbilityKind.Capture when fights => _world.GetPosition(foe),
+                        or AbilityKind.Weaken or AbilityKind.Barrage or AbilityKind.Ram or AbilityKind.Bomb or AbilityKind.Capture when fights => _world.GetPosition(foe),
                     _ => null,
                 };
 

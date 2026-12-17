@@ -19,6 +19,7 @@ public partial class TerrainView
     private const string AttackMoveActionName = "ACTION - Attack Move";
     private const string PatrolActionName = "ACTION - Patrol";
     private const string AttackGroundActionName = "ACTION - Attack Ground";
+    private const string EngageActionName = "ACTION - Toggle Engage Mode (All Civs)";
     private const string ExploreActionName = "ACTION - Explore";
     private const string BehaviourActionName = "ACTION - Set Unit Behavior";
 
@@ -125,6 +126,14 @@ public partial class TerrainView
                 : _world.IsFlagship(fighters[changer]) ? "Strike the flag: back to the line"
                 : "Designate Flagship: fires special ammunition at enemy vessels when its Power is full";
             AddActionButton(5, 'c', (int)CommandType.ChangeMode, action, label, 0, -1f);
+        }
+
+        // The Longswordsman's shield ("Toggle Engage Mode"): up against arrows, down against blades.
+        int[] shields = Array.FindAll(fighters, id => _world.HasShield(id));
+        if (changer < 0 && shields.Length > 0)
+        {
+            bool allUp = Array.TrueForAll(shields, id => _world.IsShieldUp(id));
+            AddActionButton(5, 'G', allUp ? 0 : 1, EngageActionName, allUp ? GameText(7487, "Lower Shield") : GameText(7488, "Raise Shield"), 24099, allUp ? 1f : -1f);
         }
 
         UnitStance current = _world.GetStance(fighters[0]);
@@ -301,6 +310,10 @@ public partial class TerrainView
                 }
 
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.ChangeMode, changing, FixVector2.Zero));
+                PlayOrderSound();
+                return true;
+            case 'G':
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Shield, Array.FindAll(fighters, id => _world.HasShield(id)), FixVector2.Zero, value));
                 PlayOrderSound();
                 return true;
             case 'h':

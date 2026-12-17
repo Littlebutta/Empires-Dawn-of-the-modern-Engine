@@ -50,6 +50,9 @@ public enum AbilityKind
 
     /// <summary>Shells fall around the target for a while, as long as the caster stays where it is.</summary>
     Barrage = 15,
+
+    /// <summary>The other side's units around the target strike more weakly for a while (leaflets).</summary>
+    Weaken = 16,
 }
 
 /// <summary>What an ability is aimed at.</summary>
@@ -342,7 +345,7 @@ public sealed partial class SimWorld
     /// <summary>Any order other than an ability takes a unit off its way to use one.</summary>
     private void ForgetCasts(PlayerCommand command)
     {
-        if (_casts.Count == 0 || command.Type == CommandType.UseAbility)
+        if (_casts.Count == 0 || command.Type is CommandType.UseAbility or CommandType.Shield)
         {
             return;
         }
@@ -670,6 +673,21 @@ public sealed partial class SimWorld
                 Damage(target, Scaled(Math.Max(1, AttackOf(unit)), ability.AttackPercent) + ability.Damage);
                 _hitter = -1;
                 return true;
+
+            case AbilityKind.Weaken:
+            {
+                bool any = false;
+                foreach (int other in UnitsNear(at, ability.Radius))
+                {
+                    if (Suffers(ability, owner, other) && !_buildingTypes.ContainsKey(_typeId[other]))
+                    {
+                        any = true;
+                        _weakened[other] = (Tick + ability.DurationTicks, Math.Clamp(ability.AttackPercent, 0, 100));
+                    }
+                }
+
+                return any;
+            }
 
             case AbilityKind.Hold:
             case AbilityKind.Sicken:
@@ -1102,6 +1120,8 @@ public sealed partial class SimWorld
         {
             return Fix64.Zero;
         }
+
+        step = SpecialStep(unit, step);
 
         if (_boosts.Count > 0 && _boosts.TryGetValue(unit, out Boost boost) && boost.Until > Tick && boost.Speed != 100)
         {

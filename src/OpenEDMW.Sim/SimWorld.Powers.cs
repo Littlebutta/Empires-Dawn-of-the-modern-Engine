@@ -407,7 +407,7 @@ public sealed partial class SimWorld
         return found;
     }
 
-    /// <summary>What follows a death: Bondservants and the Garde Nationale.</summary>
+    /// <summary>What follows a death: Bondservants, Reissue Equipment, crews and the Garde Nationale.</summary>
     private void OnKilled(int unit)
     {
         ReleaseWallCells(unit);
@@ -426,7 +426,9 @@ public sealed partial class SimWorld
             }
         }
 
-        if (_buildingTypes.ContainsKey(_typeId[unit]) && _buildLeft[unit] == 0 && HasPower(victimOwner, CivPowers.GardeNationale) && (unit + Tick) % 2 == 0)
+        ReissueEquipment(unit, victimOwner);
+        if (!SpawnSurvivors(unit, victimOwner) && _survivorTypes.Count == 0
+            && _buildingTypes.ContainsKey(_typeId[unit]) && _buildLeft[unit] == 0 && HasPower(victimOwner, CivPowers.GardeNationale) && (unit + Tick) % 2 == 0)
         {
             UnitType? cheapest = null;
             int cheapestPrice = int.MaxValue;

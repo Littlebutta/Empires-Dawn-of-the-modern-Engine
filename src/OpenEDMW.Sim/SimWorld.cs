@@ -1037,6 +1037,7 @@ public sealed partial class SimWorld
         MixNavalState(Mix);
         MixAbilityState(Mix);
         MixGroundAttackState(Mix);
+        MixSpecialState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1299,6 +1300,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.AttackGround:
                     RunAttackGround(command);
+                    break;
+                case CommandType.Shield:
+                    RunShield(command);
                     break;
                 case CommandType.Replant:
                     if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId)
@@ -1727,7 +1731,9 @@ public sealed partial class SimWorld
             }
             else
             {
-                Damage(target, Scaled(blow, DamagePercent(unit, target)));
+                int before = _hitPoints[target];
+                Damage(target, FinishesOff(unit, target) ? _hitPoints[target] * 20 : Scaled(blow, DamagePercent(unit, target)));
+                AfterSpecialBlow(unit, target, before);
             }
 
             AfterHerdBlow(unit, target, blow);
@@ -1792,6 +1798,7 @@ public sealed partial class SimWorld
                     _hitter = shot.Shooter;
                     Damage(shot.Target, Scaled(shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)));
                     _hitter = -1;
+                    AfterSpecialShot(shot, shot.Damage);
                 }
                 else if (_alive[shot.Target] && _burstingShots.Contains(shot.Type)
                     && new FixVector2(DeltaX(shot.TargetAt.X, _x[shot.Target]), DeltaY(shot.TargetAt.Y, _y[shot.Target])).Length <= BurstReach + _radius[shot.Target])
@@ -1878,6 +1885,11 @@ public sealed partial class SimWorld
             {
                 // Dug in or behind a pavise: shots from afar lose part of their force.
                 amount = Math.Max(1, amount * (100 - cover) / 100);
+            }
+
+            if (_shieldUp.Count > 0)
+            {
+                amount = ShieldedDamage(unit, amount, _projectileSpeed[_hitter] > Fix64.Zero);
             }
         }
 
