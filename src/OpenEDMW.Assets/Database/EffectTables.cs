@@ -11,8 +11,20 @@ public enum AreaEffectKind
     /// <summary>Gives hit points back: so many every interval, inside the radius.</summary>
     Heal = 1,
 
+    /// <summary>Gives Power back to the units around: so much every interval (English houses, the supply wagon).</summary>
+    Resupply = 9,
+
     /// <summary>Slows the units under a storm (the Monsoon's rain).</summary>
     Weather = 10,
+
+    /// <summary>Finds stealthy units inside the radius ("Detects stealthy units").</summary>
+    Detection = 12,
+
+    /// <summary>
+    /// The owner itself is stealthy: only the units of its unit set that come inside the radius
+    /// see it (and detectors). With no radius, only detectors do.
+    /// </summary>
+    SelfCloak = 13,
 
     /// <summary>Makes the units around move faster (the Drummer Boy).</summary>
     Speed = 14,

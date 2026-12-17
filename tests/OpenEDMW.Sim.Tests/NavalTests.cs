@@ -134,4 +134,52 @@ public class NavalTests
         Assert.True(world.GetNodeAmount(fish) < 1000, $"boat at {world.GetPosition(boat)}");
         Assert.True(world.GetStockpile(1, ResourceKind.Food) > foodBefore, $"boat at {world.GetPosition(boat)} carrying");
     }
+
+    [Fact]
+    public void A_player_has_one_flagship_and_its_special_shot_costs_its_Power()
+    {
+        const int Battleship = 828;
+        const int Flagship = 1474;
+        SimWorld world = Coast(out _);
+        var guns = new UnitStats(3500, 100, Fix64.FromInt(6), Fix64.FromInt(9), 40);
+        world.DefineUnitType(new UnitType(Battleship, guns, Fix64.FromInt(1), 0, 0, Dock, 0, 0, 0, 0, 20));
+        world.DefineUnitType(new UnitType(Flagship, guns, Fix64.FromInt(1), 0, 0, -1, 0, 0, 0, 0, 20));
+        world.DefineShipType(Battleship);
+        world.DefineShipType(Flagship);
+        world.DefineModeChange(Battleship, Flagship);
+        world.DefineModeChange(Flagship, Battleship);
+        world.DefineUnitPower(Flagship, 100, Fix64.FromInt(2));
+        world.DefineFlagship(Flagship, 1000, 100);
+        int first = world.SpawnUnit(1, Battleship, NavGrid.CellCenter(24, 10), Fix64.FromInt(1), guns);
+        int second = world.SpawnUnit(1, Battleship, NavGrid.CellCenter(24, 34), Fix64.FromInt(1), guns);
+        int enemy = world.SpawnUnit(2, Transport, NavGrid.CellCenter(28, 10), Fix64.Zero, new UnitStats(100000, 0, Fix64.Zero, Fix64.FromInt(2), 20));
+        world.Step();
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.ChangeMode, new[] { first }, FixVector2.Zero));
+        world.Step();
+        Assert.True(world.IsFlagship(first));
+        // The flag comes with empty Power.
+        Assert.Equal(0, world.GetUnitPower(first));
+
+        // Passing the flag to another ship takes it from the first.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.ChangeMode, new[] { second }, FixVector2.Zero));
+        world.Step();
+        Assert.True(world.IsFlagship(second));
+        Assert.False(world.IsFlagship(first));
+        Assert.Equal(Battleship, world.GetTypeId(first));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.ChangeMode, new[] { first }, FixVector2.Zero));
+        world.Step();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { first }, default, enemy));
+        // Forty seconds: twenty shots of 100, and no special shot yet (80 Power of 100).
+        Run(world, 40 * SimWorld.TicksPerSecond - 2);
+        Assert.Equal(-1, world.GetSpecialShotTick(first));
+        Assert.InRange(world.GetHitPoints(enemy), 100000 - 2100, 100000 - 1900);
+
+        // With the Power full, one shot does a thousand more, and the Power is spent.
+        Run(world, 14 * SimWorld.TicksPerSecond);
+        Assert.True(world.GetSpecialShotTick(first) > 0);
+        Assert.InRange(world.GetHitPoints(enemy), 100000 - 3800, 100000 - 3500);
+        Assert.True(world.GetUnitPower(first) < 20);
+    }
 }

@@ -2,9 +2,10 @@ namespace OpenEDMW.Sim;
 
 /// <summary>
 /// Effects a building or unit spreads around it, from the game's area effect table: healing
-/// (an ambulance, a dock for ships, an airport for landed planes, the Korean temple) and speed
-/// (the Drummer Boy). Each works on its own side and its allies, and only on the types its
-/// unit set names.
+/// (an ambulance, a dock for ships, an airport for landed planes, the Korean temple), speed
+/// (the Drummer Boy) and Power (English houses, the supply wagon and the ambulance give the
+/// units near them their Power back faster). Each works on its own side and its allies, and
+/// only on the types its unit set names.
 /// </summary>
 public sealed partial class SimWorld
 {
@@ -16,6 +17,7 @@ public sealed partial class SimWorld
     private sealed record AreaSpeed(int Percent, Fix64 Radius, SortedSet<int> Targets);
 
     private readonly SortedDictionary<int, List<AreaHeal>> _areaHeals = new();
+    private readonly SortedDictionary<int, List<AreaHeal>> _areaPowers = new();
     private readonly SortedDictionary<int, AreaSpeed> _areaSpeeds = new();
     private readonly SortedDictionary<int, (int Until, int Percent)> _hastened = new();
 
@@ -39,6 +41,28 @@ public sealed partial class SimWorld
         }
 
         heals.Add(new AreaHeal(amount, Math.Max(1, intervalTicks), radius, targets));
+    }
+
+    /// <summary>
+    /// A type restores Power around it: <paramref name="amount"/> every
+    /// <paramref name="intervalTicks"/> to units of <paramref name="targetTypes"/> within
+    /// <paramref name="radius"/> tiles, on top of what they win back themselves.
+    /// </summary>
+    public void DefineAreaPower(int typeId, int amount, int intervalTicks, Fix64 radius, IEnumerable<int> targetTypes)
+    {
+        var targets = new SortedSet<int>(targetTypes);
+        if (amount <= 0 || radius <= Fix64.Zero || targets.Count == 0)
+        {
+            return;
+        }
+
+        if (!_areaPowers.TryGetValue(typeId, out List<AreaHeal>? powers))
+        {
+            powers = new List<AreaHeal>();
+            _areaPowers[typeId] = powers;
+        }
+
+        powers.Add(new AreaHeal(amount, Math.Max(1, intervalTicks), radius, targets));
     }
 
     /// <summary>
@@ -67,7 +91,7 @@ public sealed partial class SimWorld
     /// <summary>Once a tick: the healing and speed effects of every finished building and living unit that has one.</summary>
     private void StepAreaEffects()
     {
-        if (_areaHeals.Count == 0 && _areaSpeeds.Count == 0)
+        if (_areaHeals.Count == 0 && _areaSpeeds.Count == 0 && _areaPowers.Count == 0)
         {
             return;
         }
@@ -91,6 +115,17 @@ public sealed partial class SimWorld
                 }
             }
 
+            if (_powerSpent.Count > 0 && _areaPowers.TryGetValue(type, out List<AreaHeal>? powers))
+            {
+                foreach (AreaHeal power in powers)
+                {
+                    if ((Tick + source) % power.IntervalTicks == 0)
+                    {
+                        RestorePowerAround(source, power);
+                    }
+                }
+            }
+
             if ((Tick + source) % AreaSpeedEvery == 0 && _areaSpeeds.TryGetValue(type, out AreaSpeed? speed))
             {
                 foreach (int other in UnitsNear(new FixVector2(_x[source], _y[source]), speed.Radius))
@@ -110,6 +145,26 @@ public sealed partial class SimWorld
                 if (_hastened[unit].Until <= Tick)
                 {
                     _hastened.Remove(unit);
+                }
+            }
+        }
+    }
+
+    private void RestorePowerAround(int source, AreaHeal power)
+    {
+        foreach (int other in UnitsNear(new FixVector2(_x[source], _y[source]), power.Radius))
+        {
+            if (other != source && _alive[other] && _powerSpent.TryGetValue(other, out Fix64 spent)
+                && AreAllies(_owner[other], _owner[source]) && power.Targets.Contains(_typeId[other]))
+            {
+                Fix64 left = spent - Fix64.FromInt(power.Amount);
+                if (left <= Fix64.Zero)
+                {
+                    _powerSpent.Remove(other);
+                }
+                else
+                {
+                    _powerSpent[other] = left;
                 }
             }
         }

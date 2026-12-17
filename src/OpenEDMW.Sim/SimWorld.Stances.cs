@@ -270,6 +270,7 @@ public sealed partial class SimWorld
         _windupTicks[unit] = Math.Max(0, type.Stats.AttackWindupTicks);
         _projectileSpeed[unit] = Fix64.Max(Fix64.Zero, type.Stats.ProjectileSpeedPerTick);
         _projectileType[unit] = type.Stats.ProjectileType;
+        OnModeChanged(unit, to);
     }
 
     /// <summary>
@@ -429,5 +430,27 @@ public sealed partial class SimWorld
         mix(_patrolBack.Count);
         mix(_exploring.Count);
         mix(_guardSpot.Count);
+        mix(_changingMode.Count);
+        foreach ((int unit, (int to, int at)) in _changingMode)
+        {
+            mix(unit);
+            mix(to);
+            mix(at);
+        }
+
+        mix(_powerSpent.Count);
+        foreach ((int unit, Fix64 spent) in _powerSpent)
+        {
+            mix(unit);
+            mix(spent.Raw);
+        }
+
+        mix(_hastened.Count);
+        foreach ((int unit, (int until, int percent)) in _hastened)
+        {
+            mix(unit);
+            mix(until);
+            mix(percent);
+        }
     }
 }

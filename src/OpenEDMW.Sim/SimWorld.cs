@@ -1679,6 +1679,7 @@ public sealed partial class SimWorld
         _cooldownLeft[unit] = _cooldownTicks[unit];
         UseMagazine(unit);
         OnSubmarineFired(unit);
+        OnCloakedFired(unit);
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         if (weapon is { Bomber: true } && IsAircraft(unit))
         {
@@ -1695,7 +1696,7 @@ public sealed partial class SimWorld
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
             _hitter = unit;
-            int blow = HerdBlow(unit, target, AttackOf(unit));
+            int blow = HerdBlow(unit, target, AttackOf(unit)) + SpecialShotBonus(unit, target);
             if (blast > Fix64.Zero)
             {
                 // A weapon with a blast but no shot (flames, a charge) hurts all around the target.
@@ -1712,7 +1713,7 @@ public sealed partial class SimWorld
         }
 
         int flight = Math.Max(1, (Fix64.Max(Fix64.Zero, gap) / _projectileSpeed[unit]).FloorToInt() + 1);
-        int shotDamage = AttackOf(unit);
+        int shotDamage = AttackOf(unit) + SpecialShotBonus(unit, target);
         if (IsBombarding(unit))
         {
             // England's Bombardment: a high arc, stronger munitions over a wider area.

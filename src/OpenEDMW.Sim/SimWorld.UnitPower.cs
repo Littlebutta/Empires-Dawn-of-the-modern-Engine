@@ -101,6 +101,15 @@ public sealed partial class SimWorld
         return true;
     }
 
+    /// <summary>Empties a unit's Power, as War Drums does to an enemy; for scenarios and checks.</summary>
+    public void DrainUnitPower(int unitId)
+    {
+        if (IsAlive(unitId))
+        {
+            DrainPower(unitId);
+        }
+    }
+
     /// <summary>Fills a unit's Power (Rearm, Communist Propaganda).</summary>
     private void RestorePower(int unit) => _powerSpent.Remove(unit);
 

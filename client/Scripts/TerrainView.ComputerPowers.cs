@@ -135,10 +135,24 @@ public partial class TerrainView
     private void ComputerSetUp(int player)
     {
         var changing = new List<int>();
+        bool flagged = false;
+        int flagless = -1;
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_world!.IsAlive(id) || _world.GetOwner(id) != player || _playUnits[id].Building || _world.IsChangingMode(id))
             {
+                continue;
+            }
+
+            if (_world.IsShip(id))
+            {
+                // A fleet with battleships has one of them carry the flag.
+                flagged |= _world.IsFlagship(id);
+                if (flagless < 0 && !_world.IsFlagship(id) && _world.GetOtherMode(_world.GetTypeId(id)) >= 0 && !_world.IsMoving(id))
+                {
+                    flagless = id;
+                }
+
                 continue;
             }
 
@@ -153,6 +167,11 @@ public partial class TerrainView
             {
                 changing.Add(id);
             }
+        }
+
+        if (!flagged && flagless >= 0)
+        {
+            changing.Add(flagless);
         }
 
         if (changing.Count > 0)

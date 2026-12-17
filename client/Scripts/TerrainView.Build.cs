@@ -488,6 +488,8 @@ public partial class TerrainView
                 {
                     world.DefineAirbase(item.TypeId);
                 }
+
+                DefineFlagship(world, item, model, unitTypes);
             }
 
             DefineOtherMode(world, item, model, unitTypes);
@@ -1644,6 +1646,44 @@ public partial class TerrainView
         DefineCoverOf(world, otherId, theirs, own);
     }
 
+    /// <summary>Damage a flagship's Heated Shot or Incendiary Shell adds (dbcalamity "Torpedo Run (... Flagships)", my reading of its 1000).</summary>
+    private const int FlagshipShotDamage = 1000;
+
+    /// <summary>Power the special shot costs (the same rows, +224).</summary>
+    private const int FlagshipShotPower = 100;
+
+    /// <summary>
+    /// England's and the United Kingdom's battleships: the object table pairs each with a
+    /// flagship form (+964), the same ship with Power for its special ammunition.
+    /// </summary>
+    private void DefineFlagship(SimWorld world, Production item, SceneryModel model, HashSet<int> unitTypes)
+    {
+        int otherId = model.ModeChangeId;
+        if (otherId <= 0 || otherId == item.TypeId || _resolveScenery?.Invoke(otherId) is not { } other || other.Model.Frames.Count == 0
+            || !IsShipModel(other) || !other.Name.Contains("Flagship", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!unitTypes.Contains(otherId))
+        {
+            world.DefineUnitType(new UnitType(
+                otherId, StatsFor(other), Fix64.FromFloatData(Math.Max(0f, other.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+            world.DefineShipType(otherId);
+            DefineGunHandling(world, otherId, other);
+            if (other.FootprintX > 0f && other.FootprintY > 0f && other.FootprintX < 8f)
+            {
+                world.DefineUnitRadius(otherId, Fix64.FromFloatData((other.FootprintX + other.FootprintY) / 4f));
+            }
+
+            _typeNames.TryAdd(otherId, $"{item.Name} Flagship");
+        }
+
+        world.DefineModeChange(item.TypeId, otherId);
+        world.DefineModeChange(otherId, item.TypeId);
+        world.DefineFlagship(otherId, FlagshipShotDamage, FlagshipShotPower);
+    }
+
     private SpecialUnit? SpecialOf(SceneryModel model) =>
         model.SpecialUnitRow > 0 && _specialUnitTable is not null && _specialUnitTable.TryGetValue(model.SpecialUnitRow, out SpecialUnit? row) ? row : null;
 
@@ -1807,6 +1847,9 @@ public partial class TerrainView
     /// building or unit spreads around it (object table +764..+792 into the area effect table),
     /// for the types its unit set names.
     /// </summary>
+    /// <summary>Unit set "Q All Units w/ no resource &amp; projectile 1": any unit reveals.</summary>
+    private const int AnyUnitSet = 296;
+
     private void DefineTableEffects(SimWorld world, HashSet<int> unitTypes)
     {
         var all = new SortedSet<int>(unitTypes);
@@ -1825,6 +1868,9 @@ public partial class TerrainView
         int powered = 0;
         int healing = 0;
         int quickening = 0;
+        int supplying = 0;
+        int stealthy = 0;
+        int detecting = 0;
         foreach ((int type, SceneryModel model) in models)
         {
             if (model.PowerMax > 0 && model.PowerRecharge > 0f)
@@ -1840,8 +1886,44 @@ public partial class TerrainView
 
             foreach (int row in model.AreaEffects)
             {
-                if (!_areaEffectTable.TryGetValue(row, out AreaEffect? effect) || effect.Radius <= 0f
-                    || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed))
+                if (!_areaEffectTable.TryGetValue(row, out AreaEffect? effect))
+                {
+                    continue;
+                }
+
+                if (effect.Kind == AreaEffectKind.Detection && effect.Radius > 0f)
+                {
+                    // "Detects stealthy units": towers, priests, aircraft, the Surveillance Van.
+                    world.DefineDetector(type, Fix64.FromFloatData(effect.Radius));
+                    detecting++;
+                    continue;
+                }
+
+                if (effect.Kind == AreaEffectKind.SelfCloak
+                    && !model.Name.Contains("Booby", StringComparison.OrdinalIgnoreCase) && !model.Name.Contains("Mine", StringComparison.OrdinalIgnoreCase)
+                    && model.FamilyId != SubmarineFamily)
+                {
+                    // Stealthy: seen only by the units of its "reveal" set that come this close
+                    // (any unit for the Ranger and the Saboteur; nobody for the Commando), or by detectors.
+                    List<int>? revealers = null;
+                    if (effect.Radius > 0f && _unitSetTable is not null && effect.UnitSet != AnyUnitSet)
+                    {
+                        revealers = new List<int>();
+                        foreach ((int other, SceneryModel otherModel) in models)
+                        {
+                            if (_unitSetTable.Contains(effect.UnitSet, otherModel.FamilyId, other))
+                            {
+                                revealers.Add(other);
+                            }
+                        }
+                    }
+
+                    world.DefineCloak(type, Fix64.FromFloatData(Math.Max(0f, effect.Radius)), revealers);
+                    stealthy++;
+                    continue;
+                }
+
+                if (effect.Radius <= 0f || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed or AreaEffectKind.Resupply))
                 {
                     continue;
                 }
@@ -1866,10 +1948,16 @@ public partial class TerrainView
                     world.DefineAreaSpeed(type, Mathf.RoundToInt(effect.Factor * 100f), radius, targets);
                     quickening++;
                 }
+                else if (effect.Kind == AreaEffectKind.Resupply && effect.Amount > 0 && effect.IntervalMilliseconds > 0)
+                {
+                    // English houses, the supply wagon and the ambulance: Power comes back faster near them.
+                    world.DefineAreaPower(type, effect.Amount, Math.Max(1, effect.IntervalMilliseconds * SimWorld.TicksPerSecond / 1000), radius, targets);
+                    supplying++;
+                }
             }
         }
 
-        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near");
+        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {stealthy} are stealthy, {detecting} detect");
         DefineGarrisons(world, models);
     }
 
