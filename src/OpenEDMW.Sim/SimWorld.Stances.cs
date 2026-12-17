@@ -270,6 +270,9 @@ public sealed partial class SimWorld
         _windupTicks[unit] = Math.Max(0, type.Stats.AttackWindupTicks);
         _projectileSpeed[unit] = Fix64.Max(Fix64.Zero, type.Stats.ProjectileSpeedPerTick);
         _projectileType[unit] = type.Stats.ProjectileType;
+
+        // What its player's researches add goes with the unit into its other mode.
+        ApplyInnovation(unit);
         OnModeChanged(unit, to);
     }
 

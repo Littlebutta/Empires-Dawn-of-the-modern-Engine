@@ -156,10 +156,24 @@ public sealed partial class SimWorld
         }
 
         _innovationsHeld[(player, researchId)]--;
-        _innovated[(player, _typeId[unit])] = effect.Group;
+        int type = _typeId[unit];
+
+        // A type with two modes (a gun limbered and set up, a ship and its flagship form) is one
+        // kind of unit: the innovation is for both.
+        int otherMode = GetOtherMode(type);
+        _innovated[(player, type)] = effect.Group;
+        if (otherMode >= 0 && !_innovated.ContainsKey((player, otherMode)))
+        {
+            _innovated[(player, otherMode)] = effect.Group;
+        }
+        else
+        {
+            otherMode = -1;
+        }
+
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (_alive[other] && _owner[other] == player && _typeId[other] == _typeId[unit])
+            if (_alive[other] && _owner[other] == player && (_typeId[other] == type || _typeId[other] == otherMode))
             {
                 ApplyTypeInnovation(other);
             }

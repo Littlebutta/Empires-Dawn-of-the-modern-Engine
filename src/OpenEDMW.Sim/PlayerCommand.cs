@@ -298,6 +298,12 @@ public enum CivPowers
 
     /// <summary>France's Partisans: "All human units can walk through forests."</summary>
     Partisans = 1 << 24,
+
+    /// <summary>
+    /// Germany's Enigma Machine: "At your Town Centre, you can review graphs" of every player's
+    /// army and economy. It changes nothing in the match; the client shows the graphs.
+    /// </summary>
+    Enigma = 1 << 25,
 }
 
 /// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>

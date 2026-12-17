@@ -380,6 +380,8 @@ public partial class TerrainView
             ProfileEnd("RunComputerPlayers");
             ProfileStart();
             StepTechTest();
+            StepEnigma();
+            StepEnigmaTest();
             ProfileEnd("StepTechTest");
             ProfileStart();
             StepWallTest();
@@ -855,6 +857,7 @@ public partial class TerrainView
     {
         Sounds?.StopAll();
         ResetOrders();
+        ResetEnigma();
         if (_world is null)
         {
             return;

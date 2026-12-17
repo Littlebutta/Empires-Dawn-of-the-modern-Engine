@@ -92,7 +92,13 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
             Powers = CivPowers.Colonialism | CivPowers.Militia | CivPowers.MedicalSchool | CivPowers.MiningGuild
                 | CivPowers.ButtressedDefenses | CivPowers.GardeNationale | CivPowers.Watchmen | CivPowers.Crew | CivPowers.Partisans,
         },
-        new Nation("Germany", "Q Citizen (German)", "g", "09", 7) { AdvanceName = "Germany", Side = 0 },
+        new Nation("Germany", "Q Citizen (German)", "g", "09", 7)
+        {
+            AdvanceName = "Germany",
+            Side = 0,
+            // Enigma Machine: graphs of every player's army and economy at the Town Centre.
+            Powers = CivPowers.Enigma,
+        },
         new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8)
         {
             AdvanceName = "Russia",

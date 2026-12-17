@@ -410,6 +410,7 @@ public partial class TerrainView
         _wallSetOfGate.Clear();
         _shownEpoch = -1;
         _humanNation = null;
+        ResetEnigma();
         _humanAdvance = null;
         if (ProductionLookup is null || _resolveScenery is null)
         {
@@ -1273,6 +1274,7 @@ public partial class TerrainView
         if (building)
         {
             AddGateButton(first, used);
+            AddEnigmaButtons(first, used);
         }
 
         if (building && IsOwnGranarySelected())
@@ -1405,6 +1407,12 @@ public partial class TerrainView
         if (kind == 'n')
         {
             OpenNationChoice(_selected[0]);
+            return;
+        }
+
+        if (kind == 'E')
+        {
+            PressEnigmaButton(typeId);
             return;
         }
 

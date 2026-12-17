@@ -99,6 +99,48 @@ public class TechnologyTests
         Assert.Equal(1, world.GetInnovationsHeld(1, CostInnovation));
         Assert.Equal((0, 0, 40, 20), world.GetTrainCost(1, Knight));
     }
+
+    [Fact]
+    public void An_innovation_and_a_technology_go_with_a_unit_into_its_other_mode()
+    {
+        const int Gun = 1322;
+        const int SetUpGun = 1323;
+        const int Drill = 2668;
+        SimWorld world = World(out _, out int armory);
+        var limbered = new UnitStats(80, 4, Fix64.FromInt(4), Fix64.FromInt(8), 20);
+        world.DefineUnitType(new UnitType(Gun, limbered, Fix64.FromInt(2), 0, 0, 0, 0, 0, 0, 0, 1));
+        world.DefineUnitType(new UnitType(SetUpGun, new UnitStats(160, 10, Fix64.FromInt(6), Fix64.FromInt(9), 10), Fix64.Zero, 0, 0, 0, 0, 0, 0, 0, 1));
+        world.DefineModeChange(Gun, SetUpGun);
+        world.DefineModeChange(SetUpGun, Gun);
+        world.DefineResearch(new ResearchType(Drill, new[] { Armory }, 5, 5, 0, 0, 0, 100, 10)
+        {
+            Effect = new ResearchEffect(ResearchEffectKind.Boosts, 0, 0),
+            Boosts = new[] { new ResearchBoost(BoostKind.Attack, 50) },
+        });
+        int gun = world.SpawnUnit(1, Gun, NavGrid.CellCenter(10, 20), Fix64.FromInt(2), limbered);
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { armory }, default, HitPointsInnovation));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { armory }, default, Drill));
+        Run(world, 30);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.GiveInnovation, new[] { gun }, default, HitPointsInnovation));
+        world.Step();
+        Assert.Equal(120, world.GetMaxHitPoints(gun));
+        Assert.Equal(InnovationKind.HitPoints, world.GetInnovation(1, SetUpGun));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.ChangeMode, new[] { gun }, FixVector2.Zero));
+        world.Step();
+        Assert.Equal(SetUpGun, world.GetTypeId(gun));
+        // 160 and 10 by the table; half as much again of each from the innovation and the technology.
+        Assert.Equal(240, world.GetMaxHitPoints(gun));
+        Assert.Equal(240, world.GetHitPoints(gun));
+        Assert.Equal(15, world.GetAttackDamage(gun));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.ChangeMode, new[] { gun }, FixVector2.Zero));
+        world.Step();
+        Assert.Equal(Gun, world.GetTypeId(gun));
+        Assert.Equal(120, world.GetMaxHitPoints(gun));
+        Assert.Equal(6, world.GetAttackDamage(gun));
+    }
 }
 
 public class UpgradeTests
