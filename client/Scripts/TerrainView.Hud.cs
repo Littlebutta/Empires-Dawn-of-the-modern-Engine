@@ -624,6 +624,7 @@ public partial class TerrainView : IHudSource
         }
 
         _world.GetFlares(_humanPlayer, _flareList);
+        AddAlarmPings(into);
         int fresh = -1;
         foreach ((int player, FixVector2 at, int age) in _flareList)
         {

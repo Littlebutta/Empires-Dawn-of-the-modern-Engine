@@ -136,18 +136,7 @@ public partial class TerrainView
     private Nation? _humanNation;
 
     /// <summary>The wave file of a nation's epoch-up announcement (the game's "Q Epoch Up (...)" sounds).</summary>
-    private static string AdvancedAnnouncement(Nation? nation) => (nation?.Name switch
-    {
-        "Franks" => "fr",
-        "China" => "c",
-        "Korea" => "k",
-        "United Kingdom" => "b",
-        "United States" => "us",
-        "France" => "f",
-        "Germany" => "g",
-        "Russia" => "r",
-        _ => "e",
-    }) + "_civadvanced.wav";
+    private static string AdvancedAnnouncement(Nation? nation) => HeraldPrefix(nation) + "_civadvanced.wav";
 
     /// <summary>Tells the owner when the human player has moved on to another epoch.</summary>
     private void WatchEpoch()

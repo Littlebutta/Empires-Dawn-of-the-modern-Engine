@@ -425,6 +425,7 @@ public partial class TerrainView
             ProfileStart();
             WatchEpoch();
             ProfileEnd("WatchEpoch");
+            WatchAttacks();
         }
 
         FinishCatchingUp();

@@ -1765,6 +1765,7 @@ public partial class AssetBrowser : Control
         if (effectTest.Length >= 4 || skirmishRequested)
         {
             GD.Print(_terrainView.EffectReport());
+            GD.Print(_terrainView.AlarmSummary());
         }
 
         if (GetArgument("--tip-at=")?.Split(',') is [string tipX, string tipY]
