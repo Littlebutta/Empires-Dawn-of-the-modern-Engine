@@ -169,7 +169,7 @@ public class ProjectTests
         world.Step();
         Assert.True(world.IsUnitVisibleTo(1, enemy));
         Assert.False(world.IsTileVisible(1, 30, 30));
-        Run(world, SimWorld.EffectTicks + 1);
+        Run(world, SimWorld.ReconTicks + 1);
         Assert.False(world.IsUnitVisibleTo(1, enemy));
 
         Research(world, university, Infiltration);

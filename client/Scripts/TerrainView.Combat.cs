@@ -29,14 +29,16 @@ public partial class TerrainView
     private Node3D? _shotRoot;
     private readonly List<int> _fighters = new();
     private int[,]? _damageTable;
+    private int[,]? _toHitTable;
     private Func<int, WeaponInfo?>? _weaponLookup;
 
     /// <summary>
     /// The game's combat tables: the family damage table (percent of each weapon class's damage each
     /// family takes) and how each object type fights. Every match started later uses them.
     /// </summary>
-    public void SetCombatTables(int[,]? damagePercent, Func<int, WeaponInfo?>? weaponLookup)
+    public void SetCombatTables(int[,]? damagePercent, Func<int, WeaponInfo?>? weaponLookup, int[,]? toHitPercent = null)
     {
+        _toHitTable = toHitPercent;
         _damageTable = damagePercent;
         _weaponLookup = weaponLookup;
     }
@@ -47,6 +49,11 @@ public partial class TerrainView
         if (_damageTable is not null)
         {
             world.DefineDamageTable(_damageTable);
+        }
+
+        if (_toHitTable is not null)
+        {
+            world.DefineToHitTable(_toHitTable);
         }
 
         if (_weaponLookup is not null)

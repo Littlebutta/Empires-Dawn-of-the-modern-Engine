@@ -8,30 +8,38 @@ namespace OpenEDMW.Sim;
 /// text of the wonders' tech entries: the Lincoln Memorial calls in paratroopers, Trafalgar Square
 /// shows the whole map and trains faster, the Kremlin replaces the troops lost in battle, the
 /// Brandenburg Gate makes gold, and Notre Dame hands out classified projects. The amounts and
-/// times are my guesses; the tables do not give them.
+/// times are the ones found in the game's object and tech tables; how often the Gate pays is
+/// not in them and is my guess.
 /// </summary>
 public sealed partial class SimWorld
 {
-    /// <summary>Gold the Brandenburg Gate makes each second.</summary>
-    public const int WonderGoldPerSecond = 3;
+    /// <summary>Gold the Brandenburg Gate makes with each payment.</summary>
+    public const int WonderGoldPerPayment = 10;
+
+    /// <summary>Ticks between two payments from the Brandenburg Gate (a guess).</summary>
+    public const int WonderGoldTicks = 3 * TicksPerSecond;
 
     /// <summary>Ticks between two classified projects from Notre Dame.</summary>
-    public const int NotreDameTicks = 120 * TicksPerSecond;
+    public const int NotreDameTicks = 240 * TicksPerSecond;
 
-    /// <summary>Ticks between two replacements from the Kremlin.</summary>
-    public const int KremlinTicks = 20 * TicksPerSecond;
+    /// <summary>Ticks between two deliveries of replacements from the Kremlin.</summary>
+    public const int KremlinTicks = 300 * TicksPerSecond;
+
+    /// <summary>The share of its owner's losses the Kremlin replaces, in percent.</summary>
+    public const int KremlinSharePercent = 35;
 
     /// <summary>Ticks the Lincoln Memorial rests after a drop.</summary>
-    public const int WonderDropRestTicks = 180 * TicksPerSecond;
+    public const int WonderDropRestTicks = 100 * TicksPerSecond;
 
-    /// <summary>Trafalgar Square trains a third faster: one tick in this many counts twice.</summary>
-    private const int TrafalgarExtraEvery = 3;
+    /// <summary>Trafalgar Square halves training time: one tick in this many counts twice.</summary>
+    private const int TrafalgarExtraEvery = 1;
 
     private readonly SortedDictionary<int, WonderKind> _wonderPowers = new();
     private readonly SortedSet<(int Player, WonderKind Kind)> _wondersHeld = new();
     private readonly SortedDictionary<int, int> _notreDameNext = new();
     private readonly SortedDictionary<int, int> _kremlinNext = new();
     private readonly SortedDictionary<int, List<int>> _kremlinLost = new();
+    private readonly SortedDictionary<int, int> _kremlinOwed = new();
     private (int TypeId, UnitStats Stats, Fix64 Speed)? _wonderPlane;
 
     /// <summary>Tells which building type is which nation's wonder.</summary>
@@ -80,7 +88,11 @@ public sealed partial class SimWorld
             switch (kind)
             {
                 case WonderKind.BrandenburgGate:
-                    AddToStockpile(player, ResourceKind.Gold, WonderGoldPerSecond);
+                    if (Tick % WonderGoldTicks == 0)
+                    {
+                        AddToStockpile(player, ResourceKind.Gold, WonderGoldPerPayment);
+                    }
+
                     break;
                 case WonderKind.NotreDame:
                     if (!_notreDameNext.TryGetValue(player, out int next))
@@ -95,19 +107,29 @@ public sealed partial class SimWorld
 
                     break;
                 case WonderKind.Kremlin:
-                    if (_kremlinLost.TryGetValue(player, out List<int>? lost) && lost.Count > 0
-                        && (!_kremlinNext.TryGetValue(player, out int due) || Tick >= due) && HasRoomForOneMore(player))
+                    if (!_kremlinNext.TryGetValue(player, out int due))
                     {
-                        int typeId = lost[0];
-                        lost.RemoveAt(0);
                         _kremlinNext[player] = Tick + KremlinTicks;
-                        if (_unitTypes.TryGetValue(typeId, out UnitType type))
+                    }
+                    else if (Tick >= due)
+                    {
+                        _kremlinNext[player] = Tick + KremlinTicks;
+                        if (_kremlinLost.TryGetValue(player, out List<int>? lost))
                         {
-                            int made = SpawnBeside(wonderOf[(player, kind)], type);
-                            if (made >= 0)
+                            // Everything owed arrives together; what the houses have no room for is lost.
+                            foreach (int typeId in lost)
                             {
-                                ApplyInnovation(made);
+                                if (HasRoomFor(player, typeId) && _unitTypes.TryGetValue(typeId, out UnitType type))
+                                {
+                                    int made = SpawnBeside(wonderOf[(player, kind)], type);
+                                    if (made >= 0)
+                                    {
+                                        ApplyInnovation(made);
+                                    }
+                                }
                             }
+
+                            lost.Clear();
                         }
                     }
 
@@ -154,10 +176,15 @@ public sealed partial class SimWorld
             _kremlinLost[owner] = lost;
         }
 
-        if (lost.Count < 50)
+        // Of every hundred lost, thirty-five come back.
+        int owed = (_kremlinOwed.TryGetValue(owner, out int before) ? before : 0) + KremlinSharePercent;
+        if (owed >= 100 && lost.Count < 50)
         {
+            owed -= 100;
             lost.Add(type.TypeId);
         }
+
+        _kremlinOwed[owner] = owed;
     }
 
     /// <summary>The Lincoln Memorial: a paratrooper plane comes in from the nearest edge of the map and drops its soldiers at a spot the player sees.</summary>

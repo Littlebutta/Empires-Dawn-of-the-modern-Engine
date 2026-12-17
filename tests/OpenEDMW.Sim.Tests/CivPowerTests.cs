@@ -237,12 +237,68 @@ public class CivPowerTests
         const int ToWorldWar = 4200;
         SimWorld world = World();
         world.SetCivPowers(1, CivPowers.Bondservants | CivPowers.ProvincialMarkets);
-        Assert.Equal(20, world.GetGatherBonus(1, GatherGroup.Gold));
+        Assert.Equal(0, world.GetGatherBonus(1, GatherGroup.Gold));
         world.DefineResearch(new ResearchType(ToWorldWar, new[] { TownCenter }, 8, 9, 0, 0, 0, 0, 10));
         world.DefineAdvancePowers(ToWorldWar, CivPowers.None);
         world.GrantAdvance(1, ToWorldWar);
         Assert.False(world.HasPower(1, CivPowers.Bondservants));
         Assert.Equal(0, world.GetGatherBonus(1, GatherGroup.Gold));
+    }
+
+    [Fact]
+    public void ArmourAndTheKindOfTroopsChangeABlow()
+    {
+        SimWorld world = World();
+        var toHit = new int[SimWorld.DamageTypeCount, SimWorld.DamageTypeCount];
+        for (int defender = 0; defender < SimWorld.DamageTypeCount; defender++)
+        {
+            for (int attack = 0; attack < SimWorld.DamageTypeCount; attack++)
+            {
+                toHit[defender, attack] = 100;
+            }
+        }
+
+        // Pierce against shock troops: half as much again.
+        toHit[0, 2] = 150;
+        world.DefineToHitTable(toHit);
+        const int Pikeman = 901;
+        const int Knight = 902;
+        const int Gunner = 903;
+        world.DefineDefence(Pikeman, 2, new[] { 0, 0, 0, 0 });
+        world.DefineDefence(Knight, 0, new[] { 4, 0, 0, 3 });
+        world.DefineDefence(Gunner, 3, new[] { 0, 0, 0, 0 });
+        Assert.Equal(30, world.AfterArmour(Pikeman, Knight, 20));
+        Assert.Equal(17, world.AfterArmour(Gunner, Knight, 20));
+        Assert.Equal(16, world.AfterArmour(Knight, Knight, 20));
+        Assert.Equal(1, world.AfterArmour(Gunner, Knight, 2));
+        Assert.Equal(20, world.AfterArmour(Knight, Pikeman, 20));
+        Assert.Equal(20, world.AfterArmour(999, Knight, 20));
+    }
+
+    [Fact]
+    public void ARocketLauncherReloadsAfterItsMagazine()
+    {
+        int HealthLeft(bool magazine)
+        {
+            SimWorld world = World();
+            if (magazine)
+            {
+                world.DefineMagazine(Soldier, 2, 30 * SimWorld.TicksPerSecond);
+            }
+
+            int shooter = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.Zero, SoldierStats);
+            int target = world.SpawnUnit(2, Citizen, NavGrid.CellCenter(11, 10), Fix64.Zero, SoldierStats with { HitPoints = 100000, AttackDamage = 0 });
+            Assert.Equal(magazine ? 2 : -1, world.GetShotsLeft(shooter));
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { shooter }, default, target));
+            Run(world, 20 * SimWorld.TicksPerSecond);
+            Assert.Equal(magazine ? 2 : -1, world.GetShotsLeft(shooter));
+            return world.GetHitPoints(target);
+        }
+
+        int without = HealthLeft(false);
+        int with = HealthLeft(true);
+        Assert.True(with > without);
+        Assert.True(with < 100000);
     }
 
     [Fact]
@@ -288,23 +344,35 @@ public class CivPowerTests
         long gold = world.GetStockpile(1, ResourceKind.Gold);
         Run(world, 10 * SimWorld.TicksPerSecond + 1);
         Assert.True(world.HoldsWonder(1, WonderKind.BrandenburgGate));
-        Assert.True(world.GetStockpile(1, ResourceKind.Gold) >= gold + (9 * SimWorld.WonderGoldPerSecond));
+        Assert.True(world.GetStockpile(1, ResourceKind.Gold) >= gold + (3 * SimWorld.WonderGoldPerPayment));
 
-        // A Russian soldier falls; the Kremlin sends another.
+        // Three Russian soldiers fall; the Kremlin sends back about a third of them, all at once.
         world.SetEpoch(2, 1);
-        int doomed = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 20), Fix64.Zero, SoldierStats with { HitPoints = 5 });
         int killer = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(21, 20), Fix64.Zero, SoldierStats);
-        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { killer }, default, doomed));
-        Run(world, 3 * SimWorld.TicksPerSecond);
-        Assert.False(world.IsAlive(doomed));
-        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { killer }, default));
-        Run(world, 3 * SimWorld.TicksPerSecond);
-        int russians = 0;
-        for (int id = 0; id < 10; id++)
+        for (int fallen = 0; fallen < 3; fallen++)
         {
-            russians += world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 2 ? 1 : 0;
+            int doomed = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(20, 20), Fix64.Zero, SoldierStats with { HitPoints = 5 });
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { killer }, default, doomed));
+            Run(world, 3 * SimWorld.TicksPerSecond);
+            Assert.False(world.IsAlive(doomed));
         }
 
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Stop, new[] { killer }, default));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { killer }, NavGrid.CellCenter(5, 8)));
+        int Russians()
+        {
+            int count = 0;
+            for (int id = 0; id < world.UnitCount; id++)
+            {
+                count += world.IsAlive(id) && world.GetTypeId(id) == Soldier && world.GetOwner(id) == 2 ? 1 : 0;
+            }
+
+            return count;
+        }
+
+        Assert.Equal(0, Russians());
+        Run(world, SimWorld.KremlinTicks);
+        int russians = Russians();
         Assert.Equal(1, russians);
     }
 

@@ -32,7 +32,7 @@ public partial class TerrainView
         foreach (Research research in researches)
         {
             if (research.Becomes is { } nation && research.FromEpoch == _world.GetEpoch(_humanPlayer)
-                && (HumanNation is null || nation.Side == HumanNation.Side))
+                && (HumanNation is null || HumanNation.MayBecome(nation)))
             {
                 found.Add(research);
             }

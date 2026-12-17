@@ -112,6 +112,112 @@ public sealed partial class SimWorld
         return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks * (shots - 1) / 2));
     }
 
+    /// <summary>Kinds of damage: shock, arrow, pierce, gun, laser, missile.</summary>
+    public const int DamageTypeCount = 6;
+
+    private readonly SortedDictionary<int, (int DamageType, int[] Armour)> _defence = new();
+    private int[,]? _toHitPercent;
+
+    /// <summary>
+    /// The game's table of how much of each kind of attack gets through to a defender of each kind
+    /// (first index the defender's own kind of damage, second the attack's): pierce does half as
+    /// much again against shock troops, shock against archers, and arrows against pikes.
+    /// </summary>
+    public void DefineToHitTable(int[,] percentByDefenderAndAttack)
+    {
+        if (percentByDefenderAndAttack.GetLength(0) >= DamageTypeCount && percentByDefenderAndAttack.GetLength(1) >= DamageTypeCount)
+        {
+            _toHitPercent = (int[,])percentByDefenderAndAttack.Clone();
+        }
+    }
+
+    /// <summary>
+    /// The kind of damage a unit type deals and its armour against shock, arrow, pierce and gun
+    /// attacks, from the game's object table.
+    /// </summary>
+    public void DefineDefence(int typeId, int damageType, IReadOnlyList<int> armour)
+    {
+        var plates = new int[4];
+        for (int i = 0; i < plates.Length && i < armour.Count; i++)
+        {
+            plates[i] = Math.Max(0, armour[i]);
+        }
+
+        _defence[typeId] = (damageType, plates);
+    }
+
+    /// <summary>
+    /// What is left of a blow from one unit type on another: the table's percent for the two kinds
+    /// of troops, less the target's armour against that kind of attack. The table does not say how
+    /// armour counts; taking it off the blow, as in the same studio's Empire Earth, is my guess.
+    /// A blow that would do harm always does at least one point.
+    /// </summary>
+    public int AfterArmour(int attackerTypeId, int targetTypeId, int amount)
+    {
+        if (amount <= 0 || !_defence.TryGetValue(attackerTypeId, out (int DamageType, int[] Armour) attacker)
+            || attacker.DamageType < 0 || attacker.DamageType >= DamageTypeCount
+            || !_defence.TryGetValue(targetTypeId, out (int DamageType, int[] Armour) target))
+        {
+            return amount;
+        }
+
+        if (_toHitPercent is not null && target.DamageType >= 0 && target.DamageType < DamageTypeCount)
+        {
+            amount = (int)((long)amount * _toHitPercent[target.DamageType, attacker.DamageType] / 100);
+        }
+
+        if (attacker.DamageType < target.Armour.Length)
+        {
+            amount -= target.Armour[attacker.DamageType];
+        }
+
+        return Math.Max(1, amount);
+    }
+
+    private readonly SortedDictionary<int, (int Shots, int RefillTicks)> _magazines = new();
+    private readonly SortedDictionary<int, int> _shotsLeft = new();
+
+    /// <summary>
+    /// A weapon that fires a magazine and then reloads, as the game's table gives the Katyusha
+    /// twelve rockets and fifteen seconds to load the next twelve.
+    /// </summary>
+    public void DefineMagazine(int typeId, int shots, int refillTicks)
+    {
+        if (shots > 1 && refillTicks > 0)
+        {
+            _magazines[typeId] = (shots, refillTicks);
+        }
+    }
+
+    /// <summary>Shots a unit has before it must reload; -1 for a unit without a magazine.</summary>
+    public int GetShotsLeft(int unit)
+    {
+        if (unit < 0 || unit >= _typeId.Count || !_magazines.TryGetValue(_typeId[unit], out (int Shots, int RefillTicks) magazine))
+        {
+            return -1;
+        }
+
+        return _shotsLeft.TryGetValue(unit, out int left) ? left : magazine.Shots;
+    }
+
+    /// <summary>One shot leaves the magazine; after the last the unit waits out the reload.</summary>
+    private void UseMagazine(int unit)
+    {
+        if (!_magazines.TryGetValue(_typeId[unit], out (int Shots, int RefillTicks) magazine))
+        {
+            return;
+        }
+
+        int left = GetShotsLeft(unit) - 1;
+        if (left <= 0)
+        {
+            left = magazine.Shots;
+            _cooldownLeft[unit] = Math.Max(_cooldownLeft[unit], magazine.RefillTicks);
+        }
+
+        _shotsLeft[unit] = left;
+    }
+
     /// <summary>True for a unit of a type that drops bombs.</summary>
     public bool IsBomber(int unit) => unit >= 0 && unit < _typeId.Count && GetWeapon(_typeId[unit]) is { Bomber: true };
 

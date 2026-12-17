@@ -280,7 +280,7 @@ public partial class TerrainView
             {
                 // With several ways forward (the modern nations), each computer player keeps to one by its number.
                 List<Research> open = researches.FindAll(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null && !_world.IsBeyondLastEpoch(item.FromEpoch + 1)
-                    && (item.Becomes is null || PlayerNations is null || !PlayerNations.TryGetValue(player, out Nation? own) || item.Becomes.Side == own.Side));
+                    && (item.Becomes is null || PlayerNations is null || !PlayerNations.TryGetValue(player, out Nation? own) || own.MayBecome(item.Becomes)));
                 if (open.Count > 0)
                 {
                     Research pick = open[player % open.Count];

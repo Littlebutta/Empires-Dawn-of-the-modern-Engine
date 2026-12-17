@@ -162,7 +162,9 @@ public class ScenarioTests
         IReadOnlyList<GameObject> objects = GameObjectTable.Read(data);
 
         GameObject tank = Assert.Single(objects);
-        Assert.Equal(new GameObject(1, "Test Tank", 2, 2775, 120, 5f, 6f, 0.7f, 0.88f, 5440, 896), tank);
+        // The armour list is a new array for every record, so it is compared by its values.
+        Assert.Equal(new[] { 0, 0, 0, 0 }, tank.Armour);
+        Assert.Equal(new GameObject(1, "Test Tank", 2, 2775, 120, 5f, 6f, 0.7f, 0.88f, 5440, 896), tank with { Armour = Array.Empty<int>() });
         Assert.False(tank.IsStationary);
         Assert.Throws<InvalidDataException>(() => GameObjectTable.Read(new byte[4 + 300]));
     }

@@ -9,7 +9,7 @@ namespace OpenEDMW.Sim;
 public sealed partial class SimWorld
 {
     /// <summary>How long a Secret Service report keeps the fog lifted.</summary>
-    public const int SecretServiceTicks = 30 * TicksPerSecond;
+    public const int SecretServiceTicks = 60 * TicksPerSecond;
 
     /// <summary>Ticks a monk needs to win over an enemy unit (its resistance).</summary>
     public const int ConvertTicks = 8 * TicksPerSecond;

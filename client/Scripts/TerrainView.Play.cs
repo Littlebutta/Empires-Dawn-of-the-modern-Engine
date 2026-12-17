@@ -1468,7 +1468,7 @@ public partial class TerrainView
             if (_textureLoader is not null)
             {
                 var names = new List<string>();
-                CollectParts(group.Model.Model, frame, group.Model.TextureName, _textureLoader, null, group.TeamColor, parts, next, names);
+                CollectParts(group.Model.Model, frame, group.Model.TextureName, LoaderFor(group.Model, _textureLoader), null, group.TeamColor, parts, next, names);
                 if (group.PartKinds is null)
                 {
                     group.PartKinds = names.ConvertAll(PartKindOf).ToArray();

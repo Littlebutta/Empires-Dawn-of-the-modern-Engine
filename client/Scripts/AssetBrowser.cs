@@ -581,7 +581,20 @@ public partial class AssetBrowser : Control
             GD.PushWarning($"Family damage table could not be read: {ex.Message}");
         }
 
-        _terrainView.SetCombatTables(damage, WeaponFor);
+        int[,]? toHit = null;
+        try
+        {
+            if (_fileSystem.TryGetFile("db/dbweapontohit.dat", out GameFile? toHitFile))
+            {
+                toHit = WeaponToHitTable.Read(_fileSystem.ReadAllBytes(toHitFile));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            GD.PushWarning($"Weapon to-hit table could not be read: {ex.Message}");
+        }
+
+        _terrainView.SetCombatTables(damage, WeaponFor, toHit);
     }
 
     /// <summary>
@@ -615,11 +628,33 @@ public partial class AssetBrowser : Control
     }
 
     /// <summary>Follows object type, graphic entry and unit definition to the model.</summary>
+    /// <summary>
+    /// Added to an object type's id for its winter looks: the same object with frosted pictures
+    /// (plants white, wood and stone dusted), or with snow on its needles only (firs).
+    /// </summary>
+    internal const int FrostedTypeOffset = 1_000_000;
+
+    /// <inheritdoc cref="FrostedTypeOffset"/>
+    internal const int DustedTypeOffset = 2_000_000;
+
     private SceneryModel? ResolveScenery(int typeId)
     {
         if (_sceneryCache.TryGetValue(typeId, out SceneryModel? cached))
         {
             return cached;
+        }
+
+        if (typeId >= FrostedTypeOffset)
+        {
+            SceneryModel? plain = ResolveScenery(typeId % FrostedTypeOffset);
+            if (plain is null)
+            {
+                return null;
+            }
+
+            SceneryModel wintry = plain with { TexturePrefix = SnowArt.PrefixOf(typeId >= DustedTypeOffset ? SnowLook.Dusted : SnowLook.Frosted) };
+            _sceneryCache[typeId] = wintry;
+            return wintry;
         }
 
         if (_objectsById is null || _graphics is null)
@@ -703,6 +738,11 @@ public partial class AssetBrowser : Control
                         FootprintX = item.FootprintX,
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
+                        PopulationCost = item.PopulationCost,
+                        Magazine = item.ShotsPerAttack,
+                        RefillSeconds = item.RefillSeconds,
+                        DamageType = item.DamageType,
+                        Armour = item.Armour,
                         Flies = item.Flies,
                         FuelSeconds = item.FuelSeconds,
                         ShotsPerAttack = Math.Max(1, item.ShotsPerAttack),
@@ -843,6 +883,12 @@ public partial class AssetBrowser : Control
 
     private Image? LoadImageByName(string name)
     {
+        if (SnowArt.TryParse(name, out string snowSource, out SnowLook snowLook))
+        {
+            // A winter picture: made here from the install's own picture of that name.
+            return LoadImageByName(snowSource) is { } plain ? SnowArt.Make(plain, snowLook, snowSource) : null;
+        }
+
         if (_fileSystem is null || !_fileSystem.TryGetFile($"textures/{name}.sst", out GameFile? file))
         {
             return null;
@@ -873,7 +919,8 @@ public partial class AssetBrowser : Control
         }
 
         Texture2D? result = null;
-        foreach (string candidate in new[] { $"textures/{name}.sst", $"textures/{name}.tga", $"models/{name}.tga" })
+        bool winter = SnowArt.TryParse(name, out string source, out SnowLook look);
+        foreach (string candidate in new[] { $"textures/{source}.sst", $"textures/{source}.tga", $"models/{source}.tga" })
         {
             if (!_fileSystem.TryGetFile(candidate, out GameFile? file))
             {
@@ -887,6 +934,12 @@ public partial class AssetBrowser : Control
                     ? SstTexture.Read(data).Image
                     : TgaDecoder.Decode(data);
                 Image original = Image.CreateFromData(image.Width, image.Height, false, Image.Format.Rgba8, image.Rgba);
+                if (winter)
+                {
+                    // The winter look of the picture, made on this computer; the HD look enlarges it like any other.
+                    original = SnowArt.Make(original, look, source);
+                }
+
                 original.GenerateMipmaps();
                 ImageTexture texture = ImageTexture.CreateFromImage(original);
                 // World textures get an enlarged copy for the HD look (made on this computer from the install).

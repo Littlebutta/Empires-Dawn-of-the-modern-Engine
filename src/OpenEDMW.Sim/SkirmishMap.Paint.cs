@@ -14,6 +14,9 @@ public enum MapClimate : byte
 
     /// <summary>Desert, as on the original's desert maps, with palms.</summary>
     Desert = 3,
+
+    /// <summary>Snow-covered land: white ground, firs with snow on their needles and bare broadleaf trees.</summary>
+    Snow = 4,
 }
 
 /// <summary>
@@ -87,6 +90,18 @@ public sealed partial class SkirmishMap
     /// <summary>True when the map as a whole is a desert map (the original rolls one in three or so).</summary>
     public bool IsDesertMap { get; private set; }
 
+    /// <summary>True when the map as a whole is a winter map: snow everywhere, with a little frozen grass showing through.</summary>
+    public bool IsWinterMap { get; private set; }
+
+    /// <summary>Makes the map a winter map whatever the roll (looks only: the land, the starts and the objects stay the same).</summary>
+    public bool ForceWinter { get; init; }
+
+    /// <summary>The share of ordinary maps, in percent, that are winter maps (the same roll picks desert maps from its low end).</summary>
+    private const int WinterMapPercent = 20;
+
+    /// <summary>Below this temperature the land lies under snow (on winter maps and round a globe's poles).</summary>
+    private const int SnowLine = 150;
+
     /// <summary>The small scenery on the map, in a fixed order.</summary>
     public IReadOnlyList<MapDecor> Decor => _decor;
 
@@ -109,7 +124,8 @@ public sealed partial class SkirmishMap
         int seaSeed = random.Next(1 << 20);
         int roll = random.Next(100);
         IsDesertMap = !Wraps && (roll < 30 || Type == SkirmishMapType.CaspianSea && roll < 70);
-        int baseTemperature = IsDesertMap ? 960 : 450;
+        IsWinterMap = !Wraps && !IsDesertMap && (ForceWinter || roll >= 100 - WinterMapPercent);
+        int baseTemperature = IsDesertMap ? 960 : IsWinterMap ? 40 : 450;
         _ground = new byte[PointsPerSide * PointsPerSide];
         _climate = new byte[PointsPerSide * PointsPerSide];
         int points = PointsPerSide * PointsPerSide;
@@ -137,10 +153,15 @@ public sealed partial class SkirmishMap
                     // Sand turning up in odd places away from the coast looked wrong, so a green map
                     // never gets hot enough for sand (Devin: "little desert pockets").
                     temperature = baseTemperature + ((Fractal(temperatureSeed, c, r, 40) - 512) * 2 / 5);
+                    if (IsWinterMap)
+                    {
+                        // Winter never thaws past frozen grass, and where the players start it is all snow.
+                        temperature = Math.Min(temperature, DistanceToStart(column, row) <= StartClearRadius ? SnowLine - 60 : 220);
+                    }
                 }
 
                 temperature += (Noise(temperatureSeed + 13, c, r, 3) - 512) / 12;
-                if (!Wraps && !IsDesertMap)
+                if (!Wraps && !IsDesertMap && !IsWinterMap)
                 {
                     temperature = Math.Min(temperature, GreenMapHottest);
                 }
@@ -167,6 +188,7 @@ public sealed partial class SkirmishMap
                 // A point the smoothing moved into another climate takes that climate's middle ground.
                 MapGround? fringe = ClimateOf(temperature, moisture) != climate ? null : climate switch
                 {
+                    MapClimate.Snow => null,
                     MapClimate.Cold => temperature > 180 ? MapGround.GrassDying : null,
                     MapClimate.Temperate => temperature < 320 || temperature > 570 ? MapGround.GrassDying : null,
                     MapClimate.Dry => temperature < 710 ? MapGround.GrassDying
@@ -250,7 +272,7 @@ public sealed partial class SkirmishMap
             }
 
             int pick = Noise(seaSeed, c, r, 5) * 5 / 1024;
-            return climate == MapClimate.Cold
+            return climate is MapClimate.Cold or MapClimate.Snow
                 ? (pick < 3 ? MapGround.Kelp : MapGround.Seaweed)
                 : pick switch
                 {
@@ -299,7 +321,7 @@ public sealed partial class SkirmishMap
         {
             MapClimate.Desert => DesertAccents,
             MapClimate.Dry => DryAccents,
-            MapClimate.Cold => ColdAccents,
+            MapClimate.Cold or MapClimate.Snow => ColdAccents,
             _ => GrassAccents,
         };
         for (int i = 0; i < accents.Length; i++)
@@ -320,7 +342,7 @@ public sealed partial class SkirmishMap
         {
             MapClimate.Desert => DesertBases,
             MapClimate.Dry => DryBases,
-            MapClimate.Cold => ColdBases,
+            MapClimate.Cold or MapClimate.Snow => ColdBases,
             _ => GrassBases,
         };
         int value = Fractal(paintSeed, c, r, 14);
@@ -353,7 +375,8 @@ public sealed partial class SkirmishMap
     private const int GreenMapHottest = 700;
 
     private MapClimate ClimateOf(int temperature, int moisture) =>
-        temperature < 250 ? MapClimate.Cold
+        temperature < SnowLine && (IsWinterMap || Wraps) ? MapClimate.Snow
+        : temperature < 250 ? MapClimate.Cold
         : temperature > 790 && moisture < (IsDesertMap ? 820 : 600) ? MapClimate.Desert
         : temperature > 640 ? MapClimate.Dry
         : MapClimate.Temperate;

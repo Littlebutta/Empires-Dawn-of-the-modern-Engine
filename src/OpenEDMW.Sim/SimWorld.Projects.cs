@@ -10,6 +10,14 @@ public sealed partial class SimWorld
     public const int EffectTicks = 30 * TicksPerSecond;
 
     private const int LongEffectTicks = 60 * TicksPerSecond;
+
+    /// <summary>How long Army Recon and City Reconnaissance show the enemy (from the game's tables).</summary>
+    public const int ReconTicks = 120 * TicksPerSecond;
+
+    private const int HeroismTicks = 45 * TicksPerSecond;
+    private const int RebellionPercent = 30;
+    private static readonly Fix64 KiHapRadius = Fix64.FromInt(6);
+    private static readonly Fix64 FireworksRadius = Fix64.FromInt(10);
     private const int ShortEffectTicks = 10 * TicksPerSecond;
     private const int MercenaryCount = 5;
     private static readonly Fix64 AreaRadius = Fix64.FromInt(5);
@@ -39,7 +47,7 @@ public sealed partial class SimWorld
     private Fix64 _treeReach = Fix64.FromRatio(8, 5);
 
     /// <summary>How far a Minister's Report lifts the fog, in tiles. My guess; the game gives no number.</summary>
-    private static readonly Fix64 InfiltrationRadius = Fix64.FromInt(8);
+    private static readonly Fix64 InfiltrationRadius = Fix64.FromInt(7);
 
     /// <summary>How far a New Forest spreads, in tiles. My guess.</summary>
     private const int ForestRadius = 3;
@@ -307,24 +315,24 @@ public sealed partial class SimWorld
 
                 return true;
             case ProjectKind.KiHap:
-                Mark(_vulnerableUntil, at, enemyOf: player, EffectTicks);
+                Mark(_vulnerableUntil, at, enemyOf: player, EffectTicks, KiHapRadius);
                 return true;
             case ProjectKind.Fireworks:
-                foreach (int other in Mark(_confusedUntil, at, enemyOf: player, ShortEffectTicks * 2))
+                foreach (int other in Mark(_confusedUntil, at, enemyOf: player, ShortEffectTicks * 2, FireworksRadius))
                 {
                     _target[other] = -1;
                 }
 
                 return true;
             case ProjectKind.WarDrums:
-                Mark(_panicUntil, at, enemyOf: player, ShortEffectTicks);
+                Mark(_panicUntil, at, enemyOf: player, ShortEffectTicks, AreaRadius);
                 return true;
             case ProjectKind.Rage:
                 foreach (int other in UnitsNear(at, AreaRadius))
                 {
                     if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
                     {
-                        _rageUntil[other] = Tick + EffectTicks;
+                        _rageUntil[other] = Tick + LongEffectTicks;
                     }
                 }
 
@@ -353,10 +361,10 @@ public sealed partial class SimWorld
                 _fogTick = -1;
                 return true;
             case ProjectKind.UnitEspionage:
-                _unitSpyUntil[player] = Tick + EffectTicks;
+                _unitSpyUntil[player] = Tick + ReconTicks;
                 return true;
             case ProjectKind.BuildingEspionage:
-                _buildingSpyUntil[player] = Tick + EffectTicks;
+                _buildingSpyUntil[player] = Tick + ReconTicks;
                 return true;
             case ProjectKind.Resupply:
                 for (int unit = 0; unit < _alive.Count; unit++)
@@ -379,7 +387,7 @@ public sealed partial class SimWorld
                 {
                     if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
                     {
-                        _heroUntil[other] = Tick + EffectTicks;
+                        _heroUntil[other] = Tick + HeroismTicks;
                         any = true;
                     }
                 }
@@ -515,10 +523,10 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Puts a passing state on the enemy units (not buildings) around a place; returns them.</summary>
-    private List<int> Mark(SortedDictionary<int, int> table, FixVector2 at, int enemyOf, int ticks)
+    private List<int> Mark(SortedDictionary<int, int> table, FixVector2 at, int enemyOf, int ticks, Fix64 radius)
     {
         var marked = new List<int>();
-        foreach (int unit in UnitsNear(at, AreaRadius))
+        foreach (int unit in UnitsNear(at, radius))
         {
             if (_owner[unit] != enemyOf && _owner[unit] != NeutralPlayer && !_buildingTypes.ContainsKey(_typeId[unit]))
             {
@@ -699,7 +707,7 @@ public sealed partial class SimWorld
             }
         }
 
-        int count = Math.Max(1, (same.Count + 3) / 4);
+        int count = Math.Max(1, ((same.Count * RebellionPercent) + 50) / 100);
         for (int i = 0; i < count; i++)
         {
             int unit = same[i];

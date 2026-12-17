@@ -29,18 +29,21 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         new Nation("England", "Q Citizen (English)", "e", "06", 10)
         {
             Side = 1,
+            Becomes = new[] { "UK", "USA", "Germany" },
             Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety | CivPowers.Bombardment,
         },
         new Nation("Franks", "Q Citizen (France)", "fk", "06", 5)
         {
             Side = 0,
+            Becomes = new[] { "France", "Germany" },
             Powers = CivPowers.MiningGuild | CivPowers.Watchmen | CivPowers.MedicalSchool | CivPowers.ButtressedDefenses | CivPowers.GardeNationale
                 | CivPowers.Colonialism | CivPowers.Militia,
         },
-        new Nation("China", "Q Citizen (China)", "c", "06", 3) { Side = 1, Powers = CivPowers.AncientDynasties | CivPowers.Monsoon | CivPowers.SiegeCraft },
+        new Nation("China", "Q Citizen (China)", "c", "06", 3) { Side = 1, Becomes = new[] { "UK", "Russia" }, Powers = CivPowers.AncientDynasties | CivPowers.Monsoon | CivPowers.SiegeCraft },
         new Nation("Korea", "Q Citizen (Korea)", "k", "06", 4)
         {
             Side = 1,
+            Becomes = new[] { "France", "USA", "Russia" },
             Powers = CivPowers.Bondservants | CivPowers.MartialArts | CivPowers.ZenMaster | CivPowers.PlannedCities | CivPowers.ProvincialMarkets,
             ExtraCitizens = 2,
         },
@@ -71,6 +74,34 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
     /// Germany 0); reading it as the transition rule is my interpretation of that table.
     /// </summary>
     public int Side { get; init; }
+
+    /// <summary>
+    /// The modern nations this medieval nation may become at the advance to World War I, by
+    /// <see cref="AdvanceName"/>. From the game's own "UP-&lt;nation&gt; Civ" upgrade entries and
+    /// its help text: England to the UK, the USA or Germany; the Franks to France or Germany;
+    /// China to the UK or Russia; Korea to France, the USA or Russia.
+    /// </summary>
+    public IReadOnlyList<string> Becomes { get; init; } = Array.Empty<string>();
+
+    /// <summary>True when this nation may turn into another at the advance to World War I.</summary>
+    public bool MayBecome(Nation other)
+    {
+        if (Becomes.Count == 0)
+        {
+            // No list of its own (a modern nation, the herd): only the same side.
+            return other.Side == Side;
+        }
+
+        foreach (string name in Becomes)
+        {
+            if (name.Equals(other.AdvanceName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The nation's powers from the game's manual that the simulation carries out.</summary>
     public CivPowers Powers { get; init; }
