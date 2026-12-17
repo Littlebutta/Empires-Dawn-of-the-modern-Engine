@@ -41,6 +41,10 @@ public sealed class SkirmishLobby : IMenuFormHost
         ("Medium (120 x 120)", 120),
         ("Large (160 x 160)", 160),
         ("Huge (240 x 240)", 240),
+        // Beyond the original's sizes (Devin: "at least 3x bigger than the huge"): twice and
+        // three times Huge's side.
+        ("Giant (480 x 480)", 480),
+        ("Colossal (720 x 720)", 720),
     };
 
     /// <summary>

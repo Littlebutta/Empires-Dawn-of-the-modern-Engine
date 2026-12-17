@@ -106,6 +106,12 @@ public partial class TerrainView
                     DefineMobileBuildingType(world, item.TypeId, group.Model);
                     world.HoldGround(id);
                 }
+                else
+                {
+                    // The ground under a building that was on the map from the start opens again
+                    // when it is destroyed (Devin: units could not walk over the wreckage).
+                    world.HoldStartGround(id, FootprintCells(group, item));
+                }
 
                 Vector2 at = ToVector(position);
                 _playUnits.Add(new PlayUnit { Group = group, Index = i, Previous = at, Current = at, Yaw = item.Angle, Building = true });

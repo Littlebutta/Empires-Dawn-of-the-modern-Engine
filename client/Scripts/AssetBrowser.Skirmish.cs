@@ -281,7 +281,7 @@ public partial class AssetBrowser
             case NetworkLobby.InviteButton:
                 OpenInviteWindow(control.FontId);
                 break;
-            case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture when _netLobby is not null:
+            case SkirmishLobby.VariantButton or SkirmishLobby.VariantPicture or SkirmishLobby.AddBotButton or SkirmishLobby.RemoveBotButton when _netLobby is not null:
                 if (_netLobby.Pressed(control))
                 {
                     ShowLobby();

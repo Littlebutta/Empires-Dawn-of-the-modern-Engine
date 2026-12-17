@@ -41,6 +41,9 @@ public partial class OriginalMenu : Control
     /// <summary>Raised when a button of the shown form is clicked.</summary>
     public event Action<UiControl>? ControlPressed;
 
+    /// <summary>True while a press made with the right mouse button is being handled.</summary>
+    public static bool LastClickWasRight { get; private set; }
+
     /// <summary>The form on screen, or null.</summary>
     public UiForm? Form => _form;
 
@@ -370,7 +373,12 @@ public partial class OriginalMenu : Control
                     Shadow = font?.Shadow ?? true,
                     Alignment = control.Alignment,
                 };
-                button.Pressed += () => ControlPressed?.Invoke(control);
+                button.TakesRight = _host?.TakesRightClick(control) == true;
+                button.Pressed += () =>
+                {
+                    ControlPressed?.Invoke(control);
+                    LastClickWasRight = false;
+                };
                 string tip = control.TooltipId > 0 ? _strings.Text(control.TooltipId) : string.Empty;
                 button.MouseEntered += () => SetNote(tip);
                 button.MouseExited += () => SetNote(string.Empty);
@@ -667,13 +675,18 @@ public partial class OriginalMenu : Control
             };
         }
 
+        /// <summary>Whether the right mouse button presses it too.</summary>
+        public bool TakesRight { get; set; }
+
         public override void _GuiInput(InputEvent inputEvent)
         {
-            if (inputEvent is InputEventMouseButton { ButtonIndex: MouseButton.Left } click)
+            if (inputEvent is InputEventMouseButton { ButtonIndex: MouseButton.Left or MouseButton.Right } click
+                && (click.ButtonIndex == MouseButton.Left || TakesRight))
             {
                 if (click.Pressed)
                 {
                     _down = true;
+                    LastClickWasRight = click.ButtonIndex == MouseButton.Right;
                 }
                 else if (_down)
                 {

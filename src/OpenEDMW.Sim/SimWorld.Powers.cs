@@ -423,13 +423,9 @@ public sealed partial class SimWorld
 
     private void TakeFromMine(int camp, int node, int most)
     {
-        int amount = Math.Min(_nodeAmount[node], most);
-        _nodeAmount[node] -= amount;
+        int amount = _nodeSpent[node] ? Math.Max(1, most * SpentMinePercent / 100) : Math.Min(_nodeAmount[node], most);
         AddToStockpile(_owner[camp], (ResourceKind)_nodeKind[node], amount);
-        if (amount > 0 && _nodeAmount[node] == 0)
-        {
-            OnNodeEmptied(node);
-        }
+        UseUpNode(node, amount);
     }
 
     /// <summary>The nearest gold or stone mine with something left under or beside a camp; -1 for none.</summary>

@@ -46,13 +46,129 @@ public partial class TerrainView
         [ProjectKind.Buddhism] = ("sfx_xforce", "pow-force", ""),
     };
 
-    // Storm looks: a cloud with rain over the middle, and lightning bolts at random spots in it.
-    private const string StormCloudEffect = "sfx_xcloud_rain";
+    // Storm looks: a dark cloud over the place, heavy rain falling from high up across all of it,
+    // and (except for a Monsoon) lightning bolts at random spots in it. The game's low rain
+    // ("sfx_xcloud_rain") starts at the ground, so its drops stood on the grass like grey pillars
+    // (Devin: "wierd looking pillars of smoke"); its high rain falls from four tiles up.
+    private const string StormRainEffect = "sfx_xrain_highaltitude";
+    private const string StormShadowEffect = "sfx_xcloud_shadow";
     private const string StormBoltEffect = "sfx_xlightning_large";
     private const float StormSpreadTiles = 4f;
 
+    /// <summary>The rain alone in the game's high rain effect.</summary>
+    private const string StormRainPart = "Rain emitter";
+
+    /// <summary>How many rain loops stand round the middle of a storm, besides the one in it.</summary>
+    private const int StormRainRing = 5;
+
     private readonly Random _projectRandom = new(1234);
     private readonly Dictionary<(Vector2 Centre, int Until), (int Loop, double NextBolt)> _stormLooks = new();
+
+    /// <summary>The rain and cloud loops of each storm besides its first (see <see cref="StartStormLook"/>).</summary>
+    private readonly Dictionary<(Vector2 Centre, int Until), List<int>> _stormRain = new();
+
+    /// <summary>
+    /// Starts the looks of a land storm: the dark cloud's shadow over all of it, rain in the
+    /// middle and in a ring round it, so the whole area it covers is seen to be under the storm.
+    /// Returns the first loop; the rest are kept in <see cref="_stormRain"/>.
+    /// </summary>
+    private int StartStormLook((Vector2 Centre, int Until) key, Vector3 middle, float reach)
+    {
+        var loops = new List<int>();
+        // One dark mist every few seconds lies over the place (the whole file would lay one a second).
+        int shadow = StartEffectLoop(StormShadowEffect, middle, Basis.Identity, reach / 4f, silent: true, part: "Cloud Generator");
+        if (shadow > 0)
+        {
+            loops.Add(shadow);
+        }
+
+        for (int i = 0; i < StormRainRing; i++)
+        {
+            float angle = (float)(i * Math.Tau / StormRainRing);
+            Vector2 spot = key.Centre + (new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * reach * 0.6f);
+            int rain = StartEffectLoop(StormRainEffect, ToWorld(spot.X, spot.Y, GroundHeight(spot.X, spot.Y)), Basis.Identity, 1f, silent: true, part: StormRainPart);
+            if (rain > 0)
+            {
+                loops.Add(rain);
+            }
+        }
+
+        _stormRain[key] = loops;
+        LayStormCloud(key, middle, reach);
+
+        // The rest of the game's storm (low clouds, dim flashes, a rainbow as it clears) once, and the rain kept up.
+        PlayEffect(StormRainEffect, middle, Basis.Identity, 1.2f);
+        return StartEffectLoop(StormRainEffect, middle, Basis.Identity, 1.2f, part: StormRainPart);
+    }
+    /// <summary>
+    /// The unseen cloud bank over each land storm and the ground point its shadow must cover
+    /// (see <see cref="LayStormCloud"/>).
+    /// </summary>
+    private readonly Dictionary<(Vector2 Centre, int Until), (Node3D Bank, Vector3 Ground)> _stormClouds = new();
+
+    private static StandardMaterial3D? _stormShadeLook;
+
+    /// <summary>Height of a storm's cloud bank over the ground, in tiles.</summary>
+    private const float StormCloudHeight = 6f;
+
+    /// <summary>
+    /// Hangs an unseen bank of cloud over a land storm whose shadow darkens the whole place it
+    /// covers, so a Monsoon reads at a glance as weather (the rain falls from it). Only its
+    /// shadow shows: a solid cloud would hide the fight beneath from the camera.
+    /// </summary>
+    private void LayStormCloud((Vector2 Centre, int Until) key, Vector3 middle, float reach)
+    {
+        RemoveStormCloud(key);
+        _stormShadeLook ??= new StandardMaterial3D { AlbedoColor = Colors.Black };
+        var bank = new Node3D { Name = "StormCloud" };
+        var rng = new Random(((int)key.Centre.X * 7919) ^ ((int)key.Centre.Y * 104729));
+        int puffs = Math.Clamp((int)(reach * reach * 0.6f), 8, 40);
+        for (int i = 0; i < puffs; i++)
+        {
+            float angle = (float)(rng.NextDouble() * Math.Tau);
+            float outward = (float)Math.Sqrt(rng.NextDouble()) * reach * 0.7f;
+            float size = (0.25f + ((float)rng.NextDouble() * 0.2f)) * reach;
+            bank.AddChild(new MeshInstance3D
+            {
+                Mesh = new SphereMesh { Radius = size, Height = size * 0.5f, RadialSegments = 12, Rings = 4 },
+                MaterialOverride = _stormShadeLook,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
+                Position = new Vector3(MathF.Cos(angle) * outward, (float)rng.NextDouble() * 0.6f, MathF.Sin(angle) * outward),
+            });
+        }
+
+        EnsureEffectRoot();
+        _effectRoot!.AddChild(bank);
+        _stormClouds[key] = (bank, middle);
+        PlaceStormCloud(bank, middle);
+    }
+
+    /// <summary>Puts a cloud bank up the sun's line from its ground point, so its shadow falls there.</summary>
+    private void PlaceStormCloud(Node3D bank, Vector3 ground)
+    {
+        Vector3 shine = -_sun.GlobalTransform.Basis.Z;
+        float down = Math.Max(-shine.Y, 0.25f);
+        bank.Position = ground - (shine * (StormCloudHeight / down));
+    }
+
+    /// <summary>Keeps every cloud bank's shadow on its storm as the sun moves.</summary>
+    private void FollowSunWithStormClouds()
+    {
+        foreach ((Node3D bank, Vector3 ground) in _stormClouds.Values)
+        {
+            PlaceStormCloud(bank, ground);
+        }
+    }
+
+    /// <summary>Takes down a storm's cloud bank.</summary>
+    private void RemoveStormCloud((Vector2 Centre, int Until) key)
+    {
+        if (_stormClouds.Remove(key, out (Node3D Bank, Vector3 Ground) cloud))
+        {
+            cloud.Bank.QueueFree();
+        }
+    }
+
     private int _projectsShown;
 
     /// <summary>Forgets what the last match showed.</summary>
@@ -64,6 +180,18 @@ public partial class TerrainView
         }
 
         _stormLooks.Clear();
+        foreach (List<int> loops in _stormRain.Values)
+        {
+            loops.ForEach(StopEffectLoop);
+        }
+
+        _stormRain.Clear();
+        foreach ((Node3D bank, _) in _stormClouds.Values)
+        {
+            bank.QueueFree();
+        }
+
+        _stormClouds.Clear();
         _projectsShown = 0;
     }
 
@@ -138,6 +266,7 @@ public partial class TerrainView
     private void ShowStorms()
     {
         IReadOnlyList<SimWorld.Storm> storms = _world!.Storms;
+        FollowSunWithStormClouds();
         var live = new HashSet<(Vector2, int)>();
         foreach (SimWorld.Storm storm in storms)
         {
@@ -147,7 +276,9 @@ public partial class TerrainView
             if (!_stormLooks.TryGetValue(key, out (int Loop, double NextBolt) look))
             {
                 Vector3 middle = ToWorld(centre.X, centre.Y, GroundHeight(centre.X, centre.Y));
-                int loop = StartEffectLoop(storm.Naval ? "sfx_xhurricane" : StormCloudEffect, middle, Basis.Identity, storm.Rain ? 1.5f : 1f);
+                int loop = storm.Naval
+                    ? StartEffectLoop("sfx_xhurricane", middle, Basis.Identity, 1f)
+                    : StartStormLook(key, middle, storm.Rain ? SimWorld.MonsoonRadius.ToFloat() : StormSpreadTiles);
                 look = (loop, _effectClock);
             }
 
@@ -179,6 +310,12 @@ public partial class TerrainView
                 {
                     StopEffectLoop(_stormLooks[gone].Loop);
                     _stormLooks.Remove(gone);
+                    if (_stormRain.Remove(gone, out List<int>? rest))
+                    {
+                        rest.ForEach(StopEffectLoop);
+                    }
+
+                    RemoveStormCloud(gone);
                 }
             }
         }

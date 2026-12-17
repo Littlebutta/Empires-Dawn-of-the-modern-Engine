@@ -19,10 +19,19 @@ public sealed partial class SimWorld
     public const int HangarCapacity = 15;
 
     /// <summary>
-    /// Ticks a plane takes to roll down the runway and lift off (my guess; doubled from 1.5 s on
-    /// Devin's word that take-offs looked unnatural).
+    /// Ticks a plane takes to roll the length of the runway, lift off near its far end and climb
+    /// away past it (my guess; Devin: use the whole runway, they lifted off far too soon).
     /// </summary>
-    public const int TakeOffTicks = 3 * TicksPerSecond;
+    public const int TakeOffTicks = 4 * TicksPerSecond;
+
+    /// <summary>
+    /// The share of a take-off at which the wheels leave the ground: by then the plane has rolled
+    /// <see cref="TakeOffReach"/> x 0.75^2 = 84% of the runway (the view climbs from here on).
+    /// </summary>
+    public const int LiftOffPermille = 750;
+
+    /// <summary>How far past the runway's start a take-off ends, in runway lengths.</summary>
+    private static readonly Fix64 TakeOffReach = Fix64.FromRatio(3, 2);
 
     /// <summary>Ticks from the start of the final approach until the plane is in the hangar (my guess; was 2 s).</summary>
     public const int LandingTicks = 4 * TicksPerSecond;
@@ -432,8 +441,9 @@ public sealed partial class SimWorld
             }
             else
             {
-                // Rolling faster and faster from the hangar end and off past the far end.
-                FixVector2 past = Lerp(start, end, Fix64.FromRatio(5, 4));
+                // Rolling faster and faster from the hangar end, lifting off near the far end
+                // (LiftOffPermille) and climbing out past it.
+                FixVector2 past = Lerp(start, end, TakeOffReach);
                 FixVector2 here = Lerp(start, past, done * done);
                 _facingX[unit] = along.X;
                 _facingY[unit] = along.Y;

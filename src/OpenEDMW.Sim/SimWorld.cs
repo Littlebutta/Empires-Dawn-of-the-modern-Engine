@@ -76,6 +76,9 @@ public sealed partial class SimWorld
     private readonly List<Fix64> _nodeY = new();
     private readonly List<Fix64> _nodeReach = new();
     private readonly List<int> _nodeAmount = new();
+
+    /// <summary>Gold mines worked out and left as poor ground (see <see cref="UseUpNode"/>).</summary>
+    private readonly List<bool> _nodeSpent = new();
     private readonly List<int> _nodeOwner = new();
     private readonly List<int> _nodeLimit = new();
     private readonly List<int> _nodeClaim = new();
@@ -461,7 +464,7 @@ public sealed partial class SimWorld
         {
             for (int x = left; x < left + type.CellsWide; x++)
             {
-                if (!Grid.IsWalkable(x, y))
+                if (!Grid.IsWalkable(x, y) && !(_miningCampTypes.Contains(typeId) && IsMineCell(x, y)))
                 {
                     return false;
                 }
@@ -469,6 +472,33 @@ public sealed partial class SimWorld
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether a cell is closed only by a gold or stone mine with something left in it: a mining
+    /// camp stands on top of its mine (Devin: "mining camps aren't able to be built on top of
+    /// gold or stone").
+    /// </summary>
+    private bool IsMineCell(int x, int y)
+    {
+        FixVector2 middle = NavGrid.CellCenter(x, y);
+        for (int node = 0; node < _nodeKind.Count; node++)
+        {
+            if (_nodeAmount[node] <= 0 || _nodeWater[node] || (ResourceKind)_nodeKind[node] is not (ResourceKind.Gold or ResourceKind.Stone))
+            {
+                continue;
+            }
+
+            Fix64 cover = Fix64.Max(Fix64.One, _nodeReach[node] - Fix64.One);
+            Fix64 dx = DeltaX(middle.X, _nodeX[node]);
+            Fix64 dy = DeltaY(middle.Y, _nodeY[node]);
+            if ((dx * dx) + (dy * dy) <= cover * cover)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -546,6 +576,7 @@ public sealed partial class SimWorld
         _nodeY.Add(position.Y);
         _nodeReach.Add(Fix64.Max(MeleeReach, reach));
         _nodeAmount.Add(Math.Max(0, amount));
+        _nodeSpent.Add(false);
         _nodeOwner.Add(-1);
         _nodeLimit.Add(0);
         _nodeClaim.Add(-1);
@@ -729,7 +760,21 @@ public sealed partial class SimWorld
     /// <param name="owner">The player it belongs to.</param>
     /// <param name="position">Its centre in tiles.</param>
     /// <param name="reach">How close a gatherer has to come, in tiles.</param>
-    public void AddDropSite(int owner, FixVector2 position, Fix64 reach) => AddDropSite(owner, position, reach, -1, -1);
+    public void AddDropSite(int owner, FixVector2 position, Fix64 reach)
+    {
+        AddDropSite(owner, position, reach, -1, -1);
+
+        // Put down where a building from the map's start stands: it is that building's.
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _owner[unit] == owner && !_mobileTypes.ContainsKey(_typeId[unit]) && HoldsGround(unit)
+                && new FixVector2(DeltaX(_x[unit], _siteX[^1]), DeltaY(_y[unit], _siteY[^1])).Length < Fix64.One)
+            {
+                _siteBuilding[^1] = unit;
+                break;
+            }
+        }
+    }
 
     private void AddDropSite(int owner, FixVector2 position, Fix64 reach, int onlyKind, int building)
     {
@@ -1021,6 +1066,7 @@ public sealed partial class SimWorld
             Mix(_nodeX[node].Raw);
             Mix(_nodeY[node].Raw);
             Mix(_nodeAmount[node]);
+            Mix(_nodeSpent[node] ? 1 : 0);
             Mix(_nodeOwner[node]);
             Mix(_nodeLimit[node]);
             Mix(_nodeClaim[node]);
@@ -1657,7 +1703,7 @@ public sealed partial class SimWorld
         }
 
         var delta = new FixVector2(DeltaX(_x[unit], _x[target]), DeltaY(_y[unit], _y[target]));
-        Fix64 gap = delta.Length - _radius[target];
+        Fix64 gap = HoldsGround(target) ? GapToBuilding(unit, target) : delta.Length - _radius[target];
         if (TooClose(unit, gap))
         {
             // Inside the gun's shortest range: it cannot fire; it backs off if it can, else it looks elsewhere.
@@ -2183,6 +2229,16 @@ public sealed partial class SimWorld
     /// <summary>How far a unit's middle is from the nearest edge of a building's footprint (0 inside it).</summary>
     private Fix64 GapToFootprint(int unit, int building)
     {
+        if (TryGroundBox(building, out int left, out int top, out int wide, out int deep))
+        {
+            // The ground it really closes (a building from the map's start has its model's outline).
+            Fix64 middleX = Fix64.FromInt(left) + Fix64.FromRatio(wide, 2);
+            Fix64 middleY = Fix64.FromInt(top) + Fix64.FromRatio(deep, 2);
+            Fix64 boxX = Fix64.Max(Fix64.Zero, Fix64.Abs(DeltaX(_x[unit], middleX)) - Fix64.FromRatio(wide, 2));
+            Fix64 boxY = Fix64.Max(Fix64.Zero, Fix64.Abs(DeltaY(_y[unit], middleY)) - Fix64.FromRatio(deep, 2));
+            return new FixVector2(boxX, boxY).Length;
+        }
+
         Fix64 halfWide = _radius[building];
         Fix64 halfDeep = _radius[building];
         if (_buildingTypes.TryGetValue(_typeId[building], out BuildingType type))
@@ -2195,6 +2251,49 @@ public sealed partial class SimWorld
         Fix64 gapY = Fix64.Max(Fix64.Zero, Fix64.Abs(DeltaY(_y[unit], _y[building])) - halfDeep);
         return new FixVector2(gapX, gapY).Length;
     }
+
+    /// <summary>
+    /// The box of cells a building closes, from the cells it holds; false when it holds none or
+    /// they straddle a wrapping map's edge (then its type's size is used).
+    /// </summary>
+    private bool TryGroundBox(int building, out int left, out int top, out int wide, out int deep)
+    {
+        left = top = wide = deep = 0;
+        if (!_heldCells.TryGetValue(building, out List<(int X, int Y)>? cells) || cells.Count == 0)
+        {
+            return false;
+        }
+
+        int right = int.MinValue;
+        int bottom = int.MinValue;
+        left = int.MaxValue;
+        top = int.MaxValue;
+        foreach ((int x, int y) in cells)
+        {
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x);
+            bottom = Math.Max(bottom, y);
+        }
+
+        wide = right - left + 1;
+        deep = bottom - top + 1;
+        return wide <= 16 && deep <= 16;
+    }
+
+    /// <summary>
+    /// How far an attacker is from a building it strikes: from the building's edge. A fighter
+    /// at arm's length must stand right beside it, in a cell next to the wall (Devin: attackers
+    /// reached the HQ from too far away); a gun measures its range to the wall.
+    /// </summary>
+    private Fix64 GapToBuilding(int unit, int building)
+    {
+        Fix64 gap = GapToFootprint(unit, building);
+        return _attackRange[unit] <= MeleeReach ? gap + (MeleeReach - BuildStandOff) : gap;
+    }
+
+    /// <summary>True when a unit is a building that closes ground (its edge is what others reach for).</summary>
+    private bool HoldsGround(int unit) => _heldCells.TryGetValue(unit, out List<(int X, int Y)>? cells) && cells.Count > 0;
 
     /// <summary>True when a builder stands right beside a building site, anywhere along its edge.</summary>
     private bool AtBuildSite(int unit, int building) => GapToFootprint(unit, building) <= BuildStandOff;
@@ -2252,6 +2351,10 @@ public sealed partial class SimWorld
         }
 
         (int left, int top) = ((_x[building] - Fix64.FromRatio(wide, 2) + Fix64.Half).FloorToInt(), (_y[building] - Fix64.FromRatio(deep, 2) + Fix64.Half).FloorToInt());
+        if (TryGroundBox(building, out int boxLeft, out int boxTop, out int boxWide, out int boxDeep))
+        {
+            (left, top, wide, deep) = (boxLeft, boxTop, boxWide, boxDeep);
+        }
         int region = Grid.GetRegion(Grid.WrapX(_x[unit].FloorToInt()), Grid.WrapY(_y[unit].FloorToInt()));
         bool found = false;
         Fix64 best = Fix64.Zero;
@@ -2772,12 +2875,8 @@ public sealed partial class SimWorld
                     if (_gatherProgress[unit] >= needed)
                     {
                         _gatherProgress[unit] -= needed;
-                        _nodeAmount[node]--;
+                        UseUpNode(node, 1);
                         _carryAmount[unit]++;
-                        if (_nodeAmount[node] == 0)
-                        {
-                            OnNodeEmptied(node);
-                        }
                     }
                 }
                 else
@@ -2798,7 +2897,7 @@ public sealed partial class SimWorld
                     return;
                 }
 
-                if (WalkWithin(unit, _siteX[site], _siteY[site], _siteReach[site]))
+                if (WalkToDropSite(unit, site))
                 {
                     int owner = _owner[unit];
                     while (_stockpiles.Count <= owner)
@@ -2915,6 +3014,22 @@ public sealed partial class SimWorld
 
         _walkTried[unit] = true;
         return false;
+    }
+
+    /// <summary>
+    /// Brings a carrier to a drop-off. At a building it must come right up to the wall, as a
+    /// builder does (Devin: workers dropped off from too far away); a drop-off with no building
+    /// (or a dock, where boats moor off the shore) keeps its reach round the middle.
+    /// </summary>
+    private bool WalkToDropSite(int unit, int site)
+    {
+        int building = _siteBuilding[site];
+        if (building >= 0 && _alive[building] && HoldsGround(building) && !_heldWaterCells.ContainsKey(building))
+        {
+            return WalkToBuildSite(unit, building);
+        }
+
+        return WalkWithin(unit, _siteX[site], _siteY[site], _siteReach[site]);
     }
 
     /// <summary>The nearest node with something left of the same kind, close to an exhausted node; -1 when none.</summary>

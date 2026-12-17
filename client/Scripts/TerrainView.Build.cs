@@ -136,18 +136,7 @@ public partial class TerrainView
     private Nation? _humanNation;
 
     /// <summary>The wave file of a nation's epoch-up announcement (the game's "Q Epoch Up (...)" sounds).</summary>
-    private static string AdvancedAnnouncement(Nation? nation) => (nation?.Name switch
-    {
-        "Franks" => "fr",
-        "China" => "c",
-        "Korea" => "k",
-        "United Kingdom" => "b",
-        "United States" => "us",
-        "France" => "f",
-        "Germany" => "g",
-        "Russia" => "r",
-        _ => "e",
-    }) + "_civadvanced.wav";
+    private static string AdvancedAnnouncement(Nation? nation) => HeraldPrefix(nation) + "_civadvanced.wav";
 
     /// <summary>Tells the owner when the human player has moved on to another epoch.</summary>
     private void WatchEpoch()
@@ -1222,7 +1211,8 @@ public partial class TerrainView
             return;
         }
 
-        int first = _selected[0];
+        // With several selected, the one Tab stepped to (else the first) shows its buttons.
+        int first = HudSubject;
         if (!_world.IsAlive(first) || _world.GetOwner(first) != _humanPlayer)
         {
             return;
@@ -1231,7 +1221,7 @@ public partial class TerrainView
         _makes.TryGetValue(_world.GetTypeId(first), out List<Production>? items);
         items ??= new List<Production>();
         bool building = _playUnits[first].Building;
-        if (building && (_selected.Count != 1 || _world.IsUnderConstruction(first)))
+        if (building && _world.IsUnderConstruction(first))
         {
             return;
         }
@@ -1424,7 +1414,7 @@ public partial class TerrainView
 
         if (kind == 'n')
         {
-            OpenNationChoice(_selected[0]);
+            OpenNationChoice(HudSubject);
             return;
         }
 
@@ -1436,13 +1426,13 @@ public partial class TerrainView
 
         if (kind == 'r')
         {
-            if (_researchAt.TryGetValue(_world.GetTypeId(_selected[0]), out List<Research>? offered))
+            if (_researchAt.TryGetValue(_world.GetTypeId(HudSubject), out List<Research>? offered))
             {
                 Research? chosen = offered.Find(item => item.Id == typeId);
                 _humanAdvance = chosen is { Effect: null } ? chosen : _humanAdvance;
             }
 
-            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _selected[0] }, FixVector2.Zero, typeId));
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { HudSubject }, FixVector2.Zero, typeId));
             return;
         }
 
@@ -1454,12 +1444,33 @@ public partial class TerrainView
             return;
         }
 
-        // Shift-click queues five at once.
-        int producer = _selected[0];
+        // Shift-click queues five at once. With several buildings of a kind selected, each one
+        // goes to the one with the shortest queue, so they all work.
+        int producer = HudSubject;
         int count = Input.IsKeyPressed(Key.Shift) ? 5 : 1;
+        var queued = new Dictionary<int, int>();
+        foreach (int id in _selected)
+        {
+            if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetTypeId(id) == _world.GetTypeId(producer)
+                && _world.GetOwner(id) == _world.GetOwner(producer) && !_world.IsUnderConstruction(id))
+            {
+                queued[id] = _world.GetTrainQueueLength(id);
+            }
+        }
+
         for (int i = 0; i < count; i++)
         {
-            Issue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(producer), CommandType.Train, new[] { producer }, FixVector2.Zero, typeId));
+            int to = producer;
+            foreach ((int id, int length) in queued)
+            {
+                if (length < queued.GetValueOrDefault(to, int.MaxValue))
+                {
+                    to = id;
+                }
+            }
+
+            queued[to] = queued.GetValueOrDefault(to) + 1;
+            Issue(new PlayerCommand(_world.Tick + 1, _world.GetOwner(to), CommandType.Train, new[] { to }, FixVector2.Zero, typeId));
         }
     }
 

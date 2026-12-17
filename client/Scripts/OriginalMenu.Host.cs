@@ -52,6 +52,12 @@ public interface IMenuFormHost
     /// <summary>The mouse wheel turned over the form, by a number of steps (down is positive). True when the form changed.</summary>
     bool Scrolled(int steps);
 
+    /// <summary>
+    /// Whether a button also answers the right mouse button (then <see cref="OriginalMenu.LastClickWasRight"/>
+    /// tells which one pressed it), as the tribute buttons do: left adds, right takes away.
+    /// </summary>
+    bool TakesRightClick(UiControl control) => false;
+
     /// <summary>Where a slider stands and how many steps it has (0 to steps); null leaves it out.</summary>
     int? SliderOf(UiControl control, out int steps)
     {
@@ -275,7 +281,23 @@ public partial class OriginalMenu
                     Modulate = dimmed ? new Color(0.45f, 0.45f, 0.45f) : Colors.White,
                     MouseDefaultCursorShape = dimmed ? CursorShape.Arrow : CursorShape.PointingHand,
                 };
-                picture.Pressed += () => ControlPressed?.Invoke(control);
+                if (host.TakesRightClick(control))
+                {
+                    picture.ButtonMask = MouseButtonMask.Left | MouseButtonMask.Right;
+                    picture.GuiInput += inputEvent =>
+                    {
+                        if (inputEvent is InputEventMouseButton { Pressed: true } click)
+                        {
+                            LastClickWasRight = click.ButtonIndex == MouseButton.Right;
+                        }
+                    };
+                }
+
+                picture.Pressed += () =>
+                {
+                    ControlPressed?.Invoke(control);
+                    LastClickWasRight = false;
+                };
                 Place(picture, control.Rect, font);
                 return true;
             }

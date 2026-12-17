@@ -263,7 +263,7 @@ public partial class TerrainView : IHudSource
                 return NodeSelection();
             }
 
-            int id = _selected[0];
+            int id = HudSubject;
             PlayUnit unit = _playUnits[id];
             string? icon = ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon;
             string name = _typeNames.TryGetValue(_world.GetTypeId(id), out string? known) ? known : DisplayName(unit.Group.Model.Name);
@@ -572,7 +572,10 @@ public partial class TerrainView : IHudSource
 
         return new DiplomacyMenu(_world, _humanPlayer, players,
             player => player == _humanPlayer ? "You" : PlayerNames?.Invoke(player) ?? $"Player {player}",
-            player => PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? nation) ? nation.Name : "England");
+            player => PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? nation) ? nation.Name : "England",
+            player => _objects is not null && player >= 0 && player < _objects.Players.Count
+                ? new Color(_objects.Players[player].Red, _objects.Players[player].Green, _objects.Players[player].Blue)
+                : Colors.White);
     }
 
     /// <summary>Gives a player's name as the lobby had it; null names them by number.</summary>
@@ -624,6 +627,7 @@ public partial class TerrainView : IHudSource
         }
 
         _world.GetFlares(_humanPlayer, _flareList);
+        AddAlarmPings(into);
         int fresh = -1;
         foreach ((int player, FixVector2 at, int age) in _flareList)
         {
@@ -825,6 +829,12 @@ public partial class TerrainView : IHudSource
             ResourceKind.Food => "but_xapplet",
             _ => null,
         };
+        if (_world.IsMineSpent(_selectedNode))
+        {
+            // Worked out: it gives gold slowly for ever.
+            return new HudSelection(name, 0, full, icon, 1, new List<HudDetail> { new(null, $"Worked out: gold at {SimWorld.SpentMinePercent}% pace") }, -1f);
+        }
+
         var details = new List<HudDetail> { new(null, $"{left} {kind.ToString().ToLowerInvariant()} left") };
         return new HudSelection(name, left, full, icon, 1, details, -1f);
     }
@@ -833,12 +843,12 @@ public partial class TerrainView : IHudSource
     public void HudQueue(List<(string? Icon, string Name, float Progress)> into)
     {
         into.Clear();
-        if (_world is null || _selected.Count != 1 || !_playUnits[_selected[0]].Building || _world.GetOwner(_selected[0]) != _humanPlayer)
+        if (_world is null || _selected.Count == 0 || !_playUnits[HudSubject].Building || _world.GetOwner(HudSubject) != _humanPlayer)
         {
             return;
         }
 
-        int building = _selected[0];
+        int building = HudSubject;
         for (int place = 0; place < _world.GetTrainQueueLength(building); place++)
         {
             int item = _world.GetTrainQueueType(building, place);
@@ -860,9 +870,9 @@ public partial class TerrainView : IHudSource
 
     /// <summary>The one selected airport of the human player, or -1.</summary>
     private int SelectedAirbase() =>
-        _world is not null && _selected.Count == 1 && _world.IsAlive(_selected[0]) && _world.IsAirbase(_selected[0])
-        && _world.GetOwner(_selected[0]) == _humanPlayer && !_world.IsUnderConstruction(_selected[0])
-            ? _selected[0]
+        _world is not null && _selected.Count > 0 && _world.IsAlive(HudSubject) && _world.IsAirbase(HudSubject)
+        && _world.GetOwner(HudSubject) == _humanPlayer && !_world.IsUnderConstruction(HudSubject)
+            ? HudSubject
             : -1;
 
     /// <inheritdoc />
@@ -906,12 +916,12 @@ public partial class TerrainView : IHudSource
     /// <inheritdoc />
     public void HudCancelQueued(int place)
     {
-        if (_world is null || _selected.Count != 1)
+        if (_world is null || _selected.Count == 0)
         {
             return;
         }
 
-        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { _selected[0] }, FixVector2.Zero, place));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { HudSubject }, FixVector2.Zero, place));
         Sounds?.Play("game-select building");
     }
 }

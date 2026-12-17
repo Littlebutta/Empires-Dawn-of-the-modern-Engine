@@ -105,6 +105,9 @@ public partial class TerrainView
     {
         public required string Name { get; init; }
 
+        /// <summary>When set, only the root's child of this name is sent out each time (a storm's rain without its rainbow).</summary>
+        public string? Part { get; init; }
+
         public Vector3 At { get; set; }
 
         public Basis Facing { get; set; }
@@ -170,16 +173,20 @@ public partial class TerrainView
         return true;
     }
 
+    /// <summary>The first child of an effect's root with this name, or null.</summary>
+    private static EffectNode? PartOf(EffectNode root, string part) =>
+        root.Children.Find(child => string.Equals(child.Name, part, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Starts an effect that plays again each time its root has run its course; returns a handle for <see cref="StopEffectLoop"/>, 0 when there is no such effect.</summary>
-    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale, bool silent = false)
+    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale, bool silent = false, string? part = null)
     {
         EffectDefinition? effect = EffectFile(name);
-        if (effect?.Root is null)
+        if (effect?.Root is null || (part is not null && PartOf(effect.Root, part) is null))
         {
             return 0;
         }
 
-        EffectNode root = effect.Root;
+        EffectNode root = part is null ? effect.Root : PartOf(effect.Root, part)!;
         // A root that lives for ever (a building's ground decal) is placed once and stays while the
         // loop does. A lone picture (a wake, a puff of wheel dust) is laid down every burst period;
         // a root with children starts anew once its life (or its burst period) has passed.
@@ -195,7 +202,7 @@ public partial class TerrainView
 
         int handle = _nextEffectLoop++;
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
-        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent, Still = still };
+        _effectLoops[handle] = new EffectLoop { Name = name, Part = part, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent, Still = still };
         return handle;
     }
 
@@ -378,10 +385,11 @@ public partial class TerrainView
 
                 loop.Next = _effectClock + loop.Every;
                 EffectDefinition? effect = EffectFile(loop.Name);
-                if (effect?.Root is not null && near)
+                EffectNode? sent = effect?.Root is null ? null : loop.Part is null ? effect.Root : PartOf(effect.Root, loop.Part);
+                if (sent is not null && near)
                 {
                     loop.Bursts++;
-                    Spawn(effect.Root, loop.At, loop.Facing, loop.Scale, Vector3.Zero, handle, 1f, loop.Still);
+                    Spawn(sent, loop.At, loop.Facing, loop.Scale, Vector3.Zero, handle, 1f, loop.Still);
                 }
             }
         }

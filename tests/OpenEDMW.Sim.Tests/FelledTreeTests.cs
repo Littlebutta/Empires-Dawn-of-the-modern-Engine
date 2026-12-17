@@ -103,13 +103,30 @@ public class FelledTreeTests
     }
 
     [Fact]
-    public void A_mine_dug_out_gives_its_ground_back()
+    public void A_stone_mine_dug_out_gives_its_ground_back()
+    {
+        (SimWorld world, int worker) = Field(rockThere: true);
+        int mine = Node(world, ResourceKind.Stone, 2);
+
+        Work(world, worker, mine, 60);
+        Assert.Equal(0, world.GetNodeAmount(mine));
+        Assert.True(world.Grid.IsWalkable(TreeColumn, TreeRow));
+    }
+
+    [Fact]
+    public void A_gold_mine_worked_out_stays_and_still_gives_gold_slowly()
     {
         (SimWorld world, int worker) = Field(rockThere: true);
         int mine = Node(world, ResourceKind.Gold, 2);
 
         Work(world, worker, mine, 60);
-        Assert.Equal(0, world.GetNodeAmount(mine));
-        Assert.True(world.Grid.IsWalkable(TreeColumn, TreeRow));
+        Assert.True(world.IsMineSpent(mine));
+        Assert.Equal(SimWorld.SpentMineHolds, world.GetNodeAmount(mine));
+        Assert.False(world.Grid.IsWalkable(TreeColumn, TreeRow));
+        int fresh = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(2, 2), Fix64.FromRatio(8, 5), 100);
+        Assert.Equal(world.GetWorkMilliseconds(worker, fresh) * 100 / SimWorld.SpentMinePercent, world.GetWorkMilliseconds(worker, mine));
+        Work(world, worker, mine, 240);
+        Assert.Equal(SimWorld.SpentMineHolds, world.GetNodeAmount(mine));
+        Assert.True(world.IsMineSpent(mine));
     }
 }

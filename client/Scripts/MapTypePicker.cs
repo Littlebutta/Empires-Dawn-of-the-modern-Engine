@@ -79,6 +79,10 @@ public sealed class MapTypePicker : IMenuFormHost
     /// <summary>The map type picked in the window.</summary>
     public SkirmishMapType Selected { get; private set; }
 
+    /// <summary>True for a texture the window shows as a map type's picture (menu art, kept as the game drew it).</summary>
+    public static bool IsPicture(string texture) =>
+        Array.Exists(Entries, entry => string.Equals(entry.Texture, texture, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The texture with the game's picture of a map type.</summary>
     public static string TextureOf(SkirmishMapType type)
     {

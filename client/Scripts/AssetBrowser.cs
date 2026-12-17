@@ -1615,6 +1615,11 @@ public partial class AssetBrowser : Control
             GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunTrapTest());
         }
 
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-prospect"))
+        {
+            GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunProspectGhostTest());
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-carrier"))
         {
             GD.Print(_terrainView.RunCarrierTest());
@@ -1760,6 +1765,8 @@ public partial class AssetBrowser : Control
         if (effectTest.Length >= 4 || skirmishRequested)
         {
             GD.Print(_terrainView.EffectReport());
+            GD.Print(_terrainView.AlarmSummary());
+            GD.Print(_terrainView.FortifySummary());
         }
 
         if (GetArgument("--tip-at=")?.Split(',') is [string tipX, string tipY]

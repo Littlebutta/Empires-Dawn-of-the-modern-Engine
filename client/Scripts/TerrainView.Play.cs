@@ -425,6 +425,7 @@ public partial class TerrainView
             ProfileStart();
             WatchEpoch();
             ProfileEnd("WatchEpoch");
+            WatchAttacks();
         }
 
         FinishCatchingUp();
@@ -801,6 +802,7 @@ public partial class TerrainView
         _treesShown = 0;
         _forestGroup = null;
         _plotBuiltShown.Clear();
+        _spentMinesShown.Clear();
         foreach (PlacedGroup group in _placedGroups)
         {
             if (!IsMobile(group))
@@ -911,6 +913,7 @@ public partial class TerrainView
         _treesShown = 0;
         _forestGroup = null;
         _plotBuiltShown.Clear();
+        _spentMinesShown.Clear();
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
@@ -1096,6 +1099,11 @@ public partial class TerrainView
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
         for (int node = 0; node < _nodeObjects.Count; node++)
         {
+            if (_nodeShown[node] && _world.IsMineSpent(node) && _spentMinesShown.Add(node))
+            {
+                SootSpentMine(node);
+            }
+
             if (_nodeShown[node] && _world.GetNodeAmount(node) <= 0)
             {
                 _nodeShown[node] = false;
@@ -1113,6 +1121,49 @@ public partial class TerrainView
                     instances.SetInstanceTransform(index, hidden);
                 }
             }
+        }
+    }
+
+    /// <summary>Worked-out gold mines already drawn darkened.</summary>
+    private readonly HashSet<int> _spentMinesShown = new();
+
+    private static StandardMaterial3D? _sootLook;
+
+    /// <summary>
+    /// Darkens a worked-out gold mine: a sooty, see-through black skin over the mine's own model,
+    /// so it reads as partly black while its gold still shows through.
+    /// </summary>
+    private void SootSpentMine(int node)
+    {
+        (PlacedGroup group, int index) = _nodeObjects[node];
+        if (index < 0 || index >= group.Items.Count)
+        {
+            return;
+        }
+
+        _sootLook ??= new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.05f, 0.04f, 0.035f, 0.62f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            Roughness = 1f,
+        };
+        foreach ((MultiMesh instances, _) in group.Parts)
+        {
+            if (instances.Mesh is null || index >= instances.InstanceCount)
+            {
+                continue;
+            }
+
+            Transform3D placed = instances.GetInstanceTransform(index);
+            _scenery.AddChild(new MeshInstance3D
+            {
+                Name = "SpentMine",
+                Mesh = instances.Mesh,
+                MaterialOverride = _sootLook,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                // A hair larger, so the skin lies over the mine and does not flicker into it.
+                Transform = placed.ScaledLocal(Vector3.One * 1.01f),
+            });
         }
     }
 
@@ -1326,13 +1377,23 @@ public partial class TerrainView
 
     private static void BlockFootprint(bool[] walkable, int size, PlacedGroup group, ScenarioObject item)
     {
+        foreach ((int column, int row) in FootprintCells(group, item))
+        {
+            Block(walkable, size, column, row);
+        }
+    }
+
+    /// <summary>The cells an object on the map closes: those whose centre lies inside a building's outline, else its own cell.</summary>
+    private static List<(int Column, int Row)> FootprintCells(PlacedGroup group, ScenarioObject item)
+    {
         int centerColumn = (int)MathF.Floor(item.X);
         int centerRow = (int)MathF.Floor(item.Y);
+        var cells = new List<(int Column, int Row)>();
         CemModel model = group.Model.Model;
         if (!item.IsUnit || model.Frames.Count == 0)
         {
-            Block(walkable, size, centerColumn, centerRow);
-            return;
+            cells.Add((centerColumn, centerRow));
+            return cells;
         }
 
         // Buildings block the cells whose centre lies inside the model's outline, turned to its facing.
@@ -1343,7 +1404,6 @@ public partial class TerrainView
         int radius = Math.Min(12, (int)MathF.Ceiling(reach * 1.5f));
         float cos = MathF.Cos(item.Angle);
         float sin = MathF.Sin(item.Angle);
-        bool any = false;
         for (int row = centerRow - radius; row <= centerRow + radius; row++)
         {
             for (int column = centerColumn - radius; column <= centerColumn + radius; column++)
@@ -1354,16 +1414,17 @@ public partial class TerrainView
                 float localY = (-dx * sin) + (dy * cos);
                 if (localX > min.X + Margin && localX < max.X - Margin && localY > min.Y + Margin && localY < max.Y - Margin)
                 {
-                    Block(walkable, size, column, row);
-                    any = true;
+                    cells.Add((column, row));
                 }
             }
         }
 
-        if (!any)
+        if (cells.Count == 0)
         {
-            Block(walkable, size, centerColumn, centerRow);
+            cells.Add((centerColumn, centerRow));
         }
+
+        return cells;
     }
 
     private static void Block(bool[] walkable, int size, int column, int row)
@@ -1997,8 +2058,8 @@ public partial class TerrainView
         float now = _altitude.TryGetValue(id, out float known) ? known : wanted;
         if (_world.TryGetRunwayRoll(id, out int permille, out bool landing))
         {
-            // On the runway: a take-off rolls along the ground for the first half and climbs away
-            // in the second, steeper as it goes; a landing glides down along a shallow slope over
+            // On the runway: a take-off rolls along the ground down most of the runway and lifts off
+            // near its far end (SimWorld.LiftOffPermille), climbing steeper as it goes; a landing glides down along a shallow slope over
             // the first half, levels off just above the runway (a flare) and rolls in the second.
             float done = permille / 1000f;
             float shape;
@@ -2009,7 +2070,8 @@ public partial class TerrainView
             }
             else
             {
-                float climb = Mathf.Clamp((done - 0.45f) / 0.55f, 0f, 1f);
+                float lift = SimWorld.LiftOffPermille / 1000f;
+                float climb = Mathf.Clamp((done - lift) / (1f - lift), 0f, 1f);
                 shape = climb * climb;
             }
 
@@ -2582,6 +2644,7 @@ void fragment() {
 
         if (inputEvent is InputEventMouseMotion motion)
         {
+            ShowProspectGhost(motion.Position);
             if ((motion.ButtonMask & MouseButtonMask.Middle) != 0)
             {
                 _yaw -= motion.Relative.X * 0.01f;
@@ -2681,7 +2744,11 @@ void fragment() {
                 // top of it, to show that the point is the thing and not the ground under it.
                 int onUnit = PickUnit(button.Position, ownOnly: false);
                 int onNode = onUnit >= 0 ? -1 : PickNode(button.Position);
-                if (onUnit >= 0)
+                if (onUnit >= 0 && OrderTowersToAttack(onUnit))
+                {
+                    // Towers (and other armed buildings) fire at the enemy the player picks.
+                }
+                else if (onUnit >= 0)
                 {
                     OrderRally(_playUnits[onUnit].Current, TopOf(_playUnits[onUnit].Group));
                 }
