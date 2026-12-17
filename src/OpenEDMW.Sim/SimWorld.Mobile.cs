@@ -67,6 +67,23 @@ public sealed partial class SimWorld
         }
 
         _heldCells[unitId] = held;
+
+        // A drop-off put down with the building belongs to it: carriers come up to its walls,
+        // and it is gone with the building.
+        LinkStartDropSites(unitId);
+    }
+
+    /// <summary>Ties drop-offs put down at a building's place (and with no building yet) to that building.</summary>
+    private void LinkStartDropSites(int building)
+    {
+        for (int site = 0; site < _siteBuilding.Count; site++)
+        {
+            if (_siteBuilding[site] < 0 && _siteOwner[site] == _owner[building]
+                && new FixVector2(DeltaX(_x[building], _siteX[site]), DeltaY(_y[building], _siteY[site])).Length < Fix64.One)
+            {
+                _siteBuilding[site] = building;
+            }
+        }
     }
 
     /// <summary>Packs up the finished mobile buildings among a move order's units, so that the move takes them along.</summary>
