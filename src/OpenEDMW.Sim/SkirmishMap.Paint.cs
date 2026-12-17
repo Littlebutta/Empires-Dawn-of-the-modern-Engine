@@ -28,7 +28,7 @@ public enum MapBiome : byte
     /// <summary>Green land with drier and lusher parts.</summary>
     Temperate = 1,
 
-    /// <summary>Snow everywhere, with a little frozen grass showing through.</summary>
+    /// <summary>Snow everywhere, with earth and grass showing through it here and there.</summary>
     Snow = 2,
 
     /// <summary>Sand with palms and cacti.</summary>
@@ -212,8 +212,9 @@ public sealed partial class SkirmishMap
                     temperature = baseTemperature + ((Fractal(temperatureSeed, c, r, 40) - 512) * 2 / 5);
                     if (IsWinterMap)
                     {
-                        // Winter never thaws past frozen grass, and where the players start it is all snow.
-                        temperature = Math.Min(temperature, DistanceToStart(column, row) <= StartClearRadius ? SnowLine - 60 : 220);
+                        // Snow lies over all of a winter map (Devin: no green or frozen-grass patches);
+                        // the ground's own kinds still show as earth and grass through it.
+                        temperature = Math.Min(temperature, SnowLine - 40);
                     }
                 }
 

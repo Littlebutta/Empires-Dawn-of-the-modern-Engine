@@ -32,6 +32,13 @@ public partial class TerrainView
             ShowNukeFlash(at);
         }
 
+        if (name == "monsoon")
+        {
+            // The looks of a Monsoon (the effect check's "--play-effect=monsoon,column,row,1").
+            StartStormLook((new Vector2(column, row), int.MaxValue), at, OpenEDMW.Sim.SimWorld.MonsoonRadius.ToFloat());
+            return $"Effect test: a Monsoon at {column},{row}";
+        }
+
         return PlayEffect(name, at, Basis.Identity, scale)
             ? $"Effect test: playing {name} at {column},{row} x{scale}"
             : $"Effect test: no effect named {name}";

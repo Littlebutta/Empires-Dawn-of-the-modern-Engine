@@ -23,6 +23,30 @@ public partial class TerrainView
 
     private readonly Dictionary<int, int> _computerEpochs = new();
 
+    /// <summary>The tick each computer player last called a Monsoon.</summary>
+    private readonly Dictionary<int, int> _computerMonsoonTick = new();
+
+    /// <summary>
+    /// A computer player calls at most one Monsoon in this long, and never over its own rain:
+    /// every Chinese citizen holds the Power for one, so a big town rained on every fight (Devin:
+    /// "there also shouldn't be so many").
+    /// </summary>
+    private const int ComputerMonsoonGapSeconds = 60;
+
+    private bool OwnStormNear(int player, Vector2 at)
+    {
+        float reach = SimWorld.MonsoonRadius.ToFloat() * 2f;
+        foreach (SimWorld.Storm storm in _world!.Storms)
+        {
+            if (storm.Owner == player && ToVector(storm.Centre).DistanceTo(at) < reach)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>One turn of a computer player's powers.</summary>
     private void ComputerPowers(int player, bool threatened, TrainCost reserve)
     {
@@ -60,7 +84,9 @@ public partial class TerrainView
             }
         }
 
-        if (fighting && crowd >= 0 && crowdSize >= ProjectCrowd && Ready(PowerKind.Monsoon, CivPowers.Monsoon))
+        if (fighting && crowd >= 0 && crowdSize >= ProjectCrowd && Ready(PowerKind.Monsoon, CivPowers.Monsoon)
+            && (!_computerMonsoonTick.TryGetValue(player, out int lastMonsoon) || lastMonsoon > _world.Tick || _world.Tick - lastMonsoon >= ComputerMonsoonGapSeconds * SimWorld.TicksPerSecond)
+            && !OwnStormNear(player, _playUnits[crowd].Current))
         {
             // The citizen nearest the enemy calls the rain, and only when the enemy is within its reach.
             Vector2 enemyAt = _playUnits[crowd].Current;
@@ -79,6 +105,7 @@ public partial class TerrainView
             if (commoner >= 0)
             {
                 Use(PowerKind.Monsoon, new[] { commoner }, new FixVector2(Fix64.FromFloatData(enemyAt.X), Fix64.FromFloatData(enemyAt.Y)));
+                _computerMonsoonTick[player] = _world.Tick;
             }
         }
 

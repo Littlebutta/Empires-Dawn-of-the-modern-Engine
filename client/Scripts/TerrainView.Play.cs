@@ -1997,8 +1997,8 @@ public partial class TerrainView
         float now = _altitude.TryGetValue(id, out float known) ? known : wanted;
         if (_world.TryGetRunwayRoll(id, out int permille, out bool landing))
         {
-            // On the runway: a take-off rolls along the ground for the first half and climbs away
-            // in the second, steeper as it goes; a landing glides down along a shallow slope over
+            // On the runway: a take-off rolls along the ground down most of the runway and lifts off
+            // near its far end (SimWorld.LiftOffPermille), climbing steeper as it goes; a landing glides down along a shallow slope over
             // the first half, levels off just above the runway (a flare) and rolls in the second.
             float done = permille / 1000f;
             float shape;
@@ -2009,7 +2009,8 @@ public partial class TerrainView
             }
             else
             {
-                float climb = Mathf.Clamp((done - 0.45f) / 0.55f, 0f, 1f);
+                float lift = SimWorld.LiftOffPermille / 1000f;
+                float climb = Mathf.Clamp((done - lift) / (1f - lift), 0f, 1f);
                 shape = climb * climb;
             }
 

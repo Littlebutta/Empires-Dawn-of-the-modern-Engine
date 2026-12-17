@@ -123,7 +123,9 @@ public static class HdTextures
     /// <summary>True for textures that are worth enlarging: world textures under 512 pixels on a side.</summary>
     public static bool Enlarges(string name, int width, int height)
     {
-        if (Math.Max(width, height) >= LargestToEnlarge * 2 || Math.Min(width, height) < 4 || name.Contains(' '))
+        // The map type window's pictures are menu art: enlarged, all but a corner of each came out
+        // dark (Devin: "map icons are broken"); the ones whose names hold a space never were enlarged.
+        if (Math.Max(width, height) >= LargestToEnlarge * 2 || Math.Min(width, height) < 4 || name.Contains(' ') || MapTypePicker.IsPicture(name))
         {
             return false;
         }
