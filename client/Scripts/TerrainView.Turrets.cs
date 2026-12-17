@@ -51,6 +51,27 @@ public partial class TerrainView
     }
 
     /// <summary>
+    /// A wheel placed by a mirroring transform. The game's files hold exactly one: the Panzer IV's
+    /// "wheel02", a left sprocket mirrored onto the right side just behind the real right sprocket,
+    /// so two toothed discs showed through each other there. A mirror turns the faces of a part
+    /// inside out; Godot turns them back, which is what brought this one into view. My reading is
+    /// that the original never showed it from outside, so it is left out.
+    /// </summary>
+    private static bool IsMirroredWheel(CemModel model)
+    {
+        if (PartKindOf(model.Name) != MovingPart.Wheel || model.Frames.Count == 0)
+        {
+            return false;
+        }
+
+        System.Numerics.Matrix4x4 m = model.Frames[0].Transform;
+        float turn = (m.M11 * ((m.M22 * m.M33) - (m.M23 * m.M32)))
+            - (m.M12 * ((m.M21 * m.M33) - (m.M23 * m.M31)))
+            + (m.M13 * ((m.M21 * m.M32) - (m.M22 * m.M31)));
+        return turn < 0f;
+    }
+
+    /// <summary>
     /// How fast an "orbital" part (a propeller) spins, in radians per second, signed by its
     /// direction: the name carries "cw" or "ccw" and a number (350 or 700 in the game's planes).
     /// The number is read as hundredths of a turn per second (my reading: 3.5 and 7 turns a
