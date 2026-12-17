@@ -500,7 +500,7 @@ public partial class TerrainView
         }
 
         _effectSoundAt[sound] = _effectClock;
-        Sounds.Play(sound, Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)));
+        Sounds.Play(sound, 1f, new Vector2(at.X / GridSpacing, -at.Z / GridSpacing));
     }
 
     private readonly Dictionary<string, float> _effectSoundAt = new(StringComparer.OrdinalIgnoreCase);

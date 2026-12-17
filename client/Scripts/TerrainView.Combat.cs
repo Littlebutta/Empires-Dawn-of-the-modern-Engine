@@ -229,9 +229,9 @@ public partial class TerrainView
                 if (shot.Shooter >= 0 && shot.Shooter < _playUnits.Count && shot.LaunchTick > _playUnits[shot.Shooter].AttackSoundTick)
                 {
                     _playUnits[shot.Shooter].AttackSoundTick = shot.LaunchTick;
-                    if (Loudness(from) is > 0.01f and float loud)
+                    if (Loudness(from) > 0.01f)
                     {
-                        Sounds?.Play("game-parachute", loud);
+                        Sounds?.Play("game-parachute", 1f, from);
                     }
                 }
 

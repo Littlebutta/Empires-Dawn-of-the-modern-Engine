@@ -107,15 +107,15 @@ public partial class TerrainView
         }
 
         // The user hears their own project wherever they look; others' only near the view.
-        float gain = use.Player == _humanPlayer ? 1f : Loudness(tile);
+        Vector2? heardAt = use.Player == _humanPlayer ? null : tile;
         if (look.Sound.Length > 0)
         {
-            Sounds?.Play(look.Sound, gain);
+            Sounds?.Play(look.Sound, 1f, heardAt);
         }
 
         if (look.Extra.Length > 0)
         {
-            Sounds?.Play(look.Extra, gain);
+            Sounds?.Play(look.Extra, 1f, heardAt);
         }
     }
 

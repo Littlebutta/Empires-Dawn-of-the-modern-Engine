@@ -843,7 +843,7 @@ public partial class TerrainView
 
             if (sound.Length > 0)
             {
-                Sounds?.Play(sound, use.Player == _humanPlayer ? 1f : Loudness(tile));
+                Sounds?.Play(sound, 1f, use.Player == _humanPlayer ? null : tile);
             }
         }
 
