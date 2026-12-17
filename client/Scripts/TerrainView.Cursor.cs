@@ -236,6 +236,11 @@ public partial class TerrainView
         }
 
         ResourceKind kind = _world.GetNodeKind(node);
+        if (_world.IsMineSpent(node))
+        {
+            return $"{DisplayName(_nodeObjects[node].Group.Model.Name)}: worked out, gold comes slowly";
+        }
+
         return $"{DisplayName(_nodeObjects[node].Group.Model.Name)}: {_world.GetNodeAmount(node)} {kind.ToString().ToLowerInvariant()} left";
     }
 }

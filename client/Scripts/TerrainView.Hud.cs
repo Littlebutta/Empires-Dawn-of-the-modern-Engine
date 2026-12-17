@@ -825,6 +825,12 @@ public partial class TerrainView : IHudSource
             ResourceKind.Food => "but_xapplet",
             _ => null,
         };
+        if (_world.IsMineSpent(_selectedNode))
+        {
+            // Worked out: it gives gold slowly for ever.
+            return new HudSelection(name, 0, full, icon, 1, new List<HudDetail> { new(null, $"Worked out: gold at {SimWorld.SpentMinePercent}% pace") }, -1f);
+        }
+
         var details = new List<HudDetail> { new(null, $"{left} {kind.ToString().ToLowerInvariant()} left") };
         return new HudSelection(name, left, full, icon, 1, details, -1f);
     }

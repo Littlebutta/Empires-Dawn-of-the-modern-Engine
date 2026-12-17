@@ -801,6 +801,7 @@ public partial class TerrainView
         _treesShown = 0;
         _forestGroup = null;
         _plotBuiltShown.Clear();
+        _spentMinesShown.Clear();
         foreach (PlacedGroup group in _placedGroups)
         {
             if (!IsMobile(group))
@@ -911,6 +912,7 @@ public partial class TerrainView
         _treesShown = 0;
         _forestGroup = null;
         _plotBuiltShown.Clear();
+        _spentMinesShown.Clear();
         _world = null;
         _humanPlayer = -1;
         _playBox.Visible = true;
@@ -1096,6 +1098,11 @@ public partial class TerrainView
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
         for (int node = 0; node < _nodeObjects.Count; node++)
         {
+            if (_nodeShown[node] && _world.IsMineSpent(node) && _spentMinesShown.Add(node))
+            {
+                SootSpentMine(node);
+            }
+
             if (_nodeShown[node] && _world.GetNodeAmount(node) <= 0)
             {
                 _nodeShown[node] = false;
@@ -1113,6 +1120,49 @@ public partial class TerrainView
                     instances.SetInstanceTransform(index, hidden);
                 }
             }
+        }
+    }
+
+    /// <summary>Worked-out gold mines already drawn darkened.</summary>
+    private readonly HashSet<int> _spentMinesShown = new();
+
+    private static StandardMaterial3D? _sootLook;
+
+    /// <summary>
+    /// Darkens a worked-out gold mine: a sooty, see-through black skin over the mine's own model,
+    /// so it reads as partly black while its gold still shows through.
+    /// </summary>
+    private void SootSpentMine(int node)
+    {
+        (PlacedGroup group, int index) = _nodeObjects[node];
+        if (index < 0 || index >= group.Items.Count)
+        {
+            return;
+        }
+
+        _sootLook ??= new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.05f, 0.04f, 0.035f, 0.62f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            Roughness = 1f,
+        };
+        foreach ((MultiMesh instances, _) in group.Parts)
+        {
+            if (instances.Mesh is null || index >= instances.InstanceCount)
+            {
+                continue;
+            }
+
+            Transform3D placed = instances.GetInstanceTransform(index);
+            _scenery.AddChild(new MeshInstance3D
+            {
+                Name = "SpentMine",
+                Mesh = instances.Mesh,
+                MaterialOverride = _sootLook,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                // A hair larger, so the skin lies over the mine and does not flicker into it.
+                Transform = placed.ScaledLocal(Vector3.One * 1.01f),
+            });
         }
     }
 
@@ -2583,6 +2633,7 @@ void fragment() {
 
         if (inputEvent is InputEventMouseMotion motion)
         {
+            ShowProspectGhost(motion.Position);
             if ((motion.ButtonMask & MouseButtonMask.Middle) != 0)
             {
                 _yaw -= motion.Relative.X * 0.01f;

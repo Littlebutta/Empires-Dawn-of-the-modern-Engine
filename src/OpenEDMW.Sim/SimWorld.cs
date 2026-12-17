@@ -76,6 +76,9 @@ public sealed partial class SimWorld
     private readonly List<Fix64> _nodeY = new();
     private readonly List<Fix64> _nodeReach = new();
     private readonly List<int> _nodeAmount = new();
+
+    /// <summary>Gold mines worked out and left as poor ground (see <see cref="UseUpNode"/>).</summary>
+    private readonly List<bool> _nodeSpent = new();
     private readonly List<int> _nodeOwner = new();
     private readonly List<int> _nodeLimit = new();
     private readonly List<int> _nodeClaim = new();
@@ -461,7 +464,7 @@ public sealed partial class SimWorld
         {
             for (int x = left; x < left + type.CellsWide; x++)
             {
-                if (!Grid.IsWalkable(x, y))
+                if (!Grid.IsWalkable(x, y) && !(_miningCampTypes.Contains(typeId) && IsMineCell(x, y)))
                 {
                     return false;
                 }
@@ -469,6 +472,33 @@ public sealed partial class SimWorld
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether a cell is closed only by a gold or stone mine with something left in it: a mining
+    /// camp stands on top of its mine (Devin: "mining camps aren't able to be built on top of
+    /// gold or stone").
+    /// </summary>
+    private bool IsMineCell(int x, int y)
+    {
+        FixVector2 middle = NavGrid.CellCenter(x, y);
+        for (int node = 0; node < _nodeKind.Count; node++)
+        {
+            if (_nodeAmount[node] <= 0 || _nodeWater[node] || (ResourceKind)_nodeKind[node] is not (ResourceKind.Gold or ResourceKind.Stone))
+            {
+                continue;
+            }
+
+            Fix64 cover = Fix64.Max(Fix64.One, _nodeReach[node] - Fix64.One);
+            Fix64 dx = DeltaX(middle.X, _nodeX[node]);
+            Fix64 dy = DeltaY(middle.Y, _nodeY[node]);
+            if ((dx * dx) + (dy * dy) <= cover * cover)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -546,6 +576,7 @@ public sealed partial class SimWorld
         _nodeY.Add(position.Y);
         _nodeReach.Add(Fix64.Max(MeleeReach, reach));
         _nodeAmount.Add(Math.Max(0, amount));
+        _nodeSpent.Add(false);
         _nodeOwner.Add(-1);
         _nodeLimit.Add(0);
         _nodeClaim.Add(-1);
@@ -1021,6 +1052,7 @@ public sealed partial class SimWorld
             Mix(_nodeX[node].Raw);
             Mix(_nodeY[node].Raw);
             Mix(_nodeAmount[node]);
+            Mix(_nodeSpent[node] ? 1 : 0);
             Mix(_nodeOwner[node]);
             Mix(_nodeLimit[node]);
             Mix(_nodeClaim[node]);
@@ -2772,12 +2804,8 @@ public sealed partial class SimWorld
                     if (_gatherProgress[unit] >= needed)
                     {
                         _gatherProgress[unit] -= needed;
-                        _nodeAmount[node]--;
+                        UseUpNode(node, 1);
                         _carryAmount[unit]++;
-                        if (_nodeAmount[node] == 0)
-                        {
-                            OnNodeEmptied(node);
-                        }
                     }
                 }
                 else

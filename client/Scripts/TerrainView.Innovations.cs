@@ -99,6 +99,7 @@ public partial class TerrainView
         {
             UseProjectAt(screenPoint, (ProjectKind)project.Group);
             _givingInnovation = -1;
+            ShowProspectGhost(screenPoint);
             return true;
         }
 
@@ -111,6 +112,101 @@ public partial class TerrainView
 
         _givingInnovation = -1;
         return true;
+    }
+
+    private Node3D? _prospectGhost;
+    private StandardMaterial3D? _prospectBlockedLook;
+
+    /// <summary>
+    /// While Prospecting (the University's free gold mine) is being aimed, a see-through gold
+    /// mine follows the pointer where the mine would come up, red where it cannot (Devin: "i'd
+    /// like to see the hologram of the gold mine").
+    /// </summary>
+    private void ShowProspectGhost(Vector2 screenPoint)
+    {
+        bool aiming = _givingInnovation >= 0 && _world is not null
+            && FindKnownResearch(_givingInnovation)?.Effect is { Kind: ResearchEffectKind.Project } project
+            && (ProjectKind)project.Group == ProjectKind.Prospecting;
+        if (!aiming || !TryPickGround(screenPoint, out Vector2 tile) || _prospectGroup is null)
+        {
+            if (_prospectGhost is not null && IsInstanceValid(_prospectGhost))
+            {
+                _prospectGhost.Visible = false;
+            }
+
+            return;
+        }
+
+        if (_prospectGhost is null || !IsInstanceValid(_prospectGhost))
+        {
+            _prospectGhost = new Node3D { Name = "ProspectGhost", Scale = Vector3.One * _prospectGroup.Scale };
+            foreach ((MultiMesh instances, Transform3D local) in _prospectGroup.Parts)
+            {
+                if (instances.Mesh is not null)
+                {
+                    _prospectGhost.AddChild(new MeshInstance3D
+                    {
+                        Mesh = instances.Mesh,
+                        Transform = local,
+                        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                        Transparency = 0.45f,
+                    });
+                }
+            }
+
+            _viewport.AddChild(_prospectGhost);
+        }
+
+        // The mine comes up in the middle of the cell clicked, on open ground only (as the sim decides).
+        int column = (int)MathF.Floor(tile.X);
+        int row = (int)MathF.Floor(tile.Y);
+        bool open = _world!.Grid.IsWalkable(column, row);
+        _prospectBlockedLook ??= new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(1f, 0.1f, 0.05f, 0.45f),
+        };
+        foreach (Node child in _prospectGhost.GetChildren())
+        {
+            if (child is MeshInstance3D mesh)
+            {
+                mesh.MaterialOverlay = open ? null : _prospectBlockedLook;
+            }
+        }
+
+        float x = column + 0.5f;
+        float y = row + 0.5f;
+        _prospectGhost.Position = ToWorld(x, y, Math.Max(GroundHeight(x, y), 0f));
+        _prospectGhost.Visible = true;
+    }
+
+    /// <summary>
+    /// Automated check (--play-prospect): aims Prospecting at the middle of the view, as if its
+    /// button had been pressed, and reports whether the gold mine's preview shows there.
+    /// </summary>
+    public string RunProspectGhostTest()
+    {
+        int prospecting = -1;
+        foreach (List<Research> offered in _researchAt.Values)
+        {
+            Research? found = offered.Find(item => item.Effect is { Kind: ResearchEffectKind.Project } effect && (ProjectKind)effect.Group == ProjectKind.Prospecting);
+            if (found is not null)
+            {
+                prospecting = found.Id;
+                break;
+            }
+        }
+
+        if (prospecting < 0)
+        {
+            return "Prospect test: no technology makes a gold mine";
+        }
+
+        _givingInnovation = prospecting;
+        ShowProspectGhost(Size / 2f);
+        int parts = _prospectGhost is null ? 0 : _prospectGhost.GetChildren().Count;
+        return $"Prospect test: gold mine preview {(_prospectGhost is { Visible: true } ? "shown" : "missing")} with {parts} parts";
     }
 
     /// <summary>The innovation a unit's type has, as a line for the unit box; empty when none.</summary>
