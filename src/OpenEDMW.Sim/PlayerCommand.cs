@@ -152,6 +152,55 @@ public enum CommandType
     TownBell = 34,
 
     /// <summary>
+    /// A unit ability (Whirling Thunder, Panzerfaust, Plague): <c>TargetUnitId</c> is the
+    /// ability's number and <c>Target</c> the place it is aimed at. An ability aimed at a unit
+    /// takes the nearest fitting unit to that place.
+    /// </summary>
+    UseAbility = 35,
+
+    /// <summary>
+    /// The chosen units keep firing at <c>Target</c>, a place on the map, whether or not anything
+    /// stands there. Only weapons whose shot bursts take the order (catapults, cannon, artillery).
+    /// </summary>
+    AttackGround = 36,
+
+    /// <summary>
+    /// The chosen units that carry a shield raise it (<c>TargetUnitId</c> 1) or lower it (0): the
+    /// Longswordsman's "Engage" mode, which blocks most of a shot but lets blows land harder.
+    /// </summary>
+    Shield = 37,
+
+    /// <summary>
+    /// The chosen units that carry a bomb (the Revolutionary, the Fire Ox, the Thunder Boat) set
+    /// it off where they stand: the "Self Destruct" button.
+    /// </summary>
+    SelfDestruct = 38,
+
+    /// <summary>
+    /// Unit Tribute: the chosen units go over to the allied player <c>TargetUnitId</c> for good.
+    /// </summary>
+    GiveUnits = 39,
+
+    /// <summary>
+    /// Autoattack: the chosen units use the ability <c>TargetUnitId</c> on their own whenever
+    /// they can (<c>Target.X</c> above zero), or stop doing so (zero).
+    /// </summary>
+    AutoAbility = 40,
+
+    /// <summary>
+    /// The chosen units keep a formation from now on: <c>TargetUnitId</c> is the
+    /// <see cref="Formation"/> (0 for none). Sent somewhere as a group, they line up in it there.
+    /// </summary>
+    SetFormation = 41,
+
+    /// <summary>
+    /// A move with an arrow drawn (the right mouse button dragged): the units go to
+    /// <c>Target</c> at the pace of the slowest of them and face the arrow's way once there.
+    /// <c>TargetUnitId</c> holds the direction, packed by <see cref="SimWorld.PackFacing"/>.
+    /// </summary>
+    MoveFacing = 42,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>
@@ -178,7 +227,7 @@ public enum CivPowers
     /// <summary>England, Masons Guild: buildings a worker has started go up on their own, more slowly than with builders.</summary>
     MasonsGuild = 1 << 0,
 
-    /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own.</summary>
+    /// <summary>England, Welsh Mining Camps: mining camps built over gold and stone mine them on their own. (A camp works for whoever owns one; the flag only names the power.)</summary>
     WelshMiningCamps = 1 << 1,
 
     /// <summary>China, Ancient Dynasties: more food from farms, foraging and fishing.</summary>
@@ -234,6 +283,27 @@ public enum CivPowers
 
     /// <summary>Franks, Militia: peasants can join the militia, which makes them infantrymen for good.</summary>
     Militia = 1 << 19,
+
+    /// <summary>England, Ballistics: archers, cannon and towers hit moving targets without having to research it.</summary>
+    Ballistics = 1 << 20,
+
+    /// <summary>England and the United Kingdom, Capture Equipment: a battered, unguarded enemy siege or field weapon goes over to them.</summary>
+    CaptureEquipment = 1 << 21,
+
+    /// <summary>Franks and France, Crew: a destroyed tank's or aircraft's crew, or a cavalryman whose horse was killed, fights on as a foot soldier.</summary>
+    Crew = 1 << 22,
+
+    /// <summary>Russia, Reissue Equipment: part of the price of each lost soldier or weapon comes back.</summary>
+    ReissueEquipment = 1 << 23,
+
+    /// <summary>France's Partisans: "All human units can walk through forests."</summary>
+    Partisans = 1 << 24,
+
+    /// <summary>
+    /// Germany's Enigma Machine: "At your Town Centre, you can review graphs" of every player's
+    /// army and economy. It changes nothing in the match; the client shows the graphs.
+    /// </summary>
+    Enigma = 1 << 25,
 }
 
 /// <summary>The nation abilities used from a button (see <see cref="CommandType.UsePower"/>).</summary>
@@ -412,6 +482,9 @@ public enum ResearchEffectKind
 
     /// <summary>Buildings other than walls and towers cost this percent of their price (War Footing: 50).</summary>
     BuildingPrice = 10,
+
+    /// <summary>A class of the player's units gets better: the research's <see cref="ResearchType.Boosts"/> say what, by how much and for whom.</summary>
+    Boosts = 11,
 }
 
 /// <summary>Which gatherers a gather-rate technology speeds up.</summary>
@@ -552,6 +625,9 @@ public sealed record ResearchType(
 
     /// <summary>For an upgrade, the types that cannot be made until a player has researched it.</summary>
     public IReadOnlyList<int>? Unlocks { get; init; }
+
+    /// <summary>For a technology of the <see cref="ResearchEffectKind.Boosts"/> kind, what it makes better.</summary>
+    public IReadOnlyList<ResearchBoost>? Boosts { get; init; }
 }
 
 /// <summary>A kind of building that units can put up.</summary>
@@ -712,6 +788,12 @@ public readonly record struct Projectile(int Shooter, int Target, int Type, FixV
 
     /// <summary>For a paratrooper under his parachute: the unit type that lands; 0 for any other shot.</summary>
     public int TroopType { get; init; }
+
+    /// <summary>For a shot of a unit ability, the ability's number; 0 for any other shot.</summary>
+    public int Ability { get; init; }
+
+    /// <summary>True for a shot aimed at the place <see cref="TargetAt"/> and not at a unit.</summary>
+    public bool AtGround { get; init; }
 }
 
 /// <summary>

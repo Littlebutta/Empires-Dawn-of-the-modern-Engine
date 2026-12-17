@@ -118,7 +118,7 @@ public sealed partial class SimWorld
     public void GrantBallistics(int player) => _ballistics.Add(player);
 
     /// <summary>True when a player's shots hit moving targets.</summary>
-    public bool HasBallistics(int player) => _ballistics.Contains(player);
+    public bool HasBallistics(int player) => _ballistics.Contains(player) || HasPower(player, CivPowers.Ballistics);
 
     /// <summary>True while a unit hits twice as hard.</summary>
     public bool IsRaging(int unitId) => Until(_rageUntil, unitId) > Tick;
@@ -167,14 +167,14 @@ public sealed partial class SimWorld
             amount /= 10;
         }
 
-        return amount;
+        return MoraleDamageTaken(unit, AbilityDamageTaken(unit, amount));
     }
 
     /// <summary>A unit's blow, doubled while it rages.</summary>
-    private int AttackOf(int unit) => IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit];
+    private int AttackOf(int unit) => SpecialAttack(unit, AbilityAttack(unit, IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit]));
 
     /// <summary>A unit's step this tick, a little shorter while it rages.</summary>
-    private Fix64 StepOf(int unit) => HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit]));
+    private Fix64 StepOf(int unit) => GroupPace(unit, HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit])));
 
     private void UseProject(PlayerCommand command)
     {
@@ -279,35 +279,22 @@ public sealed partial class SimWorld
             case ProjectKind.Plunder:
                 return Plunder(player, target);
             case ProjectKind.Arson:
-                if (!IsAlive(target) || _owner[target] == player || _owner[target] == NeutralPlayer || !_buildingTypes.ContainsKey(_typeId[target]))
-                {
-                    return false;
-                }
-
-                foreach (int other in UnitsNear(new FixVector2(_x[target], _y[target]), Fix64.FromInt(6)))
-                {
-                    if (_owner[other] == _owner[target] && _buildingTypes.ContainsKey(_typeId[other]))
-                    {
-                        Damage(other, _maxHitPoints[other] * (other == target ? 60 : 25) / 100);
-                    }
-                }
-
-                return true;
+                return StartArson(player, target);
             case ProjectKind.SlashAndBurn:
             {
-                var opened = new List<(int X, int Y)>();
+                int felled = 0;
                 for (int node = 0; node < _nodeKind.Count; node++)
                 {
                     if ((ResourceKind)_nodeKind[node] == ResourceKind.Wood && _nodeAmount[node] > 0 && _nodeHome[node] < 0
                         && new FixVector2(DeltaX(at.X, _nodeX[node]), DeltaY(at.Y, _nodeY[node])).Length <= StormRadius)
                     {
                         _nodeAmount[node] = 0;
-                        opened.Add((_nodeX[node].FloorToInt(), _nodeY[node].FloorToInt()));
+                        OnNodeEmptied(node);
+                        felled++;
                     }
                 }
 
-                Grid.OpenCells(opened);
-                return opened.Count > 0;
+                return felled > 0;
             }
 
             case ProjectKind.Lightning:
@@ -363,7 +350,7 @@ public sealed partial class SimWorld
 
                 int node = AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(cellX, cellY), _prospectReach, _prospectAmount);
                 _prospected.Add(node);
-                Grid.BlockCells(new[] { (cellX, cellY) });
+                BlockLand(new[] { (cellX, cellY) });
                 return true;
             }
 
@@ -446,7 +433,7 @@ public sealed partial class SimWorld
             _planted.Add(AddResourceNode(ResourceKind.Wood, NavGrid.CellCenter(x, y), _treeReach, _treeAmount));
         }
 
-        Grid.BlockCells(cells);
+        BlockLand(cells, trees: true);
         return cells.Count > 0;
     }
 

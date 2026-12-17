@@ -714,6 +714,7 @@ public partial class AssetBrowser : Control
                 AnimationRange forage = default;
                 AnimationRange hammer = default;
                 AnimationRange farm = default;
+                AnimationRange swim = default;
                 IReadOnlyList<string> attackSounds = Array.Empty<string>();
                 IReadOnlyList<string> moveSounds = Array.Empty<string>();
                 IReadOnlyList<UnitEffect> effects = Array.Empty<UnitEffect>();
@@ -741,6 +742,11 @@ public partial class AssetBrowser : Control
                         hammer = unit.Build;
                         farm = unit.Farm;
                     }
+                    else if (item.SpecialUnitRow > 0)
+                    {
+                        // Slot 6 is the citizen's farming; the SAS Operative has its swimming stroke there.
+                        swim = unit.Farm;
+                    }
                 }
                 else if (graphic.ModelPath.Length > 0)
                 {
@@ -759,6 +765,7 @@ public partial class AssetBrowser : Control
                         ReloadSeconds = item.ReloadSeconds,
                         ProjectileId = item.ProjectileId,
                         Farm = farm,
+                        Swim = swim,
                         YieldKind = item.YieldKind,
                         YieldAmount = item.YieldAmount,
                         CarryCapacity = item.CarryCapacity,
@@ -781,6 +788,16 @@ public partial class AssetBrowser : Control
                         ModeChangeId = item.ModeChangeId,
                         AreaEffects = item.AreaEffects,
                         SpecialUnitRow = item.SpecialUnitRow,
+                        LifeStealShare = item.LifeStealShare,
+                        FinishingShare = item.FinishingShare,
+                        SurvivorId = item.SurvivorId,
+                        ExplosionId = item.ExplosionId,
+                        CrossesWater = item.MovesOnLand && item.MovesOnWater,
+                        CrossesCliffs = item.CrossesCliffs,
+                        ExplosionDamage = item.ExplosionId > 0 && _objectsById.TryGetValue(item.ExplosionId, out GameObject? bomb) ? bomb.Attack : 0,
+                        ExplosionBlast = item.ExplosionId > 0 && _objectsById.TryGetValue(item.ExplosionId, out GameObject? burst) ? burst.BlastRadius : 0f,
+                        ExplosionEdgeShare = item.ExplosionId > 0 && _objectsById.TryGetValue(item.ExplosionId, out GameObject? rim) ? rim.BlastEdgeShare : 0f,
+                        ExplosionWeaponClass = item.ExplosionId > 0 && _objectsById.TryGetValue(item.ExplosionId, out GameObject? charge) && charge.Attack > 0 ? charge.WeaponClass : -1,
                         PowerMax = item.PowerMax,
                         PowerRecharge = item.PowerRecharge,
                         Acceleration = item.Acceleration,
@@ -1569,6 +1586,36 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-garrison"))
         {
             GD.Print(_terrainView.RunGarrisonTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-tribute"))
+        {
+            GD.Print(_terrainView.RunTributeTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-formation"))
+        {
+            GD.Print(_terrainView.RunFormationTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-swim"))
+        {
+            GD.Print(_terrainView.RunSwimTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-enigma") || GetArgument("--play-enigma=") is not null)
+        {
+            GD.Print(_terrainView.RunEnigmaTest(GetArgument("--play-enigma=") == "economy"));
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-climb"))
+        {
+            GD.Print(_terrainView.RunClimbTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-abilities"))
+        {
+            GD.Print(_terrainView.RunAbilityTest());
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-naval"))

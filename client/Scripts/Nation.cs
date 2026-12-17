@@ -32,14 +32,20 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
             Becomes = new[] { "UK", "USA", "Germany" },
             // Bombardment is the Culverin's own second mode in the object table (it sets up to
             // fire high), so it needs no flag here.
-            Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety,
+            // Ballistics is England's from the start (the manual's list of its inherent abilities).
+            // Capture Equipment is in the nation table's power list for England and the United Kingdom.
+            Powers = CivPowers.MasonsGuild | CivPowers.WelshMiningCamps | CivPowers.SecretService | CivPowers.RoyalGeologicalSociety | CivPowers.Ballistics
+                | CivPowers.CaptureEquipment,
+            StartFoodPercent = 150,
+            StartStonePercent = 250,
         },
         new Nation("Franks", "Q Citizen (France)", "fk", "06", 5)
         {
             Side = 0,
             Becomes = new[] { "France", "Germany" },
+            // Crew: the Hussar "grabs his gun and fights on" when his horse dies (the nation table lists the power for the Franks too).
             Powers = CivPowers.MiningGuild | CivPowers.Watchmen | CivPowers.MedicalSchool | CivPowers.ButtressedDefenses | CivPowers.GardeNationale
-                | CivPowers.Colonialism | CivPowers.Militia,
+                | CivPowers.Colonialism | CivPowers.Militia | CivPowers.Crew,
         },
         new Nation("China", "Q Citizen (China)", "c", "06", 3) { Side = 1, Becomes = new[] { "UK", "Russia" }, Powers = CivPowers.AncientDynasties | CivPowers.Monsoon | CivPowers.SiegeCraft },
         new Nation("Korea", "Q Citizen (Korea)", "k", "06", 4)
@@ -69,17 +75,40 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
         {
             AdvanceName = "UK",
             Side = 1,
-            Powers = CivPowers.MasonsGuild | CivPowers.SecretService,
+            // The nation table also gives the United Kingdom England's surveyors ("Exploration").
+            Powers = CivPowers.MasonsGuild | CivPowers.SecretService | CivPowers.CaptureEquipment | CivPowers.RoyalGeologicalSociety,
+            StartFoodPercent = 150,
+            StartStonePercent = 250,
         },
         new Nation("United States", "Q Citizen (USA)", "us", "09", 11) { AdvanceName = "USA", Side = 1 },
         new Nation("France", "Q Citizen (French)", "f", "09", 9)
         {
             AdvanceName = "France",
             Side = 0,
-            Powers = CivPowers.Colonialism | CivPowers.Militia | CivPowers.MedicalSchool | CivPowers.MiningGuild,
+            // The manual's French list: Maginot Line (walls and towers take more), Garde
+            // Républicaine (a destroyed building's guard may fight on), French Underground
+            // (citizens see far) and Crew (tank and aircraft crews survive) are the Franks'
+            // Buttressed Defenses, Garde Nationale, Watchmen and Crew under new names.
+            Powers = CivPowers.Colonialism | CivPowers.Militia | CivPowers.MedicalSchool | CivPowers.MiningGuild
+                | CivPowers.ButtressedDefenses | CivPowers.GardeNationale | CivPowers.Watchmen | CivPowers.Crew | CivPowers.Partisans,
         },
-        new Nation("Germany", "Q Citizen (German)", "g", "09", 7) { AdvanceName = "Germany", Side = 0 },
-        new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8) { AdvanceName = "Russia", Side = 1 },
+        new Nation("Germany", "Q Citizen (German)", "g", "09", 7)
+        {
+            AdvanceName = "Germany",
+            Side = 0,
+            // Enigma Machine: graphs of every player's army and economy at the Town Centre.
+            Powers = CivPowers.Enigma,
+        },
+        new Nation("Russia", "Q Citizen (Russia)", "r", "09", 8)
+        {
+            AdvanceName = "Russia",
+            Side = 1,
+            // Reissue Equipment: part of a lost unit's price comes back. Proletariat ("Russia
+            // starts with a large working class population"): the nation table gives Russia the
+            // same number as Korea's Kinship, so it gets the same two extra citizens.
+            Powers = CivPowers.ReissueEquipment,
+            ExtraCitizens = 2,
+        },
     };
 
     /// <summary>
@@ -123,6 +152,17 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
 
     /// <summary>Citizens a player of this nation starts with beyond everyone's (Korea's Kinship); the number is my guess.</summary>
     public int ExtraCitizens { get; init; }
+
+    /// <summary>
+    /// Food and stone a player of this nation starts with, in percent of everyone's. The manual's
+    /// Exchequer: "England begins with a cache of additional food and stone." The nation table
+    /// holds 1.5 and 2.5 for England and the United Kingdom where most nations have 1 and 1; that
+    /// these two numbers are the Exchequer's food and stone is my reading of that match.
+    /// </summary>
+    public int StartFoodPercent { get; init; } = 100;
+
+    /// <inheritdoc cref="StartFoodPercent"/>
+    public int StartStonePercent { get; init; } = 100;
 
     /// <summary>The last word of the advance that leads to this nation, for the modern ones.</summary>
     public string AdvanceName { get; init; } = string.Empty;

@@ -62,6 +62,9 @@ public sealed record Research(int Id, string Name, string? Icon, int Slot, Train
     /// <summary>For a technology or innovation, what it does; null for an advance to the next epoch.</summary>
     public ResearchEffect? Effect { get; init; }
 
+    /// <summary>For a technology that makes a class of units better: what gets better, by how much and for which of the game's unit groups.</summary>
+    public IReadOnlyList<ResearchBoost>? Boosts { get; init; }
+
     /// <summary>For an upgrade, the types that wait for it.</summary>
     public IReadOnlyList<int>? Unlocks { get; init; }
 }
@@ -107,6 +110,9 @@ public partial class TerrainView
     private readonly List<(char Kind, int TypeId)> _hudActions = new();
     private const string ReplantActionName = "ACTION - Replant Farms";
     private readonly Dictionary<int, List<Research>> _researchAt = new();
+
+    // The unit groups (rows of the game's unit set table) that the technologies on offer are for.
+    private readonly SortedSet<int> _boostScopes = new();
     private int _shownEpoch = -1;
 
     /// <summary>Lists the epoch advances a building type can research; set by the owner of the view.</summary>
@@ -399,10 +405,12 @@ public partial class TerrainView
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
+        _boostScopes.Clear();
         _wallSets.Clear();
         _wallSetOfGate.Clear();
         _shownEpoch = -1;
         _humanNation = null;
+        ResetEnigma();
         _humanAdvance = null;
         if (ProductionLookup is null || _resolveScenery is null)
         {
@@ -514,7 +522,14 @@ public partial class TerrainView
                         research.Id, research.Makers, research.FromEpoch, research.Effect is null ? research.FromEpoch + 1 : research.FromEpoch,
                         research.Cost.Wood, research.Cost.Stone, research.Cost.Food, research.Cost.Gold,
                         Math.Max(1, research.Cost.Milliseconds * SimWorld.TicksPerSecond / 1000),
-                        research.Conversions) { Effect = research.Effect, Unlocks = research.Unlocks });
+                        research.Conversions) { Effect = research.Effect, Unlocks = research.Unlocks, Boosts = research.Boosts });
+                    foreach (ResearchBoost boost in research.Boosts ?? Array.Empty<ResearchBoost>())
+                    {
+                        if (boost.Scope > 0)
+                        {
+                            _boostScopes.Add(boost.Scope);
+                        }
+                    }
                     if (research.Becomes is { } nation)
                     {
                         // Joining a new nation trades the old nation's powers for the new one's.
@@ -705,7 +720,23 @@ public partial class TerrainView
 
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
                 {
-                    world.DefineMiningCampType(item.TypeId);
+                    // The table gives the Mine Shaft 10 a payment (+416) and a work time for each unit
+                    // of gold (872 ms) and of stone (1250 ms), like a citizen's. Read as: it works at
+                    // that pace and pays ten at a time, so 10 gold every 8.7 s or 10 stone every 12.5 s.
+                    IReadOnlyList<float> pace = model.WorkMilliseconds;
+                    if (model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount) && pace.Count > 4 && pace[3] >= 1f && pace[4] >= 1f)
+                    {
+                        int lot = (int)model.YieldAmount;
+                        world.DefineMiningCampType(
+                            item.TypeId,
+                            lot,
+                            Math.Max(1, Mathf.RoundToInt(pace[3] * lot * SimWorld.TicksPerSecond / 1000f)),
+                            Math.Max(1, Mathf.RoundToInt(pace[4] * lot * SimWorld.TicksPerSecond / 1000f)));
+                    }
+                    else
+                    {
+                        world.DefineMiningCampType(item.TypeId);
+                    }
                 }
 
                 if (model.Name.Contains("Airport", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Carrier", StringComparison.OrdinalIgnoreCase))
@@ -728,8 +759,19 @@ public partial class TerrainView
 
                 if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
-                    // England's food warehouse: the game gives the amount, not how often; every 10 s is my guess.
-                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, IncomeIntervalSeconds * SimWorld.TicksPerSecond));
+                    // England's food warehouse: the table gives 10 a payment (+416) and one work time
+                    // (1430 ms a unit, in the third work slot). Read like the Mine Shaft: it works at
+                    // that pace and pays ten at a time, every 14.3 s. With no work time, every 10 s.
+                    float unitTime = 0f;
+                    foreach (float slot in model.WorkMilliseconds)
+                    {
+                        unitTime = slot >= 1f && float.IsFinite(slot) && unitTime < 1f ? slot : unitTime;
+                    }
+
+                    int every = unitTime >= 1f
+                        ? Math.Max(1, Mathf.RoundToInt(unitTime * (int)model.YieldAmount * SimWorld.TicksPerSecond / 1000f))
+                        : IncomeIntervalSeconds * SimWorld.TicksPerSecond;
+                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, every));
                 }
 
                 world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
@@ -781,6 +823,7 @@ public partial class TerrainView
 
         GD.Print($"Prerequisites: {gated} types wait for a building");
         DefineTableEffects(world, unitTypes);
+        DefineArsonFire(world);
         if (_handMade.Count > 0)
         {
             GD.Print($"Siege Craft: citizens make {string.Join(", ", _handMade.ConvertAll(id => _typeNames.GetValueOrDefault(id, id.ToString())))}");
@@ -1232,6 +1275,7 @@ public partial class TerrainView
         if (building)
         {
             AddGateButton(first, used);
+            AddEnigmaButtons(first, used);
         }
 
         if (building && IsOwnGranarySelected())
@@ -1261,6 +1305,12 @@ public partial class TerrainView
             {
                 // War Footing: what the player really pays for a building.
                 cost = new TrainCost(cost.Wood * share / 100, cost.Stone * share / 100, cost.Food * share / 100, cost.Gold * share / 100, cost.Milliseconds);
+            }
+            else if (trains && _world.GetTrainCost(_humanPlayer, item.TypeId) is var real && (real.Wood, real.Stone, real.Food, real.Gold) != (0, 0, 0, 0)
+                && (real.Wood, real.Stone, real.Food, real.Gold) != (cost.Wood, cost.Stone, cost.Food, cost.Gold))
+            {
+                // A cost-reduction innovation or Lorraine Iron: what the player really pays for a unit.
+                cost = new TrainCost(real.Wood, real.Stone, real.Food, real.Gold, cost.Milliseconds);
             }
 
             int slot = item.Slot > 0 ? item.Slot : 1;
@@ -1305,6 +1355,7 @@ public partial class TerrainView
         }
 
         AddPowerButtons(first, building, used);
+        AddAbilityButtons(first, used);
     }
 
     private void PressHudButton(int index)
@@ -1333,6 +1384,12 @@ public partial class TerrainView
             return;
         }
 
+        if (kind == 'y')
+        {
+            UseAbilityButton(typeId);
+            return;
+        }
+
         if (kind == 'g')
         {
             // Like placing a building: the gate follows the pointer, but only along a wall.
@@ -1351,6 +1408,12 @@ public partial class TerrainView
         if (kind == 'n')
         {
             OpenNationChoice(_selected[0]);
+            return;
+        }
+
+        if (kind == 'E')
+        {
+            PressEnigmaButton(typeId);
             return;
         }
 
@@ -1684,6 +1747,188 @@ public partial class TerrainView
         world.DefineFlagship(otherId, FlagshipShotDamage, FlagshipShotPower);
     }
 
+    /// <summary>
+    /// What a unit type does that others do not, from the object table and its row of the
+    /// special unit table: stunning and finishing blows, health won by fighting, a slowing bolt,
+    /// a shield, blows by Power, an axe that flies on, and who comes out when it is destroyed.
+    /// The manual says what each does; the tables give the numbers, and how each number is read
+    /// is noted here.
+    /// </summary>
+    private bool DefineUnitSpecials(SimWorld world, int type, SceneryModel model, SortedDictionary<int, SceneryModel> models)
+    {
+        var notes = new List<string>();
+        static int Percent(float share) => (int)Math.Round(Math.Clamp(share, 0f, 100f) * 100f);
+        static int Ticks(int milliseconds) => Math.Max(1, milliseconds * SimWorld.TicksPerSecond / 1000);
+        SpecialUnit? special = SpecialOf(model);
+        string row = special?.Name ?? string.Empty;
+        if (special is not null && row.Contains("Stunning Blow", StringComparison.OrdinalIgnoreCase) && special.EnterMilliseconds > 0)
+        {
+            // "All Korean spearmen may briefly stun cavalry units they attack": 0.5 read as the
+            // chance of each blow, 5000 as the milliseconds it lasts.
+            var cavalry = new List<int>();
+            foreach ((int other, SceneryModel otherModel) in models)
+            {
+                if (_unitSetTable is not null && _unitSetTable.Contains(CavalryUnitSet, otherModel.FamilyId, other))
+                {
+                    cavalry.Add(other);
+                }
+            }
+
+            world.DefineStunningBlow(type, Percent(special.Share), Ticks(special.EnterMilliseconds), cavalry);
+            notes.Add($"stun {Percent(special.Share)}% for {special.EnterMilliseconds} ms, {cavalry.Count} cavalry types");
+        }
+        else if (special is not null && row.Contains("Penetrating Shot", StringComparison.OrdinalIgnoreCase) && special.EnterMilliseconds > 0)
+        {
+            // The Crossbowman: "his regular attack fires a poisoned bolt that temporarily slows
+            // down enemy targets": to 0.5 of their speed for 10000 milliseconds.
+            world.DefineSlowingShot(type, Percent(special.Share), Ticks(special.EnterMilliseconds));
+            notes.Add($"slow to {Percent(special.Share)}% for {special.EnterMilliseconds} ms");
+        }
+        else if (special is not null && row.Contains("Engage", StringComparison.OrdinalIgnoreCase))
+        {
+            // The Longswordsman's raised shield: 0.9 of an arrow's harm kept off, 0.25 more from blows.
+            world.DefineShield(type, Percent(special.Share), Percent(special.Second));
+            notes.Add($"shield {Percent(special.Share)}% off shots, {Percent(special.Second)}% more from blows");
+        }
+        else if (special is not null && row.Contains("Commando", StringComparison.OrdinalIgnoreCase) && model.PowerMax > 0)
+        {
+            // "Their melee attack inflicts damage based on the amount of Power they have in
+            // reserve": 0.5 read as the share of a blow left with no Power at all.
+            world.DefineUnitPower(type, model.PowerMax, Fix64.FromFloatData(model.PowerRecharge));
+            world.DefinePowerBlow(type, Percent(special.Second));
+            notes.Add($"blow {Percent(special.Second)}% to 100% by Power");
+        }
+
+        if (special is not null && row.Contains("Swimming", StringComparison.OrdinalIgnoreCase) && special.Share > 0f && model.Speed > 0f)
+        {
+            // The SAS Operative "swims"; the Amphibious Tank "traverses both land and water". Both
+            // rows hold 0.6, read as the share of its speed a unit keeps in the water; the second
+            // number (1 for the man, 2 for the tank) is not used.
+            world.DefineSwimmer(type, Math.Clamp(Percent(special.Share), 1, 100));
+            notes.Add($"crosses water at {Percent(special.Share)}% of its speed");
+            if (_unitSetTable is not null && _unitSetTable.Contains(WaterFighterUnitSet, model.FamilyId, type))
+            {
+                // The set "Swimming units that can attack from water" holds the tank alone: the
+                // SAS Operative carries no weapon while it swims.
+                world.DefineWaterFighter(type);
+                notes.Add("fights from the water");
+            }
+        }
+
+        if (model.Speed > 0f && model.Attack > 0 && _unitSetTable is not null && _unitSetTable.Contains(ForestShyUnitSet, model.FamilyId, type))
+        {
+            // The set "Units That Cant Attack In Deep Forests": France's riflemen and gunners,
+            // who walk among the trees with the Partisans but cannot fire there.
+            world.DefineForestShy(type);
+            notes.Add("cannot fire from inside a forest");
+        }
+
+        bool soldier = model.Speed > 0f && !model.Flies && model.HitPoints > 0 && model.FamilyId != BuildingFamily && !_buildingFootprints.ContainsKey(type)
+            && !IsShipModel(model) && _unitSetTable is not null && _unitSetTable.Contains(HumanUnitSet, model.FamilyId, type);
+        if (soldier)
+        {
+            // People: the ones France's Partisans lets through forests ("All human units").
+            world.DefineHumanType(type);
+        }
+
+        if (soldier && model.CrossesCliffs)
+        {
+            // The object table marks the Commando and the Army Ranger like aircraft: ground that
+            // stops others does not stop them. "Commandos climb cliffs and cross forests"; the
+            // Ranger is "capable of scaling cliffs". The forests are from the manual alone.
+            bool forests = row.Contains("Commando", StringComparison.OrdinalIgnoreCase);
+            world.DefineGroundPass(type, forests ? GroundPass.Cliffs | GroundPass.Forests : GroundPass.Cliffs);
+            notes.Add(forests ? "climbs cliffs and crosses forests" : "climbs cliffs");
+        }
+
+        if (model.FinishingShare > 0f)
+        {
+            // The Koryo Hwarang: "able to kill an enemy in one blow if the enemy is below 50% health".
+            world.DefineFinishingBlow(type, Percent(model.FinishingShare));
+            notes.Add($"finish below {Percent(model.FinishingShare)}%");
+        }
+
+        if (model.LifeStealShare > 0f)
+        {
+            // The Twin-Sword Cavalryman: "gains health as he inflicts damage on enemies".
+            world.DefineLifeSteal(type, Percent(model.LifeStealShare));
+            notes.Add($"leech {Percent(model.LifeStealShare)}%");
+        }
+
+        if (model.ProjectileId > 0 && _resolveScenery?.Invoke(model.ProjectileId) is { } shot && SpecialOf(shot) is { } shotSpecial
+            && shotSpecial.Name.Contains("Axe Thrower", StringComparison.OrdinalIgnoreCase) && shotSpecial.Share > 0f)
+        {
+            // The Berserk: "thrown axes damage units behind the original target". 1.9 read as how
+            // far behind in tiles, 4 as how many more it can hit; the row's 8 is not used.
+            world.DefinePiercingShot(model.ProjectileId, Fix64.FromFloatData(shotSpecial.Share), Math.Max(1, shotSpecial.LeaveMilliseconds));
+            notes.Add($"axe flies on {shotSpecial.Share:0.##} tiles into {Math.Max(1, shotSpecial.LeaveMilliseconds)} more");
+        }
+
+        if (DefineExploderOf(world, type, model))
+        {
+            notes.Add($"blows up for {model.ExplosionDamage} within {model.ExplosionBlast:0.##} tiles");
+        }
+
+        if (model.SurvivorId > 0)
+        {
+            // A parachute stands for the soldier under it (French aircraft name their crew that way).
+            int survivor = model.SurvivorId;
+            if (_resolveScenery?.Invoke(survivor) is { SurvivorId: > 0 } parachute && parachute.Name.StartsWith("PROJ", StringComparison.OrdinalIgnoreCase))
+            {
+                survivor = parachute.SurvivorId;
+            }
+
+            bool building = _buildingFootprints.ContainsKey(type);
+            bool aircrew = special is not null && row.Contains("Crew", StringComparison.OrdinalIgnoreCase) && special.Count > 0;
+            if (models.ContainsKey(survivor) && !model.Name.StartsWith("PROJ", StringComparison.OrdinalIgnoreCase))
+            {
+                // Buildings: the Garde Nationale. Aircraft: the row's count of airmen and its 70,
+                // read as their chance in a hundred to get out. Tanks and horsemen: always.
+                world.DefineSurvivors(
+                    type,
+                    survivor,
+                    aircrew ? special!.Count : 1,
+                    building ? GuardEscapePercent : aircrew && special!.Share is > 0f and <= 100f ? (int)Math.Round(special.Share) : 100);
+                notes.Add($"survivors {(aircrew ? special!.Count : 1)} x {models[survivor].Name}");
+            }
+        }
+
+        if (notes.Count > 0)
+        {
+            _specialNotes[type] = string.Join("; ", notes);
+        }
+
+        return notes.Count > 0;
+    }
+
+    /// <summary>
+    /// A moving unit the object table gives a bomb of its own (+912: the Revolutionary, the Fire
+    /// Ox, the Thunder Boat) blows up with its first blow or from its Self Destruct button. The
+    /// blast is the bomb object's attack, radius, rim share and weapon class. Mines and booby
+    /// traps name a bomb there too; they are buildings and are left as they are.
+    /// </summary>
+    private bool DefineExploderOf(SimWorld world, int type, SceneryModel model)
+    {
+        if (model.ExplosionId <= 0 || model.ExplosionDamage <= 0 || model.ExplosionBlast <= 0f || model.Speed <= 0f
+            || model.FamilyId == BuildingFamily || _buildingFootprints.ContainsKey(type))
+        {
+            return false;
+        }
+
+        world.DefineExploder(
+            type,
+            model.ExplosionDamage,
+            Fix64.FromFloatData(model.ExplosionBlast),
+            (int)Math.Round(Math.Clamp(model.ExplosionEdgeShare, 0f, 1f) * 100f),
+            model.ExplosionWeaponClass,
+            model.ExplosionId);
+        return true;
+    }
+
+    /// <summary>What each type's special is, in a few words, for the check tools.</summary>
+    private readonly SortedDictionary<int, string> _specialNotes = new();
+
+
     private SpecialUnit? SpecialOf(SceneryModel model) =>
         model.SpecialUnitRow > 0 && _specialUnitTable is not null && _specialUnitTable.TryGetValue(model.SpecialUnitRow, out SpecialUnit? row) ? row : null;
 
@@ -1841,15 +2086,40 @@ public partial class TerrainView
     /// <summary>The ambulance's area effect in the table gives 15 hit points every 2 seconds; used when the effect tables are missing.</summary>
     private const int AmbulanceHealPerSecond = 8;
 
-    /// <summary>
-    /// Power and area effects from the game's tables, once every type of the match is known:
-    /// each caster's store of Power (object table +916, +168), and the healing and speed a
-    /// building or unit spreads around it (object table +764..+792 into the area effect table),
-    /// for the types its unit set names.
-    /// </summary>
     /// <summary>Unit set "Q All Units w/ no resource &amp; projectile 1": any unit reveals.</summary>
     private const int AnyUnitSet = 296;
 
+    /// <summary>
+    /// Percent less battle damage for each level of morale. The original keeps this number in
+    /// its program, not in its tables; 10 a level is a guess (20% beside a Sergeant or a house).
+    /// </summary>
+    private const int MoralePercentPerLevel = 10;
+
+    /// <summary>Unit set "Q Captureable Units": the siege and field weapons Capture Equipment takes.</summary>
+    private const int CapturableUnitSet = 196;
+
+    /// <summary>The unit set "Swimming units that can attack from water".</summary>
+    private const int WaterFighterUnitSet = 417;
+
+    /// <summary>The unit set "Units That Cant Attack In Deep Forests".</summary>
+    private const int ForestShyUnitSet = 450;
+
+    /// <summary>Unit set "Q All Cavalry": the units a Korean spearman's blow may stun.</summary>
+    private const int CavalryUnitSet = 317;
+
+    /// <summary>
+    /// Chance in a hundred that a French building's guard escapes it. The manual says "a
+    /// chance"; the nation power table's own number for it (100) reads like a certainty, so
+    /// this keeps the even chance the game had here before.
+    /// </summary>
+    private const int GuardEscapePercent = 50;
+
+    /// <summary>
+    /// Power and area effects from the game's tables, once every type of the match is known:
+    /// each caster's store of Power (object table +916, +168), and the healing, speed and morale
+    /// a building or unit spreads around it (object table +764..+792 into the area effect table),
+    /// for the types its unit set names.
+    /// </summary>
     private void DefineTableEffects(SimWorld world, HashSet<int> unitTypes)
     {
         var all = new SortedSet<int>(unitTypes);
@@ -1869,10 +2139,26 @@ public partial class TerrainView
         int healing = 0;
         int quickening = 0;
         int supplying = 0;
+        int heartening = 0;
         int stealthy = 0;
         int detecting = 0;
+        int takeable = 0;
+        int specials = 0;
+        _specialNotes.Clear();
         foreach ((int type, SceneryModel model) in models)
         {
+            if (_unitSetTable is not null && model.Speed > 0f && !_buildingFootprints.ContainsKey(type)
+                && _unitSetTable.Contains(CapturableUnitSet, model.FamilyId, type))
+            {
+                world.DefineCapturableType(type);
+                takeable++;
+            }
+
+            if (DefineUnitSpecials(world, type, model, models))
+            {
+                specials++;
+            }
+
             if (model.PowerMax > 0 && model.PowerRecharge > 0f)
             {
                 world.DefineUnitPower(type, model.PowerMax, Fix64.FromFloatData(model.PowerRecharge));
@@ -1923,7 +2209,8 @@ public partial class TerrainView
                     continue;
                 }
 
-                if (effect.Radius <= 0f || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed or AreaEffectKind.Resupply))
+                if (effect.Radius <= 0f || effect.Kind is not (AreaEffectKind.Heal or AreaEffectKind.Speed or AreaEffectKind.Resupply
+                    or AreaEffectKind.BuildingMorale or AreaEffectKind.UnitMorale))
                 {
                     continue;
                 }
@@ -1948,6 +2235,14 @@ public partial class TerrainView
                     world.DefineAreaSpeed(type, Mathf.RoundToInt(effect.Factor * 100f), radius, targets);
                     quickening++;
                 }
+                else if (effect.Kind is (AreaEffectKind.BuildingMorale or AreaEffectKind.UnitMorale) && effect.Level > 0)
+                {
+                    // "Gives morale to nearby units, who take less battle damage": the Sergeant, the
+                    // Drummer Boy, American houses. The table gives the strength in levels; how much
+                    // a level takes off is in the program, and MoralePercentPerLevel is a guess.
+                    world.DefineAreaMorale(type, effect.Level * MoralePercentPerLevel, radius, targets);
+                    heartening++;
+                }
                 else if (effect.Kind == AreaEffectKind.Resupply && effect.Amount > 0 && effect.IntervalMilliseconds > 0)
                 {
                     // English houses, the supply wagon and the ambulance: Power comes back faster near them.
@@ -1957,8 +2252,37 @@ public partial class TerrainView
             }
         }
 
-        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {stealthy} are stealthy, {detecting} detect");
+        GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {heartening} give morale, {stealthy} are stealthy, {detecting} detect, {takeable} can be captured, {specials} have a special of their own");
         DefineGarrisons(world, models);
+        DefineAbilities(world, models);
+        DefineBoostScopes(world, models);
+    }
+
+    /// <summary>
+    /// Tells the simulation which types each technology is for: the members of the unit group the
+    /// technology names ("Q Advanced Training Tech", "Q Assembly Line Tech", "Q All Flying Units").
+    /// </summary>
+    private void DefineBoostScopes(SimWorld world, SortedDictionary<int, SceneryModel> models)
+    {
+        if (_unitSetTable is null)
+        {
+            return;
+        }
+
+        foreach (int scope in _boostScopes)
+        {
+            var members = new List<int>();
+            foreach ((int type, SceneryModel model) in models)
+            {
+                if (_unitSetTable.Contains(scope, model.FamilyId, type))
+                {
+                    members.Add(type);
+                }
+            }
+
+            world.DefineBoostScope(scope, members);
+            GD.Print($"Technology group {scope}: {members.Count} types");
+        }
     }
 
     private static bool IsShipModel(SceneryModel model) =>

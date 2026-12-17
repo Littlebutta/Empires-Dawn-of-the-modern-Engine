@@ -55,7 +55,7 @@ public sealed partial class SimWorld
 
             if (_heldCells.TryGetValue(unit, out List<(int X, int Y)>? cells))
             {
-                Grid.OpenCells(cells);
+                OpenLand(cells);
                 _heldCells.Remove(unit);
             }
 
@@ -118,7 +118,7 @@ public sealed partial class SimWorld
             }
         }
 
-        _heldCells[unit] = Grid.BlockCells(cells);
+        _heldCells[unit] = BlockLand(cells);
         StepAside(unit, cellX - halfWidth, cellY - halfDepth, (2 * halfWidth) + 1, (2 * halfDepth) + 1);
         for (int site = 0; site < _siteBuilding.Count; site++)
         {

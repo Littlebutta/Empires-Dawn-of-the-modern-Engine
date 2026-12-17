@@ -270,6 +270,9 @@ public sealed partial class SimWorld
         _windupTicks[unit] = Math.Max(0, type.Stats.AttackWindupTicks);
         _projectileSpeed[unit] = Fix64.Max(Fix64.Zero, type.Stats.ProjectileSpeedPerTick);
         _projectileType[unit] = type.Stats.ProjectileType;
+
+        // What its player's researches add goes with the unit into its other mode.
+        ApplyInnovation(unit);
         OnModeChanged(unit, to);
     }
 
@@ -362,7 +365,7 @@ public sealed partial class SimWorld
                 _waypointIndex[unit] = 0;
             }
 
-            if (_target[unit] < 0 && !IsMoving(unit) && away > ArriveReach && (Tick + unit) % AcquireIntervalTicks == 0)
+            if (_target[unit] < 0 && !IsMoving(unit) && !_casts.ContainsKey(unit) && away > ArriveReach && (Tick + unit) % AcquireIntervalTicks == 0)
             {
                 TryPathTo(unit, spot.X.FloorToInt(), spot.Y.FloorToInt());
             }
@@ -409,7 +412,7 @@ public sealed partial class SimWorld
     /// only on an attack-move; marching units do even on the move.
     /// </summary>
     private bool MayAcquire(int unit) =>
-        GetStance(unit) != UnitStance.Scout && (GetStance(unit) != UnitStance.Passive || _marchTo.ContainsKey(unit)) && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
+        GetStance(unit) != UnitStance.Scout && (GetStance(unit) != UnitStance.Passive || _marchTo.ContainsKey(unit)) && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit)) && !IsUnarmedHere(unit);
 
     private void MixStanceState(Action<long> mix)
     {
@@ -447,6 +450,14 @@ public sealed partial class SimWorld
 
         mix(_hastened.Count);
         foreach ((int unit, (int until, int percent)) in _hastened)
+        {
+            mix(unit);
+            mix(until);
+            mix(percent);
+        }
+
+        mix(_heartened.Count);
+        foreach ((int unit, (int until, int percent)) in _heartened)
         {
             mix(unit);
             mix(until);

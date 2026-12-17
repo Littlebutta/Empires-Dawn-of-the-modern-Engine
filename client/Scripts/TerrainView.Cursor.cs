@@ -95,6 +95,11 @@ public partial class TerrainView
             return "cur_xpointerbuild";
         }
 
+        if (_aimingAbility != 0)
+        {
+            return "cur_xpointercalamity";
+        }
+
         if (_aimingPower is { } aiming)
         {
             // A power that goes where the player clicks: the game's own pointer for it.

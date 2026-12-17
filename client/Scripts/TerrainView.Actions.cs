@@ -18,8 +18,41 @@ public partial class TerrainView
     private const string StopActionName = "ACTION - Stop";
     private const string AttackMoveActionName = "ACTION - Attack Move";
     private const string PatrolActionName = "ACTION - Patrol";
+    private const string AttackGroundActionName = "ACTION - Attack Ground";
+    private const string EngageActionName = "ACTION - Toggle Engage Mode (All Civs)";
     private const string ExploreActionName = "ACTION - Explore";
+    private const string SelfDestructActionName = "ACTION - Self Destruct";
+    private const string TributeActionName = "ACTION - Unit Tribute";
+    private const string CitizenTributeActionName = "ACTION - Unit Tribute - Villager";
     private const string BehaviourActionName = "ACTION - Set Unit Behavior";
+    private const string FormationActionName = "ACTION - Set Formation";
+
+    /// <summary>True while the formation buttons are open (after Set Formation was pressed).</summary>
+    private bool _formationOpen;
+
+    /// <summary>The formation buttons of the bar (form 11), with their up and down pictures, tips and names.</summary>
+    private static readonly (Formation Formation, string Control, string Up, string Down, int Tip, int Name)[] FormationButtons =
+    {
+        (Formation.ShortLine, "SRM Formation Short Line", "act_xshort_up", "act_xshort_down", 19501, 31005),
+        (Formation.LongLine, "SRM Formation Long Line", "act_xlong_up", "act_xlong_down", 19502, 31006),
+        (Formation.LooseLine, "SRM Formation Loose Line", "act_xloose_up", "act_xloose_down", 19503, 31007),
+        (Formation.StaggeredLine, "SRM Formation Staggered Line", "act_xstaggered_up", "act_xstaggered_down", 19504, 31008),
+        (Formation.DeepWedge, "SRM Formation Deep Wedge", "act_xdeepwedge_up", "act_xdeepwedge_down", 19505, 31009),
+        (Formation.ShallowWedge, "SRM Formation Shallow Wedge", "act_xshallowwedge_up", "act_xshallowwedge_down", 19506, 31010),
+        (Formation.InwardCircle, "SRM Formation Inward Circle", "act_xcirclein_up", "act_xcirclein_down", 19507, 31011),
+        (Formation.OutwardCircle, "SRM Formation Outward Circle", "act_xcircleout_up", "act_xcircleout_down", 19508, 31012),
+    };
+
+    /// <summary>The selected soldiers that can keep a formation: those that move on land or water under their own power.</summary>
+    private int[] SelectedFormers()
+    {
+        if (_world is null)
+        {
+            return Array.Empty<int>();
+        }
+
+        return Array.FindAll(SelectedFighters(), id => _world.MayKeepFormation(id));
+    }
 
     /// <summary>True while the behaviour buttons are open (after Set Unit Behavior was pressed).</summary>
     private bool _behaviourOpen;
@@ -79,8 +112,90 @@ public partial class TerrainView
         return fighters.Length > 0 ? fighters : SelectedBoats();
     }
 
-    /// <summary>Adds the action buttons (the game's 3 by 3 action grid) when soldiers are selected.</summary>
+    /// <summary>The selected units the human player could hand to an ally.</summary>
+    private int[] SelectedGivable()
+    {
+        var units = new List<int>();
+        if (_world is not null && _humanPlayer > SimWorld.NeutralPlayer)
+        {
+            foreach (int id in _selected)
+            {
+                if (_world.MayGive(id, _humanPlayer))
+                {
+                    units.Add(id);
+                }
+            }
+        }
+
+        return units.ToArray();
+    }
+
+    /// <summary>The human player's allies still in the match, at most as many as the action grid has places beside Cancel.</summary>
+    private int[] TributeAllies()
+    {
+        var allies = new List<int>();
+        if (_world is not null && _humanPlayer > SimWorld.NeutralPlayer)
+        {
+            for (int player = 1; player < _objects.Players.Count && allies.Count < 8; player++)
+            {
+                if (player != _humanPlayer && _world.AreAllies(_humanPlayer, player) && _world.AreAllies(player, _humanPlayer)
+                    && !_world.IsDefeated(player) && !_world.IsHerdPlayer(player))
+                {
+                    allies.Add(player);
+                }
+            }
+        }
+
+        return allies.ToArray();
+    }
+
+    /// <summary>
+    /// The action grid of the selected units. With Unit Tribute pressed it shows the allies to
+    /// choose from instead ("click the Unit Tribute button and then select the player to give
+    /// them to"); otherwise the orders, and Unit Tribute itself when there is an ally to give to.
+    /// </summary>
     private void AddUnitActionButtons()
+    {
+        if (_world is null)
+        {
+            return;
+        }
+
+        int[] givable = SelectedGivable();
+        int[] allies = givable.Length > 0 ? TributeAllies() : Array.Empty<int>();
+        if (allies.Length == 0)
+        {
+            _tributeOpen = false;
+        }
+
+        if (_tributeOpen)
+        {
+            _orderMode = null;
+            _behaviourOpen = false;
+            _formationOpen = false;
+            for (int place = 0; place < allies.Length; place++)
+            {
+                string name = NameOfPlayer(allies[place]);
+                AddActionButton(place + 1, 'T', allies[place], TributeActionName, $"Give the selected units to {name}", 24088, -1f);
+                _hudButtons[^1] = _hudButtons[^1] with { Name = name };
+            }
+
+            AddActionButton(9, 'T', 0, StopActionName, "Cancel", 0, -1f);
+            return;
+        }
+
+        AddOrderButtons();
+        if (allies.Length > 0 && !_behaviourOpen && !_formationOpen)
+        {
+            AddActionButton(9, 'T', -1, SelectedFighters().Length > 0 ? TributeActionName : CitizenTributeActionName, GameText(6041, "Unit Tribute"), 24088, -1f);
+        }
+    }
+
+    /// <summary>True while the allies to give units to are shown (after Unit Tribute was pressed).</summary>
+    private bool _tributeOpen;
+
+    /// <summary>Adds the order buttons (the game's 3 by 3 action grid) when soldiers are selected.</summary>
+    private void AddOrderButtons()
     {
         if (_world is null)
         {
@@ -92,6 +207,7 @@ public partial class TerrainView
         {
             _orderMode = null;
             _behaviourOpen = false;
+            _formationOpen = false;
             if (SelectedBoats().Length > 0)
             {
                 // Fishing boats: Stop and Explore, as the game gives its boats.
@@ -103,9 +219,21 @@ public partial class TerrainView
         }
 
         AddActionButton(1, 'x', (int)CommandType.Stop, StopActionName, GameText(6004, "Stop"), 24079, -1f);
-        AddActionButton(2, 'o', (int)CommandType.AttackMove, AttackMoveActionName, GameText(7494, "Attack-Move"), 24081, _orderMode == CommandType.AttackMove ? 1f : -1f);
+        AddActionButton(2, 'o', (int)CommandType.AttackMove, AttackMoveActionName, GameText(7494, "Attack-Move"), 24275, _orderMode == CommandType.AttackMove ? 1f : -1f);
         AddActionButton(3, 'o', (int)CommandType.Patrol, PatrolActionName, GameText(6019, "Patrol"), 24077, _orderMode == CommandType.Patrol ? 1f : -1f);
         AddActionButton(4, 'e', (int)CommandType.Explore, ExploreActionName, GameText(6024, "Explore"), 24076, -1f);
+
+        // Attack Ground, for weapons whose shot bursts: "Order selected units to attack a point on the map."
+        if (Array.Exists(fighters, id => _world.CanAttackGround(id)))
+        {
+            AddActionButton(6, 'o', (int)CommandType.AttackGround, AttackGroundActionName, GameText(6007, "Attack Ground"), 24081, _orderMode == CommandType.AttackGround ? 1f : -1f);
+        }
+
+        // Self Destruct, for the walking bombs: "Explode to cause damage to surrounding enemies."
+        if (Array.Exists(fighters, id => _world.IsExploder(id)))
+        {
+            AddActionButton(Array.Exists(fighters, id => _world.CanAttackGround(id)) ? 8 : 6, 'X', (int)CommandType.SelfDestruct, SelfDestructActionName, GameText(6029, "Self Destruct"), 24096, -1f);
+        }
 
         // Change Mode, named and pictured after what the unit becomes.
         int changer = Array.FindIndex(fighters, id => _world.GetOtherMode(_world.GetTypeId(id)) >= 0);
@@ -120,6 +248,15 @@ public partial class TerrainView
             AddActionButton(5, 'c', (int)CommandType.ChangeMode, action, label, 0, -1f);
         }
 
+        // The Longswordsman's shield ("Toggle Engage Mode"): up against arrows, down against blades.
+        int[] shields = Array.FindAll(fighters, id => _world.HasShield(id));
+        if (changer < 0 && shields.Length > 0)
+        {
+            bool allUp = Array.TrueForAll(shields, id => _world.IsShieldUp(id));
+            AddActionButton(5, 'G', allUp ? 0 : 1, EngageActionName, allUp ? GameText(7487, "Lower Shield") : GameText(7488, "Raise Shield"), 24099, allUp ? 1f : -1f);
+        }
+
+        AddFormationButtons(Array.Exists(fighters, id => _world.IsExploder(id)) && Array.Exists(fighters, id => _world.CanAttackGround(id)));
         UnitStance current = _world.GetStance(fighters[0]);
         if (!_behaviourOpen)
         {
@@ -141,6 +278,49 @@ public partial class TerrainView
                 Help = ExpandStrings(GameText(help, string.Empty)),
             });
             _hudActions.Add(('s', (int)stance));
+        }
+    }
+
+    /// <summary>
+    /// Set Formation ("Choose the formation you want the selected units to line up in") and,
+    /// once it is pressed, the eight formation buttons in their row over the action grid. The
+    /// formation in force shows pressed; pressing it again takes it off.
+    /// </summary>
+    private void AddFormationButtons(bool placeTaken)
+    {
+        int[] formers = SelectedFormers();
+        if (_world is null || formers.Length == 0 || placeTaken)
+        {
+            _formationOpen = false;
+            return;
+        }
+
+        Formation current = _world.GetFormation(formers[0]);
+        int shown = Array.FindIndex(FormationButtons, entry => entry.Formation == current);
+        if (!_behaviourOpen)
+        {
+            AddActionButton(8, 'f', -1, FormationActionName, GameText(6031, "Set Formation"), 24080, _formationOpen ? 1f : -1f);
+            if (shown >= 0)
+            {
+                // Closed, the button shows the formation in force.
+                _hudButtons[^1] = _hudButtons[^1] with { Icon = FormationButtons[shown].Up };
+            }
+        }
+
+        if (!_formationOpen)
+        {
+            return;
+        }
+
+        foreach ((Formation formation, string control, string up, string down, int tip, int name) in FormationButtons)
+        {
+            string label = PlainGameText(name, formation.ToString());
+            _hudButtons.Add(new HudButton(0, formation == current ? down : up, label, label, true, 0)
+            {
+                Control = control,
+                Help = ExpandStrings(GameText(tip, string.Empty)),
+            });
+            _hudActions.Add(('f', (int)formation));
         }
     }
 
@@ -296,7 +476,59 @@ public partial class TerrainView
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.ChangeMode, changing, FixVector2.Zero));
                 PlayOrderSound();
                 return true;
+            case 'T':
+                _orderMode = null;
+                if (value < 0)
+                {
+                    _tributeOpen = true;
+                    Sounds?.Play("game-select building");
+                    return true;
+                }
+
+                _tributeOpen = false;
+                if (value > 0)
+                {
+                    int[] given = SelectedGivable();
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.GiveUnits, given, FixVector2.Zero, value));
+                    _selected.RemoveAll(id => Array.IndexOf(given, id) >= 0);
+                    PlayOrderSound();
+                }
+                else
+                {
+                    Sounds?.Play("game-select building");
+                }
+
+                return true;
+            case 'X':
+                _orderMode = null;
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.SelfDestruct, Array.FindAll(fighters, id => _world.IsExploder(id)), FixVector2.Zero));
+                return true;
+            case 'G':
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Shield, Array.FindAll(fighters, id => _world.HasShield(id)), FixVector2.Zero, value));
+                PlayOrderSound();
+                return true;
+            case 'f':
+                _orderMode = null;
+                if (value < 0)
+                {
+                    _formationOpen = !_formationOpen;
+                    Sounds?.Play("game-select building");
+                    return true;
+                }
+
+                _formationOpen = false;
+                int[] formers = SelectedFormers();
+                if (formers.Length > 0)
+                {
+                    // The formation in force, pressed again, is taken off.
+                    int wanted = _world.GetFormation(formers[0]) == (Formation)value ? (int)Formation.None : value;
+                    Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.SetFormation, formers, FixVector2.Zero, wanted));
+                    PlayOrderSound();
+                }
+
+                return true;
             case 'h':
+                _formationOpen = false;
                 _behaviourOpen = true;
                 Sounds?.Play("game-select building");
                 return true;

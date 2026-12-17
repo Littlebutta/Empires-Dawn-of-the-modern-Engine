@@ -18,7 +18,7 @@ public partial class TerrainView
     private const string TrainerName = "Town Center";
     private const int BuildingHitPoints = 1500;
 
-    /// <summary>Seconds between payments from a building that makes resources by itself (a guess; the game data gives only the amount).</summary>
+    /// <summary>Seconds between payments from a building that makes resources by itself, when the table gives it no work time.</summary>
     private const int IncomeIntervalSeconds = 10;
     private const float BuildingRadius = 2f;
     private const int MaxTrainedUnits = 1000;

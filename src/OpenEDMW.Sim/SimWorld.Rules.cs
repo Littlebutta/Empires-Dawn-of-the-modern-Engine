@@ -446,7 +446,20 @@ public sealed partial class SimWorld
 
     /// <summary>True when a site can take the unit as one more gatherer (or already has it).</summary>
     private bool SiteHasRoom(int node, int unit) =>
-        _nodeLimit[node] > 0 || node >= _siteCounts.Length || WorksAt(unit, node) || _siteCounts[node] < GatherersPerSite;
+        _nodeLimit[node] > 0 || node >= _siteCounts.Length || WorksAt(unit, node) || _siteCounts[node] < GatherersAllowedAt(node, _owner[unit]);
+
+    /// <summary>
+    /// Miners the Mining Guild lets work one gold or stone mine: "The French can assign more
+    /// miners to a single mine than other civilizations." The nation power table's row for it
+    /// ("Advanced Mining") holds an 8, read here as that number against everyone's six.
+    /// </summary>
+    public const int MiningGuildMiners = 8;
+
+    /// <summary>How many of a player's gatherers one site takes at a time.</summary>
+    public int GatherersAllowedAt(int node, int player) =>
+        (uint)node < (uint)_nodeKind.Count && (ResourceKind)_nodeKind[node] is ResourceKind.Gold or ResourceKind.Stone && HasPower(player, CivPowers.MiningGuild)
+            ? Math.Max(GatherersPerSite, MiningGuildMiners)
+            : GatherersPerSite;
 
     /// <summary>Keeps the count right when a unit is sent to a site within a tick.</summary>
     private void NoteSiteJoined(int unit, int node)

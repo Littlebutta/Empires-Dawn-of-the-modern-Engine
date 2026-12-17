@@ -67,6 +67,22 @@ public sealed partial class SimWorld
     /// <summary>Marks a building type as a mining camp, for Welsh Mining Camps.</summary>
     public void DefineMiningCampType(int typeId) => _miningCampTypes.Add(typeId);
 
+    /// <summary>
+    /// Marks a building type as a mining camp that pays <paramref name="amount"/> at a time:
+    /// gold every <paramref name="goldEveryTicks"/> and stone every <paramref name="stoneEveryTicks"/>
+    /// (the object table's payment and its work times for gold and stone).
+    /// </summary>
+    public void DefineMiningCampType(int typeId, int amount, int goldEveryTicks, int stoneEveryTicks)
+    {
+        _miningCampTypes.Add(typeId);
+        if (amount > 0 && goldEveryTicks > 0 && stoneEveryTicks > 0)
+        {
+            _miningCampRates[typeId] = (amount, goldEveryTicks, stoneEveryTicks);
+        }
+    }
+
+    private readonly SortedDictionary<int, (int Amount, int GoldEvery, int StoneEvery)> _miningCampRates = new();
+
     /// <summary>Ticks until an ability can be used again; 0 when ready.</summary>
     public int GetPowerRest(int player, PowerKind power) =>
         Math.Max(0, (_powerReadyAt.TryGetValue((player, (int)power), out int ready) ? ready : 0) - Tick);
@@ -205,6 +221,7 @@ public sealed partial class SimWorld
     /// <summary>A unit's step this tick: slowed by rages, tiredness and monsoons, quickened by Martial Arts.</summary>
     private Fix64 PowerStep(int unit, Fix64 step)
     {
+        step = AbilityStep(unit, step);
         if (IsDrilled(unit))
         {
             step = step * Fix64.FromRatio(13, 10);
@@ -230,13 +247,44 @@ public sealed partial class SimWorld
     /// <summary>How many ticks of rest after a blow pass this tick: two under Martial Arts, now and then none when tired.</summary>
     private int CooldownStep(int unit)
     {
+        int haste = AbilityHaste(unit);
         if (IsDrilled(unit))
         {
-            return 2;
+            return 2 + haste;
         }
 
-        return IsTired(unit) && Tick % 4 == 0 ? 0 : 1;
+        return (IsTired(unit) && Tick % 4 == 0 ? 0 : 1) + haste;
     }
+
+    /// <summary>
+    /// Tiles of sight each worker inside adds to a Frankish or French town centre: "Workers
+    /// inside Town Centres provide the building with an extended line of sight." The manual gives
+    /// the rule and no number; half a tile a worker is my guess.
+    /// </summary>
+    public static readonly Fix64 WatchmenSightPerWorker = Fix64.FromRatio(1, 2);
+
+    /// <summary>What the workers sheltering in a town centre add to how far it sees (Watchmen, French Underground).</summary>
+    private Fix64 WatchmenSight(int unit)
+    {
+        if (_landedAt.Count == 0 || !_buildingTypes.ContainsKey(_typeId[unit]) || !HasPower(_owner[unit], CivPowers.Watchmen) || !IsTownCentre(unit))
+        {
+            return Fix64.Zero;
+        }
+
+        int inside = 0;
+        foreach ((int other, int at) in _landedAt)
+        {
+            if (at == unit && _alive[other] && _carryCapacity[other] > 0)
+            {
+                inside++;
+            }
+        }
+
+        return WatchmenSightPerWorker * Fix64.FromInt(inside);
+    }
+
+    /// <summary>How far a unit sees now, in tiles: its own view, less by night or in a smokescreen, more for a town centre with watchmen inside.</summary>
+    public Fix64 GetSight(int unitId) => IsAlive(unitId) ? SightOf(unitId) : Fix64.Zero;
 
     /// <summary>How far a unit sees (the table already gives Frankish citizens their Watchmen view).</summary>
     private Fix64 SightOf(int unit)
@@ -248,13 +296,20 @@ public sealed partial class SimWorld
             return Fix64.Zero;
         }
 
-        Fix64 sight = _sightRange[unit];
+        Fix64 sight = _sightRange[unit] + WatchmenSight(unit);
+        int farther = GetBoost(_owner[unit], BoostKind.Sight, _typeId[unit]);
+        if (farther > 0)
+        {
+            sight = sight * Fix64.FromRatio(100 + farther, 100);
+        }
+
         if (IsNight)
         {
             // Everyone sees a tenth less by night.
             sight = sight * NightSightFactor;
         }
 
+        sight = AbilitySight(unit, sight);
         return IsInDarkness(_owner[unit]) ? sight / Fix64.FromInt(2) : sight;
     }
 
@@ -266,7 +321,7 @@ public sealed partial class SimWorld
     private void StepPowers()
     {
         StepMorePowers();
-        if (_civPowers.Count == 0)
+        if (_civPowers.Count == 0 && _miningCampTypes.Count == 0)
         {
             return;
         }
@@ -280,7 +335,7 @@ public sealed partial class SimWorld
 
             int owner = _owner[unit];
             CivPowers powers = GetCivPowers(owner);
-            if (powers == CivPowers.None)
+            if (powers == CivPowers.None && !_miningCampTypes.Contains(_typeId[unit]))
             {
                 continue;
             }
@@ -304,13 +359,33 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            if (building && (powers & CivPowers.WelshMiningCamps) != 0 && _miningCampTypes.Contains(_typeId[unit]) && (Tick + 1) % MiningCampEvery == 0)
+            // A mine shaft works for whoever owns one: only the citizens the game's table allows can
+            // build it (England's, and the United Kingdom's own kind), and it stays at work when
+            // England becomes another nation.
+            if (building && _miningCampTypes.Contains(_typeId[unit]))
             {
-                MineBeneath(unit);
+                if (_miningCampRates.TryGetValue(_typeId[unit], out (int Amount, int GoldEvery, int StoneEvery) rate))
+                {
+                    // The camp works the mine it stands on: at the gold pace on gold, at the stone pace on stone.
+                    int node = MineOf(unit);
+                    int every = node >= 0 && (ResourceKind)_nodeKind[node] == ResourceKind.Gold
+                        ? Math.Max(1, rate.GoldEvery * 100 / (100 + GetBoost(owner, BoostKind.CampGold, _typeId[unit])))
+                        : rate.StoneEvery;
+                    if (node >= 0 && (Tick + 1) % every == 0)
+                    {
+                        TakeFromMine(unit, node, rate.Amount);
+                    }
+                }
+                else if ((Tick + 1) % MiningCampEvery == 0)
+                {
+                    MineBeneath(unit);
+                }
+
                 continue;
             }
 
-            if (!building && (powers & CivPowers.MedicalSchool) != 0 && (Tick + unit) % MedicalHealEvery == 0
+            if (!building && (powers & CivPowers.MedicalSchool) != 0
+                && (Tick + unit) % Math.Max(1, MedicalHealEvery * 100 / (100 + GetBoost(owner, BoostKind.SelfHeal, _typeId[unit]))) == 0
                 && _hitPoints[unit] < _maxHitPoints[unit] && !IsMoving(unit) && _target[unit] < 0 && _gatherPhase[unit] == GatherIdle && _buildJob[unit] < 0)
             {
                 _hitPoints[unit]++;
@@ -335,6 +410,27 @@ public sealed partial class SimWorld
     /// <summary>A Welsh mining camp takes gold or stone from the mine under or beside it.</summary>
     private void MineBeneath(int camp)
     {
+        int found = MineOf(camp);
+        if (found >= 0)
+        {
+            TakeFromMine(camp, found, MiningCampAmount);
+        }
+    }
+
+    private void TakeFromMine(int camp, int node, int most)
+    {
+        int amount = Math.Min(_nodeAmount[node], most);
+        _nodeAmount[node] -= amount;
+        AddToStockpile(_owner[camp], (ResourceKind)_nodeKind[node], amount);
+        if (amount > 0 && _nodeAmount[node] == 0)
+        {
+            OnNodeEmptied(node);
+        }
+    }
+
+    /// <summary>The nearest gold or stone mine with something left under or beside a camp; -1 for none.</summary>
+    private int MineOf(int camp)
+    {
         int found = -1;
         Fix64 best = (MiningCampReach + _radius[camp]) * (MiningCampReach + _radius[camp]);
         for (int node = 0; node < _nodeKind.Count; node++)
@@ -355,20 +451,14 @@ public sealed partial class SimWorld
             }
         }
 
-        if (found < 0)
-        {
-            return;
-        }
-
-        int amount = Math.Min(_nodeAmount[found], MiningCampAmount);
-        _nodeAmount[found] -= amount;
-        AddToStockpile(_owner[camp], (ResourceKind)_nodeKind[found], amount);
+        return found;
     }
 
-    /// <summary>What follows a death: Bondservants and the Garde Nationale.</summary>
+    /// <summary>What follows a death: Bondservants, Reissue Equipment, crews and the Garde Nationale.</summary>
     private void OnKilled(int unit)
     {
-        ReleaseWallCells(unit);
+        ReleaseHeldCells(unit);
+        RememberFallen(unit);
         OnWonderOwnerLost(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];
@@ -383,7 +473,9 @@ public sealed partial class SimWorld
             }
         }
 
-        if (_buildingTypes.ContainsKey(_typeId[unit]) && _buildLeft[unit] == 0 && HasPower(victimOwner, CivPowers.GardeNationale) && (unit + Tick) % 2 == 0)
+        ReissueEquipment(unit, victimOwner);
+        if (!SpawnSurvivors(unit, victimOwner) && _survivorTypes.Count == 0
+            && _buildingTypes.ContainsKey(_typeId[unit]) && _buildLeft[unit] == 0 && HasPower(victimOwner, CivPowers.GardeNationale) && (unit + Tick) % 2 == 0)
         {
             UnitType? cheapest = null;
             int cheapestPrice = int.MaxValue;

@@ -56,7 +56,7 @@ public sealed partial class SimWorld
 
         if (_heldCells.Remove(site, out List<(int X, int Y)>? cells))
         {
-            Grid.OpenCells(cells);
+            OpenLand(cells);
         }
 
         _radius[site] = Fix64.Zero;
@@ -143,7 +143,7 @@ public sealed partial class SimWorld
     /// <summary>What one peasant pays to join the militia.</summary>
     public TrainPrice MilitiaPrice(int player) =>
         MilitiaTypeFor(player) is not null
-            ? new TrainPrice(0, 0, MilitiaFood, MilitiaGold)
+            ? new TrainPrice(0, 0, MilitiaFood * GetBoost(player, BoostKind.MilitiaPrice, -1) / 100, MilitiaGold * GetBoost(player, BoostKind.MilitiaPrice, -1) / 100)
             : default;
 
     /// <summary>Uses the powers added here; false when the power is not one of them.</summary>

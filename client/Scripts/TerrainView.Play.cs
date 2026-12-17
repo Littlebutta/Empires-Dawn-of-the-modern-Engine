@@ -380,6 +380,8 @@ public partial class TerrainView
             ProfileEnd("RunComputerPlayers");
             ProfileStart();
             StepTechTest();
+            StepEnigma();
+            StepEnigmaTest();
             ProfileEnd("StepTechTest");
             ProfileStart();
             StepWallTest();
@@ -459,6 +461,7 @@ public partial class TerrainView
         ProfileEnd("StepFlashes");
         ProfileStart();
         ShowProjects();
+        ShowAbilities();
         StepEffects((float)gameDelta);
         ProfileEnd("StepEffects");
         ProfileStart();
@@ -624,8 +627,10 @@ public partial class TerrainView
 
             _world.SetEpoch(player, FirstEpoch);
             _world.AddToStockpile(player, ResourceKind.Wood, StartingWood);
-            _world.AddToStockpile(player, ResourceKind.Food, StartingFood);
-            _world.AddToStockpile(player, ResourceKind.Stone, StartingStone);
+            // The Exchequer: England starts with more food and stone than the others.
+            Nation? starts = PlayerNations is not null && PlayerNations.TryGetValue(player, out Nation? chosen) ? chosen : null;
+            _world.AddToStockpile(player, ResourceKind.Food, StartingFood * (starts?.StartFoodPercent ?? 100) / 100);
+            _world.AddToStockpile(player, ResourceKind.Stone, StartingStone * (starts?.StartStonePercent ?? 100) / 100);
             _world.AddToStockpile(player, ResourceKind.Gold, StartingGold);
             if (PlayerPowers is not null && PlayerPowers.TryGetValue(player, out CivPowers powers))
             {
@@ -690,6 +695,11 @@ public partial class TerrainView
         ScenarioTerrain terrain = _terrain;
         int size = terrain.GridSize;
         var walkable = new bool[size * size];
+        // The same ground for those who cross what stops others: with the cliff faces, with the
+        // forests, and with both (the Commando, the Army Ranger, France's Partisans).
+        var withCliffs = new bool[size * size];
+        var withForests = new bool[size * size];
+        var withBoth = new bool[size * size];
         var groundSpeed = new int[size * size];
         Array.Fill(groundSpeed, NavGrid.FullSpeed);
         for (int row = 0; row < size - 1; row++)
@@ -697,8 +707,12 @@ public partial class TerrainView
             for (int column = 0; column < size - 1; column++)
             {
                 bool land = IsLandCell(terrain, column, row);
+                bool climbable = land || IsLandCell(terrain, column, row, cliffsToo: true);
                 walkable[(row * size) + column] = land;
-                if (land)
+                withForests[(row * size) + column] = land;
+                withCliffs[(row * size) + column] = climbable;
+                withBoth[(row * size) + column] = climbable;
+                if (climbable)
                 {
                     // Steeper ground is slower to cross, as in the original game.
                     groundSpeed[(row * size) + column] = NavGrid.SpeedForSlope(
@@ -725,9 +739,16 @@ public partial class TerrainView
                 continue;
             }
 
+            bool tree = group.Model.FamilyId == TreeFamily;
             foreach (ScenarioObject item in group.Items)
             {
                 BlockFootprint(walkable, size, group, item);
+                BlockFootprint(withCliffs, size, group, item);
+                if (!tree)
+                {
+                    BlockFootprint(withForests, size, group, item);
+                    BlockFootprint(withBoth, size, group, item);
+                }
             }
         }
 
@@ -744,10 +765,27 @@ public partial class TerrainView
             }
 
             _world = new SimWorld(new NavGrid(cells, cells, wrappedWalkable, wrappedSpeed, wraps: true));
+            NavGrid Wrapped(bool[] open)
+            {
+                var wrapped = new bool[cells * cells];
+                for (int row = 0; row < cells; row++)
+                {
+                    Array.Copy(open, row * size, wrapped, row * cells, cells);
+                }
+
+                return new NavGrid(cells, cells, wrapped, wrappedSpeed, wraps: true);
+            }
+
+            _world.SetRoughGrid(GroundPass.Cliffs, Wrapped(withCliffs));
+            _world.SetRoughGrid(GroundPass.Forests, Wrapped(withForests));
+            _world.SetRoughGrid(GroundPass.Cliffs | GroundPass.Forests, Wrapped(withBoth));
         }
         else
         {
             _world = new SimWorld(new NavGrid(size, size, walkable, groundSpeed));
+            _world.SetRoughGrid(GroundPass.Cliffs, new NavGrid(size, size, withCliffs, groundSpeed));
+            _world.SetRoughGrid(GroundPass.Forests, new NavGrid(size, size, withForests, groundSpeed));
+            _world.SetRoughGrid(GroundPass.Cliffs | GroundPass.Forests, new NavGrid(size, size, withBoth, groundSpeed));
         }
 
         DefineCombat(_world);
@@ -773,6 +811,7 @@ public partial class TerrainView
         _altitude.Clear();
         _flightLevel.Clear();
         ResetProjectLooks();
+        ResetAbilityLooks();
         ClearUnitEffects();
         _selected.Clear();
         foreach (PlacedGroup group in _placedGroups)
@@ -818,6 +857,7 @@ public partial class TerrainView
     {
         Sounds?.StopAll();
         ResetOrders();
+        ResetEnigma();
         if (_world is null)
         {
             return;
@@ -896,6 +936,9 @@ public partial class TerrainView
         _dragBox?.QueueFree();
         _dragBox = null;
         _dragging = false;
+        _facingArrow?.QueueFree();
+        _facingArrow = null;
+        _facingDrag = false;
         _helpLabel.Text = ViewHelp;
         if (_playBox.ButtonPressed)
         {
@@ -1246,7 +1289,7 @@ public partial class TerrainView
     /// Whether land units may stand on a cell. As in the original game this depends on the kind of
     /// ground, not on how steep it is: cliff faces and water block, everything else is open.
     /// </summary>
-    private bool IsLandCell(ScenarioTerrain terrain, int column, int row)
+    private bool IsLandCell(ScenarioTerrain terrain, int column, int row, bool cliffsToo = false)
     {
         int blockedCorners = 0;
         for (int dy = 0; dy <= 1; dy++)
@@ -1261,7 +1304,7 @@ public partial class TerrainView
                 int id = terrain.GetTerrainId(column + dx, row + dy);
                 TerrainType? type = id < _terrainTypes.Count ? _terrainTypes[id] : null;
                 bool water = type is not null && type.IsWater && terrain.GetHeight(column + dx, row + dy) < WaterLine;
-                if (type is not null && (type.IsCliff || water))
+                if (type is not null && ((type.IsCliff && !cliffsToo) || water))
                 {
                     blockedCorners++;
                 }
@@ -1777,6 +1820,16 @@ public partial class TerrainView
 
             SceneryModel model = unit.Group.Model;
             AnimationRange action = default;
+            bool swimming = _world.IsSwimming(id) && IsUsable(model.Swim, model);
+            if (swimming)
+            {
+                // Afloat a swimmer keeps to its stroke, under way or treading water.
+                unit.AnimationTime += delta;
+                ShowAnimation(unit, model.Swim, unit.AnimationTime);
+                PlaceUnit(unit, position.X, position.Y, UnitHeight(id, position, (float)delta), unit.Yaw);
+                continue;
+            }
+
             if (moving)
             {
                 // Citizens walk differently with a load on their back.
@@ -1884,6 +1937,12 @@ public partial class TerrainView
     /// <summary>How much of a submarine's height lies under the water while it runs submerged.</summary>
     private const float SubmergedShare = 0.75f;
 
+    /// <summary>How much of a standing swimmer's height is under the water while he swims (his stroke is drawn about that high off the ground).</summary>
+    private const float SwimmerSunkShare = 0.65f;
+
+    /// <summary>How much of an amphibious vehicle's height is under the water while it floats.</summary>
+    private const float FloatingHullSunkShare = 0.35f;
+
     /// <summary>How fast a fighter on foot turns, in radians per second (a half turn in about 0.6 s).</summary>
     private const float FighterTurnRate = 5f;
 
@@ -1902,6 +1961,19 @@ public partial class TerrainView
                 : (TryGroundBox(_playUnits[id], out _, out Vector3 top) ? top.Y : 0.5f * GridSpacing) * SubmergedShare;
             float sunk = _altitude.TryGetValue(id, out float was) ? was : -depth;
             sunk = Mathf.MoveToward(sunk, -depth, GridSpacing * 0.5f * delta);
+            _altitude[id] = sunk;
+            return ground + sunk;
+        }
+
+        if (_world is not null && _world.IsSwimmer(id))
+        {
+            // Afloat a swimmer lies low in the water: a man with a swimming stroke (drawn level,
+            // at chest height) by most of his height, a vehicle by a third of its hull. It
+            // settles in and climbs out over a moment instead of dropping at the water's edge.
+            float tall = TryGroundBox(_playUnits[id], out _, out Vector3 top) ? top.Y : 0.5f * GridSpacing;
+            float depth = !_world.IsSwimming(id) ? 0f : tall * (IsUsable(_playUnits[id].Group.Model.Swim, _playUnits[id].Group.Model) ? SwimmerSunkShare : FloatingHullSunkShare);
+            float sunk = _altitude.TryGetValue(id, out float was) ? was : -depth;
+            sunk = Mathf.MoveToward(sunk, -depth, GridSpacing * 1.5f * delta);
             _altitude[id] = sunk;
             return ground + sunk;
         }
@@ -2495,6 +2567,10 @@ void fragment() {
                 _pitch += motion.Relative.Y * 0.01f;
                 UpdateCamera();
             }
+            else if (_facingDrag && (motion.ButtonMask & MouseButtonMask.Right) != 0)
+            {
+                MoveFacingDrag(motion.Position);
+            }
             else if (_dragging && _dragBox is not null)
             {
                 Rect2 box = new Rect2(_dragStart, motion.Position - _dragStart).Abs();
@@ -2511,6 +2587,17 @@ void fragment() {
             return;
         }
 
+        if (button.ButtonIndex == MouseButton.Right && !button.Pressed)
+        {
+            EndFacingDrag(button.Position);
+            return;
+        }
+
+        if (button.ButtonIndex == MouseButton.Left && button.Pressed)
+        {
+            DropFacingDrag();
+        }
+
         if (button.ButtonIndex == MouseButton.WheelUp && button.Pressed)
         {
             _distance *= 0.88f;
@@ -2525,13 +2612,14 @@ void fragment() {
         {
             HudFlareAt(flareTile);
         }
-        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (UsePowerAt(button.Position) || GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || FireMissileAt(button.Position) || GiveOrderAt(button.Position)))
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (UsePowerAt(button.Position) || UseAbilityAt(button.Position) || GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || FireMissileAt(button.Position) || GiveOrderAt(button.Position)))
         {
             return;
         }
-        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null || _aimingPower is not null))
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null || _aimingPower is not null || _aimingAbility != 0))
         {
             _aimingPower = null;
+            _aimingAbility = 0;
             _givingInnovation = -1;
             _movingBuilding = -1;
             _orderMode = null;
@@ -2662,6 +2750,11 @@ void fragment() {
             {
                 OrderMove(tile, button.ShiftPressed);
                 PlayOrderSound();
+                if (!button.ShiftPressed)
+                {
+                    // Held and dragged, the right button also says which way to face there.
+                    BeginFacingDrag(button.Position, tile);
+                }
             }
         }
     }
@@ -3102,7 +3195,7 @@ void fragment() {
         return true;
     }
 
-    private void OrderMove(Vector2 tile, bool queued = false)
+    private void OrderMove(Vector2 tile, bool queued = false, int facing = -1)
     {
         if (_world is null || _selected.Count == 0)
         {
@@ -3131,7 +3224,9 @@ void fragment() {
         foreach ((int owner, List<int> units) in byOwner)
         {
             // With Shift held the move waits until the units have done what they were told before.
-            Issue(new PlayerCommand(_world.Tick + 1, owner, queued ? CommandType.QueueMove : CommandType.Move, units, target));
+            Issue(facing >= 0 && !queued
+                ? new PlayerCommand(_world.Tick + 1, owner, CommandType.MoveFacing, units, target, facing)
+                : new PlayerCommand(_world.Tick + 1, owner, queued ? CommandType.QueueMove : CommandType.Move, units, target));
         }
 
         if (byOwner.Count > 0 && ShowMoveArrows(tile))

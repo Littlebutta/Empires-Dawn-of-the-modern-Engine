@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using OpenEDMW.Sim;
 
@@ -75,7 +76,10 @@ public partial class TerrainView
                 if (research.Effect is not null && research.FromEpoch == _world.GetEpoch(_humanPlayer) && _techTestOrdered.Add(research.Id))
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { _techTestBuilt }, FixVector2.Zero, research.Id));
-                    _techTestLog.Add($"ordered '{research.Name}' ({research.Effect.Kind} {research.Effect.Group} +{research.Effect.Percent}%, icon {research.Icon ?? "none"}, place {research.Slot})");
+                    string gives = research.Boosts is { Count: > 0 } boosts
+                        ? string.Join(", ", boosts.Select(boost => $"{boost.Kind} {boost.Percent}% for group {boost.Scope}"))
+                        : $"{research.Effect.Kind} {research.Effect.Group} +{research.Effect.Percent}%";
+                    _techTestLog.Add($"ordered '{research.Name}' ({gives}, icon {research.Icon ?? "none"}, place {research.Slot})");
                 }
             }
         }

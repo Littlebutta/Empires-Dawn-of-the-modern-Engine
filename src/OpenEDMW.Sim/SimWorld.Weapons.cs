@@ -376,6 +376,12 @@ public sealed partial class SimWorld
             radius = radius * Fix64.FromRatio(3, 2);
         }
 
+        int wider = GetBoost(shot.Owner, BoostKind.BlastRadius, shot.Shooter >= 0 && shot.Shooter < _typeId.Count ? _typeId[shot.Shooter] : -1);
+        if (wider > 0)
+        {
+            radius = radius * Fix64.FromRatio(100 + wider, 100);
+        }
+
         _hitter = shot.Shooter;
         for (int other = 0; other < _alive.Count; other++)
         {

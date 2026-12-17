@@ -58,6 +58,9 @@ public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, 
 
     /// <summary>The bar control the button sits on when it is not a numbered button place (the behaviour buttons); null for those.</summary>
     public string? Control { get; init; }
+
+    /// <summary>True while the selected units use this action on their own (Autoattack): the button shows a circle.</summary>
+    public bool Auto { get; init; }
 }
 
 /// <summary>What the in-game bar needs to know about the match it is drawn over.</summary>
@@ -98,6 +101,9 @@ public interface IHudSource
 
     /// <summary>The person clicked one of <see cref="HudButtons"/>.</summary>
     void HudPress(int index);
+
+    /// <summary>The person right-clicked one of <see cref="HudButtons"/>: Autoattack on or off for an action that has it.</summary>
+    void HudAltPress(int index);
 
     /// <summary>The picture of the land for the small map, one pixel per tile; null before a map is shown.</summary>
     Texture2D? HudMapPicture { get; }
@@ -302,6 +308,17 @@ public partial class TerrainView : IHudSource
                     details.Add(new HudDetail(null, garrison));
                 }
 
+                // The area effects on it, by the original's own words for them.
+                if (_world.GetMoralePercent(id) > 0)
+                {
+                    details.Add(new HudDetail(null, GameStrings?.Invoke(18002) is { Length: > 0 } morale ? morale : "Morale"));
+                }
+
+                if (_world.GetAreaSpeedPercent(id) > 100)
+                {
+                    details.Add(new HudDetail(null, GameStrings?.Invoke(18005) is { Length: > 0 } quick ? quick : "Speed"));
+                }
+
                 if (_world.IsGatherer(id) && _world.GetCarriedAmount(id) > 0)
                 {
                     details.Add(new HudDetail(null, $"{_world.GetCarriedAmount(id)} {_world.GetCarriedKind(id).ToString().ToLowerInvariant()}"));
@@ -339,6 +356,15 @@ public partial class TerrainView : IHudSource
     public void HudPress(int index)
     {
         PressHudButton(index);
+    }
+
+    /// <inheritdoc />
+    public void HudAltPress(int index)
+    {
+        if (_world is not null && index >= 0 && index < _hudActions.Count && _hudActions[index] is ('y', int ability))
+        {
+            ToggleAutoAbility(ability);
+        }
     }
 
     /// <inheritdoc />

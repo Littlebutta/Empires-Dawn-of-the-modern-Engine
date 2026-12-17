@@ -23,7 +23,15 @@ public sealed partial class SimWorld
         {
             _flagshipTypes[typeId] = (shotDamage, power);
         }
+        else if (_flagshipTypes.ContainsKey(typeId))
+        {
+            // Still a flagship, but its special ammunition is fired from a button (a unit ability).
+            _flagshipTypes[typeId] = (0, 0);
+        }
     }
+
+    /// <summary>True for the type of a designated flagship.</summary>
+    public bool IsFlagshipType(int typeId) => _flagshipTypes.ContainsKey(typeId);
 
     /// <summary>True for a designated flagship.</summary>
     public bool IsFlagship(int unitId) => unitId >= 0 && unitId < _typeId.Count && _flagshipTypes.ContainsKey(_typeId[unitId]);
@@ -66,7 +74,7 @@ public sealed partial class SimWorld
     /// <summary>What a flagship's special ammunition adds to this shot; it is paid for here. 0 for any other shot.</summary>
     private int SpecialShotBonus(int unit, int target)
     {
-        if (!_flagshipTypes.TryGetValue(_typeId[unit], out (int Damage, int Power) shot) || !IsShip(target)
+        if (!_flagshipTypes.TryGetValue(_typeId[unit], out (int Damage, int Power) shot) || shot.Damage <= 0 || !IsShip(target)
             || GetUnitPowerMax(unit) == 0 || GetUnitPower(unit) < shot.Power)
         {
             return 0;

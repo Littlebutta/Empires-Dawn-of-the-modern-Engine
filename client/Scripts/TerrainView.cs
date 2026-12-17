@@ -54,6 +54,9 @@ public sealed record SceneryModel(
     /// <summary>The citizen's farming animation (unit slot 6).</summary>
     public AnimationRange Farm { get; init; }
 
+    /// <summary>The swimming stroke of a soldier that swims (unit slot 6 of the SAS Operative: the body lies level, lifted to where the water is).</summary>
+    public AnimationRange Swim { get; init; }
+
     /// <summary>dbobjects +412: the resource it holds (2 food, 3 wood, 4 stone, 5 gold, 6 iron); 1 on mine shafts and drop-offs that take everything.</summary>
     public int YieldKind { get; init; }
 
@@ -119,6 +122,36 @@ public sealed record SceneryModel(
 
     /// <summary>Row of the special unit table for its special form (dug in, behind a pavise); 0 for none.</summary>
     public int SpecialUnitRow { get; init; }
+
+    /// <summary>Share of the harm its blows do that it wins back as hit points; 0 for none.</summary>
+    public float LifeStealShare { get; init; }
+
+    /// <summary>An enemy with less than this share of its hit points left dies from one of its blows; 0 for none.</summary>
+    public float FinishingShare { get; init; }
+
+    /// <summary>The type that comes out when it is destroyed (a crew, a rider, a guard); 0 for none.</summary>
+    public int SurvivorId { get; init; }
+
+    /// <summary>The object table says it moves over land and over water alike (the SAS Operative, the Amphibious Tank).</summary>
+    public bool CrossesWater { get; init; }
+
+    /// <summary>The object table says ground that stops others does not stop it (aircraft, and the Commando and Army Ranger who scale cliffs).</summary>
+    public bool CrossesCliffs { get; init; }
+
+    /// <summary>The bomb it is, as an object type of its own (the Revolutionary, the Fire Ox, the Thunder Boat); 0 for none.</summary>
+    public int ExplosionId { get; init; }
+
+    /// <summary>That bomb's numbers from the object table: what it takes off, how far its blast reaches, the share left at the rim and its weapon class.</summary>
+    public int ExplosionDamage { get; init; }
+
+    /// <inheritdoc cref="ExplosionDamage"/>
+    public float ExplosionBlast { get; init; }
+
+    /// <inheritdoc cref="ExplosionDamage"/>
+    public float ExplosionEdgeShare { get; init; }
+
+    /// <inheritdoc cref="ExplosionDamage"/>
+    public int ExplosionWeaponClass { get; init; } = -1;
 
     /// <summary>The most Power it holds for abilities, and how much comes back a second; 0 for none.</summary>
     public int PowerMax { get; init; }

@@ -386,6 +386,19 @@ public sealed partial class GameHud : Control
             return;
         }
 
+        if (button.ButtonIndex == MouseButton.Right && button.Pressed)
+        {
+            // A right-click on an action button turns its Autoattack on or off.
+            foreach ((Rect2 area, int index) in _buttonAreas)
+            {
+                if (area.HasPoint(button.Position))
+                {
+                    Source.HudAltPress(index);
+                    return;
+                }
+            }
+        }
+
         if (button.ButtonIndex != MouseButton.Left)
         {
             return;
@@ -1122,6 +1135,15 @@ public sealed partial class GameHud : Control
 
             DrawProgress(area, button.Progress);
             DrawRect(area, hover ? new Color(0.95f, 0.8f, 0.2f) : new Color(0.55f, 0.42f, 0.28f), false, hover ? 2f : 1f);
+            if (button.Auto)
+            {
+                // Autoattack: "A circle appears on the Action button."
+                Vector2 centre = area.GetCenter();
+                float radius = (Mathf.Min(area.Size.X, area.Size.Y) / 2f) - 3f;
+                DrawArc(centre, radius, 0f, Mathf.Tau, 40, new Color(0f, 0f, 0f, 0.7f), 4f, true);
+                DrawArc(centre, radius, 0f, Mathf.Tau, 40, new Color(1f, 0.85f, 0.25f), 2f, true);
+            }
+
             if (button.Queued > 0)
             {
                 Font face = _fontFor(null);

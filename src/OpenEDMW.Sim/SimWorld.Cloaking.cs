@@ -45,14 +45,14 @@ public sealed partial class SimWorld
     /// <summary>True when a player's detector has a spot within its reach.</summary>
     private bool DetectorNear(int player, Fix64 x, Fix64 y, int except)
     {
-        if (_detectorTypes.Count == 0)
+        if (_detectorTypes.Count == 0 && _sonar.Count == 0)
         {
             return false;
         }
 
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == except || !_detectorTypes.TryGetValue(_typeId[other], out Fix64 reach)
+            if (!_alive[other] || other == except || (!_detectorTypes.TryGetValue(_typeId[other], out Fix64 reach) && !SonarReach(other, out reach))
                 || !AreAllies(_owner[other], player) || IsStowed(other) || _buildLeft[other] > 0)
             {
                 continue;
