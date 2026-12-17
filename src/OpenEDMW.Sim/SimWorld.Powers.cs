@@ -205,6 +205,7 @@ public sealed partial class SimWorld
     /// <summary>A unit's step this tick: slowed by rages, tiredness and monsoons, quickened by Martial Arts.</summary>
     private Fix64 PowerStep(int unit, Fix64 step)
     {
+        step = AbilityStep(unit, step);
         if (IsDrilled(unit))
         {
             step = step * Fix64.FromRatio(13, 10);
@@ -230,12 +231,13 @@ public sealed partial class SimWorld
     /// <summary>How many ticks of rest after a blow pass this tick: two under Martial Arts, now and then none when tired.</summary>
     private int CooldownStep(int unit)
     {
+        int haste = AbilityHaste(unit);
         if (IsDrilled(unit))
         {
-            return 2;
+            return 2 + haste;
         }
 
-        return IsTired(unit) && Tick % 4 == 0 ? 0 : 1;
+        return (IsTired(unit) && Tick % 4 == 0 ? 0 : 1) + haste;
     }
 
     /// <summary>How far a unit sees (the table already gives Frankish citizens their Watchmen view).</summary>
@@ -255,6 +257,7 @@ public sealed partial class SimWorld
             sight = sight * NightSightFactor;
         }
 
+        sight = AbilitySight(unit, sight);
         return IsInDarkness(_owner[unit]) ? sight / Fix64.FromInt(2) : sight;
     }
 
@@ -369,6 +372,7 @@ public sealed partial class SimWorld
     private void OnKilled(int unit)
     {
         ReleaseWallCells(unit);
+        RememberFallen(unit);
         OnWonderOwnerLost(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];

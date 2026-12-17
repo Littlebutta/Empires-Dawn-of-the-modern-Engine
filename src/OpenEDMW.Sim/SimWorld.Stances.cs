@@ -362,7 +362,7 @@ public sealed partial class SimWorld
                 _waypointIndex[unit] = 0;
             }
 
-            if (_target[unit] < 0 && !IsMoving(unit) && away > ArriveReach && (Tick + unit) % AcquireIntervalTicks == 0)
+            if (_target[unit] < 0 && !IsMoving(unit) && !_casts.ContainsKey(unit) && away > ArriveReach && (Tick + unit) % AcquireIntervalTicks == 0)
             {
                 TryPathTo(unit, spot.X.FloorToInt(), spot.Y.FloorToInt());
             }

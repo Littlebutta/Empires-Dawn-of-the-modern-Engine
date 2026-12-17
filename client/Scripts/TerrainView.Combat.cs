@@ -270,7 +270,8 @@ public partial class TerrainView
             }
 
             PlayUnit target = _playUnits[shot.Target];
-            Vector2 to = NearTile(target.Previous.Lerp(target.Current, blend), from);
+            // A shot aimed at a place flies there; one aimed at a unit follows it.
+            Vector2 to = shot.AtGround ? NearTile(ToVector(shot.TargetAt), from) : NearTile(target.Previous.Lerp(target.Current, blend), from);
             float lift = 0.9f;
             Vector3 start = ToWorld(from.X, from.Y, GroundHeight(from.X, from.Y) + lift);
             Vector3 end = ToWorld(to.X, to.Y, GroundHeight(to.X, to.Y) + (lift * 0.7f));

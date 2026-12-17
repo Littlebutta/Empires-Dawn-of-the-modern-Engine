@@ -251,3 +251,104 @@ public static class SpecialUnitTable
         return rows;
     }
 }
+
+/// <summary>
+/// One row of <c>db/dbcalamity.dat</c>: the numbers of a unit ability or a Classified Project.
+/// Only the columns whose meaning the entries' own help texts bear out are named for what they
+/// are; the others keep their place in the row, because what they mean differs from kind to kind.
+/// </summary>
+/// <param name="Index">Row number; technology entries name their ability by it (+196).</param>
+/// <param name="Name">The table's own name for the row ("Q Chokunu Arrow Barrage").</param>
+/// <param name="Kind">+132: what sort of ability it is (10 a fire, 16 a cloud, 17 a blow or a spell on units, 19 a bomb...).</param>
+/// <param name="First">+100: a number whose meaning depends on the kind (9 shots for a barrage, 20 shells for an artillery barrage).</param>
+/// <param name="Second">+104: a second such number (0.2 for the chance a plague spreads).</param>
+/// <param name="Third">+108: a third (1.5 for how far a barrage's shots spread).</param>
+/// <param name="Range">+120: how far from its user it can be aimed, in tiles; 0 for the reach of the user's weapon.</param>
+/// <param name="DurationMilliseconds">+140: how long it lasts.</param>
+/// <param name="Radius">+172: how far around its target it works, in tiles.</param>
+/// <param name="SpawnObjectId">+176: the object it leaves on the map (a cloud, a storm); 0 or less for none.</param>
+/// <param name="Count">+180: a whole number that depends on the kind (100 for a bomb, 300 for a powder keg).</param>
+/// <param name="ValueA">+184: another (50 for a Panzerfaust, 70 for a torpedo run, 300 for Whirling Thunder).</param>
+/// <param name="ValueB">+188: another (20 for a flaming bolt's damage each time).</param>
+/// <param name="ValueC">+192: another (1000 for the milliseconds between a fire's damage).</param>
+/// <param name="PowerCost">+224: the Power its user pays.</param>
+/// <param name="ProjectileId">+240: the object type of its shot; 0 or less for none.</param>
+public sealed record Calamity(
+    int Index,
+    string Name,
+    int Kind,
+    float First,
+    float Second,
+    float Third,
+    float Range,
+    int DurationMilliseconds,
+    float Radius,
+    int SpawnObjectId,
+    int Count,
+    int ValueA,
+    int ValueB,
+    int ValueC,
+    int PowerCost,
+    int ProjectileId);
+
+/// <summary>Reads <c>db/dbcalamity.dat</c>.</summary>
+public static class CalamityTable
+{
+    private const int FirstOffset = 100;
+    private const int SecondOffset = 104;
+    private const int ThirdOffset = 108;
+    private const int RangeOffset = 120;
+    private const int KindOffset = 132;
+    private const int DurationOffset = 140;
+    private const int RadiusOffset = 172;
+    private const int SpawnOffset = 176;
+    private const int CountOffset = 180;
+    private const int ValueAOffset = 184;
+    private const int ValueBOffset = 188;
+    private const int ValueCOffset = 192;
+    private const int PowerOffset = 224;
+    private const int ProjectileOffset = 240;
+
+    /// <summary>The rows by index; rows with no name are left out.</summary>
+    /// <exception cref="InvalidDataException">The records are too short.</exception>
+    public static IReadOnlyDictionary<int, Calamity> Read(byte[] data)
+    {
+        DbTable table = DbTable.Read("dbcalamity", data);
+        if (table.RecordSize < ProjectileOffset + 4)
+        {
+            throw new InvalidDataException($"dbcalamity has records of {table.RecordSize} bytes; too short.");
+        }
+
+        static float Number(float value, float most) => float.IsFinite(value) ? Math.Clamp(value, 0f, most) : 0f;
+
+        var rows = new Dictionary<int, Calamity>();
+        for (int index = 0; index < table.RecordCount; index++)
+        {
+            DbRecord record = table.GetRecord(index);
+            if (record.Name.Length == 0)
+            {
+                continue;
+            }
+
+            rows[index] = new Calamity(
+                index,
+                record.Name,
+                record.GetInt32(KindOffset),
+                Number(record.GetSingle(FirstOffset), 100000f),
+                Number(record.GetSingle(SecondOffset), 100000f),
+                Number(record.GetSingle(ThirdOffset), 100000f),
+                Number(record.GetSingle(RangeOffset), 100f),
+                Math.Clamp(record.GetInt32(DurationOffset), 0, 3600000),
+                Number(record.GetSingle(RadiusOffset), 100f),
+                record.GetInt32(SpawnOffset),
+                Math.Clamp(record.GetInt32(CountOffset), 0, 1000000),
+                Math.Clamp(record.GetInt32(ValueAOffset), 0, 1000000),
+                Math.Clamp(record.GetInt32(ValueBOffset), 0, 1000000),
+                Math.Clamp(record.GetInt32(ValueCOffset), 0, 1000000),
+                Math.Clamp(record.GetInt32(PowerOffset), 0, 100000),
+                record.GetInt32(ProjectileOffset));
+        }
+
+        return rows;
+    }
+}

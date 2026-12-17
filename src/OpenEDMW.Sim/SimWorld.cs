@@ -891,6 +891,7 @@ public sealed partial class SimWorld
         StepTroopDrops();
         LandProjectiles();
         StepStorms();
+        StepAbilities();
         StepUnitPower();
         StepAreaEffects();
         StepPowers();
@@ -1033,6 +1034,7 @@ public sealed partial class SimWorld
         MixSubmarines(Mix);
         MixMomentumState(Mix);
         MixNavalState(Mix);
+        MixAbilityState(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1104,6 +1106,7 @@ public sealed partial class SimWorld
             }
 
             ForgetBoarding(command);
+            ForgetCasts(command);
             switch (command.Type)
             {
                 case CommandType.Board:
@@ -1287,6 +1290,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.UseProject:
                     UseProject(command);
+                    break;
+                case CommandType.UseAbility:
+                    RunAbility(command);
                     break;
                 case CommandType.Replant:
                     if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId)
@@ -1583,7 +1589,7 @@ public sealed partial class SimWorld
         {
             // A swing under way goes on while the target stays roughly within reach; a target that got
             // clear away is chased again.
-            if (gap <= _attackRange[unit] + SwingSlack)
+            if (gap <= RangeOf(unit) + SwingSlack)
             {
                 Face(unit, delta);
                 _swingLeft[unit]--;
@@ -1599,7 +1605,7 @@ public sealed partial class SimWorld
         }
 
         // Against a target on the move, close in until it cannot step out of reach before the blow lands.
-        Fix64 engage = _attackRange[unit];
+        Fix64 engage = RangeOf(unit);
         if (IsMoving(target))
         {
             Fix64 drift = _speedPerTick[target] * Fix64.FromInt(_windupTicks[unit] + EngageDelayTicks);
@@ -1612,7 +1618,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (gap <= engage || (gap <= _attackRange[unit] && !IsMoving(target)))
+        if (gap <= engage || (gap <= RangeOf(unit) && !IsMoving(target)))
         {
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
@@ -1696,7 +1702,12 @@ public sealed partial class SimWorld
         if (_projectileSpeed[unit] <= Fix64.Zero)
         {
             _hitter = unit;
-            int blow = HerdBlow(unit, target, AttackOf(unit)) + SpecialShotBonus(unit, target);
+            int blow = Scaled(HerdBlow(unit, target, AttackOf(unit)), TramplePercent(unit)) + SpecialShotBonus(unit, target);
+            if (_trampling.Count > 0)
+            {
+                TrampleAround(unit, target, blow);
+            }
+
             if (blast > Fix64.Zero)
             {
                 // A weapon with a blast but no shot (flames, a charge) hurts all around the target.
@@ -1753,6 +1764,10 @@ public sealed partial class SimWorld
                 {
                     // A paratrooper touches down.
                     LandTrooper(shot);
+                }
+                else if (shot.Ability > 0)
+                {
+                    LandAbilityShot(shot);
                 }
                 else if (shot.Dropped || shot.BlastRadius > Fix64.Zero)
                 {

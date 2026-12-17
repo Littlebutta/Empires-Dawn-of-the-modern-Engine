@@ -167,11 +167,11 @@ public sealed partial class SimWorld
             amount /= 10;
         }
 
-        return amount;
+        return AbilityDamageTaken(unit, amount);
     }
 
     /// <summary>A unit's blow, doubled while it rages.</summary>
-    private int AttackOf(int unit) => IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit];
+    private int AttackOf(int unit) => AbilityAttack(unit, IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit]);
 
     /// <summary>A unit's step this tick, a little shorter while it rages.</summary>
     private Fix64 StepOf(int unit) => HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit]));

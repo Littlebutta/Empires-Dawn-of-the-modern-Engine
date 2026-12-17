@@ -116,6 +116,12 @@ public sealed record TechEntry(
     /// first is <see cref="UpgradeFrom"/>). Empty for entries that are not upgrades.
     /// </summary>
     public IReadOnlyList<int> UpgradeSources { get; init; } = Array.Empty<int>();
+
+    /// <summary>
+    /// +196: for an ability or a Classified Project, its row of <c>db/dbcalamity.dat</c> (how
+    /// long it lasts, how far it reaches, what Power it costs); 0 for none.
+    /// </summary>
+    public int CalamityId { get; init; }
 }
 
 /// <summary>
@@ -148,6 +154,7 @@ public static class TechTreeTable
     private const int HelpStringOffset = 240;
     private const int UsesOffset = 212;
     private const int PrerequisiteOffset = 148;
+    private const int CalamityOffset = 196;
     private const int UpgradeSourceCount = 6;
     private const int MaxListLength = 4096;
 
@@ -202,6 +209,7 @@ public static class TechTreeTable
                     HelpStringId = BinaryPrimitives.ReadInt32LittleEndian(record[HelpStringOffset..]),
                     PrerequisiteKey = BinaryPrimitives.ReadInt32LittleEndian(record[PrerequisiteOffset..]),
                     UpgradeSources = ReadSources(record),
+                    CalamityId = BinaryPrimitives.ReadInt32LittleEndian(record[CalamityOffset..]),
                 });
             }
 

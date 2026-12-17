@@ -459,6 +459,7 @@ public partial class TerrainView
         ProfileEnd("StepFlashes");
         ProfileStart();
         ShowProjects();
+        ShowAbilities();
         StepEffects((float)gameDelta);
         ProfileEnd("StepEffects");
         ProfileStart();
@@ -773,6 +774,7 @@ public partial class TerrainView
         _altitude.Clear();
         _flightLevel.Clear();
         ResetProjectLooks();
+        ResetAbilityLooks();
         ClearUnitEffects();
         _selected.Clear();
         foreach (PlacedGroup group in _placedGroups)
@@ -2525,13 +2527,14 @@ void fragment() {
         {
             HudFlareAt(flareTile);
         }
-        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (UsePowerAt(button.Position) || GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || FireMissileAt(button.Position) || GiveOrderAt(button.Position)))
+        else if (button.ButtonIndex == MouseButton.Left && button.Pressed && (UsePowerAt(button.Position) || UseAbilityAt(button.Position) || GiveInnovationAt(button.Position) || MoveBuildingTo(button.Position) || FireMissileAt(button.Position) || GiveOrderAt(button.Position)))
         {
             return;
         }
-        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null || _aimingPower is not null))
+        else if (button.ButtonIndex == MouseButton.Right && button.Pressed && (_givingInnovation >= 0 || _movingBuilding >= 0 || _orderMode is not null || _aimingPower is not null || _aimingAbility != 0))
         {
             _aimingPower = null;
+            _aimingAbility = 0;
             _givingInnovation = -1;
             _movingBuilding = -1;
             _orderMode = null;

@@ -141,6 +141,11 @@ public partial class TerrainView
             return false;
         }
 
+        if (_world.GetAbilities(id).Count > 0)
+        {
+            return true;
+        }
+
         int owner = _world.GetOwner(id);
         bool building = _playUnits[id].Building;
         bool gatherer = _world.IsGatherer(id);
@@ -160,6 +165,7 @@ public partial class TerrainView
         {
             // These go where the player clicks next.
             _aimingPower = _aimingPower == power ? null : power;
+            _aimingAbility = 0;
             Sounds?.Play("game-select building");
             return;
         }

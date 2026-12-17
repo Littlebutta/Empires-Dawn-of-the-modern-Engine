@@ -152,6 +152,13 @@ public enum CommandType
     TownBell = 34,
 
     /// <summary>
+    /// A unit ability (Whirling Thunder, Panzerfaust, Plague): <c>TargetUnitId</c> is the
+    /// ability's number and <c>Target</c> the place it is aimed at. An ability aimed at a unit
+    /// takes the nearest fitting unit to that place.
+    /// </summary>
+    UseAbility = 35,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>
@@ -712,6 +719,12 @@ public readonly record struct Projectile(int Shooter, int Target, int Type, FixV
 
     /// <summary>For a paratrooper under his parachute: the unit type that lands; 0 for any other shot.</summary>
     public int TroopType { get; init; }
+
+    /// <summary>For a shot of a unit ability, the ability's number; 0 for any other shot.</summary>
+    public int Ability { get; init; }
+
+    /// <summary>True for a shot aimed at the place <see cref="TargetAt"/> and not at a unit.</summary>
+    public bool AtGround { get; init; }
 }
 
 /// <summary>

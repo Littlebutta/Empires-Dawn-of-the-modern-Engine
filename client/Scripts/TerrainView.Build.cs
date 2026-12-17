@@ -1305,6 +1305,7 @@ public partial class TerrainView
         }
 
         AddPowerButtons(first, building, used);
+        AddAbilityButtons(first, used);
     }
 
     private void PressHudButton(int index)
@@ -1330,6 +1331,12 @@ public partial class TerrainView
         if (kind == 'w')
         {
             UsePowerButton((PowerKind)typeId);
+            return;
+        }
+
+        if (kind == 'y')
+        {
+            UseAbilityButton(typeId);
             return;
         }
 
@@ -1959,6 +1966,7 @@ public partial class TerrainView
 
         GD.Print($"Table effects: {powered} types hold Power, {healing} heal around them, {quickening} quicken those near, {supplying} restore Power, {stealthy} are stealthy, {detecting} detect");
         DefineGarrisons(world, models);
+        DefineAbilities(world, models);
     }
 
     private static bool IsShipModel(SceneryModel model) =>

@@ -196,6 +196,36 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void CalamityTable_reads_an_ability_row_and_skips_unnamed_rows()
+    {
+        const int size = 264;
+        var data = new byte[4 + (size * 2)];
+        BitConverter.TryWriteBytes(data, 2);
+        Span<byte> record = data.AsSpan(4 + size, size);
+        Encoding.Latin1.GetBytes("Test Barrage", record);
+        BitConverter.TryWriteBytes(record[100..], 0.5f);
+        BitConverter.TryWriteBytes(record[104..], float.NaN);
+        BitConverter.TryWriteBytes(record[108..], 2f);
+        BitConverter.TryWriteBytes(record[120..], 9f);
+        BitConverter.TryWriteBytes(record[132..], 32);
+        BitConverter.TryWriteBytes(record[140..], 7500);
+        BitConverter.TryWriteBytes(record[172..], 6f);
+        BitConverter.TryWriteBytes(record[176..], 366);
+        BitConverter.TryWriteBytes(record[180..], 20);
+        BitConverter.TryWriteBytes(record[184..], 300);
+        BitConverter.TryWriteBytes(record[188..], -4);
+        BitConverter.TryWriteBytes(record[192..], 1000);
+        BitConverter.TryWriteBytes(record[224..], 100);
+        BitConverter.TryWriteBytes(record[240..], 1569);
+
+        IReadOnlyDictionary<int, Calamity> rows = CalamityTable.Read(data);
+
+        Calamity row = Assert.Single(rows).Value;
+        Assert.Equal(new Calamity(1, "Test Barrage", 32, 0.5f, 0f, 2f, 9f, 7500, 6f, 366, 20, 300, 0, 1000, 100, 1569), row);
+        Assert.Throws<InvalidDataException>(() => CalamityTable.Read(new byte[4 + 200]));
+    }
+
+    [Fact]
     public void ScenarioObjects_finds_players_scenery_and_units()
     {
         using var stream = new MemoryStream();
