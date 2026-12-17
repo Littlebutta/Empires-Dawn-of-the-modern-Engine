@@ -2687,12 +2687,19 @@ void fragment() {
             int site = PickUnit(button.Position, ownOnly: true);
             if (site >= 0 && _world is not null && _world.GetTransportCapacity(site) > 0)
             {
-                // Land units sent to their own transport go on board.
+                // Land units sent to their own transport go on board; but citizens carrying
+                // something that a town centre or settlement takes leave it there instead.
+                var carrying = new HashSet<int>(_selected.FindAll(id => _world.GetOwner(id) == _humanPlayer && _world.CanDropOffAt(id, site)));
+                bool dropped = _playUnits[site].Building && OrderDropOff(site);
                 int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && _world.GetOwner(id) == _humanPlayer
-                    && _world.MayRide(id, site)).ToArray();
+                    && _world.MayRide(id, site) && !(dropped && carrying.Contains(id))).ToArray();
                 if (riders.Length > 0)
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Board, riders, FixVector2.Zero, site));
+                }
+
+                if (riders.Length > 0 || dropped)
+                {
                     PlayOrderSound();
                     return;
                 }

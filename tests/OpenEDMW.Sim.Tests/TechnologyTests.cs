@@ -78,8 +78,15 @@ public class TechnologyTests
         Run(world, 12);
         Assert.Equal(1, world.GetInnovationsHeld(1, HitPointsInnovation));
 
+        // While it is held it cannot be bought again.
+        Assert.True(world.HasResearched(1, HitPointsInnovation));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { armory }, default, HitPointsInnovation));
+        Run(world, 12);
+        Assert.Equal(1, world.GetInnovationsHeld(1, HitPointsInnovation));
+
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.GiveInnovation, new[] { first }, default, HitPointsInnovation));
         world.Step();
+        Assert.False(world.HasResearched(1, HitPointsInnovation));
         Assert.Equal(150, world.GetMaxHitPoints(first));
         Assert.Equal(150, world.GetHitPoints(first));
         Assert.Equal(0, world.GetInnovationsHeld(1, HitPointsInnovation));

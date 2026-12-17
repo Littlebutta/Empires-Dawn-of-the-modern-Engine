@@ -101,6 +101,57 @@ public class WallTests
     }
 
     [Fact]
+    public void FourSectionsMakeOneWideGateThatOpensAllItsCellsAndFallsWhole()
+    {
+        SimWorld world = WalledWorld(out int[] sections);
+
+        // Sections that are not in one straight run are refused whole.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.MakeGate, new[] { sections[4], sections[5], sections[7] }, FixVector2.Zero, Gate));
+        world.Step();
+        Assert.Equal(Wall, world.GetTypeId(sections[4]));
+        Assert.Equal(Wall, world.GetTypeId(sections[5]));
+
+        int[] run = { sections[8], sections[9], sections[10], sections[11] };
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.MakeGate, run, FixVector2.Zero, Gate));
+        world.Step();
+        foreach (int section in run)
+        {
+            Assert.Equal(Gate, world.GetTypeId(section));
+            Assert.Equal(run, world.GetGateSections(section));
+        }
+
+        for (int i = 0; i < 40 && world.IsUnderConstruction(run[3]); i++)
+        {
+            world.Step();
+        }
+
+        for (int y = 8; y <= 11; y++)
+        {
+            Assert.Equal(1, world.Grid.GetGateOwner(10, y));
+        }
+
+        Assert.Equal(new[] { sections[3] }, world.GetGateSections(sections[3]));
+
+        // Knocking down one section brings the whole gate down and frees its four cells.
+        int attacker = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(9, 9), Fix64.FromInt(3), new UnitStats(100, 80, Fix64.One, Fix64.FromInt(4), 5));
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Attack, new[] { attacker }, FixVector2.Zero, run[1]));
+        for (int i = 0; i < 4000 && world.IsAlive(run[1]); i++)
+        {
+            world.Step();
+        }
+
+        foreach (int section in run)
+        {
+            Assert.False(world.IsAlive(section));
+        }
+
+        for (int y = 8; y <= 11; y++)
+        {
+            Assert.True(world.Grid.IsWalkable(10, y));
+        }
+    }
+
+    [Fact]
     public void ABrokenSectionFreesItsCell()
     {
         SimWorld world = WalledWorld(out int[] sections);

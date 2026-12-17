@@ -445,6 +445,8 @@ public sealed partial class SimWorld
             finished.Add(unit);
             if (roll.Landing)
             {
+                // A paratrooper plane takes a new load of soldiers aboard at its airport.
+                _troopsDropped.Remove(unit);
                 _landedAt[unit] = roll.Airbase;
                 _flyingHome.Remove(unit);
                 _waypoints[unit].Clear();

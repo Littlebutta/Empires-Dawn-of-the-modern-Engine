@@ -9,7 +9,11 @@ public sealed partial class SimWorld
     /// <summary>Ticks an ability rests after use before it can be used again.</summary>
     public const int PowerRestTicks = 90 * TicksPerSecond;
 
-    private const int MasonsGuildEvery = 3;
+    /// <summary>
+    /// Ticks between steps of work the Masons Guild puts into an English building once a worker
+    /// has started it: one worker's pace, since English workers do not help (Devin, 2026-12-17).
+    /// </summary>
+    private const int MasonsGuildEvery = 1;
     /// <summary>Korean citizens build in 640 ms a step against 750: about one step in six more.</summary>
     private const int PlannedCitiesEvery = 6;
     private const int MedicalHealEvery = 2 * TicksPerSecond;
@@ -344,9 +348,9 @@ public sealed partial class SimWorld
             if (building && _buildLeft[unit] > 0)
             {
                 // English buildings go up on their own once a worker has started them (Devin: like the
-                // Protoss); builders still speed them up. Planners speed up the work in hand.
+                // Protoss); the workers do not help. Planners speed up the work in hand.
                 bool started = _buildLeft[unit] < _buildTotal[unit];
-                if ((powers & CivPowers.MasonsGuild) != 0 && started && (Tick + unit) % MasonsGuildEvery == 0)
+                if ((powers & CivPowers.MasonsGuild) != 0 && started && !_risingGates.Contains(unit) && (Tick + unit) % MasonsGuildEvery == 0)
                 {
                     AdvanceBuild(unit);
                 }

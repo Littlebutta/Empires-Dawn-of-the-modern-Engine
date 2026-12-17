@@ -502,7 +502,8 @@ public partial class TerrainView
             {
                 bool atomic = effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
                 float scale = atomic ? effect.Scale : ImpactScale(effect.Name, effect.Scale, blastSize);
-                any |= PlayEffect(effect.Name, floor, Basis.Identity, scale);
+                // Only the atomic bomb's cloud hangs about; a shell's or a small bomb's burst dies out quickly (Devin).
+                any |= PlayEffect(effect.Name, floor, Basis.Identity, scale, atomic ? 1f : ImpactLifeShare(blastSize));
                 nuke |= atomic;
                 sounded |= EffectHasSound(effect.Name);
             }

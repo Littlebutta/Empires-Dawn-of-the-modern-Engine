@@ -72,6 +72,12 @@ public sealed partial class SimWorld
             return 100;
         }
 
+        if (IsLeavingMap(target))
+        {
+            // A Lincoln Memorial plane leaving after its drop is out of the fight.
+            return 0;
+        }
+
         int bombClass = FusedWeaponClassOf(attacker);
         return PercentAgainst(bombClass >= 0 ? bombClass : GetWeapon(_typeId[attacker])?.WeaponClass ?? -1, target);
     }

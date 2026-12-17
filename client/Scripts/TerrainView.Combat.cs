@@ -328,7 +328,9 @@ public partial class TerrainView
             bool onDeck = !missed && landed.Target >= 0 && landed.Target < _playUnits.Count && _world.IsShip(landed.Target);
             // The shot's own impact effects from its unit file (an arrow's puff of dust, a bomb's
             // blast, the atomic bomb's mushroom cloud); the hand-made burst for shells without any.
-            if (!PlayImpactEffects(landed.Type, at, landed.Size, onDeck) && (IsBurstingShot(landed.Type) || landed.Size > 0f))
+            // Arrows, bolts and bullets never burst, even from a tower whose table row gives it a
+            // little blast (the towers' 0.2, China's 1.0): they only strike (Devin).
+            if (!PlayImpactEffects(landed.Type, at, landed.Size, onDeck) && (IsBurstingShot(landed.Type) || (landed.Size > 0f && !IsLightShot(landed.Type))))
             {
                 float size = landed.Size > 0f ? landed.Size : landed.Type is DirectShellType or LobbedShellType ? 1f : 0.75f;
                 ShowExplosion(at, size);

@@ -68,6 +68,7 @@ public partial class TerrainView
     private Vector2I _wallEnd;
     private bool _wallDragged;
     private Node3D? _wallGhost;
+    private StandardMaterial3D? _ghostUnpaidMaterial;
     private string _wallGhostKey = string.Empty;
 
     /// <summary>True for a wall section or gate type.</summary>
@@ -153,15 +154,17 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// The wall section a gate being placed would replace, for a point on the screen: a finished
-    /// section of the player's own wall of the right kind, in the middle of a straight or diagonal
-    /// run (a wall on both sides to hold the gate up). False when there is none under the pointer.
+    /// The wall sections a gate being placed would replace, for a point on the screen: a straight
+    /// run of <see cref="GateWidth"/> finished sections of the player's own wall of the right kind
+    /// through the section under the pointer (or the wall cell nearest it), along the wall's line
+    /// where there is a choice. False when there is no such run.
     /// </summary>
-    private bool TryGateSpot(Vector2 screenPoint, int gateType, out int section, out (int X, int Y) cell, out (int X, int Y) along)
+    private bool TryGateSpot(Vector2 screenPoint, int gateType, out int[] sections, out (int X, int Y)[] runCells, out (int X, int Y) along, out (int X, int Y) cell)
     {
-        section = -1;
-        cell = default;
+        sections = Array.Empty<int>();
+        runCells = Array.Empty<(int, int)>();
         along = (0, 1);
+        cell = default;
         if (_world is null || !TryPickGround(screenPoint, out Vector2 tile))
         {
             return false;
@@ -169,48 +172,31 @@ public partial class TerrainView
 
         cell = (Mathf.FloorToInt(tile.X), Mathf.FloorToInt(tile.Y));
         Dictionary<(int, int), (int Id, int Owner, bool Gate)> cells = WallCells();
-        if (!cells.TryGetValue(cell, out var here) || here.Gate || here.Owner != _humanPlayer || _world.IsUnderConstruction(here.Id)
-            || _world.GetGateFor(_world.GetTypeId(here.Id)) != gateType)
+        if (FindGateRun(cells, cell, gateType, _humanPlayer, out sections, out runCells, out along))
         {
-            // Near a wall but not on it: try the wall cell nearest the pointer.
-            (int X, int Y) best = cell;
-            float bestDistance = float.MaxValue;
-            for (int dy = -1; dy <= 1; dy++)
-            {
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    (int X, int Y) other = (cell.X + dx, cell.Y + dy);
-                    if (!cells.TryGetValue(other, out var wall) || wall.Gate || wall.Owner != _humanPlayer || _world.IsUnderConstruction(wall.Id)
-                        || _world.GetGateFor(_world.GetTypeId(wall.Id)) != gateType)
-                    {
-                        continue;
-                    }
-
-                    float distance = new Vector2(other.X + 0.5f - tile.X, other.Y + 0.5f - tile.Y).LengthSquared();
-                    if (distance < bestDistance)
-                    {
-                        bestDistance = distance;
-                        best = other;
-                    }
-                }
-            }
-
-            if (bestDistance == float.MaxValue)
-            {
-                return false;
-            }
-
-            cell = best;
-            here = cells[cell];
+            return true;
         }
 
-        bool Joined((int X, int Y) other) => cells.TryGetValue(other, out var wall) && wall.Owner == _humanPlayer;
-        foreach ((int X, int Y) side in new[] { (0, 1), (1, 0), (1, 1), (1, -1) })
+        // Near a wall but not on it: try the wall cells around the pointer, nearest first.
+        var near = new List<((int X, int Y) Cell, float Distance)>();
+        for (int dy = -1; dy <= 1; dy++)
         {
-            if (Joined((cell.X + side.X, cell.Y + side.Y)) && Joined((cell.X - side.X, cell.Y - side.Y)))
+            for (int dx = -1; dx <= 1; dx++)
             {
-                section = here.Id;
-                along = side;
+                (int X, int Y) other = (cell.X + dx, cell.Y + dy);
+                if ((dx != 0 || dy != 0) && cells.ContainsKey(other))
+                {
+                    near.Add((other, new Vector2(other.X + 0.5f - tile.X, other.Y + 0.5f - tile.Y).LengthSquared()));
+                }
+            }
+        }
+
+        near.Sort((p, q) => p.Distance.CompareTo(q.Distance));
+        foreach (((int X, int Y) other, _) in near)
+        {
+            if (FindGateRun(cells, other, gateType, _humanPlayer, out sections, out runCells, out along))
+            {
+                cell = other;
                 return true;
             }
         }
@@ -219,9 +205,9 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// Mouse input while a place for a gate is chosen: the gate shows on the wall section under
-    /// the pointer where one fits (red where it does not), a left click turns that section into
-    /// the gate (Shift keeps placing more), a right click gives up. True when the input was used up.
+    /// Mouse input while a place for a gate is chosen: the gate shows on the wall where one fits
+    /// (red where it does not), a left click turns those sections into the gate (Shift keeps
+    /// placing more), a right click gives up. True when the input was used up.
     /// </summary>
     private bool GatePlacingInput(InputEvent inputEvent)
     {
@@ -258,25 +244,37 @@ public partial class TerrainView
             return true;
         }
 
-        if (!TryGateSpot(button.Position, gateType, out int section, out _, out _))
+        if (!TryGateSpot(button.Position, gateType, out int[] sections, out _, out _, out _))
         {
             return true;
         }
 
-        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.MakeGate, new[] { section }, FixVector2.Zero, gateType));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.MakeGate, sections, FixVector2.Zero, gateType));
         PlayOrderSound();
         if (!button.ShiftPressed)
         {
             CancelPlacing();
         }
+        else
+        {
+            ClearWallGhost();
+        }
 
         return true;
     }
 
-    /// <summary>Shows the gate being placed: along the wall on a section where it fits, red under the pointer where it does not.</summary>
+    /// <summary>
+    /// Shows the gate being placed: its two pillars and shut doors along the wall where it fits,
+    /// the same in red on the cells under the pointer where it does not.
+    /// </summary>
     private void ShowGateGhost(Vector2 screenPoint, int gateType)
     {
-        bool fits = TryGateSpot(screenPoint, gateType, out _, out (int X, int Y) cell, out (int X, int Y) along);
+        if (!_wallSetOfGate.TryGetValue(gateType, out WallSet? set))
+        {
+            return;
+        }
+
+        bool fits = TryGateSpot(screenPoint, gateType, out _, out (int X, int Y)[] runCells, out (int X, int Y) along, out (int X, int Y) cell);
         if (!fits)
         {
             if (!TryPickGround(screenPoint, out Vector2 tile))
@@ -285,27 +283,15 @@ public partial class TerrainView
             }
 
             cell = (Mathf.FloorToInt(tile.X), Mathf.FloorToInt(tile.Y));
-        }
-
-        if (!ShowGhostModel(cell.X + 0.5f, cell.Y + 0.5f) || _ghostModel is null)
-        {
-            return;
-        }
-
-        _ghostModel.Rotation = new Vector3(0f, DirectionYaw(along), 0f);
-        _ghostBlockedMaterial ??= new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            AlbedoColor = new Color(1f, 0.1f, 0.05f, 0.45f),
-        };
-        foreach (Node child in _ghostModel.GetChildren())
-        {
-            if (child is MeshInstance3D mesh)
+            along = (0, 1);
+            runCells = new (int X, int Y)[GateWidth];
+            for (int i = 0; i < GateWidth; i++)
             {
-                mesh.MaterialOverlay = fits ? null : _ghostBlockedMaterial;
+                runCells[i] = (cell.X, cell.Y + i - 1);
             }
         }
+
+        ShowGateRunGhost(set, runCells, along, fits);
     }
 
     /// <summary>
@@ -442,8 +428,10 @@ public partial class TerrainView
     private const int MaxWallCells = 200;
 
     /// <summary>
-    /// Orders the selected citizens to build a wall along cells: one building per free cell, sent
-    /// far end first so that the builders start at the near end and work their way along.
+    /// Orders the selected citizens to build a wall along cells: one building per free cell, as
+    /// many as the player can pay for, nearest the builders first (so a wall too long to afford
+    /// is laid from their end without gaps, and the rest shows on the ghost as unpaid). The
+    /// orders go far end first so that the builders start at the near end and work along.
     /// </summary>
     private void LayWall(List<Vector2I> cells)
     {
@@ -458,42 +446,12 @@ public partial class TerrainView
             return;
         }
 
-        int nearest = 0;
-        float best = float.MaxValue;
-        Vector2 middle = Vector2.Zero;
-        foreach (int id in builders)
-        {
-            middle += _playUnits[id].Current;
-        }
-
-        middle /= builders.Length;
-        for (int i = 0; i < cells.Count; i++)
-        {
-            float distance = middle.DistanceSquaredTo(new Vector2(cells[i].X + 0.5f, cells[i].Y + 0.5f));
-            if (distance < best)
-            {
-                best = distance;
-                nearest = i;
-            }
-        }
-
-        // Far ones first; the last order given is the one the builders walk to first.
-        var order = new List<int>();
-        for (int i = 0; i < cells.Count; i++)
-        {
-            order.Add(i);
-        }
-
-        order.Sort((a, b) => Math.Abs(b - nearest).CompareTo(Math.Abs(a - nearest)));
+        List<int> chosen = PaidWallCells(cells, builders);
         bool any = false;
-        foreach (int i in order)
+        for (int n = chosen.Count - 1; n >= 0; n--)
         {
-            FixVector2 spot = _world.SnapBuildingPosition(_placingType, new FixVector2(Fix64.FromFloatData(cells[i].X + 0.5f), Fix64.FromFloatData(cells[i].Y + 0.5f)));
-            if (!_world.CanPlaceBuilding(_placingType, spot))
-            {
-                continue;
-            }
-
+            Vector2I cell = cells[chosen[n]];
+            FixVector2 spot = _world.SnapBuildingPosition(_placingType, new FixVector2(Fix64.FromFloatData(cell.X + 0.5f), Fix64.FromFloatData(cell.Y + 0.5f)));
             Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Build, builders, spot, _placingType));
             any = true;
         }
@@ -502,6 +460,64 @@ public partial class TerrainView
         {
             PlayOrderSound();
         }
+    }
+
+    /// <summary>
+    /// The cells of a wall line (by index) that would be built: the free ones, nearest the
+    /// builders first, as many as the player can pay for.
+    /// </summary>
+    private List<int> PaidWallCells(List<Vector2I> cells, int[] builders)
+    {
+        var chosen = new List<int>();
+        if (_world is null)
+        {
+            return chosen;
+        }
+
+        int nearest = 0;
+        if (builders.Length > 0)
+        {
+            float best = float.MaxValue;
+            Vector2 middle = Vector2.Zero;
+            foreach (int id in builders)
+            {
+                middle += _playUnits[id].Current;
+            }
+
+            middle /= builders.Length;
+            for (int i = 0; i < cells.Count; i++)
+            {
+                float distance = middle.DistanceSquaredTo(new Vector2(cells[i].X + 0.5f, cells[i].Y + 0.5f));
+                if (distance < best)
+                {
+                    best = distance;
+                    nearest = i;
+                }
+            }
+        }
+
+        var order = new List<int>();
+        for (int i = 0; i < cells.Count; i++)
+        {
+            order.Add(i);
+        }
+
+        order.Sort((a, b) => Math.Abs(a - nearest) != Math.Abs(b - nearest) ? Math.Abs(a - nearest).CompareTo(Math.Abs(b - nearest)) : a.CompareTo(b));
+        int affordable = _world.BuildingsAffordable(_humanPlayer, _placingType);
+        foreach (int i in order)
+        {
+            if (chosen.Count >= affordable)
+            {
+                break;
+            }
+
+            if (_world.CanPlaceBuilding(_placingType, _world.SnapBuildingPosition(_placingType, new FixVector2(Fix64.FromFloatData(cells[i].X + 0.5f), Fix64.FromFloatData(cells[i].Y + 0.5f)))))
+            {
+                chosen.Add(i);
+            }
+        }
+
+        return chosen;
     }
 
     /// <summary>
@@ -516,11 +532,22 @@ public partial class TerrainView
         }
 
         var free = new bool[cells.Count];
+        var unpaid = new bool[cells.Count];
+        var paid = new HashSet<int>(PaidWallCells(cells, SelectedBuilders()));
+        int unpaidCount = 0;
+        int firstUnpaid = -1;
         var key = new StringBuilder();
         for (int i = 0; i < cells.Count; i++)
         {
             free[i] = _world.CanPlaceBuilding(_placingType, new FixVector2(Fix64.FromFloatData(cells[i].X + 0.5f), Fix64.FromFloatData(cells[i].Y + 0.5f)));
-            key.Append(cells[i].X).Append(',').Append(cells[i].Y).Append(free[i] ? '+' : '-').Append(';');
+            unpaid[i] = free[i] && !paid.Contains(i);
+            if (unpaid[i])
+            {
+                unpaidCount++;
+                firstUnpaid = firstUnpaid < 0 || IsNearerBuilders(i, firstUnpaid, paid) ? i : firstUnpaid;
+            }
+
+            key.Append(cells[i].X).Append(',').Append(cells[i].Y).Append(!free[i] ? '-' : unpaid[i] ? '$' : '+').Append(';');
         }
 
         if (key.ToString() == _wallGhostKey && _wallGhost is not null && IsInstanceValid(_wallGhost))
@@ -537,6 +564,12 @@ public partial class TerrainView
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             AlbedoColor = new Color(1f, 0.1f, 0.05f, 0.45f),
+        };
+        _ghostUnpaidMaterial ??= new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(1f, 0.62f, 0f, 0.75f),
         };
 
         // The line on its own decides the pieces, joined to the player's own wall where it meets it.
@@ -569,11 +602,70 @@ public partial class TerrainView
                         Mesh = mesh,
                         Transform = placement * local * partLocal,
                         CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-                        MaterialOverlay = free[i] ? null : _ghostBlockedMaterial,
+                        MaterialOverlay = !free[i] ? _ghostBlockedMaterial : unpaid[i] ? _ghostUnpaidMaterial : null,
                     });
                 }
             }
         }
+
+        if (unpaidCount > 0 && firstUnpaid >= 0)
+        {
+            // The note goes over the end being dragged when that end is unpaid, else where the paid part stops.
+            Vector2I noteAt = unpaid[cells.Count - 1] ? cells[^1] : cells[firstUnpaid];
+            ShowUnpaidWallNote(noteAt, paid.Count, paid.Count + unpaidCount);
+        }
+    }
+
+    /// <summary>
+    /// The note over a wall line the player cannot pay for in full: which resources run short
+    /// and how many of its sections will be built.
+    /// </summary>
+    private void ShowUnpaidWallNote(Vector2I at, int built, int wanted)
+    {
+        if (_world is null || _wallGhost is null)
+        {
+            return;
+        }
+
+        (int wood, int stone, int food, int gold) = _world.GetBuildingPrice(_humanPlayer, _placingType);
+        var lacking = new List<string>();
+        foreach ((ResourceKind kind, int price, string name) in new[]
+            { (ResourceKind.Wood, wood, "wood"), (ResourceKind.Stone, stone, "stone"), (ResourceKind.Food, food, "food"), (ResourceKind.Gold, gold, "gold") })
+        {
+            if (price > 0 && _world.GetStockpile(_humanPlayer, kind) < (long)price * wanted)
+            {
+                lacking.Add(name);
+            }
+        }
+
+        _wallGhost.AddChild(new Label3D
+        {
+            Text = $"Not enough {string.Join(" and ", lacking)}: {built} of {wanted} sections",
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            FontSize = 40,
+            OutlineSize = 10,
+            PixelSize = 0.012f,
+            Modulate = new Color(1f, 0.78f, 0.2f),
+            Position = ToWorld(at.X + 0.5f, at.Y + 0.5f, GroundHeight(at.X + 0.5f, at.Y + 0.5f) + 2.4f),
+        });
+    }
+
+    /// <summary>True when cell a of a wall line lies nearer the paid part (the builders' end) than cell b.</summary>
+    private static bool IsNearerBuilders(int a, int b, HashSet<int> paid)
+    {
+        int Distance(int i)
+        {
+            int best = int.MaxValue;
+            foreach (int p in paid)
+            {
+                best = Math.Min(best, Math.Abs(p - i));
+            }
+
+            return best == int.MaxValue ? i : best;
+        }
+
+        return Distance(a) < Distance(b);
     }
 
     private void ClearWallGhost()
@@ -601,6 +693,8 @@ public partial class TerrainView
         _pieceParts.Clear();
         _wallsSeenVersion = -1;
         _wallStart = null;
+        _gateSlide.Clear();
+        _gateSlideAt = 0;
     }
 
     /// <summary>Cells under the wall sections and gates standing now, by cell.</summary>
@@ -665,6 +759,11 @@ public partial class TerrainView
         }
 
         _wallsSeenVersion = version;
+        if (anyGate)
+        {
+            StepGateSlides(cells);
+        }
+
         var resized = new HashSet<PlacedGroup>();
         foreach (((int x, int y), (int id, int owner, bool gate)) in cells)
         {
@@ -683,8 +782,14 @@ public partial class TerrainView
             }
 
             bool Joined((int X, int Y) other) => cells.TryGetValue(other, out var wall) && wall.Owner == owner;
-            bool open = gate && !_world.IsUnderConstruction(id) && FriendNearGate(owner, x + 0.5f, y + 0.5f);
-            (string key, float z, float angle, List<(string Model, string? Part, Transform3D Local)> pieces) = ChoosePiece(set, (x, y), Joined, gate, open);
+            (string key, float z, float angle, List<(string Model, string? Part, Transform3D Local)> pieces) piece;
+            if (!gate || !TryGateRunPiece(set, id, GateSlideOf(id), Joined, out piece))
+            {
+                bool open = gate && !_world.IsUnderConstruction(id) && FriendNearGate(owner, x + 0.5f, y + 0.5f);
+                piece = ChoosePiece(set, (x, y), Joined, gate, open);
+            }
+
+            (string key, float z, float angle, List<(string Model, string? Part, Transform3D Local)> pieces) = piece;
             key = $"{type}|{key}";
             if (_wallPieceShown.TryGetValue(id, out string? shown) && shown == key && unit.TypeId == type)
             {
@@ -734,14 +839,14 @@ public partial class TerrainView
     }
 
     /// <summary>True when a unit of the gate owner's side (not a building) stands near the gate.</summary>
-    private bool FriendNearGate(int owner, float column, float row)
+    private bool FriendNearGate(int owner, float column, float row, float reach = GateOpenRange)
     {
         if (_world is null)
         {
             return false;
         }
 
-        float range = GateOpenRange * GateOpenRange;
+        float range = reach * reach;
         for (int id = 0; id < _playUnits.Count && id < _world.UnitCount; id++)
         {
             PlayUnit unit = _playUnits[id];

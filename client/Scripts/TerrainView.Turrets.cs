@@ -240,6 +240,13 @@ public partial class TerrainView
             || shot.Name.Contains("Bomb", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Rocket", StringComparison.OrdinalIgnoreCase)
             || shot.Name.Contains("Missile", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>True for a shot that only strikes and never bursts: an arrow, a bolt, a spear, a javelin, a bullet.</summary>
+    private bool IsLightShot(int shotType) =>
+        shotType > 0 && _resolveScenery?.Invoke(shotType) is { } shot
+        && (shot.Name.Contains("Arrow", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Bolt", StringComparison.OrdinalIgnoreCase)
+            || shot.Name.Contains("Spear", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Javelin", StringComparison.OrdinalIgnoreCase)
+            || shot.Name.Contains("Bullet", StringComparison.OrdinalIgnoreCase) || shot.Name.Contains("Dart", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>True when a model, or any of its child models, is a moving part of this kind.</summary>
     private static bool HasPartOfKind(CemModel model, MovingPart kind)
     {

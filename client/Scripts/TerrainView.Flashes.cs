@@ -312,6 +312,13 @@ public partial class TerrainView
     }
 
     /// <summary>
+    /// Share of their full time that the smoke and marks of a burst last, by its size: a rifle
+    /// grenade's or a small shell's are gone in a moment, a big bomb's stay longer (only the atomic
+    /// bomb's cloud is left at full length).
+    /// </summary>
+    private static float ImpactLifeShare(float size) => Math.Clamp(0.3f + (0.1f * Math.Max(0f, size)), 0.3f, 0.8f);
+
+    /// <summary>
     /// A shell or cannon ball bursting: a white-hot flash, a ball of fire that rolls up into
     /// dark smoke, a blast ring racing over the ground, sparks and a scorched crater left behind.
     /// The pictures are those the game's own impact effects ("Projectile Impact Grass", "Bomb
@@ -319,6 +326,7 @@ public partial class TerrainView
     /// </summary>
     private void ShowExplosion(Vector3 at, float size)
     {
+        float share = ImpactLifeShare(size);
         float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
         var floor = new Vector3(at.X, ground + 0.03f, at.Z);
         var burst = new Vector3(at.X, Math.Max(at.Y, ground + (0.25f * size)), at.Z);
@@ -328,14 +336,14 @@ public partial class TerrainView
         {
             float side = (i - 1) * 0.18f * size;
             var offset = new Vector3(side, 0.05f * i * size, -side * 0.5f);
-            AddFlash("sfx_xsmoke6", burst + offset, new Vector3(side * 0.6f, 0.5f * size, 0f), 0.75f, 0.35f * size, 1.3f * size, 0.95f,
+            AddFlash("sfx_xsmoke6", burst + offset, new Vector3(side * 0.6f, 0.5f * size, 0f), 0.75f * Math.Max(0.6f, share), 0.35f * size, 1.3f * size, 0.95f,
                 new Color(1f, 0.75f, 0.35f), new Color(0.6f, 0.2f, 0.05f), true, false, i * 0.05f);
-            AddFlash("sfx_xsmoke4", burst + offset, new Vector3(side * 0.4f, 0.7f * size, 0f), 2.2f, 0.5f * size, 2.0f * size, 0.75f,
+            AddFlash("sfx_xsmoke4", burst + offset, new Vector3(side * 0.4f, 0.7f * size, 0f), 2.2f * share, 0.5f * size, 2.0f * size, 0.75f,
                 new Color(0.35f, 0.32f, 0.3f), new Color(0.55f, 0.53f, 0.5f), false, false, 0.2f + (i * 0.08f));
         }
 
         AddFlash("sfx_spark3", burst, Vector3.Zero, 0.25f, 0.3f * size, 1.1f * size, 1f);
         HdExplosion(floor, size);
-        AddFlash("sfx_xcratergrass", floor, Vector3.Zero, 9f, 0.9f * size, 1.0f * size, 0.85f, Colors.White, Colors.White, false, true, 0.1f);
+        AddFlash("sfx_xcratergrass", floor, Vector3.Zero, 9f * share, 0.9f * size, 1.0f * size, 0.85f, Colors.White, Colors.White, false, true, 0.1f);
     }
 }

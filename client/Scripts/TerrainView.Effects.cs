@@ -34,6 +34,12 @@ public partial class TerrainView
     {
         public required EffectNode Node { get; init; }
 
+        /// <summary>Share of its file's lifetimes the copy and its children live (below 1 for small bursts).</summary>
+        public float LifeShare { get; init; } = 1f;
+
+        /// <summary>A prop that stands still (a building's barrels and crates): placed once, it does not move, fade or shrink.</summary>
+        public bool Still { get; init; }
+
         /// <summary>Turn of the copy in the world: its parent's times its own turn, tilt and roll.</summary>
         public Basis Frame { get; set; }
 
@@ -102,6 +108,9 @@ public partial class TerrainView
 
         public float Every { get; init; }
 
+        /// <summary>A loop of still props, placed once (see <see cref="IsStillProp"/>).</summary>
+        public bool Still { get; init; }
+
         public float Next { get; set; }
 
         /// <summary>Times the loop has sent its effect out; only the first burst is heard.</summary>
@@ -142,7 +151,7 @@ public partial class TerrainView
     /// Plays an effect once. <paramref name="facing"/> turns effect space into the world (its up is the
     /// effect's z); <paramref name="scale"/> is the unit file's scale. False when there is no such effect.
     /// </summary>
-    private bool PlayEffect(string name, Vector3 at, Basis facing, float scale)
+    private bool PlayEffect(string name, Vector3 at, Basis facing, float scale, float lifeShare = 1f)
     {
         EffectDefinition? effect = EffectFile(name);
         if (effect?.Root is null || scale <= 0f)
@@ -151,7 +160,7 @@ public partial class TerrainView
         }
 
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
-        Spawn(effect.Root, at, facing.Orthonormalized(), scale, Vector3.Zero, 0);
+        Spawn(effect.Root, at, facing.Orthonormalized(), scale, Vector3.Zero, 0, lifeShare);
         return true;
     }
 
@@ -171,9 +180,16 @@ public partial class TerrainView
         float every = root.LifeMs <= 0 && root.ExtraLifeMs <= 0 ? float.PositiveInfinity
             : root.Children.Count == 0 ? Math.Max(0.2f, root.PeriodMs / 1000f)
             : Math.Max(0.25f, Math.Max(root.LifeMs, root.PeriodMs) / 1000f);
+        bool still = IsStillProp(name);
+        if (still)
+        {
+            // A building's barrels and crates are put down once and stay where they are.
+            every = float.PositiveInfinity;
+        }
+
         int handle = _nextEffectLoop++;
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
-        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent };
+        _effectLoops[handle] = new EffectLoop { Name = name, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent, Still = still };
         return handle;
     }
 
@@ -224,9 +240,11 @@ public partial class TerrainView
     }
 
     /// <summary>Starts one copy of a node and, through its bursts, its children.</summary>
-    private void Spawn(EffectNode node, Vector3 parentAt, Basis parentFrame, float scale, Vector3 velocity, int loop)
+    private void Spawn(EffectNode node, Vector3 parentAt, Basis parentFrame, float scale, Vector3 velocity, int loop, float lifeShare = 1f, bool still = false)
     {
-        if (_effectCopies.Count + _effectBorn.Count >= MaxEffectCopies)
+        // Lasting loops (chimney smoke, fires, wakes) stop at the cap; a one-off blast (a shell, the
+        // atomic bomb's mushroom cloud) may go past it, so that a busy map never swallows it.
+        if (_effectCopies.Count + _effectBorn.Count >= (loop > 0 ? MaxEffectCopies : MaxEffectCopies * 2))
         {
             return;
         }
@@ -240,6 +258,13 @@ public partial class TerrainView
             life = loop > 0 ? float.PositiveInfinity : 20f;
         }
 
+        life *= lifeShare;
+        if (still)
+        {
+            life = float.PositiveInfinity;
+            velocity = Vector3.Zero;
+        }
+
         string texture = node.TextureName;
         var copy = new EffectCopy
         {
@@ -250,6 +275,8 @@ public partial class TerrainView
             Velocity = velocity,
             Age = -node.DelayMs / 1000f,
             Life = Math.Max(0.001f, life),
+            LifeShare = lifeShare,
+            Still = still,
             Loop = loop,
             Seed = (float)_effectRandom.NextDouble(),
             // The ground pictures under buildings are "Grass Tuft Base" nodes; the USA wonder's picture
@@ -259,6 +286,19 @@ public partial class TerrainView
         copy.Position = copy.Origin;
         _effectBorn.Add(copy);
     }
+
+    /// <summary>
+    /// The game's ambient props ("amb_xbarrel_06", "amb_xStackCrates_06" and the like, on docks,
+    /// stables and settlements): models of barrels, boxes and crates that stand still by a building.
+    /// Their files read like sparks (a speed, a short life, a fade), which made them float off and
+    /// come back over and over (Devin), so they are put down once instead.
+    /// </summary>
+    private static bool IsStillProp(string effectName) =>
+        effectName.StartsWith("amb_x", StringComparison.OrdinalIgnoreCase)
+        && (effectName.Contains("barrel", StringComparison.OrdinalIgnoreCase) || effectName.Contains("box", StringComparison.OrdinalIgnoreCase)
+            || effectName.Contains("crate", StringComparison.OrdinalIgnoreCase) || effectName.Contains("sack", StringComparison.OrdinalIgnoreCase)
+            || effectName.Contains("hay", StringComparison.OrdinalIgnoreCase) || effectName.Contains("log", StringComparison.OrdinalIgnoreCase)
+            || effectName.Contains("stack", StringComparison.OrdinalIgnoreCase) || effectName.Contains("pile", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Game (x, y, z up) to Godot (x, y up, -z).</summary>
     private static Vector3 FromEffectSpace((float X, float Y, float Z) value) => new(value.X, value.Z, -value.Y);
@@ -313,12 +353,19 @@ public partial class TerrainView
         {
             if (loop.Next <= _effectClock)
             {
+                bool near = NearView(loop.At);
+                if (!near && float.IsPositiveInfinity(loop.Every) && loop.Bursts == 0)
+                {
+                    // Something placed once waits until it is in view.
+                    continue;
+                }
+
                 loop.Next = _effectClock + loop.Every;
                 EffectDefinition? effect = EffectFile(loop.Name);
-                if (effect?.Root is not null && NearView(loop.At))
+                if (effect?.Root is not null && near)
                 {
                     loop.Bursts++;
-                    Spawn(effect.Root, loop.At, loop.Facing, loop.Scale, Vector3.Zero, handle);
+                    Spawn(effect.Root, loop.At, loop.Facing, loop.Scale, Vector3.Zero, handle, 1f, loop.Still);
                 }
             }
         }
@@ -402,7 +449,7 @@ public partial class TerrainView
         // The move is made over the node's damping time when it has one (a mushroom cloud's cap
         // climbs in a few seconds and then hangs for a minute), otherwise over its whole life.
         float moveShare = node.Drag > 0f ? Math.Clamp(copy.Age / node.Drag, 0f, 1f) : share;
-        Vector3 move = node.Move != (0f, 0f, 0f)
+        Vector3 move = node.Move != (0f, 0f, 0f) && !copy.Still
             ? copy.Frame * FromEffectSpace(node.Move) * copy.Scale * Curve(Math.Max(1, node.MoveCurve), moveShare)
             : Vector3.Zero;
         copy.Position = copy.Origin + copy.Drift + move;
@@ -414,7 +461,7 @@ public partial class TerrainView
             while (copy.NextBurst <= copy.Age && (copy.NextBurst < copy.Life || copy.NextBurst == 0f) && guard++ < 64)
             {
                 Burst(copy);
-                copy.NextBurst = node.PeriodMs > 0 ? copy.NextBurst + (node.PeriodMs / 1000f) : float.MaxValue;
+                copy.NextBurst = node.PeriodMs > 0 && !copy.Still ? copy.NextBurst + (node.PeriodMs / 1000f) : float.MaxValue;
                 if (copy.NextBurst == 0f)
                 {
                     copy.NextBurst = float.Epsilon;
@@ -484,7 +531,7 @@ public partial class TerrainView
                     velocity = frame * local * copy.Scale;
                 }
 
-                Spawn(child, copy.Position, frame, copy.Scale, velocity, copy.Loop);
+                Spawn(child, copy.Position, frame, copy.Scale, copy.Still ? Vector3.Zero : velocity, copy.Loop, copy.LifeShare, copy.Still);
             }
         }
     }

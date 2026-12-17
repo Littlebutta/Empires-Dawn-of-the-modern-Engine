@@ -212,23 +212,26 @@ public sealed partial class SimWorld
         FixVector2 edge = NearestEdge(spot);
         _powerReadyAt[(player, (int)PowerKind.WonderDrop)] = Tick + WonderDropRestTicks;
 
-        // A flight of planes in a V comes in from that edge, each dropping a couple of soldiers
-        // beside the spot, then flies back out over the edge and is gone.
+        // A flight of planes in a V comes in from that edge, each dropping its soldiers beside the
+        // spot, then flies straight on over the far edge and is gone. DeltaX(a, b) is b - a, so
+        // "ahead" points from the edge to the spot: the lead plane is the one furthest in, and the
+        // others pair off behind it to either side (Devin: the V was the wrong way round).
         FixVector2 way = new(DeltaX(edge.X, spot.X), DeltaY(edge.Y, spot.Y));
         Fix64 length = way.Length;
-        FixVector2 ahead = length > Fix64.Zero ? new FixVector2(-way.X / length, -way.Y / length) : new FixVector2(Fix64.Zero, Fix64.One);
+        FixVector2 ahead = length > Fix64.Zero ? new FixVector2(way.X / length, way.Y / length) : new FixVector2(Fix64.Zero, Fix64.One);
         FixVector2 side = new(-ahead.Y, ahead.X);
+        int lastRank = WonderDropPlanes / 2;
         for (int i = 0; i < WonderDropPlanes; i++)
         {
-            // Lead plane in front; the others pair off behind it to either side.
             int rank = (i + 1) / 2;
             int hand = i == 0 ? 0 : (i % 2 == 1 ? 1 : -1);
             Fix64 across = Fix64.FromInt(hand * rank * 2);
-            Fix64 back = Fix64.FromInt(rank * 2);
-            FixVector2 start = KeepOnMap(edge.X + (side.X * across) - (ahead.X * back), edge.Y + (side.Y * across) - (ahead.Y * back));
+            Fix64 inward = Fix64.FromInt((lastRank - rank) * 2);
+            FixVector2 start = KeepOnMap(edge.X + (side.X * across) + (ahead.X * inward), edge.Y + (side.Y * across) + (ahead.Y * inward));
             FixVector2 drop = KeepOnMap(spot.X + (side.X * across), spot.Y + (side.Y * across));
             int made = SpawnUnit(player, plane.TypeId, start, plane.Speed, plane.Stats);
             _wonderFlight.Add(made);
+            _wonderHeading[made] = ahead;
             RunDropTroops(new PlayerCommand(Tick, player, CommandType.DropTroops, new[] { made }, drop));
         }
     }
@@ -239,17 +242,53 @@ public sealed partial class SimWorld
     /// <summary>Where each emptied wonder plane leaves the map.</summary>
     private readonly SortedDictionary<int, FixVector2> _wonderExit = new();
 
+    /// <summary>The way each wonder plane flies in, from its edge toward its spot; it keeps on that way after its drop.</summary>
+    private readonly SortedDictionary<int, FixVector2> _wonderHeading = new();
+
     /// <summary>Wonder planes that have flown off the map: gone without a crash.</summary>
     private readonly SortedSet<int> _leftMap = new();
 
     /// <summary>Planes in one Lincoln Memorial drop (my reading of the original's flight of transports).</summary>
     public const int WonderDropPlanes = 5;
 
-    /// <summary>Soldiers each of those planes carries.</summary>
-    public const int WonderDropTroopsEach = 2;
+    /// <summary>Soldiers each of those planes carries (Devin: more than the two of before; the plane's own row says 8).</summary>
+    public const int WonderDropTroopsEach = 4;
 
     /// <summary>True for a plane that flew off the edge of the map after its drop: it is gone, but did not crash.</summary>
     public bool HasLeftMap(int unitId) => _leftMap.Contains(unitId);
+
+    /// <summary>True for a wonder plane on its way off the map after its drop: nobody can hurt it any more.</summary>
+    private bool IsLeavingMap(int unit) => _wonderExit.ContainsKey(unit);
+
+    /// <summary>Where a line from a spot along a heading meets the map's edge (one tile in).</summary>
+    private FixVector2 EdgeAhead(FixVector2 from, FixVector2 heading)
+    {
+        Fix64 low = Fix64.One;
+        Fix64 highX = Fix64.FromInt(Grid.Width - 2);
+        Fix64 highY = Fix64.FromInt(Grid.Height - 2);
+        Fix64 most = Fix64.FromInt(Math.Max(Grid.Width, Grid.Height) * 2);
+        Fix64 reach = most;
+        if (heading.X > Fix64.Zero)
+        {
+            reach = Fix64.Min(reach, (highX - from.X) / heading.X);
+        }
+        else if (heading.X < Fix64.Zero)
+        {
+            reach = Fix64.Min(reach, (low - from.X) / heading.X);
+        }
+
+        if (heading.Y > Fix64.Zero)
+        {
+            reach = Fix64.Min(reach, (highY - from.Y) / heading.Y);
+        }
+        else if (heading.Y < Fix64.Zero)
+        {
+            reach = Fix64.Min(reach, (low - from.Y) / heading.Y);
+        }
+
+        reach = Fix64.Max(Fix64.Zero, reach);
+        return KeepOnMap(from.X + (heading.X * reach), from.Y + (heading.Y * reach));
+    }
 
     /// <summary>The point just inside the map edge nearest to a spot.</summary>
     private FixVector2 NearestEdge(FixVector2 spot)
@@ -283,6 +322,8 @@ public sealed partial class SimWorld
             if (!_alive[unit])
             {
                 _wonderFlight.Remove(unit);
+                _wonderExit.Remove(unit);
+                _wonderHeading.Remove(unit);
                 continue;
             }
 
@@ -294,8 +335,9 @@ public sealed partial class SimWorld
             FixVector2 here = new(_x[unit], _y[unit]);
             if (!_wonderExit.TryGetValue(unit, out FixVector2 exit))
             {
-                // Turn for the nearest edge instead of looking for an airport.
-                exit = NearestEdge(here);
+                // Fly straight on, the way it came in, to the far edge (Devin: no turning round);
+                // from now on it is out of the fight (see DamagePercent).
+                exit = _wonderHeading.TryGetValue(unit, out FixVector2 heading) ? EdgeAhead(here, heading) : NearestEdge(here);
                 _wonderExit[unit] = exit;
                 _flyingHome.Remove(unit);
                 _returnTo.Remove(unit);
@@ -310,6 +352,7 @@ public sealed partial class SimWorld
 
             _wonderFlight.Remove(unit);
             _wonderExit.Remove(unit);
+            _wonderHeading.Remove(unit);
             _leftMap.Add(unit);
             _hitPoints[unit] = 0;
             _alive[unit] = false;
@@ -327,6 +370,13 @@ public sealed partial class SimWorld
         foreach (int unit in _wonderFlight)
         {
             mix(unit);
+        }
+
+        foreach ((int unit, FixVector2 heading) in _wonderHeading)
+        {
+            mix(unit);
+            mix(heading.X.Raw);
+            mix(heading.Y.Raw);
         }
 
         foreach ((int unit, FixVector2 exit) in _wonderExit)

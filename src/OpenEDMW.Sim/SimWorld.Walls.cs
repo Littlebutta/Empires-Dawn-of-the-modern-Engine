@@ -15,6 +15,12 @@ public partial class SimWorld
     // Gates that are going up on their own, as the wall makes them.
     private readonly SortedSet<int> _risingGates = new();
 
+    /// <summary>The most wall sections one gate takes.</summary>
+    public const int MostGateSections = 4;
+
+    // The sections that make one wide gate together, by section: the gate's first section.
+    private readonly SortedDictionary<int, int> _gateRun = new();
+
     /// <summary>
     /// Marks a building type as a wall section, and the type of the gate it can become (-1 for
     /// none). Both must be defined building types of one cell.
@@ -31,6 +37,34 @@ public partial class SimWorld
 
     /// <summary>True for a wall section type.</summary>
     public bool IsWallType(int typeId) => _wallTypes.Contains(typeId);
+
+    /// <summary>What one building of a type costs a player now, after their technologies and powers.</summary>
+    public (int Wood, int Stone, int Food, int Gold) GetBuildingPrice(int player, int typeId)
+    {
+        if (!_buildingTypes.TryGetValue(typeId, out BuildingType type))
+        {
+            return (0, 0, 0, 0);
+        }
+
+        int percent = GetBuildingPricePercent(player, typeId);
+        return (type.Wood * percent / 100, type.Stone * percent / 100, type.Food * percent / 100, type.Gold * percent / 100);
+    }
+
+    /// <summary>How many buildings of a type a player can pay for now (int.MaxValue when they cost nothing).</summary>
+    public int BuildingsAffordable(int player, int typeId)
+    {
+        (int wood, int stone, int food, int gold) = GetBuildingPrice(player, typeId);
+        int most = int.MaxValue;
+        foreach ((ResourceKind kind, int price) in new[] { (ResourceKind.Wood, wood), (ResourceKind.Stone, stone), (ResourceKind.Food, food), (ResourceKind.Gold, gold) })
+        {
+            if (price > 0)
+            {
+                most = Math.Min(most, GetStockpile(player, kind) / price);
+            }
+        }
+
+        return most;
+    }
 
     /// <summary>True for a gate type.</summary>
     public bool IsGateType(int typeId) => _gateTypes.Contains(typeId);
@@ -64,7 +98,12 @@ public partial class SimWorld
         return mask;
     }
 
-    /// <summary>Turns finished wall sections of the player into gates that put themselves up.</summary>
+    /// <summary>
+    /// Turns finished wall sections of the player into a gate that puts itself up. One section
+    /// makes a one-cell gate; a straight run of sections (each beside the one before, in one
+    /// direction) makes one wide gate: pillars at its two ends and the doors between, paid for once.
+    /// A run with any section that cannot become the gate is refused whole.
+    /// </summary>
     private void RunMakeGate(PlayerCommand command)
     {
         int gateType = command.TargetUnitId;
@@ -73,23 +112,127 @@ public partial class SimWorld
             return;
         }
 
-        var price = new UnitType(gate.TypeId, default, Fix64.Zero, 0, 0, 0, gate.Wood, gate.Stone, gate.Food, gate.Gold, 0);
+        var sections = new List<int>();
         foreach (int unit in command.UnitIds)
         {
-            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _buildLeft[unit] > 0
-                || !_gateOfWall.TryGetValue(_typeId[unit], out int made) || made != gateType
-                || !TryPay(command.PlayerId, price))
+            if (sections.Contains(unit) || !IsAlive(unit) || _owner[unit] != command.PlayerId || _buildLeft[unit] > 0
+                || !_gateOfWall.TryGetValue(_typeId[unit], out int made) || made != gateType)
             {
-                continue;
+                return;
             }
 
-            int full = Math.Max(1, gate.HitPoints) * (100 + BuildingPercent(command.PlayerId, gateType)) / 100;
+            sections.Add(unit);
+        }
+
+        if (sections.Count == 0 || sections.Count > MostGateSections || !IsStraightRun(sections))
+        {
+            return;
+        }
+
+        var price = new UnitType(gate.TypeId, default, Fix64.Zero, 0, 0, 0, gate.Wood, gate.Stone, gate.Food, gate.Gold, 0);
+        if (!TryPay(command.PlayerId, price))
+        {
+            return;
+        }
+
+        int full = Math.Max(1, gate.HitPoints) * (100 + BuildingPercent(command.PlayerId, gateType)) / 100;
+        foreach (int unit in sections)
+        {
             _typeId[unit] = gateType;
             _hitPoints[unit] = Math.Max(1, (int)((long)_hitPoints[unit] * full / Math.Max(1, _maxHitPoints[unit])));
             _maxHitPoints[unit] = full;
             _buildTotal[unit] = Math.Max(1, gate.BuildTicks);
             _buildLeft[unit] = _buildTotal[unit];
             _risingGates.Add(unit);
+            if (sections.Count > 1)
+            {
+                _gateRun[unit] = sections[0];
+            }
+        }
+    }
+
+    /// <summary>True when each section stands one cell on from the one before, all in one direction.</summary>
+    private bool IsStraightRun(List<int> sections)
+    {
+        (int X, int Y) step = (0, 0);
+        for (int i = 1; i < sections.Count; i++)
+        {
+            int dx = _x[sections[i]].FloorToInt() - _x[sections[i - 1]].FloorToInt();
+            int dy = _y[sections[i]].FloorToInt() - _y[sections[i - 1]].FloorToInt();
+            if (Math.Abs(dx) > 1 || Math.Abs(dy) > 1 || (dx == 0 && dy == 0) || (i > 1 && (dx, dy) != step))
+            {
+                return false;
+            }
+
+            step = (dx, dy);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The sections of the wide gate a section belongs to, in order from one end to the other;
+    /// just the section itself when it is a one-cell gate or no gate.
+    /// </summary>
+    public IReadOnlyList<int> GetGateSections(int unit)
+    {
+        if (!_gateRun.TryGetValue(unit, out int lead))
+        {
+            return new[] { unit };
+        }
+
+        var sections = new List<int>();
+        foreach ((int section, int first) in _gateRun)
+        {
+            if (first == lead)
+            {
+                sections.Add(section);
+            }
+        }
+
+        // In line order: by distance from the first section.
+        sections.Sort((a, b) => CellDistance(lead, a).CompareTo(CellDistance(lead, b)));
+        return sections;
+    }
+
+    private int CellDistance(int from, int to) =>
+        Math.Max(Math.Abs(_x[to].FloorToInt() - _x[from].FloorToInt()), Math.Abs(_y[to].FloorToInt() - _y[from].FloorToInt()));
+
+    /// <summary>A wide gate falls whole: when one of its sections is destroyed, the others go with it.</summary>
+    private void FellGate(int unit)
+    {
+        if (!_gateRun.Remove(unit, out int lead))
+        {
+            return;
+        }
+
+        var partners = new List<int>();
+        foreach ((int section, int first) in _gateRun)
+        {
+            if (first == lead)
+            {
+                partners.Add(section);
+            }
+        }
+
+        foreach (int partner in partners)
+        {
+            _gateRun.Remove(partner);
+        }
+
+        foreach (int partner in partners)
+        {
+            if (!_alive[partner])
+            {
+                continue;
+            }
+
+            _hitPoints[partner] = 0;
+            _alive[partner] = false;
+            _target[partner] = -1;
+            _waypoints[partner].Clear();
+            _waypointIndex[partner] = 0;
+            OnKilled(partner);
         }
     }
 
@@ -153,6 +296,7 @@ public partial class SimWorld
     private void ReleaseHeldCells(int unit)
     {
         _risingGates.Remove(unit);
+        FellGate(unit);
         if (_heldCells.Remove(unit, out List<(int X, int Y)>? cells))
         {
             if (_gateTypes.Contains(_typeId[unit]))
@@ -180,6 +324,12 @@ public partial class SimWorld
         foreach (int unit in _risingGates)
         {
             mix(unit);
+        }
+
+        mix(_gateRun.Count);
+        foreach ((int section, int lead) in _gateRun)
+        {
+            mix((section * 65_537L) + lead);
         }
     }
 }
