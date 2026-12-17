@@ -809,7 +809,9 @@ public sealed partial class SkirmishMap
             }
         }
 
-        int mines = Math.Max(2, Tiles / 30);
+        // Up to Huge (240) the original's spread; past it as many again for each 7200 tiles, so a
+        // Giant or Colossal map is not bare between the towns.
+        int mines = Tiles <= 240 ? Math.Max(2, Tiles / 30) : Tiles * Tiles / 7200;
         for (int i = 0; i < mines * 2; i++)
         {
             int x = 4 + random.Next(Tiles - 8);
