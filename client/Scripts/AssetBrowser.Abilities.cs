@@ -158,6 +158,31 @@ public partial class AssetBrowser
             found.Add(new AbilityInfo(entry.Id, entry.Name, name, HelpOf(entry), button?.TextureName, button?.Slot ?? 0, balloons, 0, 0, row));
         }
 
+        // England's Oil Smithy ("Boiling Oil Prophet" in the object table: "Flaming oil attack
+        // burns multiple targets") has no weapon of its own: its attack is the action "Fire
+        // Boiling Oil (Attack ground)", "Engulf a target location in a river of flaming oil". The
+        // ability table has two rows for it: "Q Boiling Oil Unit" (50 Power, the oil that is sent
+        // out, with the action's own button) and "Q Boiling Oil Fire" (what burns where it lands).
+        foreach (TechEntry entry in TechEntries().Where(entry => entry.Kind == TechKind.Action && entry.Name.Contains("Fire Boiling Oil", StringComparison.OrdinalIgnoreCase)).Take(1))
+        {
+            Calamity? oil = rows.Values.FirstOrDefault(item => item.Name.Equals("Q Boiling Oil Unit", StringComparison.OrdinalIgnoreCase));
+            Calamity? fire = rows.Values.FirstOrDefault(item => item.Name.Equals("Q Boiling Oil Fire", StringComparison.OrdinalIgnoreCase));
+            int[] smiths = _objectsById?.Values.Where(item => item.Name.Contains("Boiling Oil Prophet", StringComparison.OrdinalIgnoreCase)).Select(item => item.Id).OrderBy(id => id).ToArray() ?? Array.Empty<int>();
+            if (oil is null || fire is null || smiths.Length == 0)
+            {
+                continue;
+            }
+
+            GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? picture) ? picture : null;
+            GameObject? flow = oil.SpawnObjectId > 0 && _objectsById is not null && _objectsById.TryGetValue(oil.SpawnObjectId, out GameObject? sent) ? sent : null;
+            string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : "Fire Boiling Oil";
+            found.Add(new AbilityInfo(entry.Id, entry.Name, name, HelpOf(entry), button?.TextureName, button?.Slot ?? 0, smiths, 0, 0,
+                fire with { PowerCost = oil.PowerCost, ProjectileId = flow?.Id ?? 0 })
+            {
+                ShotSpeed = flow?.Speed ?? 0f,
+            });
+        }
+
         // The Commando's Run is an action too; its numbers are his row of the special unit table
         // (1.6, 0.5, 30.0, 50). Read here as 1.6 times his speed for 30 seconds at 50 Power, after
         // the Knight's and the Cossack's charges in the same table (1.5 for 30000 ms at 50 and 75).

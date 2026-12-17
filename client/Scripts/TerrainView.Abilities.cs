@@ -297,6 +297,25 @@ public partial class TerrainView
             };
         }
 
+        if (Has("Fire Boiling Oil"))
+        {
+            // The Oil Smithy's river of flaming oil: the oil runs to the place and burns there.
+            // The fire's row gives 20 hit points every 1000 ms for 10000 ms; its 2.0 is read as
+            // how far around the place it burns (MY READING: the row's radius holds 4.0 as most
+            // rows for single targets do). The oil burning along its way is not shown.
+            return row.ValueB <= 0 || row.ValueC <= 0
+                ? null
+                : Basic(AbilityKind.Cloud, AbilityTarget.Ground) with
+                {
+                    Radius = Tiles(row.First > 0f ? row.First : 2f),
+                    TickDamage = row.ValueB,
+                    TickEvery = AbilityTicks(row.ValueC),
+                    ProjectileType = Math.Max(0, row.ProjectileId),
+                    ProjectileSpeedPerTick = Fix64.FromFloatData((info.ShotSpeed > 0.01f ? info.ShotSpeed * ProjectileSpeedScale : 10f) / SimWorld.TicksPerSecond),
+                    TargetTypes = landUnits,
+                };
+        }
+
         if (Has("CivPowSappers"))
         {
             // Russia's Revolutionary: for its price in wood the citizen becomes the table's
