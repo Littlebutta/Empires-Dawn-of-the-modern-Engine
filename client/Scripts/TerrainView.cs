@@ -587,7 +587,7 @@ void fragment() {
             hasColorByAlpha |= material.IsPlayerColor && material.Name.Contains("alpha", StringComparison.OrdinalIgnoreCase);
         }
 
-        if (model.Frames.Count > 0 && model.LodTriangles.Count > 0)
+        if (model.Frames.Count > 0 && model.LodTriangles.Count > 0 && !IsMirroredWheel(model))
         {
             // Parts can have fewer frames than the body; they hold their last one.
             int partFrame = Math.Clamp(frame, 0, model.Frames.Count - 1);

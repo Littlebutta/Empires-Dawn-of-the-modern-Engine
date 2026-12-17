@@ -163,6 +163,7 @@ public partial class AssetBrowser : Control
 
     public override void _ExitTree()
     {
+        HdTextures.StopWorkers();
         LeaveMultiplayer();
         SteamService.Stop();
         _music.Shutdown();

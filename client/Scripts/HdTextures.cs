@@ -79,6 +79,25 @@ public static class HdTextures
 
     /// <summary>Shared by the texture and the model work, so together they never take every core.</summary>
     internal static readonly SemaphoreSlim Workers = new(SpareCores);
+    private static volatile bool _stopping;
+
+    /// <summary>
+    /// Called as the program closes: lets the enlargements under way finish and starts no more, so
+    /// that no worker thread calls into the engine while it shuts down (that crashed on exit).
+    /// </summary>
+    internal static void StopWorkers()
+    {
+        _stopping = true;
+        DateTime until = DateTime.UtcNow.AddSeconds(8);
+        for (int i = 0; i < SpareCores; i++)
+        {
+            TimeSpan left = until - DateTime.UtcNow;
+            if (left <= TimeSpan.Zero || !Workers.Wait(left))
+            {
+                break;
+            }
+        }
+    }
     private static readonly Queue<Entry> ToSwap = new();
 
     /// <summary>Milliseconds a frame spent putting pictures on the graphics card.</summary>
@@ -428,6 +447,11 @@ public static class HdTextures
             await Workers.WaitAsync().ConfigureAwait(false);
             try
             {
+                if (_stopping)
+                {
+                    return;
+                }
+
                 if (ai)
                 {
                     string key = AiUpscaler.KeyOf(entry.Name, data, width, height, false, Math.Max(aiWidth, aiHeight) > LargestResult);
@@ -449,6 +473,11 @@ public static class HdTextures
                     {
                         AiUpscaler.Request(key, data, width, height, false, aiWidth, aiHeight, made =>
                         {
+                            if (_stopping)
+                            {
+                                return;
+                            }
+
                             Image image = Mixed(made, data, width, height, false, ClassicShareModels);
                             if (mipmaps)
                             {
