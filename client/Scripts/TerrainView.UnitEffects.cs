@@ -127,13 +127,22 @@ public partial class TerrainView
             fx.LastingWait = LastingCheckGap;
             UpdateLastingEffects(unit, id, fx, effects, seen);
         }
-        else if (!unit.Building && fx.Loops.Count > 0)
+        else if (fx.Loops.Count > 0 && (!unit.Building || _world.IsMobileBuilding(id)))
         {
-            // Wakes and dust follow the unit between checks.
+            // Wakes and dust follow the unit between checks; what a wagon carries (flags, barrels)
+            // rides and turns with it.
+            bool carried = unit.Building;
             foreach ((int index, int handle) in fx.Loops)
             {
                 (Vector3 at, Basis facing) = EffectPlace(unit, effects[index].TagPoint, upright: true);
-                MoveEffectLoop(handle, at, facing);
+                if (carried)
+                {
+                    CarryEffectLoop(handle, at, facing);
+                }
+                else
+                {
+                    MoveEffectLoop(handle, at, facing);
+                }
             }
         }
     }
@@ -398,8 +407,9 @@ public partial class TerrainView
     /// </summary>
     private (Vector3 At, Basis Facing) EffectPlace(PlayUnit unit, string tag, bool upright)
     {
-        float height = unit.Building ? GroundHeight(unit.Current.X, unit.Current.Y) : unit.ShownHeight;
-        Transform3D placement = Placement(unit.Group.Scale, unit.Current.X, unit.Current.Y, height, unit.Yaw);
+        Vector2 spot = unit.Building && unit.DrawnSpot is { } drawn ? drawn : unit.Current;
+        float height = unit.Building ? Math.Max(GroundHeight(spot.X, spot.Y), unit.DrawnSpot is null ? float.MinValue : 0f) : unit.ShownHeight;
+        Transform3D placement = Placement(unit.Group.Scale, spot.X, spot.Y, height, unit.Yaw);
         var turn = new Basis(Vector3.Up, unit.Yaw);
         Vector3 at = placement.Origin;
         if (tag.Length > 0 && TagPoint(unit.Group.Model.Model, tag) is { } found)

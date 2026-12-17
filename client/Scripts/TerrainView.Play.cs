@@ -110,6 +110,9 @@ public partial class TerrainView
         /// <summary>Roll of the wheels, in radians.</summary>
         public float WheelSpin { get; set; }
 
+        /// <summary>Where a building that moves was last drawn (between two ticks), for what rides on it.</summary>
+        public Vector2? DrawnSpot { get; set; }
+
         /// <summary>Seconds the propellers have run, wrapped so the turn stays precise.</summary>
         public float PropellerTurn { get; set; }
 
@@ -2110,7 +2113,8 @@ public partial class TerrainView
             {
                 // Turrets turn about their own base; wheels roll about their axle (the model's X).
                 MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
-                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, unit.WheelSpin), Vector3.Zero),
+                // Models face the game's +Y, which is -Z here, so a wheel rolling forward turns backwards about +X.
+                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, -unit.WheelSpin), Vector3.Zero),
                 // Propellers spin on their hub about the part's own Z (the game's up, Y here): each
                 // propeller part is a flat disc or blade laid across its own Z, turned to face ahead.
                 MovingPart.Orbital => parts[i].Local * new Transform3D(

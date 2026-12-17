@@ -1380,6 +1380,14 @@ public partial class AssetBrowser : Control
             _terrainView.FocusOn(focusColumn, focusRow, focusDistance, focusYaw, focusPitch);
         }
 
+        // Check option: --focus-object=name text,distance looks at the first map object of that name.
+        string[] focusObject = (GetArgument("--focus-object=") ?? string.Empty).Split(',');
+        if (focusObject.Length == 2 && float.TryParse(focusObject[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float objectDistance)
+            && !_terrainView.FocusOnObject(focusObject[0], objectDistance))
+        {
+            GD.PushWarning($"--focus-object: nothing named '{focusObject[0]}' is on the map");
+        }
+
         string[] focusPlayer = (GetArgument("--focus-player=") ?? string.Empty).Split(',');
         if (focusPlayer.Length == 2
             && int.TryParse(focusPlayer[0], out int focusIndex)

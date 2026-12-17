@@ -60,10 +60,23 @@ public partial class TerrainView
 
         if (fighting && crowd >= 0 && crowdSize >= ProjectCrowd && Ready(PowerKind.Monsoon, CivPowers.Monsoon))
         {
-            int commoner = FirstOwn(player, gatherers: true);
+            // The citizen nearest the enemy calls the rain, and only when the enemy is within its reach.
+            Vector2 enemyAt = _playUnits[crowd].Current;
+            int commoner = -1;
+            float nearest = SimWorld.MonsoonRadius.ToFloat() * 2f;
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (_world.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.IsGatherer(id)
+                    && _playUnits[id].Current.DistanceTo(enemyAt) < nearest)
+                {
+                    nearest = _playUnits[id].Current.DistanceTo(enemyAt);
+                    commoner = id;
+                }
+            }
+
             if (commoner >= 0)
             {
-                Use(PowerKind.Monsoon, new[] { commoner }, FixVector2.Zero);
+                Use(PowerKind.Monsoon, new[] { commoner }, new FixVector2(Fix64.FromFloatData(enemyAt.X), Fix64.FromFloatData(enemyAt.Y)));
             }
         }
 

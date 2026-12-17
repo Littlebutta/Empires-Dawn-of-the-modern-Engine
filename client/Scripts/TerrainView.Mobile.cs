@@ -79,17 +79,12 @@ public partial class TerrainView
         }
 
         Vector2 at = unit.Previous.Lerp(unit.Current, blend);
+        unit.DrawnSpot = at;
         Vector2 step = ToVector(_world.GetFacing(id));
         bool packed = _world.IsPacked(id);
         if (packed && step.LengthSquared() > 1e-8f)
         {
             unit.Yaw = Mathf.LerpAngle(unit.Yaw, MathF.Atan2(-step.X, step.Y), 0.15f);
-        }
-        else if (!packed)
-        {
-            // Set up again, the building stands square to the map like every other building, as
-            // in the game, whichever way its wagon was rolling.
-            unit.Yaw = 0f;
         }
 
         // A building with a walk animation in its unit file (China's War Camp, whose wheels turn)

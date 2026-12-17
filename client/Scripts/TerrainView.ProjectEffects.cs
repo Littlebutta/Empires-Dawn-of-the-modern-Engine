@@ -147,11 +147,12 @@ public partial class TerrainView
             if (!_stormLooks.TryGetValue(key, out (int Loop, double NextBolt) look))
             {
                 Vector3 middle = ToWorld(centre.X, centre.Y, GroundHeight(centre.X, centre.Y));
-                int loop = StartEffectLoop(storm.Naval ? "sfx_xhurricane" : StormCloudEffect, middle, Basis.Identity, 1f);
+                int loop = StartEffectLoop(storm.Naval ? "sfx_xhurricane" : StormCloudEffect, middle, Basis.Identity, storm.Rain ? 1.5f : 1f);
                 look = (loop, _effectClock);
             }
 
-            if (_effectClock >= look.NextBolt)
+            // A Monsoon is rain alone; the other storms throw lightning.
+            if (!storm.Rain && _effectClock >= look.NextBolt)
             {
                 // A bolt somewhere in the storm, and its thunder, every second or so.
                 float angle = (float)(_projectRandom.NextDouble() * Math.Tau);

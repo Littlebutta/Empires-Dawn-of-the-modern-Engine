@@ -94,6 +94,32 @@ public class PowerTests
         // Without the power, nothing happens.
         world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.UsePower, new[] { soldier }, default, (int)PowerKind.Monsoon));
         world.Step();
-        Assert.False(world.IsSlowed(1));
+        Assert.Empty(world.Storms);
+    }
+
+    [Fact]
+    public void AMonsoonSlowsTheEnemyUnderIt()
+    {
+        SimWorld world = World();
+        world.SetCivPowers(1, CivPowers.Monsoon);
+        int citizen = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), SoldierStats);
+        world.MakeGatherer(citizen, 10, 20);
+        int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(14, 10), Fix64.FromInt(2), SoldierStats);
+        int own = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(14, 11), Fix64.FromInt(2), SoldierStats);
+        int far = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(40, 40), Fix64.FromInt(2), SoldierStats);
+
+        // Called on a place far away, the rain falls at the edge of the citizen's reach.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UsePower, new[] { citizen }, NavGrid.CellCenter(30, 10), (int)PowerKind.Monsoon));
+        world.Step();
+        SimWorld.Storm storm = Assert.Single(world.Storms);
+        Assert.True(storm.Rain);
+        Assert.Equal(NavGrid.CellCenter(16, 10).X, storm.Centre.X);
+        Assert.True(world.IsRainedOn(enemy));
+        Assert.False(world.IsRainedOn(own));
+        Assert.False(world.IsRainedOn(far));
+        Assert.True(world.GetPowerRest(1, PowerKind.Monsoon) > 0);
+        Run(world, 31 * SimWorld.TicksPerSecond);
+        Assert.Empty(world.Storms);
+        Assert.False(world.IsRainedOn(enemy));
     }
 }

@@ -65,7 +65,7 @@ public partial class TerrainView
 
         if (!building && gatherer && _world.HasPower(_humanPlayer, CivPowers.Monsoon))
         {
-            Add(PowerKind.Monsoon, "but_xtropicalstormt", "Monsoon", "heavy rains slow every enemy unit for a while");
+            Add(PowerKind.Monsoon, "but_xtropicalstormt", "Monsoon", "heavy rain over a place near the citizen slows enemy units under it to a crawl and hurts aircraft (click, then click on the map)");
         }
 
         if (building && _world.HasPower(_humanPlayer, CivPowers.SecretService) && !_world.IsUnderConstruction(first)
@@ -115,7 +115,7 @@ public partial class TerrainView
             return;
         }
 
-        if (power is PowerKind.SecretService or PowerKind.Colonialism or PowerKind.Paratroopers or PowerKind.WonderDrop)
+        if (power is PowerKind.SecretService or PowerKind.Colonialism or PowerKind.Paratroopers or PowerKind.WonderDrop or PowerKind.Monsoon)
         {
             // These go where the player clicks next.
             _aimingPower = _aimingPower == power ? null : power;
