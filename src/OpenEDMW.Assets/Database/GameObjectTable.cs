@@ -146,6 +146,12 @@ public sealed record GameObject(
     /// </summary>
     public int SurvivorId { get; init; }
 
+    /// <summary>
+    /// +912: the bomb the object is, as an object of its own: the Russian Revolutionary, the
+    /// Korean Fire Ox and the Chinese Thunder Boat blow up with it, as do mines. 0 for none.
+    /// </summary>
+    public int ExplosionId { get; init; }
+
     /// <summary>+916: the most Power the unit holds for its abilities (100 on most casters, 200 on the Cardinal); 0 for none.</summary>
     public int PowerMax { get; init; }
 
@@ -277,6 +283,7 @@ public static class GameObjectTable
                 LifeStealShare = Share(BinaryPrimitives.ReadSingleLittleEndian(bytes[784..])),
                 FinishingShare = Share(BinaryPrimitives.ReadSingleLittleEndian(bytes[788..])),
                 SurvivorId = BinaryPrimitives.ReadInt32LittleEndian(bytes[968..]) is > 0 and < 100000 and var survivor ? survivor : 0,
+                ExplosionId = BinaryPrimitives.ReadInt32LittleEndian(bytes[912..]) is > 0 and < 100000 and var explosion ? explosion : 0,
                 PowerMax = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[916..]), 0, 100000),
                 PowerRecharge = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[168..])), 0f, 1000f),
                 Acceleration = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[152..])), 0f, 1000f),

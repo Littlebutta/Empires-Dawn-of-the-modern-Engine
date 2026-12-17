@@ -199,7 +199,7 @@ public partial class TerrainView
             }
 
             bool beside = ability.Kind is AbilityKind.Whirl or AbilityKind.Trample or AbilityKind.Ram;
-            float away = ability.CasterDies ? 0.8f : beside ? 1.2f : ability.Kind == AbilityKind.Detect ? 4f : fixedCaster ? Math.Min(4f, Math.Max(2f, ability.Range.ToFloat() - 1f)) : 11f;
+            float away = ability.Kind == AbilityKind.Become ? 3f : beside ? 1.2f : ability.Kind == AbilityKind.Detect ? 4f : fixedCaster ? Math.Min(4f, Math.Max(2f, ability.Range.ToFloat() - 1f)) : 11f;
             Vector2 right = left + new Vector2(away, 0f);
             FixVector2 place = new(Fix64.FromFloatData(right.X), Fix64.FromFloatData(right.Y));
             if (ability.Target == AbilityTarget.Node)
@@ -468,7 +468,8 @@ public partial class TerrainView
                     facts.Add($"gap {ToVector(_world.GetPosition(lane.Caster)).DistanceTo(ToVector(_world.GetPosition(lane.Targets[0]))):0.0}");
                 }
 
-                string caster = !_world.IsAlive(lane.Caster) ? "caster dead"
+                string caster = !_world.IsAlive(lane.Caster) ? (_world.GetAbility(id) is { Kind: AbilityKind.Become } ? $"caster gone (as a {_resolveScenery?.Invoke(_world.GetTypeId(lane.Caster))?.Name}), {_world.Explosions.Count} explosions so far" : "caster dead")
+                    : _world.GetAbility(id) is { Kind: AbilityKind.Become } ? $"caster is now a {_resolveScenery?.Invoke(_world.GetTypeId(lane.Caster))?.Name}"
                     : $"Power {lane.PowerBefore}->{_world.GetUnitPower(lane.Caster)}{(_world.IsBoosted(lane.Caster) ? " boosted" : string.Empty)}{(_world.IsTrampling(lane.Caster) ? " trampling" : string.Empty)}{(_world.IsCasting(lane.Caster) ? " still on its way" : string.Empty)}";
                 GD.Print($"Ability test: {lane.Name} ({lane.Note}) at {seconds} s: used {uses}x, {caster}, targets {string.Join(", ", facts)}{(zones > 0 ? $", {zones} zone" : string.Empty)}{(others > 0 ? $", the other side used it {others}x" : string.Empty)}");
             }

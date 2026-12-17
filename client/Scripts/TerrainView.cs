@@ -129,6 +129,21 @@ public sealed record SceneryModel(
     /// <summary>The type that comes out when it is destroyed (a crew, a rider, a guard); 0 for none.</summary>
     public int SurvivorId { get; init; }
 
+    /// <summary>The bomb it is, as an object type of its own (the Revolutionary, the Fire Ox, the Thunder Boat); 0 for none.</summary>
+    public int ExplosionId { get; init; }
+
+    /// <summary>That bomb's numbers from the object table: what it takes off, how far its blast reaches, the share left at the rim and its weapon class.</summary>
+    public int ExplosionDamage { get; init; }
+
+    /// <inheritdoc cref="ExplosionDamage"/>
+    public float ExplosionBlast { get; init; }
+
+    /// <inheritdoc cref="ExplosionDamage"/>
+    public float ExplosionEdgeShare { get; init; }
+
+    /// <inheritdoc cref="ExplosionDamage"/>
+    public int ExplosionWeaponClass { get; init; } = -1;
+
     /// <summary>The most Power it holds for abilities, and how much comes back a second; 0 for none.</summary>
     public int PowerMax { get; init; }
 

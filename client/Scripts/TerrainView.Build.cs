@@ -1793,6 +1793,11 @@ public partial class TerrainView
             notes.Add($"axe flies on {shotSpecial.Share:0.##} tiles into {Math.Max(1, shotSpecial.LeaveMilliseconds)} more");
         }
 
+        if (DefineExploderOf(world, type, model))
+        {
+            notes.Add($"blows up for {model.ExplosionDamage} within {model.ExplosionBlast:0.##} tiles");
+        }
+
         if (model.SurvivorId > 0)
         {
             // A parachute stands for the soldier under it (French aircraft name their crew that way).
@@ -1823,6 +1828,30 @@ public partial class TerrainView
         }
 
         return notes.Count > 0;
+    }
+
+    /// <summary>
+    /// A moving unit the object table gives a bomb of its own (+912: the Revolutionary, the Fire
+    /// Ox, the Thunder Boat) blows up with its first blow or from its Self Destruct button. The
+    /// blast is the bomb object's attack, radius, rim share and weapon class. Mines and booby
+    /// traps name a bomb there too; they are buildings and are left as they are.
+    /// </summary>
+    private bool DefineExploderOf(SimWorld world, int type, SceneryModel model)
+    {
+        if (model.ExplosionId <= 0 || model.ExplosionDamage <= 0 || model.ExplosionBlast <= 0f || model.Speed <= 0f
+            || model.FamilyId == BuildingFamily || _buildingFootprints.ContainsKey(type))
+        {
+            return false;
+        }
+
+        world.DefineExploder(
+            type,
+            model.ExplosionDamage,
+            Fix64.FromFloatData(model.ExplosionBlast),
+            (int)Math.Round(Math.Clamp(model.ExplosionEdgeShare, 0f, 1f) * 100f),
+            model.ExplosionWeaponClass,
+            model.ExplosionId);
+        return true;
     }
 
     /// <summary>What each type's special is, in a few words, for the check tools.</summary>

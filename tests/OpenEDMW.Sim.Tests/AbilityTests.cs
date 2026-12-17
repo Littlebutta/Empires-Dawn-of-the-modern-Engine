@@ -336,41 +336,48 @@ public class AbilityTests
     }
 
     [Fact]
-    public void A_revolutionary_blows_itself_up_with_the_enemies_and_buildings_beside_it_for_its_price_in_wood()
+    public void A_citizen_turns_revolutionary_for_its_price_in_wood_and_blows_up_among_the_enemy()
     {
+        const int Revolutionary = 778;
         SimWorld world = Land();
-        world.DefineBuildingType(new BuildingType(Barracks, 1500, Fix64.FromInt(1), Fix64.FromInt(4), Soldier, 0, 0, 0, 0, 10, 1, 1, false));
-        world.DefineAbility(new AbilityDefinition(20, AbilityKind.Whirl, AbilityTarget.None) { Wood = 175, Range = Fix64.One, Damage = 500, CasterDies = true });
+        world.DefineUnitType(new UnitType(Revolutionary, new UnitStats(75, 500, Fix64.Zero, Fix64.FromInt(6), 2 * Second), Walk, 0, 0, -1, 0, 0, 0, 50, 1));
+        world.DefineExploder(Revolutionary, 500, Fix64.One);
+        world.DefineAbility(new AbilityDefinition(20, AbilityKind.Become, AbilityTarget.None) { Wood = 175, BecomesType = Revolutionary });
+        world.DefineAbility(new AbilityDefinition(21, AbilityKind.Become, AbilityTarget.None) { BecomesType = 4321 });
         world.DefineCaster(Caster, 20);
+        world.DefineCaster(Caster, 21);
         int had = world.GetStockpile(1, ResourceKind.Wood);
         world.AddToStockpile(1, ResourceKind.Wood, 200 - had);
         int comrade = world.SpawnUnit(1, Caster, NavGrid.CellCenter(10, 10), Walk, Quiet);
-        int lonely = world.SpawnUnit(1, Caster, NavGrid.CellCenter(30, 30), Walk, Quiet);
-        int near = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(11, 10), Fix64.Zero, Quiet);
-        int far = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(15, 10), Fix64.Zero, Quiet);
-        int friend = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 11), Fix64.Zero, Quiet);
-        // A building two tiles across, its middle three tiles off: its wall is within the blast.
-        int hall = world.SpawnUnit(2, Barracks, NavGrid.CellCenter(7, 10), Fix64.Zero, new UnitStats(1500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
-        world.SetRadius(hall, Fix64.FromInt(2));
+        int second = world.SpawnUnit(1, Caster, NavGrid.CellCenter(30, 30), Walk, Quiet);
+        int enemy = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(16, 10), Fix64.Zero, Quiet);
+        int far = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(22, 10), Fix64.Zero, Quiet);
+        world.SetHitPoints(comrade, 200);
 
-        // With nobody to hurt, nothing happens and nothing is paid.
-        Use(world, 20, FixVector2.Zero, lonely);
+        // A kind of unit nobody has defined: nothing happens.
+        Use(world, 21, FixVector2.Zero, comrade);
         Run(world, 3);
-        Assert.True(world.IsAlive(lonely));
-        Assert.Equal(200, world.GetStockpile(1, ResourceKind.Wood));
+        Assert.Equal(Caster, world.GetTypeId(comrade));
 
         Use(world, 20, FixVector2.Zero, comrade);
         Run(world, 3);
-        Assert.False(world.IsAlive(comrade));
-        Assert.False(world.IsAlive(near));
-        Assert.Equal(400, world.GetHitPoints(far));
-        Assert.Equal(400, world.GetHitPoints(friend));
-        Assert.Equal(1000, world.GetHitPoints(hall));
+        Assert.Equal(Revolutionary, world.GetTypeId(comrade));
+        Assert.True(world.IsExploder(comrade));
+        Assert.Equal(75, world.GetMaxHitPoints(comrade));
+        Assert.Equal(37, world.GetHitPoints(comrade));
         Assert.Equal(25, world.GetStockpile(1, ResourceKind.Wood));
+        Assert.False(world.CanUseAbility(comrade, 20));
 
         // The second comrade cannot pay.
-        world.SpawnUnit(2, Soldier, NavGrid.CellCenter(31, 30), Fix64.Zero, Quiet);
-        Assert.False(world.CanUseAbility(lonely, 20));
+        Assert.False(world.CanUseAbility(second, 20));
+
+        // It walks up to the enemy and is gone with it.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { comrade }, world.GetPosition(enemy), enemy));
+        Run(world, 12 * Second);
+        Assert.False(world.IsAlive(comrade));
+        Assert.False(world.IsAlive(enemy));
+        Assert.Equal(400, world.GetHitPoints(far));
+        Assert.Single(world.Explosions);
     }
 
     [Fact]

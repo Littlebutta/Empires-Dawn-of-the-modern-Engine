@@ -20,6 +20,9 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, (Fix64 Reach, int Most)> _piercingShots = new();
     private readonly SortedDictionary<int, (int TypeId, int Count, int Percent)> _survivorTypes = new();
 
+    private readonly SortedDictionary<int, Exploder> _exploderTypes = new();
+    private readonly List<(int TypeId, FixVector2 At, int Tick)> _explosions = new();
+
     private readonly SortedSet<int> _shieldUp = new();
     private readonly SortedDictionary<int, (int Until, int Percent)> _slowed = new();
     private readonly SortedDictionary<int, (int Until, int Percent)> _weakened = new();
@@ -291,6 +294,96 @@ public sealed partial class SimWorld
         }
 
         return true;
+    }
+
+    /// <summary>The bomb a unit type carries: what its blast takes off, how far it reaches and how it fades.</summary>
+    private readonly record struct Exploder(int Damage, Fix64 BlastRadius, int EdgePercent, int WeaponClass, int ShotType);
+
+    /// <summary>
+    /// A unit type is a walking bomb (the Russian Revolutionary, the Korean Fire Ox, the Chinese
+    /// Thunder Boat): when its blow would land it blows up instead, hurting every unit and
+    /// building of the other side within the blast, and is gone. The numbers are those of the
+    /// bomb the object table names for it.
+    /// </summary>
+    public void DefineExploder(int typeId, int damage, Fix64 blastRadius, int edgePercent = 100, int weaponClass = -1, int shotType = 0)
+    {
+        if (damage > 0 && blastRadius > Fix64.Zero)
+        {
+            _exploderTypes[typeId] = new Exploder(damage, blastRadius, Math.Clamp(edgePercent, 0, 100), weaponClass, shotType);
+        }
+    }
+
+    /// <summary>True for a living unit that blows itself up when it attacks.</summary>
+    public bool IsExploder(int unitId) => IsAlive(unitId) && _exploderTypes.ContainsKey(_typeId[unitId]);
+
+    /// <summary>True when a kind of unit has been made known to the world with <see cref="DefineUnitType"/>.</summary>
+    public bool HasUnitType(int typeId) => _unitTypes.ContainsKey(typeId);
+
+    /// <summary>True for a unit type that blows itself up when it attacks.</summary>
+    public bool IsExploderType(int typeId) => _exploderTypes.ContainsKey(typeId);
+
+    /// <summary>The latest units that blew themselves up: their type, where and when, for the view to show.</summary>
+    public IReadOnlyList<(int TypeId, FixVector2 At, int Tick)> Explosions => _explosions;
+
+    /// <summary>
+    /// The unit's bomb goes off and the unit does not live through it: where it stands, or, when
+    /// it throws itself at a target, against the target's side. False for a unit without a bomb.
+    /// </summary>
+    private bool Explode(int unit, int target = -1)
+    {
+        if (!_alive[unit] || !_exploderTypes.TryGetValue(_typeId[unit], out Exploder bomb))
+        {
+            return false;
+        }
+
+        var at = new FixVector2(_x[unit], _y[unit]);
+        if (target >= 0 && target < _alive.Count && _alive[target])
+        {
+            var toward = new FixVector2(DeltaX(_x[unit], _x[target]), DeltaY(_y[unit], _y[target]));
+            Fix64 length = toward.Length;
+            Fix64 step = length - _radius[target];
+            if (length > Fix64.Zero && step > Fix64.Zero)
+            {
+                at = new FixVector2(at.X + (toward.X * step / length), at.Y + (toward.Y * step / length));
+            }
+        }
+
+        Blast(
+            new Projectile(unit, unit, bomb.ShotType, at, Tick, Tick, bomb.Damage)
+            {
+                TargetAt = at,
+                WeaponClass = bomb.WeaponClass,
+                BlastRadius = bomb.BlastRadius,
+                BlastEdgePercent = bomb.EdgePercent,
+                Owner = _owner[unit],
+                AtGround = true,
+            },
+            at);
+        _explosions.Add((_typeId[unit], at, Tick));
+        if (_explosions.Count > 64)
+        {
+            _explosions.RemoveRange(0, _explosions.Count - 64);
+        }
+
+        if (_alive[unit])
+        {
+            _hitter = -1;
+            Damage(unit, _hitPoints[unit] * 20);
+        }
+
+        return true;
+    }
+
+    /// <summary>Self Destruct: each of the chosen units that carries a bomb sets it off where it stands.</summary>
+    private void RunSelfDestruct(PlayerCommand command)
+    {
+        foreach (int unit in command.UnitIds)
+        {
+            if (IsAlive(unit) && _owner[unit] == command.PlayerId && !IsHeld(unit))
+            {
+                Explode(unit);
+            }
+        }
     }
 
     /// <summary>

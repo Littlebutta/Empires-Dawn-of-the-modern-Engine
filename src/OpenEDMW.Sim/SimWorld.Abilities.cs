@@ -53,6 +53,9 @@ public enum AbilityKind
 
     /// <summary>The other side's units around the target strike more weakly for a while (leaflets).</summary>
     Weaken = 16,
+
+    /// <summary>The caster turns into another kind of unit for good (a Russian citizen into a Revolutionary).</summary>
+    Become = 17,
 }
 
 /// <summary>What an ability is aimed at.</summary>
@@ -164,8 +167,8 @@ public sealed record AbilityDefinition(int Id, AbilityKind Kind, AbilityTarget T
     /// <summary>True when the friendly target dies for the others' sake (Encouragement).</summary>
     public bool Sacrifice { get; init; }
 
-    /// <summary>The caster does not live through its own ability (the Revolutionary's bomb). Its blast reaches buildings too.</summary>
-    public bool CasterDies { get; init; }
+    /// <summary>The unit type the caster turns into, for <see cref="AbilityKind.Become"/>; 0 for none.</summary>
+    public int BecomesType { get; init; }
 
     /// <summary>The unit types it can be aimed at and works on; null for any.</summary>
     public IReadOnlySet<int>? TargetTypes { get; init; }
@@ -380,7 +383,6 @@ public sealed partial class SimWorld
                     {
                         Pay(unit, ability);
                         _abilityUses.Add(new AbilityUse(player, ability.Id, unit, here, Tick));
-                        EndCaster(unit, ability);
                     }
                 }
             }
@@ -441,16 +443,6 @@ public sealed partial class SimWorld
             _target[caster] = -1;
             _buildJob[caster] = -1;
             ForgetStandingOrders(caster);
-        }
-    }
-
-    /// <summary>A caster whose ability is its own end (the Revolutionary) dies with it.</summary>
-    private void EndCaster(int unit, AbilityDefinition ability)
-    {
-        if (ability.CasterDies && _alive[unit])
-        {
-            _hitter = -1;
-            Damage(unit, _hitPoints[unit] * 20);
         }
     }
 
@@ -556,7 +548,6 @@ public sealed partial class SimWorld
                 _abilityUses.Add(new AbilityUse(_owner[unit], ability.Id, unit, at, Tick));
                 OnCloakedFired(unit);
                 OnSubmarineFired(unit);
-                EndCaster(unit, ability);
             }
         }
     }
@@ -593,28 +584,27 @@ public sealed partial class SimWorld
                 return true;
             }
 
+            case AbilityKind.Become:
+            {
+                if (!_unitTypes.TryGetValue(ability.BecomesType, out UnitType other) || _typeId[unit] == other.TypeId)
+                {
+                    return false;
+                }
+
+                BecomeType(unit, other);
+                return true;
+            }
+
             case AbilityKind.Whirl:
             {
                 Fix64 reach = ability.Range > Fix64.Zero ? ability.Range : _attackRange[unit];
                 bool any = false;
                 _hitter = unit;
-                // A bomb reaches the walls of the buildings beside it, not only their middles.
-                Fix64 wide = ability.CasterDies ? Fix64.FromInt(4) : Fix64.Zero;
-                foreach (int other in UnitsNear(at, reach + _radius[unit] + wide))
+                foreach (int other in UnitsNear(at, reach + _radius[unit]))
                 {
-                    bool building = _buildingTypes.ContainsKey(_typeId[other]);
-                    if (!Suffers(ability, owner, other) || (building && !ability.CasterDies) || IsFlying(other))
+                    if (!Suffers(ability, owner, other) || _buildingTypes.ContainsKey(_typeId[other]) || IsFlying(other))
                     {
                         continue;
-                    }
-
-                    if (wide > Fix64.Zero)
-                    {
-                        Fix64 gap = new FixVector2(DeltaX(at.X, _x[other]), DeltaY(at.Y, _y[other])).Length;
-                        if (gap > reach + _radius[unit] + (building ? _radius[other] : Fix64.Zero))
-                        {
-                            continue;
-                        }
                     }
 
                     Damage(other, ability.Damage);

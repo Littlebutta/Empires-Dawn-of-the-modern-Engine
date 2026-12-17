@@ -206,8 +206,10 @@ public class ScenarioTests
         BitConverter.TryWriteBytes(record[784..], 0.4f);
         BitConverter.TryWriteBytes(record[788..], 0.5f);
         BitConverter.TryWriteBytes(record[968..], 861);
+        BitConverter.TryWriteBytes(record[912..], 662);
 
         GameObject rider = Assert.Single(GameObjectTable.Read(data));
+        Assert.Equal(662, rider.ExplosionId);
 
         Assert.Equal(0.4f, rider.LifeStealShare);
         Assert.Equal(0.5f, rider.FinishingShare);
@@ -218,7 +220,9 @@ public class ScenarioTests
         // A whole number in the same place (another object's use of the field) is no share.
         BitConverter.TryWriteBytes(record[784..], 15f);
         BitConverter.TryWriteBytes(record[968..], -1);
+        BitConverter.TryWriteBytes(record[912..], -1);
         GameObject other = Assert.Single(GameObjectTable.Read(data));
+        Assert.Equal(0, other.ExplosionId);
         Assert.Equal(0f, other.LifeStealShare);
         Assert.Equal(0, other.SurvivorId);
     }

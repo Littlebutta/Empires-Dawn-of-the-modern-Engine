@@ -279,4 +279,58 @@ public class SpecialsTests
         Assert.Equal(0, lost % 80);
         Assert.NotEqual(0, lost % 100);
     }
+
+    [Fact]
+    public void A_walking_bomb_blows_up_with_its_first_blow_and_hurts_the_other_side_around_it()
+    {
+        SimWorld world = Land();
+        world.DefineBuildingType(new BuildingType(Barracks, 1500, Fix64.FromInt(1), Fix64.FromInt(4), Foot, 0, 0, 0, 0, 10, 1, 1, false));
+        world.DefineExploder(Special, 500, Fix64.One, 50);
+        int bomb = world.SpawnUnit(1, Special, NavGrid.CellCenter(10, 10), Fix64.Zero, Sword);
+        int near = world.SpawnUnit(2, Foot, NavGrid.CellCenter(11, 10), Fix64.Zero, Dummy);
+        int far = world.SpawnUnit(2, Foot, NavGrid.CellCenter(10, 14), Fix64.Zero, Dummy);
+        int friend = world.SpawnUnit(1, Foot, NavGrid.CellCenter(10, 11), Fix64.Zero, Dummy);
+        // A building behind the enemy, its wall inside the blast though its middle is not.
+        int hall = world.SpawnUnit(2, Barracks, NavGrid.CellCenter(13, 10), Fix64.Zero, new UnitStats(1500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SetRadius(hall, Fix64.FromInt(2));
+        Assert.True(world.IsExploder(bomb));
+        Assert.False(world.IsExploder(near));
+        Run(world, 2 * Second);
+        Assert.False(world.IsAlive(bomb));
+        Assert.Equal(9500, world.GetHitPoints(near));
+        Assert.Equal(10000, world.GetHitPoints(far));
+        Assert.Equal(10000, world.GetHitPoints(friend));
+        Assert.InRange(world.GetHitPoints(hall), 1000, 1249);
+        Assert.Single(world.Explosions);
+        Assert.Equal(Special, world.Explosions[0].TypeId);
+    }
+
+    [Fact]
+    public void Self_Destruct_sets_a_bomb_off_where_it_stands_and_only_for_its_own_player()
+    {
+        SimWorld world = Land();
+        world.DefineExploder(Special, 300, Fix64.FromInt(2));
+        var unarmed = new UnitStats(100, 0, Fix64.One, Fix64.FromInt(3), Second);
+        int bomb = world.SpawnUnit(1, Special, NavGrid.CellCenter(10, 10), Fix64.One, unarmed);
+        int soldier = world.SpawnUnit(1, Foot, NavGrid.CellCenter(10, 11), Fix64.Zero, Dummy);
+        int enemy = world.SpawnUnit(2, Foot, NavGrid.CellCenter(11, 10), Fix64.Zero, Dummy);
+        Run(world, 2 * Second);
+        Assert.True(world.IsAlive(bomb));
+        Assert.Equal(10000, world.GetHitPoints(enemy));
+
+        // Another player cannot set it off.
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.SelfDestruct, new[] { bomb }, FixVector2.Zero));
+        Run(world, 2);
+        Assert.True(world.IsAlive(bomb));
+
+        // Its own player can; a soldier without a bomb in the same order is left alone.
+        ulong before = world.ComputeChecksum();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.SelfDestruct, new[] { bomb, soldier }, FixVector2.Zero));
+        Run(world, 2);
+        Assert.False(world.IsAlive(bomb));
+        Assert.True(world.IsAlive(soldier));
+        Assert.Equal(10000, world.GetHitPoints(soldier));
+        Assert.Equal(9700, world.GetHitPoints(enemy));
+        Assert.NotEqual(before, world.ComputeChecksum());
+    }
 }

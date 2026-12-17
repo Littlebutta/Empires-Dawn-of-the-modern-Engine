@@ -23,12 +23,13 @@ public partial class TerrainView
     private int _aimingAbility;
     private int _abilityUsesShown;
     private int _zoneShotsShown;
+    private int _explosionsShown;
 
     /// <summary>The casting effect, the lasting effect of its zone, and the sound of each ability, by a part of its table name.</summary>
     private static readonly (string Words, string Cast, string Zone, string Sound)[] AbilityLooks =
     {
         ("Whirling Thunder", "sfx_xbladetrail", "", "pow-battlecry"),
-        ("CivPowSappers", "sfx_xsasbomb", "", "exp-rock 1"),
+        ("CivPowSappers", "", "", ""),
         ("Fire Propaganda", "sfx_xpropaganda", "", ""),
         ("ACTION - Run", "sfx_xbanzai", "", ""),
         ("Banzai", "sfx_xbanzai", "", "pow-battlecry"),
@@ -157,6 +158,12 @@ public partial class TerrainView
                     world.DefineUnitPower(caster, model.PowerMax, Fix64.Zero);
                 }
 
+                if (ability.Kind == AbilityKind.Become && !DefineBecomingType(world, ability.BecomesType, info.Name))
+                {
+                    // The game has no model for what the caster would turn into.
+                    continue;
+                }
+
                 world.DefineCaster(caster, ability.Id);
                 if (ability.Kind == AbilityKind.Shell && world.IsFlagshipType(caster))
                 {
@@ -177,6 +184,42 @@ public partial class TerrainView
         }
 
         GD.Print($"Abilities: {defined} of the table's {infos.Count} entries are in play, used by {casters} unit types");
+    }
+
+    /// <summary>
+    /// Makes known to the world a kind of unit that nobody trains and that only comes from an
+    /// ability (the Revolutionary): its numbers from the object table, its room on the ground,
+    /// its bomb. False when the game has no model for it.
+    /// </summary>
+    private bool DefineBecomingType(SimWorld world, int typeId, string name)
+    {
+        if (_resolveScenery?.Invoke(typeId) is not { } model || model.Model.Frames.Count == 0)
+        {
+            return false;
+        }
+
+        if (world.IsExploderType(typeId))
+        {
+            return true;
+        }
+
+        if (!world.HasUnitType(typeId))
+        {
+            world.DefineUnitType(new UnitType(typeId, StatsFor(model), Fix64.FromFloatData(Math.Max(0f, model.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+            DefineGunHandling(world, typeId, model);
+            if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)
+            {
+                world.DefineUnitRadius(typeId, Fix64.FromFloatData((model.FootprintX + model.FootprintY) / 4f));
+            }
+        }
+
+        _typeNames.TryAdd(typeId, name);
+        if (DefineExploderOf(world, typeId, model))
+        {
+            _specialNotes[typeId] = $"blows up for {model.ExplosionDamage} within {model.ExplosionBlast:0.##} tiles";
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -233,16 +276,11 @@ public partial class TerrainView
 
         if (Has("CivPowSappers"))
         {
-            // Russia's Revolutionary: the citizen blows itself up among the enemy. The blast is the
-            // sapper bomb's in the object table (500, one tile); nothing happens with no enemy in it.
-            return info.ShotDamage <= 0
+            // Russia's Revolutionary: for its price in wood the citizen becomes the table's
+            // "Sapper 1", who blows up with his first blow or from his Self Destruct button.
+            return row.SpawnObjectId <= 0 || info.ShotDamage <= 0
                 ? null
-                : Basic(AbilityKind.Whirl, AbilityTarget.None) with
-                {
-                    Damage = info.ShotDamage,
-                    Range = Tiles(Math.Max(1f, info.ShotBlast)),
-                    CasterDies = true,
-                };
+                : Basic(AbilityKind.Become, AbilityTarget.None) with { BecomesType = row.SpawnObjectId };
         }
 
         if (Has("Banzai Calamity (USA)"))
@@ -652,6 +690,7 @@ public partial class TerrainView
         _zoneLoops.Clear();
         _abilityUsesShown = 0;
         _zoneShotsShown = 0;
+        _explosionsShown = 0;
         _aimingAbility = 0;
     }
 
@@ -751,6 +790,35 @@ public partial class TerrainView
         {
             _zoneShotsShown = Math.Max(_zoneShotsShown, shots[^1].Tick);
         }
+
+        // The walking bombs: each kind has an explosion of its own among the game's effects.
+        IReadOnlyList<(int TypeId, FixVector2 At, int Tick)> bursts = _world.Explosions;
+        foreach ((int typeId, FixVector2 where, int tick) in bursts)
+        {
+            if (tick <= _explosionsShown)
+            {
+                continue;
+            }
+
+            Vector2 tile = ToVector(where);
+            if (_humanPlayer >= 0 && !_world.IsTileVisible(_humanPlayer, (int)tile.X, (int)tile.Y))
+            {
+                continue;
+            }
+
+            string kind = _resolveScenery?.Invoke(typeId)?.Name ?? string.Empty;
+            string effect = kind.Contains("Demolition Ship", StringComparison.OrdinalIgnoreCase) ? "sfx_xdemoshipexplosion"
+                : kind.Contains("Fire Ox", StringComparison.OrdinalIgnoreCase) ? "sfx_xfireoxexplosion"
+                : "sfx_xsasexplosion";
+            Vector3 at = ToWorld(tile.X, tile.Y, GroundHeight(tile.X, tile.Y));
+            PlayEffect(effect, at, Basis.Identity, 1f);
+            PlayEffectSound("exp-rock 1", at);
+        }
+
+        if (bursts.Count > 0)
+        {
+            _explosionsShown = Math.Max(_explosionsShown, bursts[^1].Tick);
+        }
     }
 
     /// <summary>
@@ -798,6 +866,8 @@ public partial class TerrainView
                     AbilityKind.Whirl when fights && here.DistanceTo(_playUnits[foe].Current) <= ability.Range.ToFloat() + 0.75f => FixVector2.Zero,
                     AbilityKind.Boost when ability.Target == AbilityTarget.None && fights && here.DistanceTo(_playUnits[foe].Current) <= 8f => FixVector2.Zero,
                     AbilityKind.Trample when fights && here.DistanceTo(_playUnits[foe].Current) <= 3f => FixVector2.Zero,
+                    // A citizen turns Revolutionary when the enemy is upon it.
+                    AbilityKind.Become when fights && here.DistanceTo(_playUnits[foe].Current) <= 5f => FixVector2.Zero,
                     AbilityKind.Detect when _world.IsShip(id) && _world.GetTarget(id) < 0 && _world.Tick % (SimWorld.TicksPerSecond * 90) < SimWorld.TicksPerSecond * 2 => FixVector2.Zero,
                     AbilityKind.Shell or AbilityKind.Cloud or AbilityKind.Hold or AbilityKind.Sicken or AbilityKind.Quake or AbilityKind.Volcano
                         or AbilityKind.Weaken or AbilityKind.Barrage or AbilityKind.Ram or AbilityKind.Bomb or AbilityKind.Capture when fights => _world.GetPosition(foe),
@@ -806,12 +876,6 @@ public partial class TerrainView
 
                 if (place is null || ability.Sacrifice || ability.Kind is AbilityKind.Revive or AbilityKind.Rubble)
                 {
-                    continue;
-                }
-
-                if (ability.CasterDies && _world.GetHitPoints(id) * 2 > _world.GetMaxHitPoints(id))
-                {
-                    // A computer's citizen turns Revolutionary only when it is about to be killed anyway.
                     continue;
                 }
 

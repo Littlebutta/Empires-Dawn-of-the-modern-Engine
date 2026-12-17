@@ -1304,6 +1304,9 @@ public sealed partial class SimWorld
                 case CommandType.Shield:
                     RunShield(command);
                     break;
+                case CommandType.SelfDestruct:
+                    RunSelfDestruct(command);
+                    break;
                 case CommandType.Replant:
                     if (IsAlive(command.TargetUnitId) && _owner[command.TargetUnitId] == command.PlayerId)
                     {
@@ -1699,6 +1702,12 @@ public sealed partial class SimWorld
     private void Strike(int unit, int target, Fix64 gap)
     {
         _cooldownLeft[unit] = _cooldownTicks[unit];
+        if (_exploderTypes.Count > 0 && Explode(unit, target))
+        {
+            // A walking bomb's only blow is its own end.
+            return;
+        }
+
         UseMagazine(unit);
         OnSubmarineFired(unit);
         OnCloakedFired(unit);

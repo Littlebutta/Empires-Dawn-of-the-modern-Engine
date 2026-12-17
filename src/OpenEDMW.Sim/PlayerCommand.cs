@@ -171,6 +171,12 @@ public enum CommandType
     Shield = 37,
 
     /// <summary>
+    /// The chosen units that carry a bomb (the Revolutionary, the Fire Ox, the Thunder Boat) set
+    /// it off where they stand: the "Self Destruct" button.
+    /// </summary>
+    SelfDestruct = 38,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

@@ -21,6 +21,7 @@ public partial class TerrainView
     private const string AttackGroundActionName = "ACTION - Attack Ground";
     private const string EngageActionName = "ACTION - Toggle Engage Mode (All Civs)";
     private const string ExploreActionName = "ACTION - Explore";
+    private const string SelfDestructActionName = "ACTION - Self Destruct";
     private const string BehaviourActionName = "ACTION - Set Unit Behavior";
 
     /// <summary>True while the behaviour buttons are open (after Set Unit Behavior was pressed).</summary>
@@ -113,6 +114,12 @@ public partial class TerrainView
         if (Array.Exists(fighters, id => _world.CanAttackGround(id)))
         {
             AddActionButton(6, 'o', (int)CommandType.AttackGround, AttackGroundActionName, GameText(6007, "Attack Ground"), 24081, _orderMode == CommandType.AttackGround ? 1f : -1f);
+        }
+
+        // Self Destruct, for the walking bombs: "Explode to cause damage to surrounding enemies."
+        if (Array.Exists(fighters, id => _world.IsExploder(id)))
+        {
+            AddActionButton(Array.Exists(fighters, id => _world.CanAttackGround(id)) ? 8 : 6, 'X', (int)CommandType.SelfDestruct, SelfDestructActionName, GameText(6029, "Self Destruct"), 24096, -1f);
         }
 
         // Change Mode, named and pictured after what the unit becomes.
@@ -311,6 +318,10 @@ public partial class TerrainView
 
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.ChangeMode, changing, FixVector2.Zero));
                 PlayOrderSound();
+                return true;
+            case 'X':
+                _orderMode = null;
+                Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.SelfDestruct, Array.FindAll(fighters, id => _world.IsExploder(id)), FixVector2.Zero));
                 return true;
             case 'G':
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Shield, Array.FindAll(fighters, id => _world.HasShield(id)), FixVector2.Zero, value));

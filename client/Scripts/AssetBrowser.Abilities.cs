@@ -82,12 +82,14 @@ public partial class AssetBrowser
         }
 
         // Russia's Revolutionaries are an action of the citizen with no row in the ability table
-        // ("CivPowSappers": 175 wood, "Suicide attack damages surrounding enemies"). The blast is
-        // that of the table's "Bomb for Explosive unit (sapper)".
+        // ("CivPowSappers": 175 wood, "Suicide attack damages surrounding enemies"), beside the
+        // Militia's. What the citizen turns into is the table's "Sapper 1", the one unit on foot
+        // that the object table gives a bomb of its own ("Bomb for Explosive unit (sapper)").
         foreach (TechEntry entry in TechEntries().Where(entry => entry.Kind == TechKind.Action && entry.Name.StartsWith("CivPowSappers", StringComparison.OrdinalIgnoreCase)).Take(1))
         {
             GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? picture) ? picture : null;
-            GameObject? bomb = _objectsById?.Values.FirstOrDefault(item => item.Name.Contains("Bomb for Explosive unit", StringComparison.OrdinalIgnoreCase));
+            GameObject? sapper = _objectsById?.Values.Where(item => item.ExplosionId > 0 && item.Speed > 0f && item.Name.StartsWith("Sapper", StringComparison.OrdinalIgnoreCase)).OrderBy(item => item.Id).FirstOrDefault();
+            GameObject? bomb = sapper is not null && _objectsById is not null && _objectsById.TryGetValue(sapper.ExplosionId, out GameObject? charge) ? charge : null;
             string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : "Revolutionary";
             found.Add(new AbilityInfo(
                 entry.Id,
@@ -99,7 +101,7 @@ public partial class AssetBrowser
                 entry.BuiltByObjectIds.Distinct().OrderBy(id => id).ToArray(),
                 Math.Max(0, entry.Wood),
                 Math.Max(0, entry.Gold),
-                new Calamity(-1, entry.Name, 0, 0f, 0f, 0f, 0f, 0, 0f, 0, 0, 0, 0, 0, 0, bomb?.Id ?? 0))
+                new Calamity(-1, entry.Name, 0, 0f, 0f, 0f, 0f, 0, 0f, sapper?.Id ?? 0, 0, 0, 0, 0, 0, bomb?.Id ?? 0))
             {
                 ShotDamage = bomb?.Attack ?? 0,
                 ShotBlast = bomb?.BlastRadius ?? 0f,
