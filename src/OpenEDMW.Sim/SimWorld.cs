@@ -892,6 +892,7 @@ public sealed partial class SimWorld
         LandProjectiles();
         StepStorms();
         StepAbilities();
+        StepBuildingFires();
         StepAutoAbilities();
         StepFormationMoves();
         StepUnitPower();
@@ -1045,6 +1046,7 @@ public sealed partial class SimWorld
         MixSwimmers(Mix);
         MixGround(Mix);
         MixNoFight(Mix);
+        MixBuildingFires(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);

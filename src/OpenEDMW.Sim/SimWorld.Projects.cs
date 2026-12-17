@@ -279,20 +279,7 @@ public sealed partial class SimWorld
             case ProjectKind.Plunder:
                 return Plunder(player, target);
             case ProjectKind.Arson:
-                if (!IsAlive(target) || _owner[target] == player || _owner[target] == NeutralPlayer || !_buildingTypes.ContainsKey(_typeId[target]))
-                {
-                    return false;
-                }
-
-                foreach (int other in UnitsNear(new FixVector2(_x[target], _y[target]), Fix64.FromInt(6)))
-                {
-                    if (_owner[other] == _owner[target] && _buildingTypes.ContainsKey(_typeId[other]))
-                    {
-                        Damage(other, _maxHitPoints[other] * (other == target ? 60 : 25) / 100);
-                    }
-                }
-
-                return true;
+                return StartArson(player, target);
             case ProjectKind.SlashAndBurn:
             {
                 int felled = 0;

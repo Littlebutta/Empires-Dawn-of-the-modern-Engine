@@ -15,6 +15,38 @@ namespace OpenEDMW.Client;
 public partial class AssetBrowser
 {
     private IReadOnlyList<AbilityInfo>? _abilityInfos;
+    private IReadOnlyDictionary<int, Calamity>? _calamityRows;
+
+    /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>
+    private Calamity? FindCalamity(string namePrefix)
+    {
+        if (_calamityRows is null)
+        {
+            var none = new Dictionary<int, Calamity>();
+            _calamityRows = none;
+            if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbcalamity.dat", out GameFile? file))
+            {
+                try
+                {
+                    _calamityRows = CalamityTable.Read(_fileSystem.ReadAllBytes(file));
+                }
+                catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+                {
+                    GD.PushWarning($"The ability table could not be read: {exception.Message}");
+                }
+            }
+        }
+
+        foreach (Calamity row in _calamityRows.Values.OrderBy(row => row.Index))
+        {
+            if (row.Name.StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
 
     private IReadOnlyList<AbilityInfo> FindAbilities()
     {

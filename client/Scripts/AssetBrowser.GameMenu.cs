@@ -281,6 +281,7 @@ public partial class AssetBrowser
     {
         _techEntries = null;
         _abilityInfos = null;
+        _calamityRows = null;
         _techByKey = null;
         _gameButtons = null;
         if (_hud is not null)
@@ -313,6 +314,7 @@ public partial class AssetBrowser
         _terrainView.ProductionLookup = FindProductions;
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.AbilityLookup = FindAbilities;
+        _terrainView.CalamityLookup = FindCalamity;
         _terrainView.EpochChanged -= OnEpochChanged;
         _terrainView.EpochChanged += OnEpochChanged;
         _terrainView.NationChanged -= OnNationChanged;

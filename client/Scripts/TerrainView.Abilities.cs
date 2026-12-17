@@ -18,6 +18,29 @@ public partial class TerrainView
     /// <summary>Lists the unit abilities of the game's tables; set by the owner of the view.</summary>
     public Func<IReadOnlyList<AbilityInfo>>? AbilityLookup { get; set; }
 
+    /// <summary>Gives the first row of the game's ability table whose name starts with a text; null for none.</summary>
+    public Func<string, Calamity?>? CalamityLookup { get; set; }
+
+    /// <summary>
+    /// The Arson project's fire, from its row of the ability table ("Q Arson (1 shot)": a fire
+    /// of 45 s that takes 250 every 2 s). Which of the row's other numbers is the reach of a
+    /// jump (5), its chance (0.1) and the most buildings it may jump to (5) is MY READING,
+    /// from the same places in the plague's row (0.2 "the chance a plague spreads").
+    /// </summary>
+    private void DefineArsonFire(SimWorld world)
+    {
+        if (CalamityLookup?.Invoke("Q Arson (1 shot)") is not { } row || row.ValueB <= 0 || row.ValueC <= 0 || row.DurationMilliseconds <= 0)
+        {
+            return;
+        }
+
+        int Ticks(int milliseconds) => Math.Max(1, (int)Math.Round(milliseconds * SimWorld.TicksPerSecond / 1000.0));
+        var fire = new ArsonFire(row.ValueB, Ticks(row.ValueC), Ticks(row.DurationMilliseconds), Fix64.FromFloatData(row.First),
+            Math.Clamp((int)Math.Round(row.Second * 100f), 0, 100), Math.Max(0, row.ValueA));
+        world.DefineArson(fire);
+        GD.Print($"Arson fire: {fire.Damage} every {row.ValueC} ms for {row.DurationMilliseconds} ms; jumps {row.First} tiles with {fire.SpreadPercent}% each time, to {fire.MostSpreads} buildings at most");
+    }
+
     private readonly Dictionary<int, AbilityInfo> _abilityInfo = new();
     private readonly Dictionary<(int Ability, int From, int Caster), int> _zoneLoops = new();
     private int _aimingAbility;

@@ -823,6 +823,7 @@ public partial class TerrainView
 
         GD.Print($"Prerequisites: {gated} types wait for a building");
         DefineTableEffects(world, unitTypes);
+        DefineArsonFire(world);
         if (_handMade.Count > 0)
         {
             GD.Print($"Siege Craft: citizens make {string.Join(", ", _handMade.ConvertAll(id => _typeNames.GetValueOrDefault(id, id.ToString())))}");
