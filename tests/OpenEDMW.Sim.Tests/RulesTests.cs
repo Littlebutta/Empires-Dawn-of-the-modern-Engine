@@ -192,4 +192,72 @@ public class RulesTests
         Assert.False(world.IsAlive(house));
         Assert.False(world.IsTypeAvailable(1, Worker));
     }
+
+    [Fact]
+    public void A_site_takes_six_gatherers_in_Empire_Builder_and_holds_more()
+    {
+        SimWorld world = World(out _);
+        int mine = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), 1000);
+        int second = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(8, 5), Fix64.FromInt(2), 1000);
+        world.AddDropSite(1, NavGrid.CellCenter(15, 15), Fix64.FromInt(3));
+        world.ApplyRules(new MatchRules(), 2);
+        // Empire Builder's sites hold 2.86 times the table's amount.
+        Assert.Equal(2860, world.GetNodeAmount(mine));
+        Assert.Equal(6, world.GatherersPerSite);
+
+        var miners = new int[8];
+        for (int i = 0; i < miners.Length; i++)
+        {
+            miners[i] = world.SpawnUnit(1, Worker, NavGrid.CellCenter(4 + i, 9), Fix64.FromInt(2), new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+            world.MakeGatherer(miners[i], 10, 20);
+        }
+
+        world.Step();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Gather, miners, FixVector2.Zero, mine));
+        world.Step();
+        int atFirst = 0;
+        int atSecond = 0;
+        foreach (int miner in miners)
+        {
+            atFirst += world.GetGatherNode(miner) == mine ? 1 : 0;
+            atSecond += world.GetGatherNode(miner) == second ? 1 : 0;
+        }
+
+        // The seventh and eighth go to the mine next to it.
+        Assert.Equal(6, atFirst);
+        Assert.Equal(2, atSecond);
+        world.Step();
+        Assert.Equal(6, world.GetGatherersAt(mine));
+
+        // Action lets sixteen work one site.
+        SimWorld action = World(out _);
+        action.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
+        Assert.Equal(16, action.GatherersPerSite);
+    }
+
+    [Fact]
+    public void Communal_Living_adds_room_and_War_Footing_halves_building_prices()
+    {
+        const int CommunalLiving = 9001;
+        const int WarFooting = 9002;
+        SimWorld world = World(out int hall);
+        world.ApplyRules(new MatchRules(PopulationLimit: 200), 2);
+        world.SetEpoch(1, 8);
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        world.DefineResearch(new ResearchType(CommunalLiving, new[] { Hall }, 8, 8, 0, 0, 0, 0, 5) { Effect = new ResearchEffect(ResearchEffectKind.PopulationRoom, 0, 50) });
+        world.DefineResearch(new ResearchType(WarFooting, new[] { Hall }, 8, 8, 0, 0, 0, 0, 5) { Effect = new ResearchEffect(ResearchEffectKind.BuildingPrice, 0, 50) });
+        int before = world.GetPopulationCapacity(1);
+        Assert.Equal(100, world.GetBuildingPricePercent(1, House));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { hall }, default, CommunalLiving));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { hall }, default, WarFooting));
+        for (int tick = 0; tick < 30; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(before + 50, world.GetPopulationCapacity(1));
+        Assert.Equal(50, world.GetBuildingPricePercent(1, House));
+        Assert.Equal(100, world.GetBuildingPricePercent(2, House));
+    }
 }

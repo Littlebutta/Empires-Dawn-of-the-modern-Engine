@@ -320,6 +320,11 @@ public sealed partial class SimWorld
     private void Blast(Projectile shot, FixVector2 centre)
     {
         Fix64 radius = shot.BlastRadius;
+        if (shot.Shooter >= 0 && shot.Shooter < _typeId.Count && HasInnovation(shot.Owner, _typeId[shot.Shooter], InnovationKind.BlastRadius))
+        {
+            radius = radius * Fix64.FromRatio(3, 2);
+        }
+
         _hitter = shot.Shooter;
         for (int other = 0; other < _alive.Count; other++)
         {

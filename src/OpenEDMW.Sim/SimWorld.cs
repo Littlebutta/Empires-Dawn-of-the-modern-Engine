@@ -583,7 +583,8 @@ public sealed partial class SimWorld
     public IReadOnlyList<FarmPlot> FarmPlots => _farmPlots;
 
     /// <summary>Whether a unit may take up work at a node now: it holds something, belongs to nobody or the unit's player, and is not another farmer's.</summary>
-    public bool MayGather(int unitId, int nodeId) => (uint)nodeId < (uint)_nodeKind.Count && IsAlive(unitId) && MayWork(unitId, nodeId);
+    public bool MayGather(int unitId, int nodeId) =>
+        (uint)nodeId < (uint)_nodeKind.Count && IsAlive(unitId) && MayWork(unitId, nodeId) && SiteHasRoom(nodeId, unitId);
 
     /// <summary>True when a node is a farm plot planted by a granary.</summary>
     public bool IsFarmPlot(int nodeId) => _nodeHome[nodeId] >= 0;
@@ -863,6 +864,7 @@ public sealed partial class SimWorld
     {
         TopUpCheaters();
         StepPrerequisites();
+        StepSiteCounts();
         RunCommands();
         StepAircraft();
         StepQueuedOrders();
@@ -1299,14 +1301,27 @@ public sealed partial class SimWorld
                             && _carryCapacity[unit] > 0
                             && (uint)command.TargetUnitId < (uint)_nodeKind.Count)
                         {
+                            // A site with all the gatherers the variant allows sends the rest to
+                            // the nearest one like it; with none near, they keep to what they did.
+                            int site = command.TargetUnitId;
+                            if (!SiteHasRoom(site, unit))
+                            {
+                                site = FindNodeLike(unit, site);
+                                if (site < 0)
+                                {
+                                    continue;
+                                }
+                            }
+
+                            NoteSiteJoined(unit, site);
                             _target[unit] = -1;
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
-                            _gatherNode[unit] = command.TargetUnitId;
+                            _gatherNode[unit] = site;
                             _walkTried[unit] = false;
 
                             // A load of something else is dropped when the unit switches resource.
-                            if (_carryKind[unit] != _nodeKind[command.TargetUnitId])
+                            if (_carryKind[unit] != _nodeKind[site])
                             {
                                 _carryAmount[unit] = 0;
                             }
@@ -1936,7 +1951,9 @@ public sealed partial class SimWorld
 
         FixVector2 position = SnapBuildingPosition(type.TypeId, command.Target);
         (int left, int top) = FootprintCorner(type, position);
-        var price = new UnitType(type.TypeId, default, Fix64.Zero, 0, 0, 0, type.Wood, type.Stone, type.Food, type.Gold, 0);
+        int percent = GetBuildingPricePercent(command.PlayerId, type.TypeId);
+        var price = new UnitType(
+            type.TypeId, default, Fix64.Zero, 0, 0, 0, type.Wood * percent / 100, type.Stone * percent / 100, type.Food * percent / 100, type.Gold * percent / 100, 0);
         if (!hasBuilder || !IsTypeAvailable(command.PlayerId, type.TypeId) || !CanPlaceBuilding(type.TypeId, position) || !TryPay(command.PlayerId, price))
         {
             return;
@@ -2551,6 +2568,7 @@ public sealed partial class SimWorld
                         return;
                     }
 
+                    NoteSiteJoined(unit, node);
                     _gatherNode[unit] = node;
                     _walkTried[unit] = false;
                     _waypoints[unit].Clear();
@@ -2749,7 +2767,7 @@ public sealed partial class SimWorld
         for (int node = 0; node < _nodeKind.Count; node++)
         {
             if (_nodeAmount[node] <= 0 || _nodeKind[node] != _nodeKind[exhausted]
-                || (_nodeLimit[node] > 0) != (_nodeLimit[exhausted] > 0) || !MayWork(unit, node))
+                || (_nodeLimit[node] > 0) != (_nodeLimit[exhausted] > 0) || !MayWork(unit, node) || !SiteHasRoom(node, unit))
             {
                 continue;
             }

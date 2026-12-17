@@ -660,7 +660,7 @@ public partial class AssetBrowser
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex InnovationName = new(
-        @"^IMP-(\+50% (?<what>Attack|Hit Points|Range|Speed)|50% (?<what>Cost Reduction))",
+        @"^IMP-(\+50% (?<what>Attack|Hit Points|Range|Speed|Flight Time|Area Effect)|50% (?<what>Cost Reduction))",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static readonly System.Text.RegularExpressions.Regex ProjectName = new(
@@ -749,6 +749,8 @@ public partial class AssetBrowser
                     "Hit Points" => InnovationKind.HitPoints,
                     "Range" => InnovationKind.Range,
                     "Speed" => InnovationKind.Speed,
+                    "Flight Time" => InnovationKind.FlightTime,
+                    "Area Effect" => InnovationKind.BlastRadius,
                     _ => InnovationKind.CostReduction,
                 };
                 effect = new ResearchEffect(ResearchEffectKind.Innovation, (int)kind, 50);
@@ -767,6 +769,16 @@ public partial class AssetBrowser
             else if (entry.Name.StartsWith("Tech-Architecture", StringComparison.Ordinal))
             {
                 effect = new ResearchEffect(ResearchEffectKind.BuildingStrength, 0, ArchitecturePercent);
+            }
+            else if (entry.Name.StartsWith("Tech-Happiness (Pop Cap)", StringComparison.Ordinal))
+            {
+                // Communal Living: the help text gives the number.
+                effect = new ResearchEffect(ResearchEffectKind.PopulationRoom, 0, 50);
+            }
+            else if (entry.Name.StartsWith("Tech-War Footing", StringComparison.Ordinal))
+            {
+                // "All Buildings cost half as much to construct (except Towers and Walls)."
+                effect = new ResearchEffect(ResearchEffectKind.BuildingPrice, 0, 50);
             }
             else if (entry.Name.StartsWith("Tech-Free Enterprise", StringComparison.Ordinal))
             {

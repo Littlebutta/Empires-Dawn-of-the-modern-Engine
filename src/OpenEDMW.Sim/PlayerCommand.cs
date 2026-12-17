@@ -400,6 +400,12 @@ public enum ResearchEffectKind
     /// into the new ones, the old types can no longer be made and the unlocked ones can.
     /// </summary>
     Upgrade = 4,
+
+    /// <summary>Room for more people at once, and as much more on the player's limit (Communal Living: 50).</summary>
+    PopulationRoom = 9,
+
+    /// <summary>Buildings other than walls and towers cost this percent of their price (War Footing: 50).</summary>
+    BuildingPrice = 10,
 }
 
 /// <summary>Which gatherers a gather-rate technology speeds up.</summary>
@@ -444,6 +450,12 @@ public enum InnovationKind
 
     /// <summary>Costs half as much to train.</summary>
     CostReduction = 4,
+
+    /// <summary>Aircraft of the type stay up half as long again (Aerodynamics).</summary>
+    FlightTime = 5,
+
+    /// <summary>The type's explosive weapons burst half as wide again (Chemical Engineering).</summary>
+    BlastRadius = 6,
 }
 
 /// <summary>The effect of a technology or innovation.</summary>

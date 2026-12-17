@@ -1253,6 +1253,13 @@ public partial class TerrainView
 
             // Still waiting for a building: the button shows, greyed, and says what it needs.
             bool locked = !_world.HasRequiredBuilding(_humanPlayer, item.TypeId);
+            TrainCost cost = item.Cost;
+            if (!trains && _world.GetBuildingPricePercent(_humanPlayer, item.TypeId) is var share and < 100)
+            {
+                // War Footing: what the player really pays for a building.
+                cost = new TrainCost(cost.Wood * share / 100, cost.Stone * share / 100, cost.Food * share / 100, cost.Gold * share / 100, cost.Milliseconds);
+            }
+
             int slot = item.Slot > 0 ? item.Slot : 1;
             while (!used.Add(slot))
             {
@@ -1272,8 +1279,8 @@ public partial class TerrainView
                 slot, item.Icon, item.Name,
                 locked
                     ? $"{item.Name}: requires {_typeNames.GetValueOrDefault(_world.GetRequiredBuilding(item.TypeId), "another building")}"
-                    : $"{(IsGestator(first) ? "Gestate" : building ? "Train" : trains ? "Make" : "Build")} {item.Name} ({CostText(item.Cost)})",
-                !locked && CanAfford(_humanPlayer, item.Cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
+                    : $"{(IsGestator(first) ? "Gestate" : building ? "Train" : trains ? "Make" : "Build")} {item.Name} ({CostText(cost)})",
+                !locked && CanAfford(_humanPlayer, cost) && (!IsGestator(first) || _world.CanGestate(first, item.TypeId)), queued,
                 trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
