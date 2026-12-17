@@ -409,7 +409,7 @@ public sealed partial class SimWorld
     /// only on an attack-move; marching units do even on the move.
     /// </summary>
     private bool MayAcquire(int unit) =>
-        GetStance(unit) != UnitStance.Scout && (GetStance(unit) != UnitStance.Passive || _marchTo.ContainsKey(unit)) && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit));
+        GetStance(unit) != UnitStance.Scout && (GetStance(unit) != UnitStance.Passive || _marchTo.ContainsKey(unit)) && (!IsMoving(unit) || _marchTo.ContainsKey(unit) || _exploring.Contains(unit) || _circling.ContainsKey(unit)) && !IsUnarmedHere(unit);
 
     private void MixStanceState(Action<long> mix)
     {

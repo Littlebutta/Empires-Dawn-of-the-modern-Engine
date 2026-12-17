@@ -62,7 +62,7 @@ public sealed partial class SimWorld
             return false;
         }
 
-        if (!CanAttackGround(unit) || IsPanicked(unit))
+        if (!CanAttackGround(unit) || IsPanicked(unit) || IsUnarmedHere(unit))
         {
             _groundTargets.Remove(unit);
             _swingLeft[unit] = 0;

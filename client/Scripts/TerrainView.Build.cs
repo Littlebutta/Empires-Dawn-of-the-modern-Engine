@@ -1797,6 +1797,21 @@ public partial class TerrainView
             // number (1 for the man, 2 for the tank) is not used.
             world.DefineSwimmer(type, Math.Clamp(Percent(special.Share), 1, 100));
             notes.Add($"crosses water at {Percent(special.Share)}% of its speed");
+            if (_unitSetTable is not null && _unitSetTable.Contains(WaterFighterUnitSet, model.FamilyId, type))
+            {
+                // The set "Swimming units that can attack from water" holds the tank alone: the
+                // SAS Operative carries no weapon while it swims.
+                world.DefineWaterFighter(type);
+                notes.Add("fights from the water");
+            }
+        }
+
+        if (model.Speed > 0f && model.Attack > 0 && _unitSetTable is not null && _unitSetTable.Contains(ForestShyUnitSet, model.FamilyId, type))
+        {
+            // The set "Units That Cant Attack In Deep Forests": France's riflemen and gunners,
+            // who walk among the trees with the Partisans but cannot fire there.
+            world.DefineForestShy(type);
+            notes.Add("cannot fire from inside a forest");
         }
 
         bool soldier = model.Speed > 0f && !model.Flies && model.HitPoints > 0 && model.FamilyId != BuildingFamily && !_buildingFootprints.ContainsKey(type)
@@ -2073,6 +2088,12 @@ public partial class TerrainView
 
     /// <summary>Unit set "Q Captureable Units": the siege and field weapons Capture Equipment takes.</summary>
     private const int CapturableUnitSet = 196;
+
+    /// <summary>The unit set "Swimming units that can attack from water".</summary>
+    private const int WaterFighterUnitSet = 417;
+
+    /// <summary>The unit set "Units That Cant Attack In Deep Forests".</summary>
+    private const int ForestShyUnitSet = 450;
 
     /// <summary>Unit set "Q All Cavalry": the units a Korean spearman's blow may stun.</summary>
     private const int CavalryUnitSet = 317;

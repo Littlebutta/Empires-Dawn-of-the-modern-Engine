@@ -143,7 +143,7 @@ public partial class TerrainView
             Vector2 at = ToVector(_world.GetPosition(entry.Unit));
             float sunk = (shown.ShownHeight - GroundHeight(at.X, at.Y)) / GridSpacing;
             bool stroke = _world.IsSwimming(entry.Unit) && IsUsable(shown.Group.Model.Swim, shown.Group.Model);
-            return $"{entry.Name}: {(_world.IsSwimming(entry.Unit) ? "afloat" : "on land")}, {at.DistanceTo(entry.Shore):0.#} tiles from where it stood, drawn {sunk:0.##} tiles {(sunk < 0f ? "under" : "over")} the surface{(stroke ? $", swimming stroke frames {shown.Group.Model.Swim.FirstFrame}-{shown.Group.Model.Swim.LastFrame}" : string.Empty)}";
+            return $"{entry.Name}: {(_world.IsSwimming(entry.Unit) ? "afloat" : "on land")}{(_world.IsUnarmedHere(entry.Unit) ? " (cannot fight here)" : string.Empty)}, {at.DistanceTo(entry.Shore):0.#} tiles from where it stood, drawn {sunk:0.##} tiles {(sunk < 0f ? "under" : "over")} the surface{(stroke ? $", swimming stroke frames {shown.Group.Model.Swim.FirstFrame}-{shown.Group.Model.Swim.LastFrame}" : string.Empty)}";
         }));
 
         if (_swimTestStage == 0 && seconds >= 1)

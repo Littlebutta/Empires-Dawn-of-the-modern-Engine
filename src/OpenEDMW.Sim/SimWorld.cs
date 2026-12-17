@@ -1044,6 +1044,7 @@ public sealed partial class SimWorld
         MixFormations(Mix);
         MixSwimmers(Mix);
         MixGround(Mix);
+        MixNoFight(Mix);
 
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
@@ -1666,6 +1667,14 @@ public sealed partial class SimWorld
             return;
         }
 
+        // A swimmer afloat or a gunman among the trees cannot fight from where it is: it goes on
+        // towards ground it can fight from.
+        bool unarmed = IsUnarmedHere(unit);
+        if (unarmed)
+        {
+            _swingLeft[unit] = 0;
+        }
+
         if (_swingLeft[unit] > 0)
         {
             // A swing under way goes on while the target stays roughly within reach; a target that got
@@ -1699,7 +1708,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        if (gap <= engage || (gap <= RangeOf(unit) && !IsMoving(target)))
+        if (!unarmed && (gap <= engage || (gap <= RangeOf(unit) && !IsMoving(target))))
         {
             _waypoints[unit].Clear();
             _waypointIndex[unit] = 0;
@@ -1745,7 +1754,9 @@ public sealed partial class SimWorld
         }
 
         _repathLeft[unit] = ChaseRepathTicks;
-        if (!TryPathTo(unit, _x[target].FloorToInt(), _y[target].FloorToInt()))
+        int chaseX = _x[target].FloorToInt();
+        int chaseY = _y[target].FloorToInt();
+        if ((ShunsSomeGround(unit) && !TryFindFightCell(unit, target, out chaseX, out chaseY)) || !TryPathTo(unit, chaseX, chaseY))
         {
             _target[unit] = -1;
         }
