@@ -263,7 +263,7 @@ public partial class TerrainView : IHudSource
                 return NodeSelection();
             }
 
-            int id = _selected[0];
+            int id = HudSubject;
             PlayUnit unit = _playUnits[id];
             string? icon = ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon;
             string name = _typeNames.TryGetValue(_world.GetTypeId(id), out string? known) ? known : DisplayName(unit.Group.Model.Name);
@@ -840,12 +840,12 @@ public partial class TerrainView : IHudSource
     public void HudQueue(List<(string? Icon, string Name, float Progress)> into)
     {
         into.Clear();
-        if (_world is null || _selected.Count != 1 || !_playUnits[_selected[0]].Building || _world.GetOwner(_selected[0]) != _humanPlayer)
+        if (_world is null || _selected.Count == 0 || !_playUnits[HudSubject].Building || _world.GetOwner(HudSubject) != _humanPlayer)
         {
             return;
         }
 
-        int building = _selected[0];
+        int building = HudSubject;
         for (int place = 0; place < _world.GetTrainQueueLength(building); place++)
         {
             int item = _world.GetTrainQueueType(building, place);
@@ -867,9 +867,9 @@ public partial class TerrainView : IHudSource
 
     /// <summary>The one selected airport of the human player, or -1.</summary>
     private int SelectedAirbase() =>
-        _world is not null && _selected.Count == 1 && _world.IsAlive(_selected[0]) && _world.IsAirbase(_selected[0])
-        && _world.GetOwner(_selected[0]) == _humanPlayer && !_world.IsUnderConstruction(_selected[0])
-            ? _selected[0]
+        _world is not null && _selected.Count > 0 && _world.IsAlive(HudSubject) && _world.IsAirbase(HudSubject)
+        && _world.GetOwner(HudSubject) == _humanPlayer && !_world.IsUnderConstruction(HudSubject)
+            ? HudSubject
             : -1;
 
     /// <inheritdoc />
@@ -913,12 +913,12 @@ public partial class TerrainView : IHudSource
     /// <inheritdoc />
     public void HudCancelQueued(int place)
     {
-        if (_world is null || _selected.Count != 1)
+        if (_world is null || _selected.Count == 0)
         {
             return;
         }
 
-        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { _selected[0] }, FixVector2.Zero, place));
+        Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.CancelQueued, new[] { HudSubject }, FixVector2.Zero, place));
         Sounds?.Play("game-select building");
     }
 }

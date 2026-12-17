@@ -76,6 +76,18 @@ public partial class TerrainView
             return;
         }
 
+        if (key.Keycode == Key.Tab && _selected.Count > 1)
+        {
+            // Tab steps through what is selected (Shift+Tab back): the bottom bar shows the one
+            // in focus, with its buttons.
+            int at = Math.Max(0, _selected.IndexOf(HudSubject));
+            int step = key.ShiftPressed ? _selected.Count - 1 : 1;
+            _hudFocusId = _selected[(at + step) % _selected.Count];
+            PlaySelectionSound();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (key.Keycode == Key.F1)
         {
             // The first special action of what is selected.
@@ -142,6 +154,15 @@ public partial class TerrainView
 
         GetViewport().SetInputAsHandled();
     }
+
+    /// <summary>The selected unit or building that Tab last stepped to, or -1.</summary>
+    private int _hudFocusId = -1;
+
+    /// <summary>
+    /// The one of the selection the bottom bar is about: the one Tab stepped to while it stays
+    /// selected, else the first. Its buttons are shown, and its kind does the work.
+    /// </summary>
+    private int HudSubject => _selected.Count == 0 ? -1 : _selected.Contains(_hudFocusId) ? _hudFocusId : _selected[0];
 
     /// <summary>True when something is selected and all of it is buildings.</summary>
     private bool OnlyBuildingsSelected()
