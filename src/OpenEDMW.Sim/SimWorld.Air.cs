@@ -18,11 +18,14 @@ public sealed partial class SimWorld
     /// <summary>Planes an airport's hangar holds (the game's manual: up to 15 per airport).</summary>
     public const int HangarCapacity = 15;
 
-    /// <summary>Ticks a plane takes to roll down the runway and lift off (my guess).</summary>
-    public const int TakeOffTicks = 3 * TicksPerSecond / 2;
+    /// <summary>
+    /// Ticks a plane takes to roll down the runway and lift off (my guess; doubled from 1.5 s on
+    /// Devin's word that take-offs looked unnatural).
+    /// </summary>
+    public const int TakeOffTicks = 3 * TicksPerSecond;
 
-    /// <summary>Ticks from the start of the final approach until the plane is in the hangar (my guess).</summary>
-    public const int LandingTicks = 2 * TicksPerSecond;
+    /// <summary>Ticks from the start of the final approach until the plane is in the hangar (my guess; was 2 s).</summary>
+    public const int LandingTicks = 4 * TicksPerSecond;
 
     /// <summary>Spare seconds of fuel kept for the way home.</summary>
     private const int FuelMarginTicks = 8 * TicksPerSecond;
@@ -48,7 +51,7 @@ public sealed partial class SimWorld
     private static readonly Fix64 WideCircleRadius = Fix64.FromInt(6);
 
     /// <summary>How far before the runway's far end a landing plane lines up, in tiles.</summary>
-    private static readonly Fix64 ApproachDistance = Fix64.FromInt(3);
+    private static readonly Fix64 ApproachDistance = Fix64.FromInt(5);
 
     /// <summary>How close to the approach point a plane must come before it may land.</summary>
     private static readonly Fix64 ApproachReach = Fix64.FromInt(3);
@@ -413,12 +416,15 @@ public sealed partial class SimWorld
             FixVector2 along = new(DeltaX(start.X, end.X), DeltaY(start.Y, end.Y));
             if (roll.Landing)
             {
-                // Down over the far end and along the runway to the hangar: the first half to the
-                // runway's end, the second half rolling to its start.
+                // Down over the far end and along the runway to the hangar: the first half gliding
+                // in at flying speed to the runway's end, the second half rolling to its start,
+                // slowing all the way (an easing out) instead of stopping dead.
                 Fix64 half = Fix64.FromRatio(1, 2);
+                Fix64 rolled = done < half ? Fix64.Zero : (done - half) / half;
+                Fix64 slowing = Fix64.One - ((Fix64.One - rolled) * (Fix64.One - rolled));
                 FixVector2 here = done < half
                     ? Lerp(roll.From, end, done / half)
-                    : Lerp(end, start, (done - half) / half);
+                    : Lerp(end, start, slowing);
                 _facingX[unit] = -along.X;
                 _facingY[unit] = -along.Y;
                 _x[unit] = here.X;
@@ -445,6 +451,8 @@ public sealed partial class SimWorld
             finished.Add(unit);
             if (roll.Landing)
             {
+                // A paratrooper plane takes a new load of soldiers aboard at its airport.
+                _troopsDropped.Remove(unit);
                 _landedAt[unit] = roll.Airbase;
                 _flyingHome.Remove(unit);
                 _waypoints[unit].Clear();

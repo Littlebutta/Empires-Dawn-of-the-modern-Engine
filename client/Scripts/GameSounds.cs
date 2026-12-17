@@ -14,18 +14,32 @@ namespace OpenEDMW.Client;
 /// </summary>
 public partial class GameSounds : Node
 {
-    private const int Voices = 12;
+    private const int Voices = 16;
     private const float FadePerSecond = 0.6f;
+
+    /// <summary>
+    /// How fast a sound with a place follows the camera, as a share of its full loudness each
+    /// second: moving away fades it out over about a third of a second instead of cutting it.
+    /// </summary>
+    private const float FollowPerSecond = 3f;
+
+    /// <summary>Quieter than this a sound is not started at all, and one that fades below it stops (saves voices on big maps).</summary>
+    private const float Audible = 0.02f;
 
     private readonly Dictionary<string, (SoundDefinition Definition, AudioStream? Stream)?> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<AudioStreamPlayer> _players = new();
+
+    // For each voice: where its sound comes from (null for one heard everywhere, such as a
+    // button click), its loudness before distance, and the loudness it is played at now.
+    private readonly List<Vector2?> _places = new();
+    private readonly List<float> _baseVolumes = new();
+    private readonly List<float> _levels = new();
     private readonly Random _random = new();
     private GameFileSystem? _fileSystem;
     private AudioStreamPlayer? _ambient;
     private AudioStreamPlayer? _ambientOld;
     private string _ambientName = string.Empty;
     private float _ambientVolume;
-    private int _next;
     private Dictionary<string, float>? _ambientLevels;
 
     /// <summary>How many sounds were started since the files were mounted; shown by automated runs.</summary>
@@ -36,6 +50,12 @@ public partial class GameSounds : Node
 
     /// <summary>False silences everything, for automated runs.</summary>
     public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// How well the camera hears a place on the map (1 in the middle of the view, 0 out of
+    /// earshot). Sounds given a place are made louder or quieter by it as the camera moves.
+    /// </summary>
+    public Func<Vector2, float>? Hearing { get; set; }
 
     /// <summary>Uses the files of this install from now on.</summary>
     public void Mount(GameFileSystem? fileSystem)
@@ -102,7 +122,7 @@ public partial class GameSounds : Node
     /// <summary>True when every sound played is printed (the --sound-log check).</summary>
     public bool LogPlays { get; set; }
 
-    public bool Play(string name, float gain = 1f)
+    public bool Play(string name, float gain = 1f, Vector2? at = null)
     {
         (SoundDefinition Definition, AudioStream? Stream)? sound = Find(name);
         if (sound is null || sound.Value.Stream is null)
@@ -118,12 +138,13 @@ public partial class GameSounds : Node
 
         LastVoice = null;
         float volume = sound.Value.Definition.Volume * gain;
-        if (!Enabled || volume <= 0.003f)
+        float heard = at is { } place && Hearing is { } hearing ? hearing(place) : 1f;
+        if (!Enabled || volume * heard <= (at is null ? 0.003f : Audible))
         {
             return true;
         }
 
-        PlayStream(sound.Value.Stream, volume);
+        PlayStream(sound.Value.Stream, volume, at, heard);
         return true;
     }
 
@@ -161,31 +182,85 @@ public partial class GameSounds : Node
         return true;
     }
 
-    private void PlayStream(AudioStream stream, float volume)
+    private void PlayStream(AudioStream stream, float volume, Vector2? at = null, float heard = 1f)
     {
-        if (_players.Count < Voices)
+        float level = Math.Clamp(volume * heard, 0f, 1f);
+        int voice = _players.FindIndex(candidate => !candidate.Playing);
+        if (voice < 0 && _players.Count < Voices)
         {
             var created = new AudioStreamPlayer { Bus = GameSettings.SoundBus };
             AddChild(created);
             _players.Add(created);
+            _places.Add(null);
+            _baseVolumes.Add(0f);
+            _levels.Add(0f);
+            voice = _players.Count - 1;
         }
 
-        // A free voice if there is one, else the next in turn is cut short.
-        AudioStreamPlayer? player = _players.Find(candidate => !candidate.Playing);
-        if (player is null)
+        if (voice < 0)
         {
-            player = _players[_next];
-            _next = (_next + 1) % _players.Count;
+            // Every voice is busy (a big battle on a 20-player map): the quietest sound gives way,
+            // but only to a louder one, so far-off noise never cuts off what is near the camera.
+            int quietest = 0;
+            for (int i = 1; i < _players.Count; i++)
+            {
+                if (_levels[i] < _levels[quietest])
+                {
+                    quietest = i;
+                }
+            }
+
+            if (_levels[quietest] >= level)
+            {
+                return;
+            }
+
+            voice = quietest;
         }
 
+        AudioStreamPlayer player = _players[voice];
+        _places[voice] = at;
+        _baseVolumes[voice] = Math.Clamp(volume, 0f, 1f);
+        _levels[voice] = level;
         player.Stream = stream;
-        player.VolumeDb = Mathf.LinearToDb(Math.Clamp(volume, 0f, 1f));
+        player.VolumeDb = Mathf.LinearToDb(Math.Max(level, 0.0001f));
         player.Play();
         LastVoice = player;
     }
 
+    /// <summary>Makes each sound that has a place follow the camera: louder as it comes near, fading out as it leaves earshot.</summary>
+    private void FollowCamera(float delta)
+    {
+        if (Hearing is not { } hearing)
+        {
+            return;
+        }
+
+        float step = FollowPerSecond * delta;
+        for (int i = 0; i < _players.Count; i++)
+        {
+            AudioStreamPlayer player = _players[i];
+            if (!player.Playing || _places[i] is not { } place)
+            {
+                continue;
+            }
+
+            float target = _baseVolumes[i] * hearing(place);
+            float level = _levels[i];
+            level = level < target ? Math.Min(target, level + (step * _baseVolumes[i])) : Math.Max(target, level - (step * _baseVolumes[i]));
+            _levels[i] = level;
+            if (level <= Audible * 0.5f && target <= Audible * 0.5f)
+            {
+                player.Stop();
+                continue;
+            }
+
+            player.VolumeDb = Mathf.LinearToDb(Math.Max(level, 0.0001f));
+        }
+    }
+
     /// <summary>Plays one of these sounds, like <see cref="PlayAny"/>; returns how long it lasts in seconds, 0 when none was played.</summary>
-    public double PlayAnyTimed(IReadOnlyList<string> names, float gain = 1f)
+    public double PlayAnyTimed(IReadOnlyList<string> names, float gain = 1f, Vector2? at = null)
     {
         if (names.Count == 0)
         {
@@ -196,7 +271,7 @@ public partial class GameSounds : Node
         for (int i = 0; i < names.Count; i++)
         {
             string name = names[(start + i) % names.Count];
-            if (Find(name) is { Stream: { } stream } && Play(name, gain))
+            if (Find(name) is { Stream: { } stream } && Play(name, gain, at))
             {
                 return Math.Max(0.2, stream.GetLength());
             }
@@ -206,7 +281,7 @@ public partial class GameSounds : Node
     }
 
     /// <summary>Plays the first of these sounds that the install has, picked at random among equals.</summary>
-    public bool PlayAny(IReadOnlyList<string> names, float gain = 1f)
+    public bool PlayAny(IReadOnlyList<string> names, float gain = 1f, Vector2? at = null)
     {
         if (names.Count == 0)
         {
@@ -216,7 +291,7 @@ public partial class GameSounds : Node
         int start = _random.Next(names.Count);
         for (int i = 0; i < names.Count; i++)
         {
-            if (Play(names[(start + i) % names.Count], gain))
+            if (Play(names[(start + i) % names.Count], gain, at))
             {
                 return true;
             }
@@ -361,6 +436,7 @@ public partial class GameSounds : Node
     /// <inheritdoc/>
     public override void _Process(double delta)
     {
+        FollowCamera((float)delta);
         float step = (float)delta * FadePerSecond;
         if (_ambient is not null && _ambient.Playing && _ambientName.Length > 0)
         {

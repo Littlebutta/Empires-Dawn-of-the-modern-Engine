@@ -85,7 +85,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         "M-SS Epoch End Title", EndAgeCombo, "M-SS World Pop Limit Title", PopulationCombo, "M-SS Game Speed Title", SpeedCombo,
         "M-SS Game Variant Title", VariantButton, VariantPicture,
         LockTeamsBox, WondersBox, DeathmatchBox, RevealMapBox, RecordGameBox,
-        DayCycleTitle, DayCycleCombo, AddBotButton, RemoveBotButton,
+        DayCycleTitle, DayCycleCombo, BiomeTitle, BiomeCombo, AddBotButton, RemoveBotButton,
     };
 
     /// <summary>Opens the next closed seat as a computer player.</summary>
@@ -153,6 +153,26 @@ public sealed class SkirmishLobby : IMenuFormHost
     /// <summary>The words before <see cref="DayCycleCombo"/>.</summary>
     public const string DayCycleTitle = "OpenEDMW Day Night Title";
 
+    /// <summary>The drop-down of the map's land (Devin: snow, temperate, desert, mixed); added under the day and night row.</summary>
+    public const string BiomeCombo = "OpenEDMW Biome Combo";
+
+    /// <summary>The words before <see cref="BiomeCombo"/>.</summary>
+    public const string BiomeTitle = "OpenEDMW Biome Title";
+
+    /// <summary>The lands on offer, in the drop-down's order.</summary>
+    private static readonly (MapBiome Biome, string Name)[] Biomes =
+    {
+        (MapBiome.Random, "Random"), (MapBiome.Temperate, "Temperate"), (MapBiome.Snow, "Snow"),
+        (MapBiome.Desert, "Desert"), (MapBiome.Savanna, "Savanna"), (MapBiome.Mixed, "Mixed"),
+    };
+
+    /// <summary>The rows added to the form's map panel, in order under the map size: (words, drop-down, how many rows up the old layout puts it).</summary>
+    private static readonly (string Title, string Combo, int Rise)[] AddedRows =
+    {
+        (DayCycleTitle, DayCycleCombo, 1),
+        (BiomeTitle, BiomeCombo, 2),
+    };
+
     /// <summary>The game's speed names and the place of each in <see cref="TerrainView.GameSpeeds"/>.</summary>
     private static readonly (int StringId, string Fallback, int Speed)[] SpeedNames =
     {
@@ -170,6 +190,9 @@ public sealed class SkirmishLobby : IMenuFormHost
 
     /// <summary>Place in <see cref="DayCycles"/>: a cycle about every 10 minutes to start with.</summary>
     private int _dayCycle = 2;
+
+    /// <summary>Place in <see cref="Biomes"/>: Random to start with, as before.</summary>
+    private int _biome;
 
     /// <summary>Empire Builder or Action.</summary>
     public GameVariant Variant { get; private set; } = GameVariant.EmpireBuilder;
@@ -232,7 +255,8 @@ public sealed class SkirmishLobby : IMenuFormHost
             LockTeams: LockTeams,
             WondersForVictory: WondersForVictory,
             Teams: teams,
-            DayCycleMinutes: DayCycles[_dayCycle]);
+            DayCycleMinutes: DayCycles[_dayCycle],
+            Biome: Biomes[_biome].Biome);
     }
 
     /// <summary>
@@ -242,7 +266,7 @@ public sealed class SkirmishLobby : IMenuFormHost
     public byte[] SaveOptions()
     {
         int flags = (LockTeams ? 1 : 0) | (WondersForVictory ? 2 : 0) | (Deathmatch ? 4 : 0) | (RevealMap ? 8 : 0) | (RecordGame ? 16 : 0) | (Globe ? 32 : 0);
-        return new[] { (byte)_startAge, (byte)_endAge, (byte)_population, (byte)_speed, (byte)Variant, (byte)flags, (byte)Difficulty, (byte)_dayCycle };
+        return new[] { (byte)_startAge, (byte)_endAge, (byte)_population, (byte)_speed, (byte)Variant, (byte)flags, (byte)Difficulty, (byte)_dayCycle, (byte)_biome };
     }
 
     /// <summary>Takes the game options written by <see cref="SaveOptions"/>; anything short or out of range is left alone.</summary>
@@ -268,6 +292,11 @@ public sealed class SkirmishLobby : IMenuFormHost
         if (options.Count >= 8)
         {
             _dayCycle = Math.Clamp((int)options[7], 0, DayCycles.Length - 1);
+        }
+
+        if (options.Count >= 9)
+        {
+            _biome = Math.Clamp((int)options[8], 0, Biomes.Length - 1);
         }
     }
 
@@ -519,8 +548,11 @@ public sealed class SkirmishLobby : IMenuFormHost
                     arranged.Add(control with { Rect = packed });
                     if (control.Name is "M-SS Map Size Title" or "M-SS Map Size Combo")
                     {
-                        string copyName = control.Name == "M-SS Map Size Title" ? DayCycleTitle : DayCycleCombo;
-                        arranged.Add(DayCycleCopy(control) with { Rect = optionPlaces[copyName] });
+                        foreach ((string title, string combo, int rise) in AddedRows)
+                        {
+                            string copyName = control.Name == "M-SS Map Size Title" ? title : combo;
+                            arranged.Add(AddedRowCopy(control, title, combo, rise) with { Rect = optionPlaces[copyName] });
+                        }
                     }
                 }
                 else
@@ -528,7 +560,10 @@ public sealed class SkirmishLobby : IMenuFormHost
                     arranged.Add(control);
                     if (control.Name is "M-SS Map Size Title" or "M-SS Map Size Combo")
                     {
-                        arranged.Add(DayCycleCopy(control));
+                        foreach ((string title, string combo, int rise) in AddedRows)
+                        {
+                            arranged.Add(AddedRowCopy(control, title, combo, rise));
+                        }
                     }
                 }
 
@@ -595,18 +630,15 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
 
             rows.Add((title, combo));
-            if (title == "M-SS Map Size Title")
-            {
-                rows.Add((DayCycleTitle, DayCycleCombo));
-            }
         }
 
-        rows.Sort((a, b) =>
+        // The form's rows top to bottom, then the added rows straight after the map size.
+        rows.Sort((a, b) => rects[a.Title].Top.CompareTo(rects[b.Title].Top));
+        int sizeRow = rows.FindIndex(row => row.Title == "M-SS Map Size Title");
+        for (int added = 0; added < AddedRows.Length; added++)
         {
-            float aTop = a.Title == DayCycleTitle ? rects["M-SS Map Size Title"].Top + 0.0001f : rects[a.Title].Top;
-            float bTop = b.Title == DayCycleTitle ? rects["M-SS Map Size Title"].Top + 0.0001f : rects[b.Title].Top;
-            return aTop.CompareTo(bTop);
-        });
+            rows.Insert(sizeRow + 1 + added, (AddedRows[added].Title, AddedRows[added].Combo));
+        }
 
         float top = float.MaxValue;
         float bottom = 0f;
@@ -631,8 +663,9 @@ public sealed class SkirmishLobby : IMenuFormHost
         for (int index = 0; index < count; index++)
         {
             (string title, string combo) = rows[index];
-            UiRect titleShape = title == DayCycleTitle ? sizeTitle : rects[title];
-            UiRect comboShape = combo == DayCycleCombo ? sizeCombo : rects[combo];
+            bool addedRow = Array.Exists(AddedRows, row => row.Title == title);
+            UiRect titleShape = addedRow ? sizeTitle : rects[title];
+            UiRect comboShape = addedRow ? sizeCombo : rects[combo];
             float rowTop = top + (index * pitch);
             places[title] = new UiRect(titleShape.Left, rowTop, titleShape.Right, rowTop + rowHeight);
             places[combo] = new UiRect(comboShape.Left, rowTop, comboShape.Right, rowTop + rowHeight);
@@ -642,18 +675,19 @@ public sealed class SkirmishLobby : IMenuFormHost
     }
 
     /// <summary>
-    /// The day and night row: a copy of a map size control (its words or its drop-down), one row
-    /// higher, in the empty part of the map panel between the map type and the map size.
+    /// An added row (day and night, land): a copy of a map size control (its words or its
+    /// drop-down), <paramref name="rows"/> rows higher, in the empty part of the map panel between
+    /// the map type and the map size. Used only when the form's rows cannot be packed.
     /// </summary>
-    private static UiControl DayCycleCopy(UiControl sizeControl)
+    private static UiControl AddedRowCopy(UiControl sizeControl, string titleName, string comboName, int rows)
     {
         UiRect rect = sizeControl.Rect;
-        float rise = (rect.Bottom - rect.Top) * 1.35f;
+        float rise = (rect.Bottom - rect.Top) * 1.35f * rows;
         bool title = sizeControl.Name == "M-SS Map Size Title";
         return sizeControl with
         {
-            Name = title ? DayCycleTitle : DayCycleCombo,
-            Id = sizeControl.Id + (title ? 900000 : 900001),
+            Name = title ? titleName : comboName,
+            Id = sizeControl.Id + 900000 + (2 * (rows - 1)) + (title ? 0 : 1),
             Rect = new UiRect(rect.Left, rect.Top - rise, rect.Right, rect.Bottom - rise),
             TooltipId = 0,
             TextId = 0,
@@ -706,6 +740,11 @@ public sealed class SkirmishLobby : IMenuFormHost
         if (control.Name == DayCycleTitle)
         {
             return "Day/Night";
+        }
+
+        if (control.Name == BiomeTitle)
+        {
+            return "Biome";
         }
 
         if (control.Name == MapTypeButton)
@@ -776,6 +815,9 @@ public sealed class SkirmishLobby : IMenuFormHost
             case DayCycleCombo:
                 selected = _dayCycle;
                 return Array.ConvertAll(DayCycles, minutes => minutes > 0 ? $"Every {minutes} minutes" : "Off");
+            case BiomeCombo:
+                selected = _biome;
+                return Array.ConvertAll(Biomes, biome => biome.Name);
             case SpeedCombo:
                 selected = _speed;
                 return Array.ConvertAll(SpeedNames, speed => Text(speed.StringId, speed.Fallback));
@@ -880,6 +922,9 @@ public sealed class SkirmishLobby : IMenuFormHost
                 return;
             case DayCycleCombo:
                 _dayCycle = Math.Clamp(index, 0, DayCycles.Length - 1);
+                return;
+            case BiomeCombo:
+                _biome = Math.Clamp(index, 0, Biomes.Length - 1);
                 return;
         }
 

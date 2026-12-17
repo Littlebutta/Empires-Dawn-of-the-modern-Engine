@@ -6,8 +6,9 @@ namespace OpenEDMW.Sim;
 /// <summary>
 /// Paratrooper planes (the American C-47 Skytrain, the British and the wonder's): ordered to a
 /// spot, the plane flies there and its soldiers jump, once; they float down under their parachutes
-/// and land as foot soldiers of the player's nation and epoch, ready to fight. The plane then
-/// flies home with its hold empty for good.
+/// and land as the soldiers the plane's parachute row names (the G.I. for America's, the Tommy
+/// for Britain's), ready to fight. The plane then flies home and takes a new load aboard when it
+/// lands at an airport (Devin: the C-47 can be used again).
 /// </summary>
 public sealed partial class SimWorld
 {
@@ -23,12 +24,23 @@ public sealed partial class SimWorld
     // Soldiers each paratrooper plane type carries; planes that have dropped theirs; the spot each
     // plane is heading for; and the soldiers still to jump from a plane over its spot.
     private readonly SortedDictionary<int, int> _paratrooperPlanes = new();
+    private readonly SortedDictionary<int, int> _paratrooperTroops = new();
     private readonly SortedSet<int> _troopsDropped = new();
     private readonly SortedDictionary<int, FixVector2> _dropSpot = new();
     private readonly SortedDictionary<int, (int Left, int Next, int TroopType)> _jumping = new();
 
-    /// <summary>Makes a plane type carry paratroopers: <paramref name="soldiers"/> of them, dropped once.</summary>
-    public void DefineParatroopers(int planeTypeId, int soldiers) => _paratrooperPlanes[planeTypeId] = Math.Max(1, soldiers);
+    /// <summary>
+    /// Makes a plane type carry paratroopers: <paramref name="soldiers"/> of them, dropped once a
+    /// flight, landing as <paramref name="troopTypeId"/> (0: the player's cheapest foot soldier).
+    /// </summary>
+    public void DefineParatroopers(int planeTypeId, int soldiers, int troopTypeId = 0)
+    {
+        _paratrooperPlanes[planeTypeId] = Math.Max(1, soldiers);
+        if (troopTypeId > 0)
+        {
+            _paratrooperTroops[planeTypeId] = troopTypeId;
+        }
+    }
 
     /// <summary>True for a paratrooper plane that still has its soldiers aboard.</summary>
     public bool HasParatroopers(int unitId) =>
@@ -37,6 +49,10 @@ public sealed partial class SimWorld
 
     /// <summary>The soldier a player's paratroopers land as: the cheapest foot soldier the player can make now.</summary>
     public UnitType? ParatrooperTypeFor(int player) => MilitiaTypeFor(player);
+
+    /// <summary>The soldier a plane's paratroopers land as: its own (the G.I. from an American plane), else the player's cheapest.</summary>
+    private int TroopTypeOf(int plane) =>
+        _paratrooperTroops.TryGetValue(_typeId[plane], out int troop) && _unitTypes.ContainsKey(troop) ? troop : ParatrooperTypeFor(_owner[plane])?.TypeId ?? 0;
 
     private void RunDropTroops(PlayerCommand command)
     {
@@ -77,7 +93,7 @@ public sealed partial class SimWorld
                 }
 
                 _dropSpot.Remove(unit);
-                int troop = ParatrooperTypeFor(_owner[unit])?.TypeId ?? 0;
+                int troop = TroopTypeOf(unit);
                 if (troop > 0)
                 {
                     _jumping[unit] = (_paratrooperPlanes[_typeId[unit]], Tick, troop);

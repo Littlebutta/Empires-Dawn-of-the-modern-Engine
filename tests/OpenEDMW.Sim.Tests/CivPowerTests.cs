@@ -194,6 +194,52 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void A_skytrain_drops_its_own_soldiers_and_loads_again_at_its_airport()
+    {
+        const int Skytrain = 1858;
+        const int Airport = 1500;
+        const int GI = 966;
+        SimWorld world = World();
+        world.DefineUnitType(new UnitType(GI, SoldierStats, Fix64.FromInt(2), 0, 0, Barracks, 0, 0, 60, 30, 50));
+        world.DefineAircraft(Skytrain, 300);
+        world.DefineParatroopers(Skytrain, 3, GI);
+        world.DefineAirbase(Airport);
+        world.DefineBuildingType(new BuildingType(Airport, 800, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 0, 0, 0, 0, 10, 1, 1, false));
+        world.SpawnUnit(1, Airport, NavGrid.CellCenter(5, 20), Fix64.Zero, new UnitStats(800, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        int plane = world.SpawnUnit(1, Skytrain, NavGrid.CellCenter(8, 20), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.DropTroops, new[] { plane }, NavGrid.CellCenter(30, 20)));
+        int GIs()
+        {
+            int count = 0;
+            for (int id = 0; id < world.UnitCount; id++)
+            {
+                count += world.IsAlive(id) && world.GetTypeId(id) == GI ? 1 : 0;
+            }
+
+            return count;
+        }
+
+        for (int i = 0; i < 20 * SimWorld.TicksPerSecond && GIs() < 3; i++)
+        {
+            world.Step();
+        }
+
+        // America's plane brings G.I.s, not the cheapest foot soldier of whoever owns it.
+        Assert.Equal(3, GIs());
+        Assert.False(world.HasParatroopers(plane));
+
+        // Home at its airport it takes a new load aboard.
+        for (int i = 0; i < 60 * SimWorld.TicksPerSecond && !world.IsStowed(plane); i++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsAlive(plane));
+        Assert.True(world.IsStowed(plane));
+        Assert.True(world.HasParatroopers(plane));
+    }
+
+    [Fact]
     public void TheLincolnMemorialSendsAFlightThatDropsSoldiersAndLeavesTheMap()
     {
         const int Memorial = 658;
@@ -217,6 +263,28 @@ public class CivPowerTests
         }
 
         Assert.Equal(SimWorld.WonderDropPlanes, planes);
+
+        // The V points at the spot: the lead plane is the one nearest it.
+        int lead = before;
+        Fix64 Distance(int id) => (world.GetPosition(id) - NavGrid.CellCenter(20, 20)).Length;
+        for (int id = before + 1; id < before + planes; id++)
+        {
+            Assert.True(Distance(lead) < Distance(id));
+        }
+
+        // Once its soldiers are out a plane flies on, out of the fight.
+        for (int i = 0; i < 60 * SimWorld.TicksPerSecond && world.HasParatroopers(lead); i++)
+        {
+            world.Step();
+        }
+
+        Run(world, SimWorld.TicksPerSecond);
+        int gunner = world.SpawnUnit(2, Soldier, world.GetPosition(lead), Fix64.Zero, SoldierStats);
+        if (world.IsAlive(lead))
+        {
+            Assert.Equal(0, world.DamagePercent(gunner, lead));
+        }
+
         Run(world, 60 * SimWorld.TicksPerSecond);
         int soldiers = 0;
         int flying = 0;

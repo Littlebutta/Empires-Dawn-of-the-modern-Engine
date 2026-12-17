@@ -32,7 +32,28 @@ public partial class TerrainView
     private double _voiceQuiet;
 
     /// <summary>Where sounds go. Null leaves the match silent.</summary>
-    public GameSounds? Sounds { get; set; }
+    public GameSounds? Sounds
+    {
+        get => _sounds;
+        set
+        {
+            _sounds = value;
+            if (value is not null)
+            {
+                // Sounds with a place grow and fade with the camera while they play.
+                value.Hearing = Loudness;
+            }
+        }
+    }
+
+    private GameSounds? _sounds;
+
+    /// <summary>
+    /// The farthest a sound is heard from the middle of the view, in tiles, however far the camera
+    /// is zoomed out: from high over a 20-player map only what is round the view is heard, not
+    /// every battle in sight (Devin: sounds by the camera's place and distance).
+    /// </summary>
+    private const float MostEarshot = 36f;
 
     /// <summary>The names a unit's voice lines may have, for "s" (selected), "c" (ordered) or "d" (dying).</summary>
     private List<string> VoiceNames(SceneryModel model, string kind)
@@ -113,7 +134,7 @@ public partial class TerrainView
     /// <summary>How loud something at a tile is for the camera: 1 at the centre of the view, 0 out of earshot.</summary>
     private float Loudness(Vector2 tile)
     {
-        float reach = 10f + (_distance * 0.9f);
+        float reach = Math.Min(MostEarshot, 10f + (_distance * 0.9f));
         float away = TileStep(new Vector2(_target.X, -_target.Z), tile).Length();
         float near = Math.Clamp(1f - (away / reach), 0f, 1f);
 
@@ -162,7 +183,11 @@ public partial class TerrainView
 
     private void PlayDeathSound(PlayUnit unit)
     {
-        Sounds?.PlayAny(VoiceNames(unit.Group.Model, "d"), Loudness(unit.Current));
+        // Out of earshot nothing is looked up at all (many die at once on a 20-player map).
+        if (Sounds is not null && Loudness(unit.Current) > 0.01f)
+        {
+            Sounds.PlayAny(VoiceNames(unit.Group.Model, "d"), 1f, unit.Current);
+        }
     }
 
     /// <summary>One tool sound per swing of a working citizen, timed to the middle of the animation loop.</summary>
@@ -200,7 +225,7 @@ public partial class TerrainView
                 ResourceKind.Food => ForageSounds,
                 _ => MineSounds,
             };
-        Sounds.PlayAny(sounds, loudness);
+        Sounds.PlayAny(sounds, 1f, unit.Current);
     }
 
     /// <summary>At most this many units are heard moving at once, so a column of tanks is not a roar.</summary>
@@ -239,7 +264,7 @@ public partial class TerrainView
             return;
         }
 
-        double length = Sounds.PlayAnyTimed(sounds, loudness);
+        double length = Sounds.PlayAnyTimed(sounds, MoveSoundGain * gain, unit.Current);
         unit.MoveSoundEnds = now + (length > 0 ? length : 5.0);
         unit.MoveVoice = length > 0 ? Sounds.LastVoice : null;
         unit.MoveStream = unit.MoveVoice?.Stream;
@@ -288,21 +313,23 @@ public partial class TerrainView
     /// </summary>
     private void PlayShotSound(PlayUnit shooter, Projectile shot)
     {
+        Vector2 from = ToVector(shot.From);
+        if (Sounds is null || shot.LaunchTick <= shooter.AttackSoundTick || Loudness(from) <= 0.01f)
+        {
+            // Nothing is looked up for a shot out of earshot.
+            return;
+        }
+
         IReadOnlyList<string> sounds = shooter.Group.Model.AttackSounds;
         bool ship = IsShipModel(shooter.Group.Model);
         bool known = sounds.Count > 0 && System.Linq.Enumerable.Any(sounds, name => Sounds?.Has(name) == true);
-        if (Sounds is null || shot.LaunchTick <= shooter.AttackSoundTick || (known && !shooter.Building && !ship))
+        if (known && !shooter.Building && !ship)
         {
             // Soldiers with a weapon sound of their own are heard as they swing (PlayAttackSound).
             return;
         }
 
         shooter.AttackSoundTick = shot.LaunchTick;
-        float loudness = Loudness(ToVector(shot.From));
-        if (loudness <= 0.01f)
-        {
-            return;
-        }
 
         if (!known)
         {
@@ -317,7 +344,7 @@ public partial class TerrainView
 
         if (sounds.Count > 0)
         {
-            Sounds.PlayAny(sounds, loudness);
+            Sounds.PlayAny(sounds, 1f, from);
         }
     }
 
@@ -343,10 +370,9 @@ public partial class TerrainView
         }
 
         unit.AttackSoundTick = started;
-        float loudness = Loudness(unit.Current);
-        if (sounds.Count > 0 && loudness > 0.01f)
+        if (sounds.Count > 0 && Loudness(unit.Current) > 0.01f)
         {
-            Sounds.PlayAny(sounds, loudness);
+            Sounds.PlayAny(sounds, 1f, unit.Current);
         }
     }
 

@@ -553,7 +553,7 @@ public partial class AssetBrowser
         }
 
         LoadSceneryTables();
-        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams, _terrainView.Rules.Variant == GameVariant.Action, GetArgument("--winter") is not null);
+        SkirmishMap map = SkirmishMap.Generate(seed, tiles, players, type, globe, _terrainView.Rules.Teams, _terrainView.Rules.Variant == GameVariant.Action, GetArgument("--winter") is not null ? MapBiome.Snow : _terrainView.Rules.Biome);
         var types = new List<TerrainType>(TerrainTable.Read(_fileSystem.ReadAllBytes(terrainTable)));
         byte grass = FindTerrain(types, "Grass Base", FindTerrain(types, "Base Grass", 0));
         byte cliff = grass;
@@ -573,8 +573,7 @@ public partial class AssetBrowser
 
         byte[] groundIds = GroundTypeIds(types, grass);
         byte[] snowIds = SnowTypeIds(types, groundIds);
-        byte grassShallows = FindTerrain(types, "Grass Shallows", groundIds[(int)MapGround.SandWet]);
-        byte sandShallows = FindTerrain(types, "Sand Shallows", grassShallows);
+        byte sandShallows = FindTerrain(types, "Sand Shallows", FindTerrain(types, "Grass Shallows", groundIds[(int)MapGround.SandWet]));
 
         int side = map.PointsPerSide;
         var heights = new float[side * side];
@@ -585,12 +584,14 @@ public partial class AssetBrowser
             {
                 heights[(row * side) + column] = map.GetHeight(column, row) / (float)SkirmishMap.HeightScale;
                 MapClimate climateHere = map.GetClimate(column, row);
-                bool dry = climateHere is MapClimate.Dry or MapClimate.Desert;
                 ground[(row * side) + column] = map.GetGround(column, row) switch
                 {
                     // Painted ground is looks only, but cliffs must stay cliffs: the play rules read them.
                     _ when map.IsCliff(column, row) => cliff,
-                    MapGround.Shallows => dry ? sandShallows : grassShallows,
+                    // Wadeable water (fords, the shelf along a shore) is the game's river bed of sand
+                    // and stones in every climate (Devin: "a river bed with rocks"); its "Grass
+                    // Shallows" is mostly blue weed and looked like the sea floor.
+                    MapGround.Shallows => sandShallows,
                     MapGround painted when climateHere == MapClimate.Snow => snowIds[(int)painted],
                     MapGround painted => groundIds[(int)painted],
                 };

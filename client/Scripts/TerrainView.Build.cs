@@ -472,7 +472,7 @@ public partial class TerrainView
 
                 if (IsParatrooperPlane(model))
                 {
-                    world.DefineParatroopers(item.TypeId, model.ShotsPerAttack);
+                    world.DefineParatroopers(item.TypeId, model.ShotsPerAttack, ParatrooperOf(model));
                 }
             }
 
@@ -612,8 +612,10 @@ public partial class TerrainView
 
                     items.Add(item);
                     _typeNames.TryAdd(item.TypeId, item.Name);
-                    if (gathers)
+                    if (gathers || model.FamilyId == CarrierFamily)
                     {
+                        // Citizens put up buildings; a carrier builds its own planes (Devin: it
+                        // had no buttons, so nothing could be bought or sent out from it).
                         waiting.Enqueue((item.TypeId, true));
                     }
 
@@ -671,8 +673,9 @@ public partial class TerrainView
                 _typeNames.TryAdd(item.TypeId, item.Name);
                 if (trap)
                 {
-                    // Spike pits set themselves again after their reload; mines go off once.
-                    world.DefineTrapType(item.TypeId, oneShot: armed.ReloadSeconds <= 0f);
+                    // Every trap is spent when it springs: the spike pit too (Devin, 2026-12-17: it
+                    // should trigger and destroy itself), although its table row has a 50 s reload.
+                    world.DefineTrapType(item.TypeId, oneShot: true);
                 }
 
                 if (item.IsWall)
@@ -797,6 +800,12 @@ public partial class TerrainView
             DefineMovingUnit(item, model, maker, gathers: false);
             _typeNames.TryAdd(item.TypeId, item.Name);
             _handMade.Add(item.TypeId);
+            if (model.Flies && _resolveScenery(maker) is { FamilyId: CarrierFamily })
+            {
+                // A carrier builds its own planes, keeps them in its hangar until they are sent
+                // out, and is an airbase only for them (Devin: other planes cannot land on it).
+                world.DefineAirbaseServes(maker, item.TypeId);
+            }
             if (!_makes.TryGetValue(maker, out List<Production>? list))
             {
                 list = new List<Production>();
@@ -1235,7 +1244,7 @@ public partial class TerrainView
             {
                 if (research.FromEpoch != _world.GetEpoch(_humanPlayer)
                     || (research.Effect is null && _world.IsBeyondLastEpoch(research.FromEpoch + 1))
-                    || (research.Effect is { Kind: not ResearchEffectKind.Innovation } && _world.HasResearched(_humanPlayer, research.Id)))
+                    || (research.Effect is not null && _world.HasResearched(_humanPlayer, research.Id)))
                 {
                     continue;
                 }
@@ -1642,6 +1651,20 @@ public partial class TerrainView
                 {
                     Mesh = mesh,
                     Transform = local,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                });
+            }
+
+            if (_world is not null && _world.IsTrapType(_placingType))
+            {
+                // A trap is a patch of dug ground with the spikes in it: the preview shows both,
+                // spikes up, so the player sees what the pit will be.
+                float side = 1.35f * GridSpacing / scale;
+                _ghostModel.AddChild(new MeshInstance3D
+                {
+                    Mesh = new PlaneMesh { Size = new Vector2(side, side) },
+                    MaterialOverride = TrapGroundMaterial(),
+                    Position = new Vector3(0f, 0.05f / scale, 0f),
                     CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 });
             }
@@ -2091,9 +2114,38 @@ public partial class TerrainView
         if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
         {
             world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);
-            world.DefineParatroopers(WonderPlaneType, SimWorld.WonderDropTroopsEach);
+            world.DefineParatroopers(WonderPlaneType, SimWorld.WonderDropTroopsEach, ParatrooperOf(plane));
             world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
         }
+    }
+
+    /// <summary>
+    /// The soldier a paratrooper plane's parachute lands as: the parachute row's own (+the
+    /// survivor field: the Tommy for Britain's, the G.I. for the Lincoln Memorial's).
+    /// 0 when nothing names one.
+    /// </summary>
+    private int ParatrooperOf(SceneryModel plane)
+    {
+        if (_resolveScenery?.Invoke(plane.ProjectileId) is not { } shot)
+        {
+            return 0;
+        }
+
+        if (shot.SurvivorId > 0)
+        {
+            return shot.SurvivorId;
+        }
+
+        // America's C-47 row names none: it takes the soldier of the Lincoln Memorial's parachute.
+        string? nation = NationSuffix(shot.Name)?.Split(' ')[0];
+        if (nation is not null && _resolveScenery(WonderPlaneType) is { } wonderPlane
+            && _resolveScenery(wonderPlane.ProjectileId) is { SurvivorId: > 0 } wonderShot
+            && NationSuffix(wonderShot.Name)?.Split(' ')[0] == nation)
+        {
+            return wonderShot.SurvivorId;
+        }
+
+        return 0;
     }
 
     /// <summary>A plane whose "shot" is a soldier under a parachute: the C-47 Skytrain and its like.</summary>

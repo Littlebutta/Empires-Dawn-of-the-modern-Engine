@@ -45,6 +45,35 @@ public class PowerTests
     }
 
     [Fact]
+    public void EnglishWorkersOnlyStartABuildingAndTheGuildBuildsItAtOneWorkersPace()
+    {
+        SimWorld world = World();
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        world.SetCivPowers(1, CivPowers.MasonsGuild);
+        int first = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(12, 10), Fix64.FromInt(3));
+        int second = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(12, 11), Fix64.FromInt(3));
+        int third = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(12, 12), Fix64.FromInt(3));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { first, second, third }, NavGrid.CellCenter(14, 10), House));
+        Run(world, 30);
+        int house = 3;
+        Assert.True(world.IsUnderConstruction(house));
+        Assert.True(world.GetBuildProgressPermille(house) > 0);
+        int left = 1000 - world.GetBuildProgressPermille(house);
+
+        // Nobody stays on a started house: the workers have left it to the guild.
+        foreach (int worker in new[] { first, second, third })
+        {
+            Assert.NotEqual(house, world.GetBuildJob(worker));
+        }
+
+        // Three workers or none, it goes up at one worker's pace (40 steps), not three times that.
+        Run(world, 40 * left / 1000 / 2);
+        Assert.True(world.IsUnderConstruction(house));
+        Run(world, 40);
+        Assert.False(world.IsUnderConstruction(house));
+    }
+
+    [Fact]
     public void AnEnglishBuildingNobodyStartedWaitsForAWorker()
     {
         SimWorld world = World();

@@ -24,6 +24,7 @@ public enum GameVariant
 /// <param name="WondersForVictory">A player wins by building a wonder and keeping it standing.</param>
 /// <param name="Teams">Team of each player, player 1 first; 0 for none.</param>
 /// <param name="DayCycleMinutes">Minutes of game time for one whole day and night; 0 for none (always day).</param>
+/// <param name="Biome">The land of the map (looks only); Random lets the map's seed choose.</param>
 public sealed record MatchRules(
     int StartEpoch = 0,
     int EndEpoch = 0,
@@ -34,7 +35,8 @@ public sealed record MatchRules(
     bool LockTeams = false,
     bool WondersForVictory = false,
     IReadOnlyList<int>? Teams = null,
-    int DayCycleMinutes = 0);
+    int DayCycleMinutes = 0,
+    MapBiome Biome = MapBiome.Random);
 
 /// <summary>Match settings, population and the game variants.</summary>
 public sealed partial class SimWorld

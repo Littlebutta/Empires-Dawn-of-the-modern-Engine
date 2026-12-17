@@ -19,6 +19,28 @@ public enum MapClimate : byte
     Snow = 4,
 }
 
+/// <summary>The land a skirmish lobby asks for (looks only: the shape of the land, the starts and the objects stay the same).</summary>
+public enum MapBiome : byte
+{
+    /// <summary>The seed chooses, as before: mostly green, about three in ten desert and one in five winter.</summary>
+    Random = 0,
+
+    /// <summary>Green land with drier and lusher parts.</summary>
+    Temperate = 1,
+
+    /// <summary>Snow everywhere, with a little frozen grass showing through.</summary>
+    Snow = 2,
+
+    /// <summary>Sand with palms and cacti.</summary>
+    Desert = 3,
+
+    /// <summary>Every climate on one map: snow on one side, green land in the middle and desert on the far side.</summary>
+    Mixed = 4,
+
+    /// <summary>Dry golden grassland and sandy soil with acacias and junipers.</summary>
+    Savanna = 5,
+}
+
 /// <summary>
 /// The ground painted at a grid point. The names follow the game's own terrain types
 /// (<c>db/dbterrain.dat</c>), which the original's random maps paint the same way
@@ -93,8 +115,14 @@ public sealed partial class SkirmishMap
     /// <summary>True when the map as a whole is a winter map: snow everywhere, with a little frozen grass showing through.</summary>
     public bool IsWinterMap { get; private set; }
 
-    /// <summary>Makes the map a winter map whatever the roll (looks only: the land, the starts and the objects stay the same).</summary>
-    public bool ForceWinter { get; init; }
+    /// <summary>True when the map runs from snow on one side to desert on the other.</summary>
+    public bool IsMixedMap { get; private set; }
+
+    /// <summary>True when the map as a whole is dry grassland.</summary>
+    public bool IsSavannaMap { get; private set; }
+
+    /// <summary>The land the lobby asked for (looks only); a globe keeps its own cold poles and hot middle.</summary>
+    public MapBiome Biome { get; init; }
 
     /// <summary>The share of ordinary maps, in percent, that are winter maps (the same roll picks desert maps from its low end).</summary>
     private const int WinterMapPercent = 20;
@@ -123,9 +151,23 @@ public sealed partial class SkirmishMap
         int detailSeed = random.Next(1 << 20);
         int seaSeed = random.Next(1 << 20);
         int roll = random.Next(100);
-        IsDesertMap = !Wraps && (roll < 30 || Type == SkirmishMapType.CaspianSea && roll < 70);
-        IsWinterMap = !Wraps && !IsDesertMap && (ForceWinter || roll >= 100 - WinterMapPercent);
-        int baseTemperature = IsDesertMap ? 960 : IsWinterMap ? 40 : 450;
+        MapBiome biome = Wraps ? MapBiome.Random : Biome;
+        if (biome == MapBiome.Random)
+        {
+            IsDesertMap = !Wraps && (roll < 30 || Type == SkirmishMapType.CaspianSea && roll < 70);
+            IsWinterMap = !Wraps && !IsDesertMap && roll >= 100 - WinterMapPercent;
+        }
+        else
+        {
+            IsDesertMap = biome == MapBiome.Desert;
+            IsWinterMap = biome == MapBiome.Snow;
+            IsMixedMap = biome == MapBiome.Mixed;
+            IsSavannaMap = biome == MapBiome.Savanna;
+        }
+
+        int baseTemperature = IsDesertMap ? 960 : IsWinterMap ? 40 : IsSavannaMap ? 715 : 450;
+        // A mixed map grows warmer from one side to the other; the seed picks the cold side.
+        int coldSide = temperatureSeed & 3;
         _ground = new byte[PointsPerSide * PointsPerSide];
         _climate = new byte[PointsPerSide * PointsPerSide];
         int points = PointsPerSide * PointsPerSide;
@@ -147,6 +189,21 @@ public sealed partial class SkirmishMap
                     int warp = (Fractal(temperatureSeed + 7, c, r, 32) - 512) * Tiles / 1100;
                     temperature = (Apart(WrapPoint(r + warp), 0) * 2048 / Tiles) + ((Fractal(temperatureSeed, c, r, 30) - 512) * 3 / 4);
                 }
+                else if (IsMixedMap)
+                {
+                    // Snow along the cold side, green land across the middle, desert along the far
+                    // side; the bands wander as a globe's do, so the borders are not straight lines.
+                    int warp = (Fractal(temperatureSeed + 7, c, r, 32) - 512) * Tiles / 1400;
+                    int across = coldSide switch
+                    {
+                        0 => r,
+                        1 => Tiles - r,
+                        2 => c,
+                        _ => Tiles - c,
+                    };
+                    across = Math.Clamp(across + warp, 0, Tiles);
+                    temperature = -60 + (across * 1120 / Math.Max(1, Tiles)) + ((Fractal(temperatureSeed, c, r, 30) - 512) / 3);
+                }
                 else
                 {
                     // A normal map keeps one climate: green land with drier and lusher parts, or a desert.
@@ -161,7 +218,12 @@ public sealed partial class SkirmishMap
                 }
 
                 temperature += (Noise(temperatureSeed + 13, c, r, 3) - 512) / 12;
-                if (!Wraps && !IsDesertMap && !IsWinterMap)
+                if (IsSavannaMap)
+                {
+                    // Dry grass all over: never green enough for broadleaf woods, never bare sand.
+                    temperature = Math.Clamp(temperature, SavannaCoolest, SavannaHottest);
+                }
+                else if (!Wraps && !IsDesertMap && !IsWinterMap && !IsMixedMap)
                 {
                     temperature = Math.Min(temperature, GreenMapHottest);
                 }
@@ -374,10 +436,16 @@ public sealed partial class SkirmishMap
     /// <summary>The hottest a green (not desert) map gets: dry grass, never sand.</summary>
     private const int GreenMapHottest = 700;
 
+    /// <summary>The coolest a savanna map gets: still dry grass.</summary>
+    private const int SavannaCoolest = 655;
+
+    /// <summary>The hottest a savanna map gets: sandy grass, never desert.</summary>
+    private const int SavannaHottest = 785;
+
     private MapClimate ClimateOf(int temperature, int moisture) =>
-        temperature < SnowLine && (IsWinterMap || Wraps) ? MapClimate.Snow
+        temperature < SnowLine && (IsWinterMap || Wraps || IsMixedMap) ? MapClimate.Snow
         : temperature < 250 ? MapClimate.Cold
-        : temperature > 790 && moisture < (IsDesertMap ? 820 : 600) ? MapClimate.Desert
+        : temperature > 790 && moisture < (IsDesertMap ? 820 : IsMixedMap ? 760 : 600) ? MapClimate.Desert
         : temperature > 640 ? MapClimate.Dry
         : MapClimate.Temperate;
 

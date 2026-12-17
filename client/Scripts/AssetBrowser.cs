@@ -1302,7 +1302,7 @@ public partial class AssetBrowser : Control
     /// <c>--play-follow=name text,distance</c> keeps the camera on one of its units), saves a picture of the window and quits.
     /// </summary>
     /// <summary>
-    /// Automated checks: <c>--rules=start:8,end:8,pop:200,variant:1,deathmatch,reveal,lock,wonders,record,teams:1;1;2</c>
+    /// Automated checks: <c>--rules=start:8,end:8,pop:200,variant:1,deathmatch,reveal,lock,wonders,record,teams:1;1;2,biome:mixed</c>
     /// sets the lobby's match settings for a <c>--skirmish</c> match.
     /// </summary>
     private void ApplyRulesArgument()
@@ -1329,6 +1329,7 @@ public partial class AssetBrowser : Control
                 "lock" => rules with { LockTeams = true },
                 "wonders" => rules with { WondersForVictory = true },
                 "day" => rules with { DayCycleMinutes = Value() },
+                "biome" when pair.Length > 1 && Enum.TryParse(pair[1], ignoreCase: true, out MapBiome biome) => rules with { Biome = biome },
                 "teams" when pair.Length > 1 => rules with { Teams = Array.ConvertAll(pair[1].Split(';'), team => int.TryParse(team, out int number) ? number : 0) },
                 _ => rules,
             };
@@ -1606,6 +1607,17 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-enigma") || GetArgument("--play-enigma=") is not null)
         {
             GD.Print(_terrainView.RunEnigmaTest(GetArgument("--play-enigma=") == "economy"));
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-trap"))
+        {
+            // The camera needs a moment before the ground can be picked under the view.
+            GetTree().CreateTimer(1.5).Timeout += () => GD.Print(_terrainView.RunTrapTest());
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-carrier"))
+        {
+            GD.Print(_terrainView.RunCarrierTest());
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-leftovers"))

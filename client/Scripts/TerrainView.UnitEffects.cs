@@ -232,13 +232,14 @@ public partial class TerrainView
             HdExplosion(at, 2f);
         }
 
-        if (!water && Sounds is not null && Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)) is > 0.01f and float loud)
+        var heardAt = new Vector2(at.X / GridSpacing, -at.Z / GridSpacing);
+        if (!water && Sounds is not null && Loudness(heardAt) > 0.01f)
         {
-            Sounds.PlayAny(MediumBlastSounds, loud);
+            Sounds.PlayAny(MediumBlastSounds, 1f, heardAt);
         }
         else if (water)
         {
-            Sounds?.Play("exp-water", Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing)));
+            Sounds?.Play("exp-water", 1f, heardAt);
         }
     }
 
@@ -502,7 +503,8 @@ public partial class TerrainView
             {
                 bool atomic = effect.Scale >= 1f && Array.IndexOf(NukeEffects, effect.Name.ToLowerInvariant()) >= 0;
                 float scale = atomic ? effect.Scale : ImpactScale(effect.Name, effect.Scale, blastSize);
-                any |= PlayEffect(effect.Name, floor, Basis.Identity, scale);
+                // Only the atomic bomb's cloud hangs about; a shell's or a small bomb's burst dies out quickly (Devin).
+                any |= PlayEffect(effect.Name, floor, Basis.Identity, scale, atomic ? 1f : ImpactLifeShare(blastSize));
                 nuke |= atomic;
                 sounded |= EffectHasSound(effect.Name);
             }
@@ -603,15 +605,15 @@ public partial class TerrainView
     /// </summary>
     private void PlayImpactSound(string shotName, bool water, float blastSize, Vector3 at)
     {
-        float loudness = Loudness(new Vector2(at.X / GridSpacing, -at.Z / GridSpacing));
-        if (Sounds is null || loudness <= 0.01f)
+        var heardAt = new Vector2(at.X / GridSpacing, -at.Z / GridSpacing);
+        if (Sounds is null || Loudness(heardAt) <= 0.01f)
         {
             return;
         }
 
         if (water)
         {
-            Sounds.Play("exp-water", loudness);
+            Sounds.Play("exp-water", 1f, heardAt);
             return;
         }
 
@@ -622,7 +624,7 @@ public partial class TerrainView
             : SmallBlastSounds;
         if (sounds.Count > 0)
         {
-            Sounds.PlayAny(sounds, loudness);
+            Sounds.PlayAny(sounds, 1f, heardAt);
         }
     }
 

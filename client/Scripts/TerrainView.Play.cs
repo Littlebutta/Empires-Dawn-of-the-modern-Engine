@@ -382,6 +382,8 @@ public partial class TerrainView
             StepTechTest();
             StepEnigma();
             StepEnigmaTest();
+            StepTrapTest();
+            StepCarrierTest();
             ProfileEnd("StepTechTest");
             ProfileStart();
             StepWallTest();
@@ -1996,11 +1998,23 @@ public partial class TerrainView
         if (_world.TryGetRunwayRoll(id, out int permille, out bool landing))
         {
             // On the runway: a take-off rolls along the ground for the first half and climbs away
-            // in the second; a landing comes down over the first half and rolls in the second.
+            // in the second, steeper as it goes; a landing glides down along a shallow slope over
+            // the first half, levels off just above the runway (a flare) and rolls in the second.
             float done = permille / 1000f;
-            float lift = landing ? Mathf.Clamp(1f - (done * 2f), 0f, 1f) : Mathf.Clamp((done - 0.5f) * 2f, 0f, 1f);
-            wanted = Mathf.Lerp(0.05f * GridSpacing, cruise, lift * lift * (3f - (2f * lift)));
-            now = Mathf.MoveToward(now, wanted, GridSpacing * 4f * delta);
+            float shape;
+            if (landing)
+            {
+                float glide = Mathf.Clamp(1f - (done * 2f), 0f, 1f);
+                shape = glide * (0.35f + (0.65f * glide));
+            }
+            else
+            {
+                float climb = Mathf.Clamp((done - 0.45f) / 0.55f, 0f, 1f);
+                shape = climb * climb;
+            }
+
+            wanted = Mathf.Lerp(0.05f * GridSpacing, cruise, shape);
+            now = Mathf.MoveToward(now, wanted, GridSpacing * 2.5f * delta);
         }
         else if (_world.IsFlying(id))
         {
@@ -2686,12 +2700,19 @@ void fragment() {
             int site = PickUnit(button.Position, ownOnly: true);
             if (site >= 0 && _world is not null && _world.GetTransportCapacity(site) > 0)
             {
-                // Land units sent to their own transport go on board.
+                // Land units sent to their own transport go on board; but citizens carrying
+                // something that a town centre or settlement takes leave it there instead.
+                var carrying = new HashSet<int>(_selected.FindAll(id => _world.GetOwner(id) == _humanPlayer && _world.CanDropOffAt(id, site)));
+                bool dropped = _playUnits[site].Building && OrderDropOff(site);
                 int[] riders = _selected.FindAll(id => id != site && !_playUnits[id].Building && _world.GetOwner(id) == _humanPlayer
-                    && _world.MayRide(id, site)).ToArray();
+                    && _world.MayRide(id, site) && !(dropped && carrying.Contains(id))).ToArray();
                 if (riders.Length > 0)
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Board, riders, FixVector2.Zero, site));
+                }
+
+                if (riders.Length > 0 || dropped)
+                {
                     PlayOrderSound();
                     return;
                 }

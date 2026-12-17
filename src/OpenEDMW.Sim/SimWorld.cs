@@ -2384,6 +2384,18 @@ public sealed partial class SimWorld
             return;
         }
 
+        if (HasPower(_owner[job], CivPowers.MasonsGuild) && _buildLeft[job] < _buildTotal[job])
+        {
+            // Masons Guild: an English worker only starts the work; the guild finishes it, and the
+            // worker goes on to the next building nobody has started yet, or stops.
+            int next = HasQueuedOrders(unit) ? -1 : FindSiteNear(unit, job);
+            _buildJob[unit] = next;
+            _walkTried[unit] = false;
+            _waypoints[unit].Clear();
+            _waypointIndex[unit] = 0;
+            return;
+        }
+
         AdvanceBuild(job);
     }
 
@@ -2525,10 +2537,13 @@ public sealed partial class SimWorld
     {
         Fix64 best = NextSiteRange * NextSiteRange;
         int found = -1;
+        bool guild = HasPower(_owner[unit], CivPowers.MasonsGuild);
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (other == finished || !_alive[other] || _buildLeft[other] <= 0 || _owner[other] != _owner[unit])
+            if (other == finished || !_alive[other] || _buildLeft[other] <= 0 || _owner[other] != _owner[unit]
+                || (guild && _buildLeft[other] < _buildTotal[other]))
             {
+                // The Masons Guild finishes what English workers have started.
                 continue;
             }
 

@@ -12,6 +12,7 @@ public partial class TerrainView
     private int _wallTestPlayer = -1;
     private int _wallTestGateTick = -1;
     private int _wallTestGate = -1;
+    private bool _wallTestSentAway;
     private string _wallTestFocus = string.Empty;
     private readonly List<string> _wallTestLog = new();
 
@@ -56,6 +57,26 @@ public partial class TerrainView
 
         int previousHuman = _humanPlayer;
         _humanPlayer = player;
+        if (_wallTestFocus == "afford")
+        {
+            // "afford": with the player's own stockpile, the wall tool is held over a line longer
+            // than it can pay for; the ghost shows the unpaid part and the note.
+            _selected.Clear();
+            _selected.AddRange(builders);
+            _placingType = wallType;
+            int ax = (int)MathF.Floor(home.X);
+            int ay = (int)MathF.Floor(home.Y);
+            List<Vector2I> line = WallLine(new Vector2I(ax + 4, ay), new Vector2I(ax + 4, ay + 70));
+            int paid = PaidWallCells(line, builders.ToArray()).Count;
+            ShowWallGhost(line);
+            (int wood, int stone, int food, int gold) = _world.GetBuildingPrice(player, wallType);
+            _target = ToWorld(ax + 4f, ay + 50f, 0f);
+            _distance = distance;
+            UpdateCamera();
+            return $"Wall test (afford): a line of {line.Count} cells, {paid} paid for with stone {_world.GetStockpile(player, ResourceKind.Stone)} "
+                + $"at {wood}/{stone}/{food}/{gold} a section; ghost has {_wallGhost?.GetChildCount() ?? 0} parts";
+        }
+
         Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)CheatCode.Gooch));
         _selected.Clear();
         _selected.AddRange(builders);
@@ -81,6 +102,26 @@ public partial class TerrainView
     /// <summary>One tick of the wall check: makes the gate when its time comes.</summary>
     private void StepWallTest()
     {
+        if (_world is not null && _wallTestGate >= 0 && !_wallTestSentAway && _wallTestFocus.StartsWith("gateshut", StringComparison.Ordinal)
+            && _world.IsOpenGate(_wallTestGate))
+        {
+            // "gateshut": once the gate stands, its builders walk well away so that it shuts.
+            _wallTestSentAway = true;
+            var walkers = new List<int>();
+            for (int id = 0; id < _playUnits.Count && id < _world.UnitCount; id++)
+            {
+                if (!_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _wallTestPlayer)
+                {
+                    walkers.Add(id);
+                }
+            }
+
+            FixVector2 gate = _world.GetPosition(_wallTestGate);
+            Issue(new PlayerCommand(_world.Tick + 1, _wallTestPlayer, CommandType.Move, walkers.ToArray(),
+                new FixVector2(gate.X - Fix64.FromInt(18), gate.Y), -1));
+            _wallTestLog.Add($"{walkers.Count} units sent away from the gate");
+        }
+
         if (_world is null || _wallTestPlayer < 0 || _wallTestGateTick < 0 || _world.Tick < _wallTestGateTick)
         {
             return;
@@ -93,8 +134,13 @@ public partial class TerrainView
             if (owner == _wallTestPlayer && !gate && !_world.IsUnderConstruction(id) && _world.GetGateFor(_world.GetTypeId(id)) is int gateType and >= 0
                 && cells.ContainsKey((x, y - 1)) && cells.ContainsKey((x, y + 1)) && !cells.ContainsKey((x - 1, y)) && !cells.ContainsKey((x + 1, y)))
             {
-                Issue(new PlayerCommand(_world.Tick + 1, _wallTestPlayer, CommandType.MakeGate, new[] { id }, FixVector2.Zero, gateType));
-                _wallTestLog.Add($"gate ordered at {x},{y} (type {gateType})");
+                if (!FindGateRun(cells, (x, y), gateType, owner, out int[] run, out (int X, int Y)[] runCells, out _))
+                {
+                    continue;
+                }
+
+                Issue(new PlayerCommand(_world.Tick + 1, _wallTestPlayer, CommandType.MakeGate, run, FixVector2.Zero, gateType));
+                _wallTestLog.Add($"gate ordered on {run.Length} sections from {runCells[0].X},{runCells[0].Y} to {runCells[^1].X},{runCells[^1].Y} (type {gateType})");
                 _wallTestGate = id;
                 _wallTestGateTick = -1;
                 if (_wallTestFocus.StartsWith("gate", StringComparison.Ordinal))
@@ -103,7 +149,7 @@ public partial class TerrainView
                     string[] parts = _wallTestFocus.Split(',');
                     float? yaw = parts.Length > 2 && float.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out float y0) ? y0 : null;
                     float? pitch = parts.Length > 2 && float.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, out float p0) ? p0 : null;
-                    FocusOn(x + 0.5f, y + 0.5f, _distance, yaw, pitch);
+                    FocusOn(((runCells[0].X + runCells[^1].X) * 0.5f) + 0.5f, ((runCells[0].Y + runCells[^1].Y) * 0.5f) + 0.5f, _distance, yaw, pitch);
                 }
                 break;
             }

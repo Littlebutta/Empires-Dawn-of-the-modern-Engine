@@ -136,10 +136,10 @@ public sealed partial class SimWorld
                 GrantBoosts(player, research.Boosts);
                 break;
             case ResearchEffectKind.Innovation:
+                // An innovation is bought once and held until it is given to a unit type (Devin:
+                // armoury upgrades cannot be bought over and over); only then may it be bought
+                // again, for another type, since a type takes one innovation for good.
                 _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
-
-                // Innovations may be researched again; each one is given to a single unit type.
-                _researched.Remove((player, research.Id));
                 break;
         }
     }
@@ -156,6 +156,11 @@ public sealed partial class SimWorld
         }
 
         _innovationsHeld[(player, researchId)]--;
+        if (GetInnovationsHeld(player, researchId) <= 0)
+        {
+            _researched.Remove((player, researchId));
+        }
+
         int type = _typeId[unit];
 
         // A type with two modes (a gun limbered and set up, a ship and its flagship form) is one
