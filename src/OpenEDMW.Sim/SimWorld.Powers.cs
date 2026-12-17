@@ -409,6 +409,10 @@ public sealed partial class SimWorld
         int amount = Math.Min(_nodeAmount[node], most);
         _nodeAmount[node] -= amount;
         AddToStockpile(_owner[camp], (ResourceKind)_nodeKind[node], amount);
+        if (amount > 0 && _nodeAmount[node] == 0)
+        {
+            OnNodeEmptied(node);
+        }
     }
 
     /// <summary>The nearest gold or stone mine with something left under or beside a camp; -1 for none.</summary>

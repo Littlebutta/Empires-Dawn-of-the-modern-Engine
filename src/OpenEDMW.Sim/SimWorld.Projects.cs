@@ -295,19 +295,19 @@ public sealed partial class SimWorld
                 return true;
             case ProjectKind.SlashAndBurn:
             {
-                var opened = new List<(int X, int Y)>();
+                int felled = 0;
                 for (int node = 0; node < _nodeKind.Count; node++)
                 {
                     if ((ResourceKind)_nodeKind[node] == ResourceKind.Wood && _nodeAmount[node] > 0 && _nodeHome[node] < 0
                         && new FixVector2(DeltaX(at.X, _nodeX[node]), DeltaY(at.Y, _nodeY[node])).Length <= StormRadius)
                     {
                         _nodeAmount[node] = 0;
-                        opened.Add((_nodeX[node].FloorToInt(), _nodeY[node].FloorToInt()));
+                        OnNodeEmptied(node);
+                        felled++;
                     }
                 }
 
-                OpenLand(opened);
-                return opened.Count > 0;
+                return felled > 0;
             }
 
             case ProjectKind.Lightning:

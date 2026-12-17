@@ -88,6 +88,62 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>
+    /// A tree felled to its last log, or a mine or bush used up, is gone from the map: the
+    /// ground it stood on is open again, once nothing else is left on that cell. Farm plots
+    /// and fish never closed any ground.
+    /// </summary>
+    private void OnNodeEmptied(int node)
+    {
+        if (_nodeHome[node] >= 0 || _nodeWater[node])
+        {
+            return;
+        }
+
+        int x = Grid.WrapX(_nodeX[node].FloorToInt());
+        int y = Grid.WrapY(_nodeY[node].FloorToInt());
+        if (Grid.IsWalkable(x, y))
+        {
+            return;
+        }
+
+        for (int other = 0; other < _nodeAmount.Count; other++)
+        {
+            if (other != node && _nodeAmount[other] > 0 && _nodeHome[other] < 0 && !_nodeWater[other]
+                && Grid.WrapX(_nodeX[other].FloorToInt()) == x && Grid.WrapY(_nodeY[other].FloorToInt()) == y)
+            {
+                // Another tree shares the cell.
+                return;
+            }
+        }
+
+        if ((ResourceKind)_nodeKind[node] == ResourceKind.Wood)
+        {
+            // A tree at the foot of a cliff or beside a rock: the ground of those who cross forests
+            // tells whether anything but the tree closed the cell.
+            NavGrid? withForests = _roughGrids[(int)GroundPass.Forests];
+            if (withForests is not null && !withForests.IsWalkable(x, y))
+            {
+                return;
+            }
+        }
+        else if (_waterGrid is not null && _waterGrid.IsWalkable(x, y))
+        {
+            return;
+        }
+
+        foreach (List<(int X, int Y)> held in _heldCells.Values)
+        {
+            if (held.Contains((x, y)))
+            {
+                // A building stands there.
+                return;
+            }
+        }
+
+        OpenLand(new[] { (x, y) });
+    }
+
     private void MixSwimmers(Action<long> mix)
     {
         mix(_swimmerTypes.Count);

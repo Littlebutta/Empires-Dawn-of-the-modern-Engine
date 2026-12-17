@@ -2734,6 +2734,10 @@ public sealed partial class SimWorld
                         _gatherProgress[unit] -= needed;
                         _nodeAmount[node]--;
                         _carryAmount[unit]++;
+                        if (_nodeAmount[node] == 0)
+                        {
+                            OnNodeEmptied(node);
+                        }
                     }
                 }
                 else
