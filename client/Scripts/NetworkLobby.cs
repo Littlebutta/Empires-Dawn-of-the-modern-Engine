@@ -115,6 +115,36 @@ public sealed class NetworkLobby : IMenuFormHost
     /// <summary>A click on the variant button or picture: only the host changes it. True when the form should be shown again.</summary>
     public bool Pressed(UiControl control)
     {
+        if (IsHost && control.Name == SkirmishLobby.AddBotButton)
+        {
+            // As in the single player lobby: the first closed seat gets a computer player.
+            for (int seat = 0; seat < _session.Setup.Seats.Count; seat++)
+            {
+                if (_session.Setup.Seats[seat].Kind == SeatKind.Closed)
+                {
+                    _session.SetSeatKind(seat, SeatKind.Computer, "Computer");
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (IsHost && control.Name == SkirmishLobby.RemoveBotButton)
+        {
+            // The last computer player's seat closes.
+            for (int seat = _session.Setup.Seats.Count - 1; seat >= 0; seat--)
+            {
+                if (_session.Setup.Seats[seat].Kind == SeatKind.Computer)
+                {
+                    _session.SetSeatKind(seat, SeatKind.Closed);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         if (!IsHost || !_layout.Pressed(control))
         {
             return false;
@@ -192,8 +222,9 @@ public sealed class NetworkLobby : IMenuFormHost
             return IsHost && _steam;
         }
 
-        if (control.Name == "M-SS Start Game Button")
+        if (control.Name is "M-SS Start Game Button" or SkirmishLobby.AddBotButton or SkirmishLobby.RemoveBotButton)
         {
+            // Only the host starts the game and seats computer players.
             return IsHost;
         }
 
