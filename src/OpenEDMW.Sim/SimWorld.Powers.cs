@@ -17,7 +17,7 @@ public sealed partial class SimWorld
     private const int MiningCampAmount = 3;
     private const int DrillTicks = 15 * TicksPerSecond;
     private const int TiredTicks = 10 * TicksPerSecond;
-    private const int ZenTicks = 20 * TicksPerSecond;
+    private const int ZenTicks = 45 * TicksPerSecond;
     private const int MonsoonTicks = 30 * TicksPerSecond;
     private const int ButtressPercent = 25;
     private static readonly Fix64 ZenRadius = Fix64.FromInt(6);
