@@ -13,9 +13,9 @@ namespace OpenEDMW.Client;
 public partial class TerrainView
 {
     /// <summary>
-    /// How fast missiles and torpedoes (shot kinds 12 and 20) fly: the object table's speed of the
-    /// shot times this, in tiles per second. Their flight code (EEUCMissile) is not decoded, so the
-    /// factor is a guess. Arcing shots and bombs do not use it.
+    /// How fast torpedoes (shot kind 20) and ability shots fly: the object table's speed of the shot
+    /// times this, in tiles per second. Not proven: a guess. Arcing shots, rockets and bombs do not
+    /// use it for their time in the air.
     /// </summary>
     private const float ProjectileSpeedScale = 5f;
 
@@ -38,13 +38,25 @@ public partial class TerrainView
         return projectile > 0 && (model.AttackRange > 2.5f || model.Flies || model.FamilyId != CitizenFamily) ? projectile : 0;
     }
 
-    /// <summary>Tells the simulation when a unit type's shot is thrown in an arc, and how hard it falls.</summary>
+    /// <summary>Object kind (+292) of rockets: missiles, Katyusha rockets, Panzerfausts, tracers.</summary>
+    private const int RocketShotKind = 12;
+
+    /// <summary>Tells the simulation how a unit type's shot flies: thrown in an arc, or a rocket that speeds up.</summary>
     private void DefineShotArc(SimWorld world, int typeId, SceneryModel model)
     {
         int projectile = ShotObjectFor(model);
-        if (projectile > 0 && _resolveScenery?.Invoke(projectile) is { ObjectKind: ArcingShotKind } shot && float.IsFinite(shot.Acceleration))
+        if (projectile <= 0 || _resolveScenery?.Invoke(projectile) is not { } shot || !float.IsFinite(shot.Acceleration) || !float.IsFinite(shot.Speed))
+        {
+            return;
+        }
+
+        if (shot.ObjectKind == ArcingShotKind)
         {
             world.DefineArcingShot(typeId, Fix64.FromFloatData(shot.Acceleration));
+        }
+        else if (shot.ObjectKind == RocketShotKind)
+        {
+            world.DefineRocketShot(typeId, Fix64.FromFloatData(shot.Speed), Fix64.FromFloatData(shot.Acceleration));
         }
     }
 
@@ -134,9 +146,9 @@ public partial class TerrainView
             if (_resolveScenery?.Invoke(projectile) is { Speed: > 0.01f } shot && float.IsFinite(shot.Speed))
             {
                 // A bomb (kind 11) falls at its own table speed (0x729afe returns +0xfc for kind 11).
-                // An arcing shot (kind 9) gets its time in the air from SimWorld.DefineArcingShot;
-                // this speed then only marks the unit as a shooter. Missiles and torpedoes (kinds
-                // 12 and 20) move by their own code, which is not decoded: their factor is a guess.
+                // Arcing shots (kind 9) and rockets (kind 12) get their time in the air from
+                // SimWorld.DefineArcingShot / DefineRocketShot; this speed then only marks the unit
+                // as a shooter. Torpedoes (kind 20) are not decoded: their factor is a guess.
                 tilesPerSecond = shot.ObjectKind == BombShotKind ? shot.Speed : shot.Speed * ProjectileSpeedScale;
             }
 

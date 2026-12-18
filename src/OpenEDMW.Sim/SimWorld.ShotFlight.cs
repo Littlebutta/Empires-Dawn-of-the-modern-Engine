@@ -23,6 +23,28 @@ namespace OpenEDMW.Sim;
 public sealed partial class SimWorld
 {
     private readonly Dictionary<int, Fix64> _arcGravity = new();
+    private readonly Dictionary<int, (Fix64 Top, Fix64 Acceleration)> _rocketShots = new();
+
+    /// <summary>
+    /// Marks a unit type's shot as a rocket (object kind 12: missiles, Katyusha rockets,
+    /// Panzerfausts, tracers): it leaves at rest and speeds up by the shot's table acceleration
+    /// (+152, x16 in Action games) to its table speed (+148) in tiles a second. Proven from
+    /// Empires_DMW.exe: EEPMMissile slot 7 (0x5c022c) flies such shots by 0x5c0779, which moves the
+    /// speed toward the top speed 0x6b6b80 by accel x dt each step; every unit starts at speed 0
+    /// (0x6b754a). The program also slows a rocket in sharp turns while it homes in; a shot
+    /// launched at its target barely turns, so that is left out.
+    /// </summary>
+    public void DefineRocketShot(int typeId, Fix64 topSpeed, Fix64 acceleration)
+    {
+        if (topSpeed > Fix64.Zero && acceleration > Fix64.Zero)
+        {
+            _rocketShots[typeId] = (topSpeed, acceleration);
+        }
+        else
+        {
+            _rocketShots.Remove(typeId);
+        }
+    }
 
     /// <summary>
     /// Marks a unit type's shot as one that is thrown in an arc (object kind 9), with the shot's
@@ -47,6 +69,11 @@ public sealed partial class SimWorld
     private int ShotFlightTicks(int unit, Fix64 gap, FixVector2 from, FixVector2 to)
     {
         gap = Fix64.Max(Fix64.Zero, gap);
+        if (_rocketShots.TryGetValue(_typeId[unit], out (Fix64 Top, Fix64 Acceleration) rocket))
+        {
+            return RocketFlightTicks(gap, rocket.Top, rocket.Acceleration * Fix64.FromInt(Rules.Variant == GameVariant.Action ? ActionAccelerationFactor : 1));
+        }
+
         if (!_arcGravity.TryGetValue(_typeId[unit], out Fix64 gravity))
         {
             return Math.Max(1, (gap / _projectileSpeed[unit]).FloorToInt() + 1);
@@ -66,6 +93,17 @@ public sealed partial class SimWorld
         Fix64 disc = (gap * gap) - (Fix64.FromInt(4) * a * (a - rise));
         Fix64 tan = disc < Fix64.Zero || a == Fix64.Zero ? Fix64.One : (Fix64.Sqrt(disc) - gap) / (two * a);
         Fix64 seconds = gap * Fix64.Sqrt(Fix64.One + (tan * tan)) / Fix64.Sqrt(speedSquared);
+        return Math.Max(1, (seconds * Fix64.FromInt(TicksPerSecond)).FloorToInt() + 1);
+    }
+
+    /// <summary>Ticks a rocket that starts at rest takes to cover a distance, speeding up to its top speed.</summary>
+    private static int RocketFlightTicks(Fix64 gap, Fix64 top, Fix64 acceleration)
+    {
+        Fix64 two = Fix64.FromInt(2);
+        Fix64 speedUpDistance = top * top / (two * acceleration);
+        Fix64 seconds = gap <= speedUpDistance
+            ? Fix64.Sqrt(two * gap / acceleration)
+            : (top / acceleration) + ((gap - speedUpDistance) / top);
         return Math.Max(1, (seconds * Fix64.FromInt(TicksPerSecond)).FloorToInt() + 1);
     }
 }

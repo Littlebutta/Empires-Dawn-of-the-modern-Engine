@@ -449,6 +449,11 @@ public partial class TerrainView
             {
                 // Germany's V-1 and V-2: kept at the rocket base and launched at a spot.
                 world.DefineMissile(item.TypeId);
+                if (model.Speed > 0f && model.Acceleration > 0.01f)
+                {
+                    // They leave at rest and pick up speed by the table's acceleration (V-2: 2.2 / 0.6 = 3.7 s).
+                    world.DefineAcceleration(item.TypeId, Math.Clamp((int)MathF.Round(model.Speed / model.Acceleration * SimWorld.TicksPerSecond), 1, 30 * SimWorld.TicksPerSecond));
+                }
             }
             else if (model.Flies)
             {

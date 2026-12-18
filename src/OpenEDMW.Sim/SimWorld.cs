@@ -3237,6 +3237,12 @@ public sealed partial class SimWorld
 
             remaining = PaceStep(unit, remaining);
         }
+        else if (_missileTargets.ContainsKey(unit))
+        {
+            // A V-1 or V-2 leaves the base at rest and speeds up by its table acceleration
+            // (0x5c0b6d: v = min(top, v + accel x dt)).
+            remaining = PaceStep(unit, remaining);
+        }
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {
             FixVector2 target = waypoints[_waypointIndex[unit]];

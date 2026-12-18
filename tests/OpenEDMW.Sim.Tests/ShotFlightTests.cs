@@ -24,9 +24,15 @@ public sealed class ShotFlightTests
         return (world, archer);
     }
 
-    private static int FirstFlight(int targetColumn)
+    private static int FirstFlight(int targetColumn, bool rocket = false)
     {
         (SimWorld world, _) = Open(targetColumn);
+        if (rocket)
+        {
+            // A Katyusha rocket: table speed 2.5, acceleration 25 (dbobjects 1373).
+            world.DefineRocketShot(Archer, Fix64.FromRatio(5, 2), Fix64.FromInt(25));
+        }
+
         for (int tick = 0; tick < 60; tick++)
         {
             world.Step();
@@ -49,5 +55,12 @@ public sealed class ShotFlightTests
         int near = FirstFlight(14);
         Assert.Equal((int)Math.Floor(2.3094 * SimWorld.TicksPerSecond) + 1, far);
         Assert.Equal((int)Math.Floor(0.8453 * SimWorld.TicksPerSecond) + 1, near);
+    }
+
+    [Fact]
+    public void A_rocket_leaves_at_rest_and_speeds_up_to_its_table_speed()
+    {
+        // 2.5 tiles/s reached after 0.1 s and 0.125 tiles; the other 7.875 tiles take 3.15 s: 3.25 s.
+        Assert.InRange(FirstFlight(18, rocket: true), (int)(3.25 * SimWorld.TicksPerSecond), (int)(3.25 * SimWorld.TicksPerSecond) + 1);
     }
 }
