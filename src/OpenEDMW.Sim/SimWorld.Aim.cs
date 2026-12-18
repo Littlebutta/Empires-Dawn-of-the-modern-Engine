@@ -12,6 +12,7 @@ namespace OpenEDMW.Sim;
 public sealed partial class SimWorld
 {
     private readonly SortedDictionary<int, AimingGun> _aimingTypes = new();
+    private readonly SortedDictionary<int, AimingGun> _aimingTypesAction = new();
     private readonly SortedDictionary<int, (Fix64 X, Fix64 Y)> _aim = new();
     private readonly SortedSet<int> _broadsideTypes = new();
 
@@ -24,12 +25,15 @@ public sealed partial class SimWorld
     /// </summary>
     public void DefineAimingGun(int typeId, float radiansPerSecond, float toleranceRadians)
     {
+        // Action games turn guns and hulls ActionTurnFactor times faster (0x71216d, 0x7130e2).
+        Fix64 fireCos = Fix64.FromFloatData(MathF.Cos(Math.Clamp(toleranceRadians, 0.01f, 1.5f)));
         float step = Math.Clamp(radiansPerSecond / TicksPerSecond, 0.001f, 1f);
-        _aimingTypes[typeId] = new AimingGun(
-            Fix64.FromFloatData(MathF.Cos(step)),
-            Fix64.FromFloatData(MathF.Sin(step)),
-            Fix64.FromFloatData(MathF.Cos(Math.Clamp(toleranceRadians, 0.01f, 1.5f))));
+        _aimingTypes[typeId] = new AimingGun(Fix64.FromFloatData(MathF.Cos(step)), Fix64.FromFloatData(MathF.Sin(step)), fireCos);
+        float actionStep = Math.Clamp(radiansPerSecond * ActionTurnFactor / TicksPerSecond, 0.001f, 1f);
+        _aimingTypesAction[typeId] = new AimingGun(Fix64.FromFloatData(MathF.Cos(actionStep)), Fix64.FromFloatData(MathF.Sin(actionStep)), fireCos);
     }
+
+    private SortedDictionary<int, AimingGun> AimingTypes => Rules.Variant == GameVariant.Action ? _aimingTypesAction : _aimingTypes;
 
     /// <summary>
     /// Makes a sailing warship fire broadsides: it turns side-on to its target (whichever side is
@@ -64,7 +68,7 @@ public sealed partial class SimWorld
     /// </summary>
     private bool AimAt(int unit, FixVector2 toTarget)
     {
-        if (!_aimingTypes.TryGetValue(_typeId[unit], out AimingGun gun))
+        if (!AimingTypes.TryGetValue(_typeId[unit], out AimingGun gun))
         {
             return true;
         }
