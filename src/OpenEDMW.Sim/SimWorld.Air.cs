@@ -36,8 +36,6 @@ public sealed partial class SimWorld
     /// <summary>Ticks from the start of the final approach until the plane is in the hangar (my guess; was 2 s).</summary>
     public const int LandingTicks = 4 * TicksPerSecond;
 
-    /// <summary>Spare seconds of fuel kept for the way home.</summary>
-    private const int FuelMarginTicks = 8 * TicksPerSecond;
 
     /// <summary>
     /// How much faster than its table speed an aircraft flies: not at all. The original's airplane
@@ -313,10 +311,18 @@ public sealed partial class SimWorld
 
             if (full > 0)
             {
-                _fuelLeft[unit]--;
-                if (_fuelLeft[unit] <= 0)
+                if (_fuelLeft[unit] > 0)
                 {
-                    // Out of fuel in the air: it crashes.
+                    _fuelLeft[unit]--;
+                }
+
+                if (_fuelLeft[unit] <= 0 && !_flyingHome.ContainsKey(unit) && NearestAirbase(unit, out _) < 0)
+                {
+                    // Empty, and no airport of its own with room to ask for a landing: it is lost.
+                    // Proven from Empires_DMW.exe: FlightTimeAlarm (0x6d498c) turns true when the
+                    // tank is at 0, the unit script then runs RequestLanding (0x6d24df case 0x3fd),
+                    // and when no airport takes it (0x5ad359 returns 0) the plane is destroyed
+                    // (unit vtable +0x78). With an airport, it flies there on an empty tank.
                     _hitter = -1;
                     Damage(unit, _hitPoints[unit]);
                     continue;
@@ -511,6 +517,8 @@ public sealed partial class SimWorld
             _x[unit] = start.X;
             _y[unit] = start.Y;
             _rolling[unit] = new RunwayRoll(airbase, TakeOffTicks, false, start);
+            // The "Takeoff" action (id 1000, 0x6d09b2) fills the tank as the plane leaves.
+            _fuelLeft[unit] = FullTank(unit);
         }
 
         foreach (int unit in new List<int>(_launchAsked.Keys))
@@ -646,8 +654,9 @@ public sealed partial class SimWorld
             return false;
         }
 
-        int ticksHome = (way / (_speedPerTick[unit] * AirSpeedFactor(unit))).FloorToInt() + FuelMarginTicks;
-        if (_fuelLeft[unit] > ticksHome && !_outOfBombs.Contains(unit))
+        // The original turns a plane for home only when its tank is empty (FlightTimeAlarm,
+        // 0x6d498c: in the air and flight time 0), or when its bombs are gone.
+        if (_fuelLeft[unit] > 0 && !_outOfBombs.Contains(unit))
         {
             return false;
         }
@@ -711,11 +720,6 @@ public sealed partial class SimWorld
             FixVector2 approach = ApproachPoint(other);
             Fix64 length = new FixVector2(DeltaX(_x[unit], approach.X), DeltaY(_y[unit], approach.Y)).Length;
             if (length > DivertReach || (found >= 0 && length >= best))
-            {
-                continue;
-            }
-
-            if (speed > Fix64.Zero && _fuelLeft.TryGetValue(unit, out int fuel) && fuel < (length / speed).FloorToInt() + FuelMarginTicks)
             {
                 continue;
             }

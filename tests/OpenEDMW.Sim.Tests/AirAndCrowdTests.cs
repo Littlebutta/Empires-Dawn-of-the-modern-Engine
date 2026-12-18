@@ -92,8 +92,8 @@ public class AirAndCrowdTests
         Assert.True(world.IsMoving(stray));
         Assert.NotEqual(before, world.GetPosition(stray));
 
-        // Low on fuel, the one with an airport lands there and fills up, hidden and out of harm's way.
-        for (int tick = 0; tick < 20 * SimWorld.TicksPerSecond && !world.IsStowed(homed); tick++)
+        // With an empty tank, the one with an airport flies there and lands, hidden and out of harm's way.
+        for (int tick = 0; tick < 60 * SimWorld.TicksPerSecond && !world.IsStowed(homed); tick++)
         {
             world.Step();
         }
