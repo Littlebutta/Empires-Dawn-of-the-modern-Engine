@@ -274,6 +274,7 @@ public partial class TerrainView
     {
         world.DefinePopulationCost(typeId, model.PopulationCost);
         world.DefineDefence(typeId, model.DamageType, model.Armour);
+        world.DefineObjectKind(typeId, model.ObjectKind);
         if (model.FamilyId != BuildingFamily && model.Speed > 0f)
         {
             // The behaviour the table starts the unit in.

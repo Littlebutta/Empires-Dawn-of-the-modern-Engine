@@ -180,6 +180,13 @@ public sealed record GameObject(
     /// <summary>+168: Power won back each second (0.25 to 1).</summary>
     public float PowerRecharge { get; init; }
 
+    /// <summary>
+    /// +292: the object kind the program sorts objects by (EEUnitClass +0x1a8): 1 resources, 2
+    /// buildings, 3 aircraft, 4 ships, 5 ground units and animals, 6 citizens, 9/11/12/20 shots,
+    /// bombs, missiles and the torpedo, and so on.
+    /// </summary>
+    public int ObjectKind { get; init; }
+
     /// <summary>+152: acceleration (infantry 2, cavalry 4, tanks 0.8, ships 0.3), in the units of the speed field per second.</summary>
     public float Acceleration { get; init; }
 
@@ -317,6 +324,7 @@ public static class GameObjectTable
                 PowerMax = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[916..]), 0, 100000),
                 PowerRecharge = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[168..])), 0f, 1000f),
                 Acceleration = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[152..])), 0f, 1000f),
+                ObjectKind = BinaryPrimitives.ReadInt32LittleEndian(bytes[292..]),
                 TurnRate = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[156..])), 0f, 1000f),
                 GunTraverse = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[164..])), 0f, 1000f),
                 DamageType = BinaryPrimitives.ReadInt32LittleEndian(bytes[DamageTypeOffset..]),

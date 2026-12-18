@@ -814,6 +814,7 @@ public partial class AssetBrowser : Control
                         PowerMax = item.PowerMax,
                         PowerRecharge = item.PowerRecharge,
                         Acceleration = item.Acceleration,
+                        ObjectKind = item.ObjectKind,
                         TurnRate = item.TurnRate,
                         GunTraverse = item.GunTraverse,
                         ModelFile = System.IO.Path.GetFileNameWithoutExtension(modelPath),

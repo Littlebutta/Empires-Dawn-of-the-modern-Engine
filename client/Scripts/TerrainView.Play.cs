@@ -793,6 +793,17 @@ public partial class TerrainView
             _world.SetRoughGrid(GroundPass.Cliffs | GroundPass.Forests, new NavGrid(size, size, withBoth, groundSpeed));
         }
 
+        // The ground's height at every grid point, for the height bonus in fights.
+        var heights = new Fix64[size * size];
+        for (int row = 0; row < size; row++)
+        {
+            for (int column = 0; column < size; column++)
+            {
+                heights[(row * size) + column] = Fix64.FromFloatData(terrain.GetHeight(column, row));
+            }
+        }
+
+        _world.SetGroundHeights(size, heights);
         DefineCombat(_world);
         _nodeObjects.Clear();
         _nodeShown.Clear();

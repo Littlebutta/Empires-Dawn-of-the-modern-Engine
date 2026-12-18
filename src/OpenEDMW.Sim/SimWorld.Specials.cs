@@ -245,7 +245,9 @@ public sealed partial class SimWorld
         for (int i = 0; i < behind.Count && i < pierce.Most; i++)
         {
             _hitter = shooter;
+            _strikeFrom = shot.From;
             Damage(behind[i].Unit, StruckBy(behind[i].Unit, damage, PercentAgainst(shot.WeaponClass, behind[i].Unit)));
+            _strikeFrom = null;
             _hitter = -1;
         }
     }

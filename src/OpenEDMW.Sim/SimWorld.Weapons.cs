@@ -112,7 +112,7 @@ public sealed partial class SimWorld
     /// </summary>
     private int StruckBy(int target, int attack, int familyPercent) =>
         _hitter >= 0 && _hitter < _typeId.Count && target >= 0 && target < _typeId.Count
-            ? Struck(_typeId[_hitter], _typeId[target], attack, familyPercent)
+            ? Struck(_typeId[_hitter], _typeId[target], attack, familyPercent, HeightPermille(_hitter, StrikeOrigin(), target))
             : Scaled(attack, familyPercent);
 
     /// <summary>
@@ -174,7 +174,7 @@ public sealed partial class SimWorld
     /// kind of damage; rounded to the nearest point, and never less than one. When the two shares
     /// multiply to nothing the weapon does no harm at all.
     /// </summary>
-    public int Struck(int attackerTypeId, int targetTypeId, int attack, int familyPercent)
+    public int Struck(int attackerTypeId, int targetTypeId, int attack, int familyPercent, int heightPermille = 1000)
     {
         _armourCounted = true;
         if (familyPercent <= 0 || attack <= 0)
@@ -202,8 +202,18 @@ public sealed partial class SimWorld
         }
 
         // In ten-thousandths of a point: attack x family percent x to-hit percent, less the armour,
-        // plus a half to round.
-        long value = ((long)attack * familyPercent * toHit) - (armour * 10000) + 5000;
+        // The height factor then moves it by at least a whole point (0x7011e3); then a half to round.
+        long value = ((long)attack * familyPercent * toHit) - (armour * 10000);
+        if (heightPermille > 1000)
+        {
+            value = Math.Max(value + 10000, value * heightPermille / 1000);
+        }
+        else if (heightPermille < 1000)
+        {
+            value = Math.Min(value - 10000, value * heightPermille / 1000);
+        }
+
+        value += 5000;
         long points = value >= 0 ? value / 10000 : -((-value + 9999) / 10000);
         return (int)Math.Max(1, Math.Min(int.MaxValue / 4, points));
     }
@@ -441,6 +451,7 @@ public sealed partial class SimWorld
 
         SeeWhereStruck(shot.Type, shot.Owner, centre);
         _hitter = shot.Shooter;
+        _strikeFrom = shot.From;
         for (int other = 0; other < _alive.Count; other++)
         {
             // Bombs dropped from aircraft hurt everything they land on, friend or foe (as in the original);
@@ -470,6 +481,7 @@ public sealed partial class SimWorld
             Damage(other, StruckBy(other, shot.Damage, percent));
         }
 
+        _strikeFrom = null;
         _hitter = -1;
     }
 

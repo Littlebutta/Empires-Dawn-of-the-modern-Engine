@@ -854,7 +854,9 @@ public sealed partial class SimWorld
         else if (aimed && shot.Damage > 0)
         {
             _hitter = shot.Shooter;
+            _strikeFrom = shot.From;
             Damage(shot.Target, shot.WeaponClass >= 0 ? StruckBy(shot.Target, shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)) : shot.Damage);
+            _strikeFrom = null;
             _hitter = -1;
         }
 

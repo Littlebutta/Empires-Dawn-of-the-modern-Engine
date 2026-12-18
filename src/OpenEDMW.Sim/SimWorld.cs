@@ -1933,7 +1933,9 @@ public sealed partial class SimWorld
                 else if (_alive[shot.Target] && !Misses(shot))
                 {
                     _hitter = shot.Shooter;
+                    _strikeFrom = shot.From;
                     Damage(shot.Target, StruckBy(shot.Target, shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)));
+                    _strikeFrom = null;
                     _hitter = -1;
                     AfterSpecialShot(shot, shot.Damage);
                 }
