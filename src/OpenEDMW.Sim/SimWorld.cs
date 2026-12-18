@@ -3233,7 +3233,7 @@ public sealed partial class SimWorld
                 return;
             }
 
-            remaining = PaceStep(unit, remaining, toward);
+            remaining = PaceStep(unit, remaining);
         }
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {
