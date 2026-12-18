@@ -214,7 +214,7 @@ public partial class TerrainView
                 placement = new Transform3D(placement.Basis * Basis.FromScale(new Vector3(1f, Math.Max(0.04f, built / 1000f), 1f)), placement.Origin);
             }
 
-            foreach ((MultiMesh instances, Transform3D local) in group.Parts)
+            foreach ((InstanceSet instances, Transform3D local) in group.Parts)
             {
                 instances.SetInstanceTransform(index, wanted ? placement * local : placement);
             }

@@ -64,6 +64,10 @@ void fragment() {
     private bool _roadsDirty;
     private int _roadCheckTick = -1;
 
+    /// <summary>Cells under farm plots: roads keep off them (Devin: a road under a field looks wrong).</summary>
+    private readonly HashSet<(int X, int Y)> _farmCells = new();
+    private int _farmCellsPlots = -1;
+
     /// <summary>Forgets the roads of a match.</summary>
     private void ResetRoads()
     {
@@ -72,6 +76,8 @@ void fragment() {
         _roadDone.Clear();
         _roadsDirty = false;
         _roadCheckTick = -1;
+        _farmCells.Clear();
+        _farmCellsPlots = -1;
         if (_roadNode is not null && IsInstanceValid(_roadNode))
         {
             _roadNode.QueueFree();
@@ -95,6 +101,13 @@ void fragment() {
         }
 
         _roadCheckTick = _world.Tick;
+        if (_world.FarmPlots.Count != _farmCellsPlots)
+        {
+            // New fields: roads already laid under them are cut back there.
+            MarkFarmCells();
+            _roadsDirty = _roadLines.Count > 0;
+        }
+
         int laid = 0;
         for (int id = 0; id < _playUnits.Count && id < _world.UnitCount && laid < 3; id++)
         {
@@ -106,8 +119,9 @@ void fragment() {
 
             int type = _world.GetTypeId(id);
             int owner = _world.GetOwner(id);
-            // Hidden traps and mines get no road to give them away.
-            if (owner <= SimWorld.NeutralPlayer || IsWallOrGateType(type) || IsRoadHub(unit) || _world.IsMobileBuilding(id) || _world.IsTrap(id))
+            // Hidden traps and mines get no road to give them away; granaries sit among their fields.
+            if (owner <= SimWorld.NeutralPlayer || IsWallOrGateType(type) || IsRoadHub(unit) || _world.IsMobileBuilding(id) || _world.IsTrap(id)
+                || IsFarmBuilding(unit))
             {
                 _roadDone.Add(id);
                 continue;
@@ -134,6 +148,43 @@ void fragment() {
             BuildRoadMesh();
         }
     }
+
+    private static bool IsFarmBuilding(PlayUnit unit) =>
+        unit.Group.Model.Name.Contains("Granary", StringComparison.OrdinalIgnoreCase)
+        || unit.Group.Model.Name.Contains("Farm", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Notes the cells every farm plot covers, with a cell of room round it.</summary>
+    private void MarkFarmCells()
+    {
+        _farmCells.Clear();
+        IReadOnlyList<FarmPlot> plots = _world!.FarmPlots;
+        _farmCellsPlots = plots.Count;
+        var halves = new Dictionary<int, float>();
+        foreach (FarmPlot plot in plots)
+        {
+            if (!halves.TryGetValue(plot.TypeId, out float half))
+            {
+                half = _resolveScenery?.Invoke(plot.TypeId) is { } model ? HalfSize(model) : 1f;
+                halves[plot.TypeId] = half;
+            }
+
+            Vector2 at = ToVector(_world.GetNodePosition(plot.Node));
+            int left = (int)MathF.Floor(at.X - half - RoadHalfWidth);
+            int right = (int)MathF.Floor(at.X + half + RoadHalfWidth);
+            int top = (int)MathF.Floor(at.Y - half - RoadHalfWidth);
+            int bottom = (int)MathF.Floor(at.Y + half + RoadHalfWidth);
+            for (int y = top; y <= bottom; y++)
+            {
+                for (int x = left; x <= right; x++)
+                {
+                    _farmCells.Add((x, y));
+                }
+            }
+        }
+    }
+
+    private bool IsUnderField(Vector2 at) =>
+        _farmCells.Count > 0 && _farmCells.Contains(((int)MathF.Floor(at.X), (int)MathF.Floor(at.Y)));
 
     private static bool IsRoadHub(PlayUnit unit) =>
         Array.Exists(RoadHubNames, name => unit.Group.Model.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
@@ -227,7 +278,7 @@ void fragment() {
             _roadCells[owner] = roads;
         }
 
-        List<(int X, int Y)>? cells = FindRoadPath(grid, start, goal, roads);
+        List<(int X, int Y)>? cells = FindRoadPath(grid, start, goal, roads, _farmCells);
         if (cells is null)
         {
             return false;
@@ -266,7 +317,7 @@ void fragment() {
     }
 
     /// <summary>A* over the open cells; cells that already carry a road cost less, so roads join up.</summary>
-    private static List<(int X, int Y)>? FindRoadPath(NavGrid grid, (int X, int Y) start, (int X, int Y) goal, HashSet<(int X, int Y)> roads)
+    private static List<(int X, int Y)>? FindRoadPath(NavGrid grid, (int X, int Y) start, (int X, int Y) goal, HashSet<(int X, int Y)> roads, HashSet<(int X, int Y)> fields)
     {
         if (start == goal)
         {
@@ -317,7 +368,8 @@ void fragment() {
                     continue;
                 }
 
-                int step = (diagonal ? 14 : 10) * (roads.Contains(next) ? 1 : 3);
+                // Fields are crossed only when there is no other way round.
+                int step = (diagonal ? 14 : 10) * (roads.Contains(next) ? 1 : 3) * (fields.Contains(next) ? 40 : 1);
                 int total = cost[current] + step;
                 if (cost.TryGetValue(next, out int known) && known <= total)
                 {
@@ -398,34 +450,9 @@ void fragment() {
             }
 
             points.Add(line[^1]);
-            if (points.Count < 2)
+            foreach (List<Vector2> run in OffTheFields(points))
             {
-                continue;
-            }
-
-            // Three rows across (edge, middle, edge) so a road bends with the ground under it too.
-            var rows = new List<(Vector3 Left, Vector3 Middle, Vector3 Right)>();
-            for (int i = 0; i < points.Count; i++)
-            {
-                Vector2 along = (i < points.Count - 1 ? points[i + 1] - points[i] : points[i] - points[i - 1]).Normalized();
-                if (i > 0 && i < points.Count - 1)
-                {
-                    along = (points[i + 1] - points[i - 1]).Normalized();
-                }
-
-                var side = new Vector2(-along.Y, along.X) * RoadHalfWidth;
-                Vector2 left = points[i] + side;
-                Vector2 right = points[i] - side;
-                rows.Add((RoadPoint(left), RoadPoint(points[i]), RoadPoint(right)));
-            }
-
-            for (int i = 0; i < rows.Count - 1; i++)
-            {
-                (Vector3 l0, Vector3 m0, Vector3 r0) = rows[i];
-                (Vector3 l1, Vector3 m1, Vector3 r1) = rows[i + 1];
-                AddRoadQuad(surface, l0, m0, m1, l1, -1f, 0f);
-                AddRoadQuad(surface, m0, r0, r1, m1, 0f, 1f);
-                any = true;
+                any |= AddRoadStrip(surface, run);
             }
         }
 
@@ -441,6 +468,68 @@ void fragment() {
         }
 
         _roadNode.Mesh = any ? surface.Commit() : null;
+    }
+
+    /// <summary>The pieces of a road that lie off the farm fields.</summary>
+    private List<List<Vector2>> OffTheFields(List<Vector2> points)
+    {
+        var runs = new List<List<Vector2>>();
+        List<Vector2>? run = null;
+        foreach (Vector2 point in points)
+        {
+            if (IsUnderField(point))
+            {
+                run = null;
+                continue;
+            }
+
+            if (run is null)
+            {
+                run = new List<Vector2>();
+                runs.Add(run);
+            }
+
+            run.Add(point);
+        }
+
+        return runs;
+    }
+
+    /// <summary>Adds one strip of road along evenly spaced points; false when it is too short to draw.</summary>
+    private bool AddRoadStrip(SurfaceTool surface, List<Vector2> points)
+    {
+        bool any = false;
+        if (points.Count < 2)
+        {
+            return false;
+        }
+
+        // Three rows across (edge, middle, edge) so a road bends with the ground under it too.
+        var rows = new List<(Vector3 Left, Vector3 Middle, Vector3 Right)>();
+        for (int i = 0; i < points.Count; i++)
+        {
+            Vector2 along = (i < points.Count - 1 ? points[i + 1] - points[i] : points[i] - points[i - 1]).Normalized();
+            if (i > 0 && i < points.Count - 1)
+            {
+                along = (points[i + 1] - points[i - 1]).Normalized();
+            }
+
+            var side = new Vector2(-along.Y, along.X) * RoadHalfWidth;
+            Vector2 left = points[i] + side;
+            Vector2 right = points[i] - side;
+            rows.Add((RoadPoint(left), RoadPoint(points[i]), RoadPoint(right)));
+        }
+
+        for (int i = 0; i < rows.Count - 1; i++)
+        {
+            (Vector3 l0, Vector3 m0, Vector3 r0) = rows[i];
+            (Vector3 l1, Vector3 m1, Vector3 r1) = rows[i + 1];
+            AddRoadQuad(surface, l0, m0, m1, l1, -1f, 0f);
+            AddRoadQuad(surface, m0, r0, r1, m1, 0f, 1f);
+            any = true;
+        }
+
+        return any;
     }
 
     private Vector3 RoadPoint(Vector2 at) => ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.04f);

@@ -140,7 +140,7 @@ public partial class TerrainView
         item = item with { X = at.X, Y = at.Y, Z = GroundHeight(at.X, at.Y), Angle = unit.Yaw };
         unit.Group.Items[unit.Index] = item;
         Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
-        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        foreach ((InstanceSet instances, Transform3D local) in unit.Group.Parts)
         {
             if (unit.Index < instances.InstanceCount)
             {
@@ -152,7 +152,7 @@ public partial class TerrainView
     private static void HideInstance(PlayUnit unit)
     {
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
-        foreach ((MultiMesh instances, _) in unit.Group.Parts)
+        foreach ((InstanceSet instances, _) in unit.Group.Parts)
         {
             if (unit.Index < instances.InstanceCount)
             {

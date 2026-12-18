@@ -853,7 +853,7 @@ public partial class TerrainView
             ? new Color(_objects.Players[owner].Red, _objects.Players[owner].Green, _objects.Players[owner].Blue)
             : new Color(0.75f, 0.75f, 0.75f);
         float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
-        var groupParts = new List<(MultiMesh Instances, Transform3D Local)>();
+        var groupParts = new List<(InstanceSet Instances, Transform3D Local)>();
         bool mobile = model.Speed > 0.01f && float.IsFinite(model.Speed) && model.FamilyId != BuildingFamily;
         if (!mobile)
         {
@@ -871,7 +871,7 @@ public partial class TerrainView
                 var node = new MultiMeshInstance3D { Multimesh = multiMesh };
                 _scenery.AddChild(node);
                 _runtimeNodes.Add(node);
-                groupParts.Add((multiMesh, local));
+                groupParts.Add((new InstanceSet(multiMesh), local));
             }
         }
 
@@ -913,7 +913,7 @@ public partial class TerrainView
     private void ResizeInstances(PlacedGroup group)
     {
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
-        foreach ((MultiMesh instances, Transform3D local) in group.Parts)
+        foreach ((InstanceSet instances, Transform3D local) in group.Parts)
         {
             instances.InstanceCount = group.Items.Count;
             for (int i = 0; i < group.Items.Count; i++)
@@ -1000,7 +1000,7 @@ public partial class TerrainView
             // The building rises out of the ground inside its scaffold as the work goes on.
             float sunk = height * 0.98f * (1f - (progress / 1000f));
             var shown = new Transform3D(placement.Basis, placement.Origin - new Vector3(0f, sunk, 0f));
-            foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+            foreach ((InstanceSet instances, Transform3D local) in unit.Group.Parts)
             {
                 instances.SetInstanceTransform(unit.Index, shown * local);
             }
