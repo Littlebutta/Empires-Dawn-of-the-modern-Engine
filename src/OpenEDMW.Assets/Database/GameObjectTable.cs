@@ -107,8 +107,15 @@ public sealed record GameObject(
     /// <summary>+872: 0.25 on most weapons with a blast; read as the share of damage dealt at the blast's rim (a guess).</summary>
     public float BlastEdgeShare { get; init; }
 
-    /// <summary>+540: bombs a bomber drops on one pass (B-17 and Caproni 8, Heinkel 4, Lancaster 3, Katyusha 12 rockets).</summary>
+    /// <summary>+540: bombs a bomber carries (B-17 and Caproni 8, Heinkel 4, Lancaster 3, Katyusha 12 rockets); unit +0x584 in the program.</summary>
     public int ShotsPerAttack { get; init; }
+
+    /// <summary>
+    /// +496: bombs a bomber drops on one pass (B-17 4, Heinkel 4, Lancaster 3, Sikorsky 2, B-29 1).
+    /// EEUnitClass +0x2b8 (ctor 0x6fda92); "BombingLoadComplete" (0x6d4820) ends the stick when
+    /// this many have been dropped.
+    /// </summary>
+    public int BombsPerPass { get; init; }
 
     /// <summary>People this unit counts as toward the population limit (infantry 1, cavalry and tanks 2, the King Tiger 4).</summary>
     public int PopulationCost { get; init; } = 1;
@@ -231,6 +238,7 @@ public static class GameObjectTable
     private const int BlastRadiusOffset = 144;
     private const int BlastEdgeOffset = 872;
     private const int ShotsPerAttackOffset = 540;
+    private const int BombsPerPassOffset = 496;
     private const int PopulationCostOffset = 432;
     private const int RefillOffset = 536;
     private const int DamageTypeOffset = 192;
@@ -304,6 +312,7 @@ public static class GameObjectTable
                 BlastRadius = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastRadiusOffset..])),
                 BlastEdgeShare = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastEdgeOffset..])),
                 ShotsPerAttack = BinaryPrimitives.ReadInt32LittleEndian(bytes[ShotsPerAttackOffset..]),
+                BombsPerPass = BinaryPrimitives.ReadInt32LittleEndian(bytes[BombsPerPassOffset..]),
                 PopulationCost = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[PopulationCostOffset..]), 1, 20),
                 RefillSeconds = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[RefillOffset..])),
                 Capacity = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[436..]), 0, 1000),

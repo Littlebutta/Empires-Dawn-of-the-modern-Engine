@@ -665,7 +665,8 @@ public partial class AssetBrowser : Control
             bomber,
             // The manual: the B-17 Flying Fortress is "able to make multiple bombing runs on the same flight".
             bomber && item.Name.Contains("B-17", StringComparison.Ordinal),
-            OpenEDMW.Sim.Fix64.FromFloatData(item.MinimumRange));
+            OpenEDMW.Sim.Fix64.FromFloatData(item.MinimumRange),
+            bomber ? Math.Max(0, item.BombsPerPass) : 0);
     }
 
     /// <summary>Follows object type, graphic entry and unit definition to the model.</summary>

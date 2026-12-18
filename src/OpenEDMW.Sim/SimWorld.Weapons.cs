@@ -10,8 +10,14 @@ public sealed partial class SimWorld
     /// <summary>Ticks a dropped bomb takes to fall to the ground (my guess; the tables do not say).</summary>
     public const int BombFallTicks = 14;
 
-    /// <summary>Ticks between two bombs of one stick (my guess).</summary>
-    public const int BombGapTicks = 2;
+    /// <summary>
+    /// Ticks between two bombs of one stick: the bomber's reload. Proven from Empires_DMW.exe and the
+    /// unit script "unit ai scripts/bomber.tai": DropBomb is followed by LoadBomb, which waits for
+    /// "Reloaded" (0x6fc953: the unit's reload timers +0x52c/+0x530 have run out) before the next
+    /// DropBomb. Each bomb that leaves (EEUCBomb 0x6e0523 -> 0x70193a) starts the timer at the
+    /// unit's reload (+0x6c +0x178, the table's +140 in ms). Most bombers: 0.75 s.
+    /// </summary>
+    private int BombGapTicks(int unit) => Math.Max(1, _cooldownTicks[unit] + _windupTicks[unit]);
 
     private int[,]? _damagePercent;
     private Func<int, WeaponInfo?>? _weaponLookup;
@@ -19,8 +25,12 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, (int Left, int Next, int Target)> _bombRuns = new();
     private readonly SortedSet<int> _outOfBombs = new();
 
-    /// <summary>Bombs a bomber lets go of on one pass over its target, at most (Devin: one to three, as in the original).</summary>
-    public const int MaxBombsPerPass = 3;
+    /// <summary>Bombs a bomber lets go of on one pass: dbobjects +496 (0x6d4820), never more than it carries.</summary>
+    private static int BombsPerPass(WeaponInfo weapon)
+    {
+        int carried = Math.Max(1, weapon.ShotsPerAttack);
+        return weapon.BombsPerPass > 0 ? Math.Min(weapon.BombsPerPass, carried) : carried;
+    }
 
     /// <summary>Ticks after a pass before a bomber may bomb again: time to fly on, turn and come back round.</summary>
     public const int BombPassGapTicks = 5 * TicksPerSecond;
@@ -123,9 +133,9 @@ public sealed partial class SimWorld
     {
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         Fix64 speed = _speedPerTick[unit] * AirSpeedFactor(unit);
-        int shots = Math.Clamp(weapon?.ShotsPerAttack ?? 1, 1, MaxBombsPerPass);
+        int shots = weapon is { } held ? BombsPerPass(held) : 1;
         // The middle of the stick lands on the target.
-        return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks * (shots - 1) / 2));
+        return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks(unit) * (shots - 1) / 2));
     }
 
     /// <summary>Kinds of damage: shock, arrow, pierce, gun, laser, missile.</summary>
@@ -344,7 +354,7 @@ public sealed partial class SimWorld
     {
         WeaponInfo weapon = GetWeapon(_typeId[unit]) ?? default;
         int left = _bombsLeft.TryGetValue(unit, out int aboard) ? aboard : Math.Max(1, weapon.ShotsPerAttack);
-        int drop = Math.Clamp(left, 1, MaxBombsPerPass);
+        int drop = Math.Clamp(left, 1, BombsPerPass(weapon));
         _bombsLeft[unit] = left - drop;
         _bombRuns[unit] = (drop, Tick, target);
     }
@@ -384,7 +394,7 @@ public sealed partial class SimWorld
             DropBomb(unit, target);
             if (left > 1)
             {
-                _bombRuns[unit] = (left - 1, Tick + BombGapTicks, target);
+                _bombRuns[unit] = (left - 1, Tick + BombGapTicks(unit), target);
                 continue;
             }
 
