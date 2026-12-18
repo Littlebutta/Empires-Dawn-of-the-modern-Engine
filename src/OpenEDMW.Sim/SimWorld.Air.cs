@@ -611,7 +611,18 @@ public sealed partial class SimWorld
 
             if (distance <= ApproachReach)
             {
-                // The runway is in use: wait in a holding circle off its end.
+                // The runway is in use: another airport near by with a free runway and room takes
+                // the plane instead (Devin: planes kept waiting should land elsewhere).
+                int other = FreeAirbaseNear(unit, home);
+                if (other >= 0)
+                {
+                    _flyingHome[unit] = other;
+                    _circling.Remove(unit);
+                    HeadForApproach(unit, other);
+                    return true;
+                }
+
+                // Otherwise it waits in a holding circle off the runway's end.
                 if (!_circling.ContainsKey(unit))
                 {
                     _circling[unit] = (approach.X, approach.Y, 0);
@@ -677,6 +688,46 @@ public sealed partial class SimWorld
         }
 
         return count < HangarCapacity;
+    }
+
+    /// <summary>Farthest a plane kept waiting for a runway goes to land at another airport, in tiles.</summary>
+    private static readonly Fix64 DivertReach = Fix64.FromInt(30);
+
+    /// <summary>
+    /// The nearest other finished airport of the plane's owner, within <see cref="DivertReach"/>
+    /// of it, whose runway is free and whose hangar has room, and which it has the fuel to reach;
+    /// -1 when there is none.
+    /// </summary>
+    private int FreeAirbaseNear(int unit, int busy)
+    {
+        Fix64 speed = _speedPerTick[unit] * AirSpeedFactor(unit);
+        int found = -1;
+        Fix64 best = Fix64.Zero;
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            if (other == busy || !_alive[other] || _owner[other] != _owner[unit] || _buildLeft[other] > 0
+                || !_airbaseTypes.ContainsKey(_typeId[other]) || RunwayBusy(other) || !HasRoom(other, unit))
+            {
+                continue;
+            }
+
+            FixVector2 approach = ApproachPoint(other);
+            Fix64 length = new FixVector2(DeltaX(_x[unit], approach.X), DeltaY(_y[unit], approach.Y)).Length;
+            if (length > DivertReach || (found >= 0 && length >= best))
+            {
+                continue;
+            }
+
+            if (speed > Fix64.Zero && _fuelLeft.TryGetValue(unit, out int fuel) && fuel < (length / speed).FloorToInt() + FuelMarginTicks)
+            {
+                continue;
+            }
+
+            found = other;
+            best = length;
+        }
+
+        return found;
     }
 
     /// <summary>The nearest finished airport of the aircraft's owner with room in its hangar; -1 when there is none.</summary>
