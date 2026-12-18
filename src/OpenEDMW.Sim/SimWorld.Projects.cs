@@ -152,25 +152,28 @@ public sealed partial class SimWorld
     /// <summary>A unit makes others take more or less damage, or less, while a project or power is on it.</summary>
     private int DamageTaken(int unit, int amount)
     {
-        // Every share below is the exe's (FUN_006b8e64): Battlecry adds 60% of the blow
-        // (floor(x * 0.6 + 0.5)), Fanaticism then halves what is left (floor(x * 0.5 + 0.5),
-        // 0.5 from dbcivpowers row 68 "Fanaticism" +0x24).
+        // In the exe's order (FUN_006f4043): the strongest morale zone first (FUN_0078aee7),
+        // then FUN_006b8e64 on what is left: Encouragement takes floor(x * 0.1 + 0.5) off and
+        // Battlecry adds floor(x * 0.6 + 0.5), both of the same blow, and Fanaticism halves the
+        // result (floor(x * 0.5 + 0.5), 0.5 from dbcivpowers row 68 "Fanaticism" +0x24).
+        int blow = MoraleDamageTaken(unit, amount);
+        int taken = AbilityDamageTaken(unit, blow);
         if (IsVulnerable(unit))
         {
-            amount += ((amount * 6) + 5) / 10;
-        }
-
-        if (IsTough(unit))
-        {
-            amount /= 2;
+            taken += ((blow * 6) + 5) / 10;
         }
 
         if (IsHeroic(unit))
         {
-            amount = (amount + 1) / 2;
+            taken = (taken + 1) / 2;
         }
 
-        return MoraleDamageTaken(unit, AbilityDamageTaken(unit, amount));
+        if (IsTough(unit))
+        {
+            taken /= 2;
+        }
+
+        return taken;
     }
 
     /// <summary>A unit's blow, doubled while it rages.</summary>

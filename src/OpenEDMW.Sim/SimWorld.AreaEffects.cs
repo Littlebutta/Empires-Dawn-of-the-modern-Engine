@@ -116,11 +116,14 @@ public sealed partial class SimWorld
     public int GetMoralePercent(int unitId) =>
         _heartened.TryGetValue(unitId, out (int Until, int Percent) morale) && morale.Until > Tick ? morale.Percent : 0;
 
-    /// <summary>A blow on a unit after its morale has taken its share off; never less than 1.</summary>
+    /// <summary>
+    /// A blow on a unit after its morale has taken its share off: blow - floor(share * blow + 0.5),
+    /// as the exe does it (FUN_0078aee7).
+    /// </summary>
     private int MoraleDamageTaken(int unit, int amount)
     {
-        int percent = _heartened.Count > 0 ? GetMoralePercent(unit) : 0;
-        return percent <= 0 || amount <= 1 ? amount : Math.Max(1, (int)((long)amount * (100 - percent) / 100));
+        int percent = _heartened.Count > 0 ? Math.Min(100, GetMoralePercent(unit)) : 0;
+        return percent <= 0 || amount <= 0 ? amount : amount - (int)((((long)amount * percent) + 50) / 100);
     }
 
     /// <summary>True when a type heals around it.</summary>

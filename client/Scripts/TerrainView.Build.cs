@@ -2208,8 +2208,9 @@ public partial class TerrainView
     private const int AnyUnitSet = 296;
 
     /// <summary>
-    /// Percent less battle damage for each level of morale. The original keeps this number in
-    /// its program, not in its tables; 10 a level is a guess (20% beside a Sergeant or a house).
+    /// Percent less battle damage for each level of morale, from the exe: a morale zone takes
+    /// floor(level * 0.1 * blow + 0.5) off each blow, level held to 0..10 (FUN_0078aee7,
+    /// constant 0x7e8da4 = 0.1); only the strongest zone around a unit counts (FUN_006b8f19).
     /// </summary>
     private const int MoralePercentPerLevel = 10;
 
@@ -2356,9 +2357,9 @@ public partial class TerrainView
                 else if (effect.Kind is (AreaEffectKind.BuildingMorale or AreaEffectKind.UnitMorale) && effect.Level > 0)
                 {
                     // "Gives morale to nearby units, who take less battle damage": the Sergeant, the
-                    // Drummer Boy, American houses. The table gives the strength in levels; how much
-                    // a level takes off is in the program, and MoralePercentPerLevel is a guess.
-                    world.DefineAreaMorale(type, effect.Level * MoralePercentPerLevel, radius, targets);
+                    // Drummer Boy, American houses. The table gives the strength in levels; the
+                    // exe takes 10% a level off each blow, at most 10 levels.
+                    world.DefineAreaMorale(type, Math.Clamp(effect.Level, 0, 10) * MoralePercentPerLevel, radius, targets);
                     heartening++;
                 }
                 else if (effect.Kind == AreaEffectKind.Resupply && effect.Amount > 0 && effect.IntervalMilliseconds > 0)
