@@ -477,14 +477,16 @@ public partial class TerrainView
 
         if (Has("Encouragement"))
         {
-            // "Kills the unit... the survivors attack faster and take less battle damage": +100 = 2
-            // read as twice as fast; half the damage and six tiles around are guesses.
+            // "Kills the unit... the survivors attack faster and take less battle damage". The exe
+            // (FUN_004cd346, row 43) adds +100 (2.0) to the unit's attack-rate factor, which starts
+            // at 1, so the rest after each blow runs out three times as fast; and it takes 10% off
+            // every blow (FUN_006b8e64). Six tiles around is still a guess (+172 is 0).
             return Basic(AbilityKind.Boost, AbilityTarget.Friend) with
             {
                 Sacrifice = true,
                 Radius = Fix64.FromInt(6),
-                HastePercent = (int)Math.Clamp(row.First * 100f, 100f, 400f),
-                DamageTakenPercent = 50,
+                HastePercent = 100 + (int)Math.Clamp(row.First * 100f, 0f, 400f),
+                DamageTakenPercent = 90,
                 TargetTypes = humans,
             };
         }

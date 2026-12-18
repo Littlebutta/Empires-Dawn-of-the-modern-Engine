@@ -1160,7 +1160,7 @@ public sealed partial class SimWorld
 
     /// <summary>The damage a unit takes under a boost.</summary>
     private int AbilityDamageTaken(int unit, int amount) =>
-        _boosts.Count > 0 && _boosts.TryGetValue(unit, out Boost boost) && boost.Until > Tick && boost.Taken != 100 ? amount * boost.Taken / 100 : amount;
+        _boosts.Count > 0 && _boosts.TryGetValue(unit, out Boost boost) && boost.Until > Tick && boost.Taken != 100 ? amount - (((amount * (100 - boost.Taken)) + 50) / 100) : amount;
 
     /// <summary>Extra ticks of rest that pass this tick for a unit that strikes faster under a boost.</summary>
     private int AbilityHaste(int unit)

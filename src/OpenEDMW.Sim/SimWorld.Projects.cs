@@ -98,7 +98,7 @@ public sealed partial class SimWorld
         _treeReach = Fix64.Max(MeleeReach, reach);
     }
 
-    /// <summary>True while a unit takes almost no damage (Heroism).</summary>
+    /// <summary>True while a unit takes half damage (Heroism: the original's Fanaticism, dbcalamity rows 34/82).</summary>
     public bool IsHeroic(int unitId) => Until(_heroUntil, unitId) > Tick;
 
     /// <summary>True while a player sees every enemy unit through the fog.</summary>
@@ -152,9 +152,12 @@ public sealed partial class SimWorld
     /// <summary>A unit makes others take more or less damage, or less, while a project or power is on it.</summary>
     private int DamageTaken(int unit, int amount)
     {
+        // Every share below is the exe's (FUN_006b8e64): Battlecry adds 60% of the blow
+        // (floor(x * 0.6 + 0.5)), Fanaticism then halves what is left (floor(x * 0.5 + 0.5),
+        // 0.5 from dbcivpowers row 68 "Fanaticism" +0x24).
         if (IsVulnerable(unit))
         {
-            amount = amount * 3 / 2;
+            amount += ((amount * 6) + 5) / 10;
         }
 
         if (IsTough(unit))
@@ -164,7 +167,7 @@ public sealed partial class SimWorld
 
         if (IsHeroic(unit))
         {
-            amount /= 10;
+            amount = (amount + 1) / 2;
         }
 
         return MoraleDamageTaken(unit, AbilityDamageTaken(unit, amount));
@@ -174,7 +177,7 @@ public sealed partial class SimWorld
     private int AttackOf(int unit) => SpecialAttack(unit, AbilityAttack(unit, IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit]));
 
     /// <summary>A unit's step this tick, a little shorter while it rages.</summary>
-    private Fix64 StepOf(int unit) => GroupPace(unit, HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit])));
+    private Fix64 StepOf(int unit) => GroupPace(unit, HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(3, 4) : _speedPerTick[unit])));
 
     private void UseProject(PlayerCommand command)
     {

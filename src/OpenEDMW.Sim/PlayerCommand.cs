@@ -410,7 +410,7 @@ public enum ProjectKind
     /// <summary>The chosen resource holds more (Specialized Tools).</summary>
     SpecializedTools = 14,
 
-    /// <summary>The player's units around the chosen place hit twice as hard and walk a little slower for a while (Death before Dishonour).</summary>
+    /// <summary>The player's units around the chosen place hit twice as hard and walk at three quarters speed for a while (Rage of Fury).</summary>
     Rage = 15,
 
     /// <summary>A storm at the chosen place hurts enemy land units for a while (Typhoon).</summary>
@@ -437,7 +437,7 @@ public enum ProjectKind
     /// <summary>Every aircraft of the player is refuelled and every gun reloaded at once (Rearm).</summary>
     Resupply = 23,
 
-    /// <summary>The player's units around the chosen place take almost no damage for a while (Heroism).</summary>
+    /// <summary>The player's units around the chosen place take half damage for a while (Heroism, the original's Fanaticism).</summary>
     Heroism = 24,
 
     /// <summary>A thick wood grows at the chosen place (New Forest).</summary>
