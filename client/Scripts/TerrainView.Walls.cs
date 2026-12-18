@@ -992,7 +992,7 @@ public partial class TerrainView
             return null;
         }
 
-        var groupParts = new List<(MultiMesh Instances, Transform3D Local)>();
+        var groupParts = new List<(InstanceSet Instances, Transform3D Local)>();
         foreach ((string file, string? part, Transform3D local) in pieces)
         {
             foreach ((ArrayMesh mesh, Transform3D partLocal, string name) in PieceParts(file, owner, set))
@@ -1008,7 +1008,7 @@ public partial class TerrainView
                 var node = new MultiMeshInstance3D { Multimesh = multiMesh };
                 _scenery.AddChild(node);
                 _runtimeNodes.Add(node);
-                groupParts.Add((multiMesh, local * partLocal));
+                groupParts.Add((new InstanceSet(multiMesh), local * partLocal));
             }
         }
 

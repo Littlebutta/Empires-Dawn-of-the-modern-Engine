@@ -202,11 +202,30 @@ uniform float texture_scale = 0.125;
 uniform float blend_sharpness = 3.0;
 // Side of a globe map in blend-noise cells (0 for a map that does not wrap), so the blend noise joins up.
 uniform float noise_period = 0.0;
+// Storms over the ground: world x, world z, reach, strength (see TerrainView.ProjectEffects.cs).
+uniform vec4 storm_spots[8];
+uniform int storm_count = 0;
 
 varying vec3 layers;
 varying vec3 ground_position;
 varying vec3 fog_world;
 " + FogShaderCode + @"
+// How much a storm shades this ground: full in its middle, fading out over a soft edge that
+// rolls slowly, as the shadow of moving rain clouds would.
+float storm_shade(vec3 world, float time) {
+    float shade = 0.0;
+    for (int i = 0; i < storm_count; i++) {
+        vec4 spot = storm_spots[i];
+        vec2 off = world.xz - spot.xy;
+        float roll = sin((off.x * 0.45) + (time * 0.35)) * sin((off.y * 0.39) - (time * 0.27))
+            + (0.5 * sin(((off.x + off.y) * 0.9) + (time * 0.6)));
+        float reach = spot.z * (1.0 + (roll * 0.07));
+        float near = 1.0 - smoothstep(reach * 0.45, reach * 1.1, length(off));
+        shade = max(shade, near * spot.w);
+    }
+    return shade;
+}
+
 void vertex() {
     layers = vec3(UV.x, UV.y, UV2.x);
     ground_position = VERTEX;
@@ -290,12 +309,15 @@ void fragment() {
     } else {
         color = first * weights.r + second * weights.g + third * weights.b;
     }
+    float storm = storm_count > 0 ? storm_shade(fog_world, TIME) : 0.0;
+    // Under rain the ground is dimmer, cooler and wet.
+    color = mix(color, color * vec3(0.42, 0.46, 0.52), storm * 0.85);
     vec2 fog = fog_state(fog_world);
     float edge = edge_fade(fog_world);
     ALBEDO = fog_albedo(color, fog) * edge;
     EMISSION = fog_haze(fog, fog_world) * edge;
-    ROUGHNESS = 1.0;
-    SPECULAR = 0.1;
+    ROUGHNESS = 1.0 - (storm * 0.45);
+    SPECULAR = 0.1 + (storm * 0.25);
 }
 ";
 
@@ -409,8 +431,8 @@ void fragment() {
         _pendingGroundMaterial = null;
         material.SetShaderParameter("noise_period", Globe ? (terrain.GridSize - 1) * 2f : 0f);
         _layerOfId = layerOfId;
-        _ground.Mesh = BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater);
         _ground.MaterialOverride = material;
+        SetGroundMesh(BuildMesh(terrain, layerOfId, out Aabb bounds, out bool hasWater));
 
         Vector3 center = bounds.GetCenter();
         float span = Math.Max(bounds.Size.X, bounds.Size.Z);
@@ -444,7 +466,6 @@ void fragment() {
         _waterBox.Disabled = !hasWater;
         _water.Visible = hasWater && _waterBox.ButtonPressed;
 
-        _sun.DirectionalShadowMaxDistance = Math.Max(120f, span * 1.6f);
         _target = new Vector3(center.X, 0f, center.Z);
         _distance = Math.Max(20f, span * 1.55f);
         _yaw = 0.6f;
@@ -511,29 +532,29 @@ void fragment() {
             }
 
             float scale = model.Scale > 0.01f && float.IsFinite(model.Scale) ? model.Scale : 1f;
-            var groupParts = new List<(MultiMesh Instances, Transform3D Local)>();
+            var groupParts = new List<(InstanceSet Instances, Transform3D Local)>();
+            var placements = new Transform3D[items.Count];
+            for (int i = 0; i < items.Count; i++)
+            {
+                ScenarioObject item = items[i];
+                Basis basis = new Basis(Vector3.Up, item.Angle).Scaled(new Vector3(scale, scale, scale));
+
+                // Scenario files store the seabed height for ships; they float at the water level (0).
+                float height = item.IsUnit ? Math.Max(item.Z, 0f) : item.Z;
+                placements[i] = new Transform3D(basis, ToWorld(item.X, item.Y, height));
+            }
+
+            // Scenery that stays put is split into patches of ground, so only what is in view is drawn.
+            bool split = !items[0].IsUnit;
             foreach ((ArrayMesh mesh, Transform3D local) in parts)
             {
-                var multiMesh = new MultiMesh
+                var partPlacements = new Transform3D[placements.Length];
+                for (int i = 0; i < placements.Length; i++)
                 {
-                    TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                    Mesh = mesh,
-                    InstanceCount = items.Count,
-                };
-
-                for (int i = 0; i < items.Count; i++)
-                {
-                    ScenarioObject item = items[i];
-                    Basis basis = new Basis(Vector3.Up, item.Angle).Scaled(new Vector3(scale, scale, scale));
-
-                    // Scenario files store the seabed height for ships; they float at the water level (0).
-                    float height = item.IsUnit ? Math.Max(item.Z, 0f) : item.Z;
-                    var placement = new Transform3D(basis, ToWorld(item.X, item.Y, height));
-                    multiMesh.SetInstanceTransform(i, placement * local);
+                    partPlacements[i] = placements[i] * local;
                 }
 
-                _scenery.AddChild(new MultiMeshInstance3D { Multimesh = multiMesh });
-                groupParts.Add((multiMesh, local));
+                groupParts.Add((InstanceSet.Lay(mesh, partPlacements, _scenery, split), local));
             }
 
             _placedGroups.Add(new PlacedGroup(model, items, groupParts, scale, teamColor));
@@ -756,7 +777,7 @@ void fragment() {
     public void ClearTerrain()
     {
         _terrain = null;
-        _ground.Mesh = null;
+        SetGroundMesh(null);
         _groundLayers = null;
         _groundLayersHd = null;
         _groundPacks.Clear();
@@ -1299,6 +1320,20 @@ void fragment() {
         return Math.Max(GroundHeight(column, row), 0f) + Clearance;
     }
 
+    /// <summary>
+    /// Sun shadows reach only a little past what the camera looks at. Over the whole map (as
+    /// before) every tree and unit on it was drawn again into each of the four shadow maps, and
+    /// near shadows were blurred over a wide map.
+    /// </summary>
+    private void FitShadowsToView()
+    {
+        float reach = Math.Clamp((_distance * 1.8f) + 40f, 80f, 700f);
+        if (Math.Abs(_sun.DirectionalShadowMaxDistance - reach) > reach * 0.05f)
+        {
+            _sun.DirectionalShadowMaxDistance = reach;
+        }
+    }
+
     private void UpdateCamera()
     {
         WrapCameraTarget();
@@ -1318,6 +1353,7 @@ void fragment() {
 
         _camera.Position = position;
         _camera.LookAt(_target, Vector3.Up);
+        FitShadowsToView();
         UpdateSky();
     }
 

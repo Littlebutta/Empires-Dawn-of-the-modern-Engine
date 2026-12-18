@@ -140,7 +140,7 @@ public partial class TerrainView
         if (_prospectGhost is null || !IsInstanceValid(_prospectGhost))
         {
             _prospectGhost = new Node3D { Name = "ProspectGhost", Scale = Vector3.One * _prospectGroup.Scale };
-            foreach ((MultiMesh instances, Transform3D local) in _prospectGroup.Parts)
+            foreach ((InstanceSet instances, Transform3D local) in _prospectGroup.Parts)
             {
                 if (instances.Mesh is not null)
                 {

@@ -96,7 +96,7 @@ public partial class TerrainView
         }
 
         GD.Print($"Levelled ground for a building at {centre} to {level:0.00} over {count} points ({right - left:0.0} by {bottom - top:0.0} tiles)");
-        _ground.Mesh = BuildMesh(_terrain, _layerOfId, out _, out _);
+        SetGroundMesh(BuildMesh(_terrain, _layerOfId, out _, out _));
     }
 
     /// <summary>How far to move a model, in tiles, so the middle of its outline sits on its position.</summary>

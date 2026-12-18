@@ -61,7 +61,7 @@ public partial class TerrainView
         float height = TryGroundBox(unit, out _, out Vector3 top) ? Math.Max(0.2f, top.Y) : 0.5f;
         float sunk = height * 1.05f * (1f - (rise / 1000f));
         var shown = new Transform3D(placement.Basis, placement.Origin - new Vector3(0f, sunk, 0f));
-        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        foreach ((InstanceSet instances, Transform3D local) in unit.Group.Parts)
         {
             if (unit.Index < instances.InstanceCount)
             {

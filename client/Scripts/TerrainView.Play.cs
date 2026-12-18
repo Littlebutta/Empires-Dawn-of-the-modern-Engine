@@ -69,7 +69,7 @@ public partial class TerrainView
     private sealed record PlacedGroup(
         SceneryModel Model,
         List<ScenarioObject> Items,
-        List<(MultiMesh Instances, Transform3D Local)> Parts,
+        List<(InstanceSet Instances, Transform3D Local)> Parts,
         float Scale,
         Color TeamColor)
     {
@@ -877,7 +877,7 @@ public partial class TerrainView
 
             ScenarioObject item = unit.Group.Items[unit.Index];
             Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
-            foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+            foreach ((InstanceSet instances, Transform3D local) in unit.Group.Parts)
             {
                 instances.SetInstanceTransform(unit.Index, placement * local);
             }
@@ -896,7 +896,7 @@ public partial class TerrainView
                 (PlacedGroup group, int index) = _nodeObjects[node];
                 ScenarioObject item = group.Items[index];
                 shown = Placement(group.Scale, item.X, item.Y, item.IsUnit ? Math.Max(item.Z, 0f) : item.Z, item.Angle);
-                foreach ((MultiMesh instances, Transform3D local) in group.Parts)
+                foreach ((InstanceSet instances, Transform3D local) in group.Parts)
                 {
                     instances.SetInstanceTransform(index, shown * local);
                 }
@@ -1116,7 +1116,7 @@ public partial class TerrainView
                     LayLeftover(group.Items[index].TypeId, new Vector2(spot.X.ToFloat(), spot.Y.ToFloat()), group.Items[index].Angle);
                 }
 
-                foreach ((MultiMesh instances, _) in group.Parts)
+                foreach ((InstanceSet instances, _) in group.Parts)
                 {
                     instances.SetInstanceTransform(index, hidden);
                 }
@@ -1147,7 +1147,7 @@ public partial class TerrainView
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
             Roughness = 1f,
         };
-        foreach ((MultiMesh instances, _) in group.Parts)
+        foreach ((InstanceSet instances, _) in group.Parts)
         {
             if (instances.Mesh is null || index >= instances.InstanceCount)
             {
@@ -1559,7 +1559,7 @@ public partial class TerrainView
                 continue;
             }
 
-            foreach ((MultiMesh instances, _) in unit.Group.Parts)
+            foreach ((InstanceSet instances, _) in unit.Group.Parts)
             {
                 instances.SetInstanceTransform(unit.Index, hidden);
             }
@@ -2446,7 +2446,7 @@ void fragment() {
         bool any = false;
         Aabb box = default;
         var size = Basis.Identity.Scaled(Vector3.One * group.Scale);
-        foreach ((MultiMesh instances, Transform3D local) in group.Parts)
+        foreach ((InstanceSet instances, Transform3D local) in group.Parts)
         {
             if (instances.Mesh is null)
             {

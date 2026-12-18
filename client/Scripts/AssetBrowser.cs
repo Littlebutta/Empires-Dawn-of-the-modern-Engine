@@ -146,6 +146,19 @@ public partial class AssetBrowser : Control
         StartNetworking();
     }
 
+    /// <summary>One line of the renderer's counts for the last frame, for performance checks.</summary>
+    private static string RenderStats(int frame)
+    {
+        ulong objects = RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalObjectsInFrame);
+        ulong triangles = RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalPrimitivesInFrame);
+        ulong draws = RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame);
+        ulong video = RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.VideoMemUsed);
+        double fps = Engine.GetFramesPerSecond();
+        double process = Performance.GetMonitor(Performance.Monitor.TimeProcess) * 1000.0;
+        return $"Render frame {frame}: {objects:N0} objects, {triangles:N0} triangles, {draws:N0} draw calls, " +
+            $"{video / (1024 * 1024):N0} MB video, {fps:0} fps, process {process:0.0} ms";
+    }
+
     public override void _Process(double delta)
     {
         // Presentation only: the music follows how much fighting the match shows.
@@ -1684,6 +1697,8 @@ public partial class AssetBrowser : Control
         string[] blast = (GetArgument("--hd-blast=") ?? string.Empty).Split(',');
         string[] effectTest = (GetArgument("--play-effect=") ?? string.Empty).Split(',');
         int burstEvery = int.TryParse(GetArgument("--burst-every="), out int every) ? every : 0;
+        // "--render-stats=N" prints what the renderer drew every N frames (objects, triangles, draw calls).
+        int statsEvery = int.TryParse(GetArgument("--render-stats="), out int statsGap) ? statsGap : 0;
         // "--hd-toggle-at=frame[,frame...]" presses F2 at those frames and reports the longest frame after each.
         var toggleAt = new HashSet<int>();
         foreach (string part in (GetArgument("--hd-toggle-at=") ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -1740,6 +1755,11 @@ public partial class AssetBrowser : Control
             }
 
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (statsEvery > 0 && i > 0 && i % statsEvery == 0)
+            {
+                GD.Print(RenderStats(i));
+            }
+
             if (screenshot is not null && burstEvery > 0 && i > 0 && i % burstEvery == 0)
             {
                 // A row of pictures while the check runs (shots in flight, blasts as they grow and fade).

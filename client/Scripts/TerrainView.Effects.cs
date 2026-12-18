@@ -108,6 +108,9 @@ public partial class TerrainView
         /// <summary>When set, only the root's child of this name is sent out each time (a storm's rain without its rainbow).</summary>
         public string? Part { get; init; }
 
+        /// <summary>When set, children of this name are left out (a storm's rain without the splashes on the ground).</summary>
+        public string? Skip { get; init; }
+
         public Vector3 At { get; set; }
 
         public Basis Facing { get; set; }
@@ -178,7 +181,7 @@ public partial class TerrainView
         root.Children.Find(child => string.Equals(child.Name, part, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Starts an effect that plays again each time its root has run its course; returns a handle for <see cref="StopEffectLoop"/>, 0 when there is no such effect.</summary>
-    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale, bool silent = false, string? part = null)
+    private int StartEffectLoop(string name, Vector3 at, Basis facing, float scale, bool silent = false, string? part = null, string? skip = null)
     {
         EffectDefinition? effect = EffectFile(name);
         if (effect?.Root is null || (part is not null && PartOf(effect.Root, part) is null))
@@ -202,7 +205,7 @@ public partial class TerrainView
 
         int handle = _nextEffectLoop++;
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
-        _effectLoops[handle] = new EffectLoop { Name = name, Part = part, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent, Still = still };
+        _effectLoops[handle] = new EffectLoop { Name = name, Part = part, At = at, Facing = facing.Orthonormalized(), Scale = scale, Every = every, Next = _effectClock, Silent = silent, Still = still, Skip = skip };
         return handle;
     }
 
@@ -534,10 +537,16 @@ public partial class TerrainView
     private void Burst(EffectCopy copy)
     {
         EffectNode node = copy.Node;
+        string? skip = copy.Loop > 0 && _effectLoops.TryGetValue(copy.Loop, out EffectLoop? loop) ? loop.Skip : null;
         for (int n = 0; n < node.Count; n++)
         {
             foreach (EffectNode child in node.Children)
             {
+                if (skip is not null && string.Equals(child.Name, skip, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 // A cone turns each child a random way (all round the emitter's up, and tipped from
                 // it by up to the cone), so its own move and the speed it is sent with point that way.
                 Basis frame = copy.Frame;

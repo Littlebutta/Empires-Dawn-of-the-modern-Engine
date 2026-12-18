@@ -357,7 +357,7 @@ vec3 fog_haze(vec2 fog, vec3 world) {
 
         ScenarioObject item = unit.Group.Items[unit.Index];
         Transform3D placement = Placement(unit.Group.Scale, item.X, item.Y, Math.Max(item.Z, 0f), item.Angle);
-        foreach ((MultiMesh instances, Transform3D local) in unit.Group.Parts)
+        foreach ((InstanceSet instances, Transform3D local) in unit.Group.Parts)
         {
             if (unit.Index < instances.InstanceCount)
             {

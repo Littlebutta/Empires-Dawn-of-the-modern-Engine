@@ -242,7 +242,7 @@ public partial class TerrainView
         }
 
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
-        foreach ((MultiMesh instances, _) in unit.Group.Parts)
+        foreach ((InstanceSet instances, _) in unit.Group.Parts)
         {
             instances.SetInstanceTransform(unit.Index, hidden);
         }
