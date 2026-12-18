@@ -142,7 +142,7 @@ public sealed partial class SimWorld
         OnCloakedFired(unit);
         WeaponInfo weapon = GetWeapon(_typeId[unit])!.Value;
         Fix64 blast = weapon.BlastRadius;
-        int flight = Math.Max(1, (gap / _projectileSpeed[unit]).FloorToInt() + 1);
+        int flight = ShotFlightTicks(unit, gap, new FixVector2(_x[unit], _y[unit]), at);
         int shotDamage = AttackOf(unit);
         if (IsBombarding(unit))
         {

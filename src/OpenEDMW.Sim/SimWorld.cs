@@ -1872,7 +1872,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        int flight = Math.Max(1, (Fix64.Max(Fix64.Zero, gap) / _projectileSpeed[unit]).FloorToInt() + 1);
+        int flight = ShotFlightTicks(unit, gap, new FixVector2(_x[unit], _y[unit]), new FixVector2(_x[target], _y[target]));
         int shotDamage = AttackOf(unit) + SpecialShotBonus(unit, target);
         if (IsBombarding(unit))
         {

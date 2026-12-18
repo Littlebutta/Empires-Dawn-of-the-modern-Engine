@@ -13,10 +13,40 @@ namespace OpenEDMW.Client;
 public partial class TerrainView
 {
     /// <summary>
-    /// How fast shots fly: the object table's speed of the shot times this, in tiles per second
-    /// (an arrow, 2.5, flies 12.5 tiles a second). The factor is my guess.
+    /// How fast missiles and torpedoes (shot kinds 12 and 20) fly: the object table's speed of the
+    /// shot times this, in tiles per second. Their flight code (EEUCMissile) is not decoded, so the
+    /// factor is a guess. Arcing shots and bombs do not use it.
     /// </summary>
     private const float ProjectileSpeedScale = 5f;
+
+    /// <summary>Object kind (+292) of shots thrown in an arc: arrows, cannon balls, shells.</summary>
+    private const int ArcingShotKind = 9;
+
+    /// <summary>Object kind (+292) of bombs and charges, which fly at their own table speed.</summary>
+    private const int BombShotKind = 11;
+
+    /// <summary>
+    /// The object a unit type fires, or 0. A cannon with no shot of its own in the tables (tanks,
+    /// field guns) fires a shell that flies. Every unit that has a shot in the tables fires it,
+    /// however short its reach: bombs fall from bombers right over their target, axes and flames fly
+    /// two tiles. Citizens are the exception: the table names an arrow for them, but they fight with
+    /// their tools.
+    /// </summary>
+    private int ShotObjectFor(SceneryModel model)
+    {
+        int projectile = model.ProjectileId > 0 ? model.ProjectileId : IsCannon(model) ? ShellFor(model) : 0;
+        return projectile > 0 && (model.AttackRange > 2.5f || model.Flies || model.FamilyId != CitizenFamily) ? projectile : 0;
+    }
+
+    /// <summary>Tells the simulation when a unit type's shot is thrown in an arc, and how hard it falls.</summary>
+    private void DefineShotArc(SimWorld world, int typeId, SceneryModel model)
+    {
+        int projectile = ShotObjectFor(model);
+        if (projectile > 0 && _resolveScenery?.Invoke(projectile) is { ObjectKind: ArcingShotKind } shot && float.IsFinite(shot.Acceleration))
+        {
+            world.DefineArcingShot(typeId, Fix64.FromFloatData(shot.Acceleration));
+        }
+    }
 
     /// <summary>Share of the attack animation that passes before the blow lands or the shot leaves (my guess).</summary>
     private const float WindupShare = 0.6f;
@@ -97,17 +127,17 @@ public partial class TerrainView
 
         Fix64 shotSpeed = Fix64.Zero;
         int shotType = 0;
-        // A cannon with no shot of its own in the tables (tanks, field guns) fires a shell that flies.
-        int projectile = model.ProjectileId > 0 ? model.ProjectileId : IsCannon(model) ? ShellFor(model) : 0;
-        // Every unit that has a shot in the tables fires it, however short its reach: bombs fall from
-        // bombers right over their target, axes and flames fly two tiles. Citizens are the exception:
-        // the table names an arrow for them, but they fight with their tools.
-        if (projectile > 0 && (model.AttackRange > 2.5f || model.Flies || model.FamilyId != CitizenFamily))
+        int projectile = ShotObjectFor(model);
+        if (projectile > 0)
         {
             float tilesPerSecond = 10f;
             if (_resolveScenery?.Invoke(projectile) is { Speed: > 0.01f } shot && float.IsFinite(shot.Speed))
             {
-                tilesPerSecond = shot.Speed * ProjectileSpeedScale;
+                // A bomb (kind 11) falls at its own table speed (0x729afe returns +0xfc for kind 11).
+                // An arcing shot (kind 9) gets its time in the air from SimWorld.DefineArcingShot;
+                // this speed then only marks the unit as a shooter. Missiles and torpedoes (kinds
+                // 12 and 20) move by their own code, which is not decoded: their factor is a guess.
+                tilesPerSecond = shot.ObjectKind == BombShotKind ? shot.Speed : shot.Speed * ProjectileSpeedScale;
             }
 
             shotSpeed = Fix64.FromFloatData(tilesPerSecond / SimWorld.TicksPerSecond);
