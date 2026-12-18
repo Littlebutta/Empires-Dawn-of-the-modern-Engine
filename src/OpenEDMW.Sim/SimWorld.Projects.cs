@@ -98,7 +98,7 @@ public sealed partial class SimWorld
         _treeReach = Fix64.Max(MeleeReach, reach);
     }
 
-    /// <summary>True while a unit takes almost no damage (Heroism).</summary>
+    /// <summary>True while a unit takes half damage (Heroism: the original's Fanaticism, dbcalamity rows 34/82).</summary>
     public bool IsHeroic(int unitId) => Until(_heroUntil, unitId) > Tick;
 
     /// <summary>True while a player sees every enemy unit through the fog.</summary>
@@ -152,29 +152,35 @@ public sealed partial class SimWorld
     /// <summary>A unit makes others take more or less damage, or less, while a project or power is on it.</summary>
     private int DamageTaken(int unit, int amount)
     {
+        // In the exe's order (FUN_006f4043): the strongest morale zone first (FUN_0078aee7),
+        // then FUN_006b8e64 on what is left: Encouragement takes floor(x * 0.1 + 0.5) off and
+        // Battlecry adds floor(x * 0.6 + 0.5), both of the same blow, and Fanaticism halves the
+        // result (floor(x * 0.5 + 0.5), 0.5 from dbcivpowers row 68 "Fanaticism" +0x24).
+        int blow = MoraleDamageTaken(unit, amount);
+        int taken = AbilityDamageTaken(unit, blow);
         if (IsVulnerable(unit))
         {
-            amount = amount * 3 / 2;
-        }
-
-        if (IsTough(unit))
-        {
-            amount /= 2;
+            taken += ((blow * 6) + 5) / 10;
         }
 
         if (IsHeroic(unit))
         {
-            amount /= 10;
+            taken = (taken + 1) / 2;
         }
 
-        return MoraleDamageTaken(unit, AbilityDamageTaken(unit, amount));
+        if (IsTough(unit))
+        {
+            taken /= 2;
+        }
+
+        return taken;
     }
 
     /// <summary>A unit's blow, doubled while it rages.</summary>
     private int AttackOf(int unit) => SpecialAttack(unit, AbilityAttack(unit, IsRaging(unit) ? _attackDamage[unit] * 2 : _attackDamage[unit]));
 
     /// <summary>A unit's step this tick, a little shorter while it rages.</summary>
-    private Fix64 StepOf(int unit) => GroupPace(unit, HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(9, 10) : _speedPerTick[unit])));
+    private Fix64 StepOf(int unit) => GroupPace(unit, HerdStep(unit, PowerStep(unit, IsRaging(unit) ? _speedPerTick[unit] * Fix64.FromRatio(3, 4) : _speedPerTick[unit])));
 
     private void UseProject(PlayerCommand command)
     {

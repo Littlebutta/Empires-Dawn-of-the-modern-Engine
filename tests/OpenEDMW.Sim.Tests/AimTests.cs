@@ -20,6 +20,30 @@ public class AimTests
     }
 
     [Fact]
+    public void In_an_Action_game_a_turret_swings_eight_times_faster()
+    {
+        SimWorld world = OpenWorld();
+        world.ApplyRules(new MatchRules(Variant: GameVariant.Action), 3);
+        world.DefineAimingGun(Tank, radiansPerSecond: 1f, toleranceRadians: 0.05f);
+        int aiming = world.SpawnUnit(1, Tank, NavGrid.CellCenter(20, 10), Fix64.Zero, TankGun);
+        int target = world.SpawnUnit(2, Rifleman, NavGrid.CellCenter(16, 10), Fix64.Zero, Rifle);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { aiming }, default, target));
+
+        int firstShot = -1;
+        for (int tick = 0; tick < 10 * SimWorld.TicksPerSecond && firstShot < 0; tick++)
+        {
+            world.Step();
+            if (world.GetLastAttackTick(aiming) >= 0)
+            {
+                firstShot = world.Tick;
+            }
+        }
+
+        // The quarter turn that takes about a second and a half in Empire Builder takes a fifth of a second.
+        Assert.True(firstShot >= 1 && firstShot <= 8, $"fired at tick {firstShot}");
+    }
+
+    [Fact]
     public void A_tank_fires_only_once_its_turret_has_swung_onto_the_target()
     {
         // The tank faces +Y as it starts; the target stands off to its -X side, a quarter turn away.

@@ -410,7 +410,7 @@ public enum ProjectKind
     /// <summary>The chosen resource holds more (Specialized Tools).</summary>
     SpecializedTools = 14,
 
-    /// <summary>The player's units around the chosen place hit twice as hard and walk a little slower for a while (Death before Dishonour).</summary>
+    /// <summary>The player's units around the chosen place hit twice as hard and walk at three quarters speed for a while (Rage of Fury).</summary>
     Rage = 15,
 
     /// <summary>A storm at the chosen place hurts enemy land units for a while (Typhoon).</summary>
@@ -437,7 +437,7 @@ public enum ProjectKind
     /// <summary>Every aircraft of the player is refuelled and every gun reloaded at once (Rearm).</summary>
     Resupply = 23,
 
-    /// <summary>The player's units around the chosen place take almost no damage for a while (Heroism).</summary>
+    /// <summary>The player's units around the chosen place take half damage for a while (Heroism, the original's Fanaticism).</summary>
     Heroism = 24,
 
     /// <summary>A thick wood grows at the chosen place (New Forest).</summary>
@@ -806,10 +806,11 @@ public readonly record struct Projectile(int Shooter, int Target, int Type, FixV
 /// <param name="WeaponClass">Column of the family damage table the object's attacks use; -1 for none.</param>
 /// <param name="BlastRadius">Radius of the blast its shots make, in tiles; zero for none.</param>
 /// <param name="BlastEdgePercent">Share of the damage dealt at the rim of the blast, in percent.</param>
-/// <param name="ShotsPerAttack">Bombs an aircraft drops on one pass (1 for everything else).</param>
+/// <param name="ShotsPerAttack">Bombs an aircraft carries (1 for everything else).</param>
 /// <param name="Bomber">True for aircraft that drop bombs on what lies below them.</param>
 /// <param name="MultipleRuns">True for a bomber that can make several bombing passes before it must go home to re-arm (the B-17).</param>
 /// <param name="MinimumRange">Closest a target may be for the weapon to fire at it, in tiles (siege guns and artillery); zero for none.</param>
+/// <param name="BombsPerPass">Bombs a bomber drops on one pass (dbobjects +496); zero to drop all it carries.</param>
 public readonly record struct WeaponInfo(
     int Family,
     int WeaponClass,
@@ -818,7 +819,8 @@ public readonly record struct WeaponInfo(
     int ShotsPerAttack = 1,
     bool Bomber = false,
     bool MultipleRuns = false,
-    Fix64 MinimumRange = default);
+    Fix64 MinimumRange = default,
+    int BombsPerPass = 0);
 
 /// <summary>
 /// One order from a player. Human players, AI players and the network all hand the simulation

@@ -1863,7 +1863,7 @@ public sealed partial class SimWorld
             else
             {
                 int before = _hitPoints[target];
-                Damage(target, FinishesOff(unit, target) ? _hitPoints[target] * 20 : Scaled(blow, DamagePercent(unit, target)));
+                Damage(target, FinishesOff(unit, target) ? _hitPoints[target] * 20 : StruckBy(target, blow, DamagePercent(unit, target)));
                 AfterSpecialBlow(unit, target, before);
             }
 
@@ -1872,7 +1872,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        int flight = Math.Max(1, (Fix64.Max(Fix64.Zero, gap) / _projectileSpeed[unit]).FloorToInt() + 1);
+        int flight = ShotFlightTicks(unit, gap, new FixVector2(_x[unit], _y[unit]), new FixVector2(_x[target], _y[target]));
         int shotDamage = AttackOf(unit) + SpecialShotBonus(unit, target);
         if (IsBombarding(unit))
         {
@@ -1933,7 +1933,9 @@ public sealed partial class SimWorld
                 else if (_alive[shot.Target] && !Misses(shot))
                 {
                     _hitter = shot.Shooter;
-                    Damage(shot.Target, Scaled(shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)));
+                    _strikeFrom = shot.From;
+                    Damage(shot.Target, StruckBy(shot.Target, shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)));
+                    _strikeFrom = null;
                     _hitter = -1;
                     AfterSpecialShot(shot, shot.Damage);
                 }
@@ -2013,6 +2015,8 @@ public sealed partial class SimWorld
 
     private void Damage(int unit, int amount)
     {
+        bool armourCounted = _armourCounted;
+        _armourCounted = false;
         if (_landedAt.ContainsKey(unit))
         {
             // Aircraft in a hangar cannot be hurt; they die only with it.
@@ -2021,7 +2025,11 @@ public sealed partial class SimWorld
 
         if (_hitter >= 0 && _hitter < _typeId.Count)
         {
-            amount = AfterArmour(_typeId[_hitter], _typeId[unit], amount);
+            if (!armourCounted)
+            {
+                amount = AfterArmour(_typeId[_hitter], _typeId[unit], amount);
+            }
+
             if (_coverPercent.Count > 0 && amount > 0 && _coverPercent.TryGetValue(_typeId[unit], out int cover) && _projectileSpeed[_hitter] > Fix64.Zero)
             {
                 // Dug in or behind a pavise: shots from afar lose part of their force.
@@ -3227,7 +3235,13 @@ public sealed partial class SimWorld
                 return;
             }
 
-            remaining = PaceStep(unit, remaining, toward);
+            remaining = PaceStep(unit, remaining);
+        }
+        else if (_missileTargets.ContainsKey(unit))
+        {
+            // A V-1 or V-2 leaves the base at rest and speeds up by its table acceleration
+            // (0x5c0b6d: v = min(top, v + accel x dt)).
+            remaining = PaceStep(unit, remaining);
         }
         while (remaining > Fix64.Zero && _waypointIndex[unit] < waypoints.Count)
         {

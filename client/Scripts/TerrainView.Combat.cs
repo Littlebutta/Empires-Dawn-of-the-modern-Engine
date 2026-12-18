@@ -13,10 +13,58 @@ namespace OpenEDMW.Client;
 public partial class TerrainView
 {
     /// <summary>
-    /// How fast shots fly: the object table's speed of the shot times this, in tiles per second
-    /// (an arrow, 2.5, flies 12.5 tiles a second). The factor is my guess.
+    /// How fast ability shots fly: the object table's speed of the shot times this, in tiles per
+    /// second. Not proven: a guess. Arcing shots, rockets, torpedoes and bombs do not use it for
+    /// their time in the air.
     /// </summary>
     private const float ProjectileSpeedScale = 5f;
+
+    /// <summary>Object kind (+292) of shots thrown in an arc: arrows, cannon balls, shells.</summary>
+    private const int ArcingShotKind = 9;
+
+    /// <summary>Object kind (+292) of bombs and charges, which fly at their own table speed.</summary>
+    private const int BombShotKind = 11;
+
+    /// <summary>
+    /// The object a unit type fires, or 0. A cannon with no shot of its own in the tables (tanks,
+    /// field guns) fires a shell that flies. Every unit that has a shot in the tables fires it,
+    /// however short its reach: bombs fall from bombers right over their target, axes and flames fly
+    /// two tiles. Citizens are the exception: the table names an arrow for them, but they fight with
+    /// their tools.
+    /// </summary>
+    private int ShotObjectFor(SceneryModel model)
+    {
+        int projectile = model.ProjectileId > 0 ? model.ProjectileId : IsCannon(model) ? ShellFor(model) : 0;
+        return projectile > 0 && (model.AttackRange > 2.5f || model.Flies || model.FamilyId != CitizenFamily) ? projectile : 0;
+    }
+
+    /// <summary>Object kind (+292) of rockets: missiles, Katyusha rockets, Panzerfausts, tracers.</summary>
+    private const int RocketShotKind = 12;
+
+    /// <summary>
+    /// Object kind (+292) of the torpedo. The class table (0x708a15, case 20 -> 0x710852) gives it
+    /// the same flight model as rockets (EEPMMissile, global 0x9a01ac).
+    /// </summary>
+    private const int TorpedoShotKind = 20;
+
+    /// <summary>Tells the simulation how a unit type's shot flies: thrown in an arc, or a rocket that speeds up.</summary>
+    private void DefineShotArc(SimWorld world, int typeId, SceneryModel model)
+    {
+        int projectile = ShotObjectFor(model);
+        if (projectile <= 0 || _resolveScenery?.Invoke(projectile) is not { } shot || !float.IsFinite(shot.Acceleration) || !float.IsFinite(shot.Speed))
+        {
+            return;
+        }
+
+        if (shot.ObjectKind == ArcingShotKind)
+        {
+            world.DefineArcingShot(typeId, Fix64.FromFloatData(shot.Acceleration));
+        }
+        else if (shot.ObjectKind is RocketShotKind or TorpedoShotKind)
+        {
+            world.DefineRocketShot(typeId, Fix64.FromFloatData(shot.Speed), Fix64.FromFloatData(shot.Acceleration));
+        }
+    }
 
     /// <summary>Share of the attack animation that passes before the blow lands or the shot leaves (my guess).</summary>
     private const float WindupShare = 0.6f;
@@ -97,17 +145,17 @@ public partial class TerrainView
 
         Fix64 shotSpeed = Fix64.Zero;
         int shotType = 0;
-        // A cannon with no shot of its own in the tables (tanks, field guns) fires a shell that flies.
-        int projectile = model.ProjectileId > 0 ? model.ProjectileId : IsCannon(model) ? ShellFor(model) : 0;
-        // Every unit that has a shot in the tables fires it, however short its reach: bombs fall from
-        // bombers right over their target, axes and flames fly two tiles. Citizens are the exception:
-        // the table names an arrow for them, but they fight with their tools.
-        if (projectile > 0 && (model.AttackRange > 2.5f || model.Flies || model.FamilyId != CitizenFamily))
+        int projectile = ShotObjectFor(model);
+        if (projectile > 0)
         {
             float tilesPerSecond = 10f;
             if (_resolveScenery?.Invoke(projectile) is { Speed: > 0.01f } shot && float.IsFinite(shot.Speed))
             {
-                tilesPerSecond = shot.Speed * ProjectileSpeedScale;
+                // A bomb (kind 11) falls at its own table speed (0x729afe returns +0xfc for kind 11).
+                // Arcing shots (kind 9), rockets (kind 12) and torpedoes (kind 20) get their time in
+                // the air from SimWorld.DefineArcingShot / DefineRocketShot; this speed then only
+                // marks the unit as a shooter.
+                tilesPerSecond = shot.ObjectKind == BombShotKind ? shot.Speed : shot.Speed * ProjectileSpeedScale;
             }
 
             shotSpeed = Fix64.FromFloatData(tilesPerSecond / SimWorld.TicksPerSecond);

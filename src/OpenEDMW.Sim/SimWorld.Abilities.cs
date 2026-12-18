@@ -854,7 +854,9 @@ public sealed partial class SimWorld
         else if (aimed && shot.Damage > 0)
         {
             _hitter = shot.Shooter;
-            Damage(shot.Target, shot.WeaponClass >= 0 ? Scaled(shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)) : shot.Damage);
+            _strikeFrom = shot.From;
+            Damage(shot.Target, shot.WeaponClass >= 0 ? StruckBy(shot.Target, shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)) : shot.Damage);
+            _strikeFrom = null;
             _hitter = -1;
         }
 
@@ -1158,7 +1160,7 @@ public sealed partial class SimWorld
 
     /// <summary>The damage a unit takes under a boost.</summary>
     private int AbilityDamageTaken(int unit, int amount) =>
-        _boosts.Count > 0 && _boosts.TryGetValue(unit, out Boost boost) && boost.Until > Tick && boost.Taken != 100 ? amount * boost.Taken / 100 : amount;
+        _boosts.Count > 0 && _boosts.TryGetValue(unit, out Boost boost) && boost.Until > Tick && boost.Taken != 100 ? amount - (((amount * (100 - boost.Taken)) + 50) / 100) : amount;
 
     /// <summary>Extra ticks of rest that pass this tick for a unit that strikes faster under a boost.</summary>
     private int AbilityHaste(int unit)
@@ -1210,7 +1212,7 @@ public sealed partial class SimWorld
             if (other != unit && other != target && _owner[other] != NeutralPlayer && !AreAllies(_owner[other], owner)
                 && !_buildingTypes.ContainsKey(_typeId[other]) && !IsFlying(other) && !_landedAt.ContainsKey(other))
             {
-                Damage(other, Scaled(blow, DamagePercent(unit, other)));
+                Damage(other, StruckBy(other, blow, DamagePercent(unit, other)));
             }
         }
     }

@@ -18,8 +18,13 @@ public sealed partial class SimWorld
     public Fix64 GetMissileBlastRadius(int typeId) =>
         GetWeapon(typeId) is { } weapon && weapon.BlastRadius > Fix64.Zero ? weapon.BlastRadius : MissileBlastRadius;
 
-    /// <summary>Speed of a missile, as many times the table's speed as planes fly faster than walkers (my guess).</summary>
-    private static readonly Fix64 MissileSpeedFactor = Fix64.FromInt(3);
+    /// <summary>
+    /// Top speed of a missile: the table's speed, with no factor. Proven from Empires_DMW.exe: the
+    /// V-1 and V-2 (family 55, EEPMMissile slot 7 = 0x5c022c) fly by 0x5c0b6d, which caps the speed
+    /// at the unit's top speed 0x6b6b80 (table speed x factors that start at 1) and adds the
+    /// acceleration each step. A unit starts at speed 0 (0x6b754a).
+    /// </summary>
+    private static readonly Fix64 MissileSpeedFactor = Fix64.One;
 
     private readonly SortedSet<int> _missileTypes = new();
     private readonly SortedSet<int> _missileBaseTypes = new();

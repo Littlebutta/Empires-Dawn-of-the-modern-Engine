@@ -31,12 +31,14 @@ public partial class TerrainView
     private const int StartingGold = 200;
 
     /// <summary>
-    /// Tiles per second for one unit of the object table's speed. Set by eye with Devin: the walk
-    /// cycles alone suggest about 1 (a unit's stride over one loop covers 0.8 to 0.95 of its table
-    /// speed), which looked too slow; 4 and then 3 looked too fast. The walk cycle speeds up to keep
-    /// the feet on the ground (<see cref="WalkRate"/>).
+    /// Tiles per second for one unit of the object table's speed: 1, read from the original program.
+    /// EEUnitClass (0x6fda92) copies the dbobjects speed (+148) unchanged into the unit class (+0xfc);
+    /// 0x71216d copies that into the unit's live max velocity; 0x6b6b80 multiplies it only by
+    /// factors that start at 1.0; the physics step (0x5c3645) moves velocity x dt, with dt = 1/15 s of
+    /// game time (0x5b09d6, 0x5c64f8), and positions count in tiles. At Normal game speed (0x5c649f:
+    /// 100%) game time is real time. The walk cycles agree: one loop covers 0.8 to 0.95 of the speed.
     /// </summary>
-    private const float SpeedScale = 2.2f;
+    private const float SpeedScale = 1f;
     private const float WaterLine = -0.15f;
 
     /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
@@ -791,6 +793,17 @@ public partial class TerrainView
             _world.SetRoughGrid(GroundPass.Cliffs | GroundPass.Forests, new NavGrid(size, size, withBoth, groundSpeed));
         }
 
+        // The ground's height at every grid point, for the height bonus in fights.
+        var heights = new Fix64[size * size];
+        for (int row = 0; row < size; row++)
+        {
+            for (int column = 0; column < size; column++)
+            {
+                heights[(row * size) + column] = Fix64.FromFloatData(terrain.GetHeight(column, row));
+            }
+        }
+
+        _world.SetGroundHeights(size, heights);
         DefineCombat(_world);
         _nodeObjects.Clear();
         _nodeShown.Clear();

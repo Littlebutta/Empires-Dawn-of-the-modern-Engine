@@ -159,6 +159,9 @@ public sealed record SceneryModel(
     /// <inheritdoc cref="PowerMax"/>
     public float PowerRecharge { get; init; }
 
+    /// <summary>The table's object kind (dbobjects +292): 5 ground units, 6 citizens, 2 buildings and so on.</summary>
+    public int ObjectKind { get; init; }
+
     /// <summary>From the table: acceleration, turning and gun traverse (radians a second); 0 where it gives none.</summary>
     public float Acceleration { get; init; }
 

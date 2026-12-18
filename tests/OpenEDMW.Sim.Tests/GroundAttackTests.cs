@@ -52,14 +52,15 @@ public class GroundAttackTests
         Assert.Equal(NavGrid.CellCenter(10, 10), world.GetPosition(cannon));
         Assert.NotNull(world.GetGroundTarget(cannon));
 
-        // Enemies that walk into the place are hit, the one at the edge for less; a friend is spared.
+        // Enemies that walk into the place are hit, the one at the edge as hard as the one in the middle
+        // (the original program has no weakening toward the rim); a friend is spared.
         int middle = world.SpawnUnit(2, Soldier, place, Fix64.Zero, Quiet);
         int edge = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(16, 12), Fix64.Zero, Quiet);
         int away = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(16, 16), Fix64.Zero, Quiet);
         int friend = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(17, 10), Fix64.Zero, Quiet);
         Run(world, 5 * Second);
         Assert.True(world.GetHitPoints(middle) <= 200, $"the one in the middle has {world.GetHitPoints(middle)}");
-        Assert.True(world.GetHitPoints(edge) > world.GetHitPoints(middle) && world.GetHitPoints(edge) < 400, $"middle {world.GetHitPoints(middle)}, edge {world.GetHitPoints(edge)}");
+        Assert.True(world.GetHitPoints(edge) < 400, $"middle {world.GetHitPoints(middle)}, edge {world.GetHitPoints(edge)}");
         Assert.Equal(400, world.GetHitPoints(away));
         Assert.Equal(400, world.GetHitPoints(friend));
 

@@ -107,8 +107,15 @@ public sealed record GameObject(
     /// <summary>+872: 0.25 on most weapons with a blast; read as the share of damage dealt at the blast's rim (a guess).</summary>
     public float BlastEdgeShare { get; init; }
 
-    /// <summary>+540: bombs a bomber drops on one pass (B-17 and Caproni 8, Heinkel 4, Lancaster 3, Katyusha 12 rockets).</summary>
+    /// <summary>+540: bombs a bomber carries (B-17 and Caproni 8, Heinkel 4, Lancaster 3, Katyusha 12 rockets); unit +0x584 in the program.</summary>
     public int ShotsPerAttack { get; init; }
+
+    /// <summary>
+    /// +496: bombs a bomber drops on one pass (B-17 4, Heinkel 4, Lancaster 3, Sikorsky 2, B-29 1).
+    /// EEUnitClass +0x2b8 (ctor 0x6fda92); "BombingLoadComplete" (0x6d4820) ends the stick when
+    /// this many have been dropped.
+    /// </summary>
+    public int BombsPerPass { get; init; }
 
     /// <summary>People this unit counts as toward the population limit (infantry 1, cavalry and tanks 2, the King Tiger 4).</summary>
     public int PopulationCost { get; init; } = 1;
@@ -180,6 +187,13 @@ public sealed record GameObject(
     /// <summary>+168: Power won back each second (0.25 to 1).</summary>
     public float PowerRecharge { get; init; }
 
+    /// <summary>
+    /// +292: the object kind the program sorts objects by (EEUnitClass +0x1a8): 1 resources, 2
+    /// buildings, 3 aircraft, 4 ships, 5 ground units and animals, 6 citizens, 9/11/12/20 shots,
+    /// bombs, missiles and the torpedo, and so on.
+    /// </summary>
+    public int ObjectKind { get; init; }
+
     /// <summary>+152: acceleration (infantry 2, cavalry 4, tanks 0.8, ships 0.3), in the units of the speed field per second.</summary>
     public float Acceleration { get; init; }
 
@@ -192,7 +206,10 @@ public sealed record GameObject(
     /// <summary>What kind of damage the unit deals: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile.</summary>
     public int DamageType { get; init; }
 
-    /// <summary>Armour against shock, arrow, pierce and gun damage.</summary>
+    /// <summary>
+    /// Armour against shock, arrow, pierce, gun, laser and missile damage (+200..+220). The original
+    /// program keeps six armour values per unit, one for each kind of damage; tanks and guns use the fifth.
+    /// </summary>
     public IReadOnlyList<int> Armour { get; init; } = Array.Empty<int>();
 
     /// <summary>+128: probably the shortest range it can fire at, in tiles (2 or 3 for siege guns and artillery).</summary>
@@ -221,6 +238,7 @@ public static class GameObjectTable
     private const int BlastRadiusOffset = 144;
     private const int BlastEdgeOffset = 872;
     private const int ShotsPerAttackOffset = 540;
+    private const int BombsPerPassOffset = 496;
     private const int PopulationCostOffset = 432;
     private const int RefillOffset = 536;
     private const int DamageTypeOffset = 192;
@@ -294,6 +312,7 @@ public static class GameObjectTable
                 BlastRadius = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastRadiusOffset..])),
                 BlastEdgeShare = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[BlastEdgeOffset..])),
                 ShotsPerAttack = BinaryPrimitives.ReadInt32LittleEndian(bytes[ShotsPerAttackOffset..]),
+                BombsPerPass = BinaryPrimitives.ReadInt32LittleEndian(bytes[BombsPerPassOffset..]),
                 PopulationCost = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[PopulationCostOffset..]), 1, 20),
                 RefillSeconds = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[RefillOffset..])),
                 Capacity = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[436..]), 0, 1000),
@@ -314,6 +333,7 @@ public static class GameObjectTable
                 PowerMax = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[916..]), 0, 100000),
                 PowerRecharge = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[168..])), 0f, 1000f),
                 Acceleration = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[152..])), 0f, 1000f),
+                ObjectKind = BinaryPrimitives.ReadInt32LittleEndian(bytes[292..]),
                 TurnRate = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[156..])), 0f, 1000f),
                 GunTraverse = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[164..])), 0f, 1000f),
                 DamageType = BinaryPrimitives.ReadInt32LittleEndian(bytes[DamageTypeOffset..]),
@@ -323,6 +343,8 @@ public static class GameObjectTable
                     BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 4)..]),
                     BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 8)..]),
                     BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 12)..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 16)..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 20)..]),
                 },
                 MinimumRange = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[MinimumRangeOffset..])),
             });
