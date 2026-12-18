@@ -113,12 +113,12 @@ public class WeaponTests
         int bomber = world.SpawnUnit(1, Bomber, NavGrid.CellCenter(10, 30), Fix64.FromRatio(11, 10), bombs);
         int house = world.SpawnUnit(2, House, NavGrid.CellCenter(25, 30), Fix64.Zero, Dummy(5000));
         world.SetRadius(house, Fix64.One);
-        int ownHouse = world.SpawnUnit(1, House, NavGrid.CellCenter(25, 31), Fix64.Zero, Dummy(5000));
+        int ownHouse = world.SpawnUnit(1, House, NavGrid.CellCenter(24, 31), Fix64.Zero, Dummy(5000));
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { bomber }, FixVector2.Zero, house));
 
         int dropped = 0;
         int seenTick = -1;
-        for (int i = 0; i < 30 * SimWorld.TicksPerSecond && !world.IsOutOfBombs(bomber); i++)
+        for (int i = 0; i < 60 * SimWorld.TicksPerSecond && !world.IsOutOfBombs(bomber); i++)
         {
             world.Step();
             foreach (Projectile shot in world.Projectiles)

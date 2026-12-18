@@ -39,16 +39,13 @@ public sealed partial class SimWorld
     /// <summary>Spare seconds of fuel kept for the way home.</summary>
     private const int FuelMarginTicks = 8 * TicksPerSecond;
 
-    /// <summary>How much faster planes fly than the tables' speed would move a ground unit (my guess; they felt sluggish).</summary>
-    private static readonly Fix64 PlaneSpeedFactor = Fix64.FromInt(2);
-
     /// <summary>
-    /// How much faster than its table speed an aircraft flies: planes twice, but the Korean
-    /// Falcon (a bird, 0.7 in the tables against a fighter's 1.2) at its own table speed, as in
-    /// the original (Devin: it "moves lightning quick").
+    /// How much faster than its table speed an aircraft flies: not at all. The original's airplane
+    /// physics (EEPMAirplane, 0x5b9ab3) caps a plane's speed at the same top speed as any unit
+    /// (0x6b6b80: the table speed times factors that start at 1), times a manoeuvre factor that
+    /// is always 1 (0x5b9f69). Kept as a method so every flying path reads one place.
     /// </summary>
-    private Fix64 AirSpeedFactor(int unit) =>
-        unit >= 0 && unit < _typeId.Count && _tirelessFlyers.Contains(_typeId[unit]) ? Fix64.One : PlaneSpeedFactor;
+    private Fix64 AirSpeedFactor(int unit) => Fix64.One;
 
     /// <summary>The tightest curve a plane flies, in tiles.</summary>
     public static readonly Fix64 TurnRadius = Fix64.FromRatio(5, 2);

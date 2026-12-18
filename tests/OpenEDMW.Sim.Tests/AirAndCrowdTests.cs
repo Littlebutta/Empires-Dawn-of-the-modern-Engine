@@ -113,7 +113,7 @@ public class AirAndCrowdTests
         Assert.False(world.IsStowed(homed));
         Assert.True(world.TryGetRunwayRoll(homed, out _, out bool landing));
         Assert.False(landing);
-        for (int tick = 0; tick < 8 * SimWorld.TicksPerSecond; tick++)
+        for (int tick = 0; tick < 16 * SimWorld.TicksPerSecond; tick++)
         {
             world.Step();
         }
@@ -126,7 +126,7 @@ public class AirAndCrowdTests
 
         // Sent off again, it flies there and circles over it.
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { homed }, NavGrid.CellCenter(15, 5)));
-        for (int tick = 0; tick < 6 * SimWorld.TicksPerSecond; tick++)
+        for (int tick = 0; tick < 9 * SimWorld.TicksPerSecond; tick++)
         {
             world.Step();
         }
@@ -183,7 +183,7 @@ public class AirAndCrowdTests
         world.Step();
         FixVector2 moved = world.GetPosition(plane) - start;
         Assert.True((moved.X * heading.X) + (moved.Y * heading.Y) > Fix64.Zero, "it still flew forward first");
-        for (int tick = 0; tick < 8 * SimWorld.TicksPerSecond; tick++)
+        for (int tick = 0; tick < 16 * SimWorld.TicksPerSecond; tick++)
         {
             world.Step();
             Assert.True(world.IsMoving(plane) || world.IsFlying(plane));
