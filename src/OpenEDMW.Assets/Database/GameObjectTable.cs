@@ -192,7 +192,10 @@ public sealed record GameObject(
     /// <summary>What kind of damage the unit deals: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile.</summary>
     public int DamageType { get; init; }
 
-    /// <summary>Armour against shock, arrow, pierce and gun damage.</summary>
+    /// <summary>
+    /// Armour against shock, arrow, pierce, gun, laser and missile damage (+200..+220). The original
+    /// program keeps six armour values per unit, one for each kind of damage; tanks and guns use the fifth.
+    /// </summary>
     public IReadOnlyList<int> Armour { get; init; } = Array.Empty<int>();
 
     /// <summary>+128: probably the shortest range it can fire at, in tiles (2 or 3 for siege guns and artillery).</summary>
@@ -323,6 +326,8 @@ public static class GameObjectTable
                     BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 4)..]),
                     BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 8)..]),
                     BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 12)..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 16)..]),
+                    BinaryPrimitives.ReadInt32LittleEndian(bytes[(ArmourOffset + 20)..]),
                 },
                 MinimumRange = Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[MinimumRangeOffset..])),
             });

@@ -79,7 +79,7 @@ public class WeaponTests
     }
 
     [Fact]
-    public void A_shot_with_a_blast_hurts_enemies_around_its_target_but_spares_its_own_side()
+    public void A_shot_with_a_blast_hurts_enemies_around_its_target_fully_but_spares_its_own_side()
     {
         SimWorld world = Open();
         var gun = new UnitStats(100, 100, Fix64.FromInt(8), Fix64.FromInt(10), 40, 0, Fix64.FromRatio(1, 2), 100);
@@ -95,8 +95,8 @@ public class WeaponTests
         }
 
         Assert.Equal(900, world.GetHitPoints(target));
-        int besideLost = 1000 - world.GetHitPoints(beside);
-        Assert.InRange(besideLost, 50, 99);
+        // The whole blow lands on everything inside the blast, as in the original program.
+        Assert.Equal(900, world.GetHitPoints(beside));
         Assert.Equal(1000, world.GetHitPoints(faraway));
         Assert.Equal(1000, world.GetHitPoints(friend));
     }

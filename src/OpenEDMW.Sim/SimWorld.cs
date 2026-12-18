@@ -1863,7 +1863,7 @@ public sealed partial class SimWorld
             else
             {
                 int before = _hitPoints[target];
-                Damage(target, FinishesOff(unit, target) ? _hitPoints[target] * 20 : Scaled(blow, DamagePercent(unit, target)));
+                Damage(target, FinishesOff(unit, target) ? _hitPoints[target] * 20 : StruckBy(target, blow, DamagePercent(unit, target)));
                 AfterSpecialBlow(unit, target, before);
             }
 
@@ -1933,7 +1933,7 @@ public sealed partial class SimWorld
                 else if (_alive[shot.Target] && !Misses(shot))
                 {
                     _hitter = shot.Shooter;
-                    Damage(shot.Target, Scaled(shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)));
+                    Damage(shot.Target, StruckBy(shot.Target, shot.Damage, PercentAgainst(shot.WeaponClass, shot.Target)));
                     _hitter = -1;
                     AfterSpecialShot(shot, shot.Damage);
                 }
@@ -2013,6 +2013,8 @@ public sealed partial class SimWorld
 
     private void Damage(int unit, int amount)
     {
+        bool armourCounted = _armourCounted;
+        _armourCounted = false;
         if (_landedAt.ContainsKey(unit))
         {
             // Aircraft in a hangar cannot be hurt; they die only with it.
@@ -2021,7 +2023,11 @@ public sealed partial class SimWorld
 
         if (_hitter >= 0 && _hitter < _typeId.Count)
         {
-            amount = AfterArmour(_typeId[_hitter], _typeId[unit], amount);
+            if (!armourCounted)
+            {
+                amount = AfterArmour(_typeId[_hitter], _typeId[unit], amount);
+            }
+
             if (_coverPercent.Count > 0 && amount > 0 && _coverPercent.TryGetValue(_typeId[unit], out int cover) && _projectileSpeed[_hitter] > Fix64.Zero)
             {
                 // Dug in or behind a pavise: shots from afar lose part of their force.
