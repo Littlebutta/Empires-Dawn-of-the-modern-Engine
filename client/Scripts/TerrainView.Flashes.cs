@@ -226,6 +226,7 @@ public partial class TerrainView
                 BlendMode = BaseMaterial3D.BlendModeEnum.Add,
                 NoDepthTest = false,
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+                TextureRepeat = false,
             };
             var node = new MeshInstance3D { Mesh = new QuadMesh { Size = Vector2.One }, MaterialOverride = material, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
             _flashRoot.AddChild(node);
@@ -233,13 +234,25 @@ public partial class TerrainView
             _flashes.Add(flash);
         }
 
-        flash.Material.AlbedoTexture = picture;
         bool add = additive ?? !texture.Contains("smoke", StringComparison.Ordinal);
+        bool seeThrough = !add && HasAlpha(texture, picture);
+        bool marks = !add && !seeThrough && IsOnWhiteGround(picture);
+        // Laid-over pictures get the same faded edges as the effects' (no square round a puff).
+        flash.Material.AlbedoTexture = add ? picture : EffectPicture(picture, seeThrough, marks);
         flash.Material.BlendMode = add ? BaseMaterial3D.BlendModeEnum.Add : BaseMaterial3D.BlendModeEnum.Mix;
         flash.Material.BillboardMode = flat ? BaseMaterial3D.BillboardModeEnum.Disabled : BaseMaterial3D.BillboardModeEnum.Enabled;
         flash.Material.AlbedoColor = new Color(tint.R, tint.G, tint.B, delay > 0f ? 0f : alpha);
-        flash.Node.Position = at;
-        flash.Node.Rotation = flat ? new Vector3(-Mathf.Pi / 2f, (at.X * 13.7f) % Mathf.Tau, 0f) : Vector3.Zero;
+        if (flat)
+        {
+            // On the slope, clear of every bump under it (seated for its largest size).
+            flash.Node.Transform = GroundPicture(at, Math.Max(startSize, endSize), (at.X * 13.7f) % Mathf.Tau, 0.04f);
+        }
+        else
+        {
+            flash.Node.Position = at;
+            flash.Node.Rotation = Vector3.Zero;
+        }
+
         flash.Node.Scale = Vector3.One * startSize;
         flash.Node.Visible = true;
         flash.Drift = drift;

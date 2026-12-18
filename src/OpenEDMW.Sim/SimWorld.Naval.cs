@@ -97,7 +97,18 @@ public sealed partial class SimWorld
     /// <summary>True when a unit may go on board a ship: it walks on land and is no building, ship or aircraft.</summary>
     private bool MayBoard(int unit) =>
         _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !IsShip(unit) && !IsAircraft(unit)
-        && !_buildingTypes.ContainsKey(_typeId[unit]) && !_landedAt.ContainsKey(unit) && GridOf(unit) == Grid;
+        && !_buildingTypes.ContainsKey(_typeId[unit]) && !_landedAt.ContainsKey(unit) && WalksLand(unit);
+
+    /// <summary>
+    /// True for a unit that walks the land: on the plain land grid, or on one of the rough-ground
+    /// grids of those who also climb cliffs or cross forests (every human does one or the other,
+    /// so checking for the plain grid alone kept all of them out of every garrison and transport).
+    /// </summary>
+    private bool WalksLand(int unit)
+    {
+        NavGrid grid = GridOf(unit);
+        return grid == Grid || (RoughGridOf(unit) is { } rough && grid == rough);
+    }
 
     /// <summary>Sends units to board a transport: they walk to the shore beside it.</summary>
     private void RunBoard(PlayerCommand command)

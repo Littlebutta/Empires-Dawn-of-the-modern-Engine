@@ -103,11 +103,11 @@ public sealed partial class SkirmishMap
     /// <summary>Smallest map side in tiles.</summary>
     public const int MinTiles = 48;
 
-    /// <summary>Largest map side in tiles.</summary>
-    public const int MaxTiles = 240;
+    /// <summary>Largest map side in tiles: three times the original's Huge (240).</summary>
+    public const int MaxTiles = 720;
 
     /// <summary>Largest side of a globe map in tiles: globes are half as wide again as the size picked.</summary>
-    public const int MaxGlobeTiles = 360;
+    public const int MaxGlobeTiles = 720;
 
     /// <summary>
     /// The side of a globe map made from a normal map side: half as big again, rounded up to a
@@ -165,14 +165,21 @@ public sealed partial class SkirmishMap
     /// (about as far apart as the map allows for that many players, eased a little at a time when
     /// no place is left) and, on a map with edges, kept off the edge.
     /// </summary>
-    private void ScatterStarts(int players, SimRandom random)
+    /// <param name="players">Number of players.</param>
+    /// <param name="random">Where the places come from.</param>
+    /// <param name="islands">
+    /// True on island maps: starts may stand nearer the edge (the sea runs round their islands
+    /// anyway) and are spread as far apart as they will go, so each island has sea round it.
+    /// </param>
+    private void ScatterStarts(int players, SimRandom random, bool islands)
     {
-        int margin = Wraps ? 0 : Math.Max(StartClearRadius + 4, Tiles * 12 / 100);
+        int margin = Wraps ? 0 : islands ? IslandMargin(Tiles) : Math.Max(StartClearRadius + 4, Tiles * 12 / 100);
         int span = Math.Max(1, Tiles - (2 * margin));
 
-        // Spacing for the players spread evenly: the side over the square root of the count, a bit under.
+        // Spacing for the players spread evenly: the side over the square root of the count, a bit
+        // under (islands start at the full spacing and ease down only as far as they must).
         long area = (long)span * span;
-        int spacing = IntegerRoot(area / Math.Max(1, players)) * 4 / 5;
+        int spacing = IntegerRoot(area / Math.Max(1, players)) * (islands ? 5 : 4) / 5;
         while (true)
         {
             var placed = new List<(int X, int Y)>();
@@ -320,9 +327,10 @@ public sealed partial class SkirmishMap
     public static SkirmishMap Generate(int seed, int tiles, int players, SkirmishMapType type = SkirmishMapType.Plains, bool globe = false, IReadOnlyList<int>? teams = null, bool actionStart = false, MapBiome biome = MapBiome.Random)
     {
         players = Math.Clamp(players, MinPlayers, MaxPlayers);
+        int smallest = SmallestSide(players, type, teams);
         tiles = globe
-            ? Math.Clamp(((Math.Max(tiles, SmallestSide(players)) + 7) / 8) * 8, MinTiles, MaxGlobeTiles)
-            : Math.Clamp(Math.Max(tiles, SmallestSide(players)), MinTiles, MaxTiles);
+            ? Math.Clamp(((Math.Max(tiles, smallest) + 7) / 8) * 8, MinTiles, MaxGlobeTiles)
+            : Math.Clamp(Math.Max(tiles, smallest), MinTiles, MaxTiles);
         var map = new SkirmishMap(tiles) { Type = type, Wraps = globe, ActionStart = actionStart, Biome = biome };
         var random = new SimRandom(seed);
         int hillSeed = random.Next(1 << 20);
@@ -331,20 +339,11 @@ public sealed partial class SkirmishMap
         if (type == SkirmishMapType.TeamIslands)
         {
             // Team Islands has its own rule: the players stand round a ring, team mates together.
-            for (int player = 0; player < players; player++)
-            {
-                (int x, int y) = players <= StartSpots.Length ? StartSpots[player] : RingSpot(player, players);
-                map._starts.Add((tiles * x / 1000, tiles * y / 1000));
-            }
-
-            if (teams is not null)
-            {
-                map.SeatTeamsTogether(teams);
-            }
+            map.SeatTeamIslands(players, teams);
         }
         else
         {
-            map.ScatterStarts(players, new SimRandom(seed ^ 0x3C6EF372));
+            map.ScatterStarts(players, new SimRandom(seed ^ 0x3C6EF372), IsIslandType(type));
         }
 
         map.ShapeGround(hillSeed, sandSeed);
@@ -514,42 +513,6 @@ public sealed partial class SkirmishMap
                 int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
                 int shore = 1024 + (Noise(coastSeed, column, row, 18) * widest);
                 Sink(column, row, (edge * 1024) - shore);
-            }
-        }
-    }
-
-    /// <summary>Leaves an island around every start and a few smaller ones, and sinks the rest.</summary>
-    private void SinkBetweenIslands(SimRandom random)
-    {
-        var islands = new List<(int X, int Y, int Radius)>();
-        foreach ((int x, int y) in _starts)
-        {
-            islands.Add((x, y, Math.Max(StartClearRadius + 6, Tiles * 19 / 100)));
-        }
-
-        int extra = 1 + (Tiles / 40);
-        for (int i = 0; i < extra; i++)
-        {
-            islands.Add((Tiles / 5 + random.Next(Tiles * 3 / 5), Tiles / 5 + random.Next(Tiles * 3 / 5), 6 + random.Next(Math.Max(1, Tiles / 12))));
-        }
-
-        int shapeSeed = random.Next(1 << 20);
-        for (int row = 0; row < PointsPerSide; row++)
-        {
-            for (int column = 0; column < PointsPerSide; column++)
-            {
-                int landness = int.MinValue;
-                foreach ((int x, int y, int radius) in islands)
-                {
-                    long dx = Apart(column, x);
-                    long dy = Apart(row, y);
-                    int distance = (int)IntegerSqrt(((dx * dx) + (dy * dy)) << 20);
-                    landness = Math.Max(landness, (radius * 1024) - distance);
-                }
-
-                landness += (Noise(shapeSeed, column, row, 12) - 512) * 5;
-                int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
-                Sink(column, row, Math.Min(landness, (edge - 2) * 1024));
             }
         }
     }

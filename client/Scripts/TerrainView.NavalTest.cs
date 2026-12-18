@@ -64,6 +64,7 @@ public partial class TerrainView
     {
         StepFishingTest();
         StepGarrisonTest();
+        StepPillboxTest();
         StepAbilityTest();
         StepTributeTest();
         StepFormationTest();

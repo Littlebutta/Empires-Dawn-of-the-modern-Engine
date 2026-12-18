@@ -33,42 +33,56 @@ public sealed partial class SkirmishMap
             case SkirmishMapType.LargeIslands:
             {
                 // Neighbours pair up on one island; an odd one out gets its own.
-                foreach ((int a, int b) in PairNeighbours())
+                List<(int A, int B)> pairs = PairNeighbours();
+                var islandOf = new int[_starts.Count];
+                var links = new List<(int, int)>();
+                for (int i = 0; i < pairs.Count; i++)
                 {
-                    int radius = Math.Max(StartClearRadius + 6, Tiles * 17 / 100);
-                    land.Add(new Blob(_starts[a].X, _starts[a].Y, radius));
-                    if (b >= 0)
+                    islandOf[pairs[i].A] = i;
+                    if (pairs[i].B >= 0)
                     {
-                        land.Add(new Blob(_starts[b].X, _starts[b].Y, radius));
-                        bridges.Add(new Ridge(_starts[a].X, _starts[a].Y, _starts[b].X, _starts[b].Y, radius * 4 / 5));
+                        islandOf[pairs[i].B] = i;
+                        links.Add(pairs[i]);
                     }
                 }
 
-                land.Add(new Blob(centre, centre, Math.Max(6, Tiles * 9 / 100)));
-                SinkToShapes(land, bridges, shapeSeed, roughness: 6, keepEdgeSea: true);
+                LayIslands(islandOf, links, Math.Max(SmallestIsland, Tiles * 17 / 100), landPercent: 45, land, bridges);
+
+                // The island in the middle for nobody, shrunk to the sea left there (none if too little).
+                int middle = Math.Min(Math.Max(6, Tiles * 9 / 100), RoomForIsland(centre, centre, land, bridges));
+                if (middle >= 6)
+                {
+                    land.Add(new Blob(centre, centre, middle));
+                }
+
+                // Mountains first, so the sea then drowns them: raised after, their ridges stood
+                // up out of the sea bed and joined the islands.
                 RaiseMountains(ridgeSeed, rangeSeed);
+                SinkToShapes(land, bridges, shapeSeed, roughness: 6, keepEdgeSea: true);
                 break;
             }
 
             case SkirmishMapType.TeamIslands:
             {
-                foreach (List<int> team in TeamGroups(teams))
+                // One island for each team: its players' islands joined one to the next.
+                var islandOf = new int[_starts.Count];
+                var links = new List<(int, int)>();
+                List<List<int>> groups = TeamGroups(teams);
+                for (int g = 0; g < groups.Count; g++)
                 {
-                    int radius = Math.Max(StartClearRadius + 6, Tiles * 16 / 100);
-                    for (int i = 0; i < team.Count; i++)
+                    for (int i = 0; i < groups[g].Count; i++)
                     {
-                        (int x, int y) = _starts[team[i]];
-                        land.Add(new Blob(x, y, radius));
+                        islandOf[groups[g][i]] = g;
                         if (i > 0)
                         {
-                            (int px, int py) = _starts[team[i - 1]];
-                            bridges.Add(new Ridge(px, py, x, y, radius * 4 / 5));
+                            links.Add((groups[g][i - 1], groups[g][i]));
                         }
                     }
                 }
 
-                SinkToShapes(land, bridges, shapeSeed, roughness: 6, keepEdgeSea: true);
+                LayIslands(islandOf, links, Math.Max(SmallestIsland, Tiles * 16 / 100), landPercent: 50, land, bridges);
                 RaiseMountains(ridgeSeed, rangeSeed);
+                SinkToShapes(land, bridges, shapeSeed, roughness: 6, keepEdgeSea: true);
                 break;
             }
 
@@ -226,9 +240,10 @@ public sealed partial class SkirmishMap
 
             case SkirmishMapType.Oceania:
             {
-                foreach ((int x, int y) in _starts)
+                for (int i = 0; i < _starts.Count; i++)
                 {
-                    land.Add(new Blob(x, y, Math.Max(StartClearRadius + 4, Tiles * 12 / 100)));
+                    int radius = IslandRadius(i, Math.Max(SmallestIsland, Tiles * 12 / 100), landPercent: 30, static (_, _) => false);
+                    land.Add(new Blob(_starts[i].X, _starts[i].Y, radius));
                 }
 
                 int extra = 3 + (Tiles * Tiles / 1600);
@@ -236,9 +251,10 @@ public sealed partial class SkirmishMap
                 {
                     int x = random.Next(Tiles);
                     int y = random.Next(Tiles);
-                    if (IsClearOfStarts(x, y))
+                    int radius = Math.Min(2 + random.Next(Math.Max(1, Tiles / 22)), RoomForIsland(x, y, land));
+                    if (radius >= 2 && IsClearOfStarts(x, y))
                     {
-                        land.Add(new Blob(x, y, 2 + random.Next(Math.Max(1, Tiles / 22))));
+                        land.Add(new Blob(x, y, radius));
                     }
                 }
 
@@ -418,31 +434,7 @@ public sealed partial class SkirmishMap
     }
 
     /// <summary>The players of each team (counted from 0), in player order; a player with team 0 is a team alone.</summary>
-    private List<List<int>> TeamGroups(IReadOnlyList<int>? teams)
-    {
-        var groups = new List<List<int>>();
-        var byTeam = new Dictionary<int, List<int>>();
-        for (int player = 0; player < _starts.Count; player++)
-        {
-            int team = teams is not null && player < teams.Count ? teams[player] : 0;
-            if (team <= 0)
-            {
-                groups.Add(new List<int> { player });
-                continue;
-            }
-
-            if (!byTeam.TryGetValue(team, out List<int>? members))
-            {
-                members = new List<int>();
-                byTeam[team] = members;
-                groups.Add(members);
-            }
-
-            members.Add(player);
-        }
-
-        return groups;
-    }
+    private List<List<int>> TeamGroups(IReadOnlyList<int>? teams) => TeamGroups(_starts.Count, teams);
 
     /// <summary>
     /// Re-seats the players so that team mates stand next to each other round the ring of starts,

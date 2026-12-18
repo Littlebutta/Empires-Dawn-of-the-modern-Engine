@@ -607,7 +607,7 @@ public partial class TerrainView
 
         if (copy.Sprite is null)
         {
-            Texture2D? picture = _textureLoader?.Invoke(node.TextureName);
+            Texture2D? picture = IsStandIn(node.TextureName) ? null : _textureLoader?.Invoke(node.TextureName);
             if (picture is null)
             {
                 return;
@@ -620,10 +620,13 @@ public partial class TerrainView
             }
 
             StandardMaterial3D material = copy.Sprite.Material;
-            material.AlbedoTexture = picture;
+            bool alpha = HasAlpha(node.TextureName, picture);
+            bool marks = !alpha && IsOnWhiteGround(picture);
+            material.AlbedoTexture = EffectPicture(picture, alpha, marks);
             // Pictures without an alpha channel (fire, glows, the bright smoke) are black where they are
-            // clear and are added to what is behind them; the rest are laid over by their alpha.
-            material.BlendMode = !HasAlpha(node.TextureName, picture) ? BaseMaterial3D.BlendModeEnum.Add : BaseMaterial3D.BlendModeEnum.Mix;
+            // clear and are added to what is behind them; the rest, and dark marks on white (the
+            // scorch, given an alpha from its darkness), are laid over by their alpha.
+            material.BlendMode = alpha || marks ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add;
             material.BillboardMode = copy.Flat ? BaseMaterial3D.BillboardModeEnum.Disabled : BaseMaterial3D.BillboardModeEnum.Enabled;
         }
 
@@ -638,24 +641,9 @@ public partial class TerrainView
             // On the ground, turned as the effect is, tilted to the slope it lies on (a crater on
             // a hillside would otherwise sink into it on one side and hang in the air on the other),
             // a hair above the terrain so it is not cut by it.
-            float column = at.X / GridSpacing;
-            float row = -at.Z / GridSpacing;
-            float ground = GroundHeight(column, row);
-            float reach = Math.Max(0.25f, size * 0.5f) / GridSpacing;
-            float east = GroundHeight(column + reach, row);
-            float west = GroundHeight(column - reach, row);
-            float north = GroundHeight(column, row + reach);
-            float south = GroundHeight(column, row - reach);
-            float slopeX = (east - west) / (2f * reach * GridSpacing);
-            float slopeZ = -(north - south) / (2f * reach * GridSpacing);
-            Vector3 normal = new Vector3(-slopeX, 1f, -slopeZ).Normalized();
-            // Where the ground bulges under the middle or dips at the edges, the picture rides on the higher.
-            float rest = Math.Max(ground, (east + west + north + south) * 0.25f);
-            float lift = 0.03f + (copy.Seed * 0.02f) + (Math.Abs(((east + west + north + south) * 0.25f) - ground) * 0.5f);
             float turn = copy.Frame.GetEuler().Y + (node.Spin * copy.Age);
-            Basis tilt = new Basis(new Quaternion(Vector3.Up, normal));
-            sprite.Transform = new Transform3D(tilt * new Basis(Vector3.Up, turn) * new Basis(Vector3.Right, -Mathf.Pi / 2f) * Basis.FromScale(new Vector3(size, size, 1f)),
-                new Vector3(at.X, Math.Max(at.Y, rest) + lift, at.Z));
+            Transform3D placed = GroundPicture(at, size, turn, 0.03f + (copy.Seed * 0.02f));
+            sprite.Transform = new Transform3D(placed.Basis * Basis.FromScale(new Vector3(size, size, 1f)), placed.Origin);
         }
         else
         {
@@ -673,7 +661,7 @@ public partial class TerrainView
         EffectNode node = copy.Node;
         if (copy.Model is null)
         {
-            copy.Model = TakeEffectModel(node.ModelName, node.TextureName);
+            copy.Model = IsStandIn(node.ModelName) ? null : TakeEffectModel(node.ModelName, node.TextureName);
             if (copy.Model is null)
             {
                 return;
@@ -713,6 +701,9 @@ public partial class TerrainView
             DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
             BillboardKeepScale = true,
             VertexColorUseAsAlbedo = false,
+            // Clamped, not repeated: a repeating picture blends its far edge into the near one,
+            // which drew a faint frame round every puff of smoke.
+            TextureRepeat = false,
         };
         var node = new MeshInstance3D
         {

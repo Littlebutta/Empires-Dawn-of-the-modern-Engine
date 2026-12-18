@@ -250,4 +250,31 @@ public class AirAndCrowdTests
         Assert.All(planes, plane => Assert.False(world.IsAlive(plane)));
         Assert.True(world.IsAlive(gun));
     }
+
+    [Fact]
+    public void Planes_kept_waiting_for_a_runway_land_at_a_free_airport_near_by()
+    {
+        SimWorld world = OpenWorld();
+        world.DefineAircraft(Plane, 300);
+        world.DefineAirbase(Airport);
+        world.DefineBuildingType(new BuildingType(Airport, 800, Fix64.FromInt(1), Fix64.FromInt(4), 7, 0, 0, 0, 0, 10, 1, 1, false));
+        int first = world.SpawnUnit(1, Airport, NavGrid.CellCenter(10, 10), Fix64.Zero, new UnitStats(800, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        int second = world.SpawnUnit(1, Airport, NavGrid.CellCenter(10, 24), Fix64.Zero, new UnitStats(800, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        var planes = new List<int>();
+        for (int i = 0; i < 4; i++)
+        {
+            planes.Add(world.SpawnUnit(1, Plane, NavGrid.CellCenter(25 + i, 12), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1)));
+        }
+
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.LandAircraft, planes, FixVector2.Zero, first));
+        for (int tick = 0; tick < 30 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        // Every plane is down, and the second airport took those the first kept waiting.
+        Assert.Equal(4, world.GetStowedAircraft(first).Count + world.GetStowedAircraft(second).Count);
+        Assert.NotEmpty(world.GetStowedAircraft(second));
+        Assert.NotEmpty(world.GetStowedAircraft(first));
+    }
 }

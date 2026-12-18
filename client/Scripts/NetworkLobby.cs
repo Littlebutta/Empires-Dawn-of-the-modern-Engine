@@ -75,7 +75,22 @@ public sealed class NetworkLobby : IMenuFormHost
     public SkirmishMapType MapType => (SkirmishMapType)Math.Clamp(_session.Setup.MapType, 0, Enum.GetValues<SkirmishMapType>().Length - 1);
 
     /// <summary>Side of the map in tiles: the chosen size, or more when this many players need it.</summary>
-    public int Tiles => SkirmishLobby.SideFor(SkirmishLobby.SizeTiles(_session.Setup.SizeIndex), Math.Max(2, PlayingSeats()), Options.Globe);
+    public int Tiles => SkirmishLobby.SideFor(SkirmishLobby.SizeTiles(_session.Setup.SizeIndex), Math.Max(2, PlayingSeats()), Options.Globe, MapType, SeatTeams());
+
+    /// <summary>Team of each playing seat as picked so far; a seat on the random team counts as a team alone.</summary>
+    private List<int> SeatTeams()
+    {
+        var teams = new List<int>();
+        foreach (SeatInfo seat in _session.Setup.Seats)
+        {
+            if (seat.Plays)
+            {
+                teams.Add(seat.Team > TeamCount ? 0 : seat.Team);
+            }
+        }
+
+        return teams;
+    }
 
     private bool IsHost => _session.IsHost;
 
@@ -326,7 +341,7 @@ public sealed class NetworkLobby : IMenuFormHost
         if (control.Name == "M-SS Map Size Combo")
         {
             int size = Math.Clamp(_session.Setup.SizeIndex, 0, SkirmishLobby.SizeLabels.Count - 1);
-            string[] labels = SkirmishLobby.SizeChoices(size, Math.Max(2, PlayingSeats()), Options.Globe);
+            string[] labels = SkirmishLobby.SizeChoices(size, Math.Max(2, PlayingSeats()), Options.Globe, MapType, SeatTeams());
             if (!IsHost)
             {
                 return new[] { labels[size] };

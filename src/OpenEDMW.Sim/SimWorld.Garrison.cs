@@ -92,6 +92,10 @@ public sealed partial class SimWorld
     /// <summary>Citizens that live in a settlement so far.</summary>
     public int GetSettlers(int unitId) => _settlers.TryGetValue(unitId, out int count) ? count : 0;
 
+    /// <summary>The unit types a garrison type lets in when it takes only listed ones; empty otherwise.</summary>
+    public IReadOnlyCollection<int> GetGarrisonListed(int typeId) =>
+        _garrisonListed.TryGetValue(typeId, out SortedSet<int>? listed) ? listed : Array.Empty<int>();
+
     /// <summary>True for a building type whose occupants shoot from it.</summary>
     public bool AddsGarrisonFire(int unitId) => unitId >= 0 && unitId < _typeId.Count && _garrisonFire.Contains(_typeId[unitId]);
 

@@ -172,6 +172,25 @@ public class GarrisonTests
     }
 
     [Fact]
+    public void Soldiers_who_climb_cliffs_still_go_into_a_pillbox()
+    {
+        // In the game every soldier crosses cliffs or forests, so it walks a rough-ground grid of
+        // its own; that alone kept them all out of every pillbox, house and transport.
+        SimWorld world = World();
+        var walkable = new bool[40 * 40];
+        Array.Fill(walkable, true);
+        world.SetRoughGrid(GroundPass.Cliffs, new NavGrid(40, 40, walkable));
+        world.DefineGroundPass(Rifleman, GroundPass.Cliffs);
+        world.DefineGarrison(Pillbox, 8, GarrisonRiders.Listed, new[] { Rifleman }, addsFire: true);
+        int pillbox = world.SpawnUnit(1, Pillbox, NavGrid.CellCenter(20, 20), Fix64.Zero, new UnitStats(1000, 0, Fix64.FromInt(8), Fix64.FromInt(9), 20));
+        int soldier = Soldier(world, 1, 18, 23);
+        Assert.True(world.MayRide(soldier, pillbox));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Board, new[] { soldier }, FixVector2.Zero, pillbox));
+        Run(world, 200);
+        Assert.Single(world.GetPassengers(pillbox));
+    }
+
+    [Fact]
     public void A_pillbox_shoots_only_with_soldiers_inside_and_a_land_carrier_takes_them_along()
     {
         SimWorld world = World();

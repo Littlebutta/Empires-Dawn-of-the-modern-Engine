@@ -49,9 +49,10 @@ public sealed class SkirmishLobby : IMenuFormHost
 
     /// <summary>
     /// The size drop-down's labels: on a globe each size shows its larger globe side, and the
-    /// chosen one shows the side this many players need when that is bigger.
+    /// chosen one shows the side this many players need on this map type when that is bigger
+    /// (island maps need sea between the players' islands).
     /// </summary>
-    public static string[] SizeChoices(int chosen, int players, bool globe)
+    public static string[] SizeChoices(int chosen, int players, bool globe, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<int>? teams = null)
     {
         string[] labels = new string[Sizes.Length];
         for (int i = 0; i < Sizes.Length; i++)
@@ -61,7 +62,7 @@ public sealed class SkirmishLobby : IMenuFormHost
             labels[i] = globe ? $"{name} globe ({side} x {side})" : Sizes[i].Label;
         }
 
-        int needed = SideFor(Sizes[Math.Clamp(chosen, 0, Sizes.Length - 1)].Tiles, players, globe);
+        int needed = SideFor(Sizes[Math.Clamp(chosen, 0, Sizes.Length - 1)].Tiles, players, globe, type, teams);
         int plain = globe ? SkirmishMap.GlobeSide(Sizes[chosen].Tiles) : Sizes[chosen].Tiles;
         if (needed > plain)
         {
@@ -235,6 +236,24 @@ public sealed class SkirmishLobby : IMenuFormHost
     public int StartSpeed => SpeedNames[_speed].Speed;
 
     /// <summary>
+    /// Team of each playing seat as picked so far; a seat on the random team ("?") counts as a
+    /// team alone until the match starts and deals it one.
+    /// </summary>
+    public List<int> SeatTeams()
+    {
+        var teams = new List<int>();
+        for (int seat = 1; seat <= Seats; seat++)
+        {
+            if (!_closed[seat])
+            {
+                teams.Add(_team[seat] > TeamCount ? 0 : _team[seat]);
+            }
+        }
+
+        return teams;
+    }
+
+    /// <summary>
     /// The settings for the match. Seats on the random team ("?") are given one of the teams
     /// with a number; <paramref name="random"/> gives a number from 0 below its argument.
     /// </summary>
@@ -396,12 +415,15 @@ public sealed class SkirmishLobby : IMenuFormHost
     public SkirmishMapType MapType { get; set; } = SkirmishMapType.Continental;
 
     /// <summary>Side of the map in tiles: the chosen size, or more when this many players need it.</summary>
-    public int Tiles => SideFor(Sizes[_size].Tiles, Players, Globe);
+    public int Tiles => SideFor(Sizes[_size].Tiles, Players, Globe, MapType, SeatTeams());
 
-    /// <summary>Side in tiles of a map of a size choice for this many players: bigger for many players, and half as big again on a globe.</summary>
-    public static int SideFor(int sizeTiles, int players, bool globe)
+    /// <summary>
+    /// Side in tiles of a map of a size choice for this many players on this map type: bigger for
+    /// many players (more so on island maps), and half as big again on a globe.
+    /// </summary>
+    public static int SideFor(int sizeTiles, int players, bool globe, SkirmishMapType type = SkirmishMapType.Plains, IReadOnlyList<int>? teams = null)
     {
-        int side = Math.Max(sizeTiles, SkirmishMap.SmallestSide(players));
+        int side = Math.Max(sizeTiles, SkirmishMap.SmallestSide(players, type, teams));
         return globe ? SkirmishMap.GlobeSide(side) : side;
     }
 
@@ -784,7 +806,7 @@ public sealed class SkirmishLobby : IMenuFormHost
         if (control.Name == "M-SS Map Size Combo")
         {
             selected = _size;
-            return SizeChoices(_size, Players, Globe);
+            return SizeChoices(_size, Players, Globe, MapType, SeatTeams());
         }
 
         if (control.Name == DifficultyLabel)

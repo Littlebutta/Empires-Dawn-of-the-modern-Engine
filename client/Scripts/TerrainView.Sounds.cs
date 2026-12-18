@@ -306,6 +306,38 @@ public partial class TerrainView
     private static readonly string[] CannonSounds = { "gun-cannon 1", "gun-cannon 2", "gun-cannon 3", "gun-cannon 4", "gun-cannon 5", "gun-cannon 6" };
     private static readonly string[] StoneSounds = { "gun-catapult fire 1", "gun-catapult fire 2", "gun-catapult fire 3" };
     private static readonly string[] ShipGunSounds = { "Ship Turret Blast2", "Cannon Fire1" };
+    private static readonly string[] GreatWarFighterGuns = { "gun-ww1 fighter 1", "gun-ww1 fighter 2", "gun-ww1 fighter 3" };
+    private static readonly string[] WorldWarFighterGuns = { "gun-ww2 fighter 1", "gun-ww2 fighter 2", "gun-ww2 fighter 3" };
+
+    /// <summary>
+    /// How much louder a plane's guns are than the sound file's own volume: they rattle high
+    /// above the battle under the engine's drone, and at 1 they were barely heard (Devin).
+    /// </summary>
+    private const float AircraftGunGain = 2f;
+
+    /// <summary>
+    /// A unit's weapon sounds: its unit file's, or for a fighter whose unit file names none (the
+    /// Spitfire, Sopwith, SPAD, JN4, Hellcat and Mustang: their guns hit at once, with no shot
+    /// object to give a sound) the install's fighter guns of its war, told by its table name
+    /// ("Fighter09" the Great War) or its engine sound ("Mov-WW1 Fighter").
+    /// Bombers keep none: their bombs are heard where they burst.
+    /// </summary>
+    private IReadOnlyList<string> WeaponSounds(SceneryModel model)
+    {
+        IReadOnlyList<string> own = model.AttackSounds;
+        if (!model.Flies || model.ProjectileId > 0 || model.Attack <= 0f || Sounds is null || System.Linq.Enumerable.Any(own, name => Sounds.Has(name)))
+        {
+            // Planes that drop or fire something (bombs, the Kite's arrows) are heard by what they let go.
+            return own;
+        }
+
+        bool greatWar = model.Name.Contains("Fighter09", StringComparison.OrdinalIgnoreCase)
+            || System.Linq.Enumerable.Any(model.MoveSounds, name => name.Contains("WW1", StringComparison.OrdinalIgnoreCase));
+        return greatWar ? GreatWarFighterGuns : WorldWarFighterGuns;
+    }
+
+    /// <summary>Gain for a unit's weapon sound: planes' guns louder (<see cref="AircraftGunGain"/>).</summary>
+    private static float WeaponGain(SceneryModel model) => model.Flies ? AircraftGunGain : 1f;
 
     /// <summary>
     /// The sound of a shot leaving, once per shot: the shooter's own weapon sound when its unit file
@@ -320,7 +352,7 @@ public partial class TerrainView
             return;
         }
 
-        IReadOnlyList<string> sounds = shooter.Group.Model.AttackSounds;
+        IReadOnlyList<string> sounds = WeaponSounds(shooter.Group.Model);
         bool ship = IsShipModel(shooter.Group.Model);
         bool known = sounds.Count > 0 && System.Linq.Enumerable.Any(sounds, name => Sounds?.Has(name) == true);
         if (known && !shooter.Building && !ship)
@@ -344,7 +376,7 @@ public partial class TerrainView
 
         if (sounds.Count > 0)
         {
-            Sounds.PlayAny(sounds, 1f, from);
+            Sounds.PlayAny(sounds, WeaponGain(shooter.Group.Model), from);
         }
     }
 
@@ -362,7 +394,7 @@ public partial class TerrainView
             return;
         }
 
-        IReadOnlyList<string> sounds = unit.Group.Model.AttackSounds;
+        IReadOnlyList<string> sounds = WeaponSounds(unit.Group.Model);
         if (!System.Linq.Enumerable.Any(sounds, name => Sounds.Has(name)))
         {
             // No weapon sound of its own in the install (a ship's guns): the shot's sound is heard as it leaves.
@@ -372,7 +404,7 @@ public partial class TerrainView
         unit.AttackSoundTick = started;
         if (sounds.Count > 0 && Loudness(unit.Current) > 0.01f)
         {
-            Sounds.PlayAny(sounds, 1f, unit.Current);
+            Sounds.PlayAny(sounds, WeaponGain(unit.Group.Model), unit.Current);
         }
     }
 
