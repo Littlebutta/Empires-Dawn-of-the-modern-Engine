@@ -63,6 +63,13 @@ public class HerdTests
             }
         }
 
+        foreach (HerdUpgrade upgrade in HerdRoster.Upgrades)
+        {
+            world.DefineResearch(upgrade.ToResearch(Ox));
+        }
+
+        world.DefineStampede(HerdRoster.StampedeAnimals.Select(name => Types[name]));
+
         return world;
     }
 
@@ -127,17 +134,33 @@ public class HerdTests
     }
 
     [Fact]
-    public void AChickenLaysAlone()
+    public void ChickensBreedInPairsPeckFoodFromTheGrassAndNeverFight()
     {
+        SimWorld baseline = World();
+        Spawn(baseline, 1, "XSP - Ox", 2, 2);
+        baseline.SetHerdPlayer(1);
+
         SimWorld world = World();
         Spawn(world, 1, "XSP - Ox", 2, 2);
         int hen = Spawn(world, 1, "Res - Chicken", 10, 10);
+        Spawn(world, 1, "Res - Chicken", 11, 10);
+        int lone = Spawn(world, 1, "Res - Chicken", 30, 30);
+        int enemy = world.SpawnUnit(2, Enemy, NavGrid.CellCenter(31, 30), Fix64.Zero, new UnitStats(40, 0, Fix64.Zero, Fix64.FromInt(1), 20));
         world.SetHerdPlayer(1);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { lone }, FixVector2.Zero, enemy));
 
-        Run(world, 46);
+        Run(world, 32);
+        Run(baseline, 32);
         Assert.Equal(1, world.HerdBirths);
-        Assert.Equal(Chicken, world.GetTypeId(2));
-        Assert.True(world.GetBreedProgressPermille(hen) < 100);
+        Assert.Equal(Chicken, world.GetTypeId(world.UnitCount - 1));
+        Assert.True(world.GetBreedProgressPermille(hen) < 200);
+
+        // Three chickens pecking for 32 seconds: about one food every two seconds each.
+        int pecked = world.GetStockpile(1, ResourceKind.Food) - baseline.GetStockpile(1, ResourceKind.Food);
+        Assert.InRange(pecked, 30, 50);
+
+        // Told to attack, a chicken does nothing to the enemy.
+        Assert.Equal(40, world.GetHitPoints(enemy));
     }
 
     [Fact]
@@ -193,23 +216,164 @@ public class HerdTests
     }
 
     [Fact]
-    public void AWolfHasAPupAfterThreeKills()
+    public void AWolfHasAPupOnlyAfterEatingTwoSmallTimidAnimals()
     {
         SimWorld world = World();
         Spawn(world, 1, "XSP - Ox", 2, 2);
         int wolf = Spawn(world, 1, "Domestic Wolf", 20, 20);
         world.SetHerdPlayer(1);
-        var prey = new List<int>();
+        var soldiers = new List<int>();
         for (int i = 0; i < 3; i++)
         {
-            prey.Add(world.SpawnUnit(2, Enemy, NavGrid.CellCenter(21 + i, 20), Fix64.Zero, new UnitStats(5, 0, Fix64.Zero, Fix64.FromInt(3), 20)));
+            soldiers.Add(world.SpawnUnit(2, Enemy, NavGrid.CellCenter(21 + i, 20), Fix64.Zero, new UnitStats(5, 0, Fix64.Zero, Fix64.FromInt(3), 20)));
         }
 
         Run(world, 20);
-        Assert.All(prey, id => Assert.False(world.IsAlive(id)));
+        Assert.All(soldiers, id => Assert.False(world.IsAlive(id)));
+        Assert.Equal(0, world.HerdBirths);
+
+        var sheep = new List<int>();
+        for (int i = 0; i < 2; i++)
+        {
+            sheep.Add(world.SpawnUnit(2, Sheep, NavGrid.CellCenter(21 + i, 21), Fix64.Zero, new UnitStats(5, 0, Fix64.Zero, Fix64.FromInt(3), 20)));
+        }
+
+        Run(world, 20);
+        Assert.All(sheep, id => Assert.False(world.IsAlive(id)));
         Assert.Equal(1, world.HerdBirths);
         Assert.Equal(Wolf, world.GetTypeId(world.UnitCount - 1));
         Assert.True(world.IsAlive(wolf));
+    }
+
+    [Fact]
+    public void AnAutoBreedingWolfEatsItsOwnHerdsChickensButLeavesTheLastFew()
+    {
+        SimWorld world = World();
+        Spawn(world, 1, "XSP - Ox", 2, 2);
+        int wolf = Spawn(world, 1, "Domestic Wolf", 20, 20);
+        for (int i = 0; i < 6; i++)
+        {
+            Spawn(world, 1, "Res - Chicken", 24 + (i % 3) * 3, 24 + (i / 3) * 3);
+        }
+
+        world.SetHerdPlayer(1);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.HerdAutoBreed, new[] { wolf }, FixVector2.Zero, 1));
+        Run(world, 25);
+        Assert.True(world.IsAutoBreeding(wolf));
+
+        int wolves = Enumerable.Range(0, world.UnitCount).Count(id => world.IsAlive(id) && world.GetTypeId(id) == Wolf);
+        int chickens = Enumerable.Range(0, world.UnitCount).Count(id => world.IsAlive(id) && world.GetTypeId(id) == Chicken);
+        Assert.Equal(2, wolves);
+        Assert.True(chickens >= 4);
+    }
+
+    [Fact]
+    public void AutoBreedingSheepWalkToEachOtherToBreed()
+    {
+        int Births(bool auto)
+        {
+            SimWorld world = World();
+            Spawn(world, 1, "XSP - Ox", 2, 30);
+            int a = Spawn(world, 1, "Res - Sheep", 5, 10);
+            int b = Spawn(world, 1, "Res - Sheep", 17, 10);
+            world.SetHerdPlayer(1);
+            if (auto)
+            {
+                world.Enqueue(new PlayerCommand(0, 1, CommandType.HerdAutoBreed, new[] { a, b }, FixVector2.Zero, 1));
+            }
+
+            Run(world, 45);
+            return world.HerdBirths;
+        }
+
+        Assert.Equal(0, Births(auto: false));
+        Assert.True(Births(auto: true) >= 1);
+    }
+
+    [Fact]
+    public void BirdsStrikeOnlyAtThingsThatFly()
+    {
+        SimWorld world = World();
+        Spawn(world, 1, "XSP - Ox", 2, 2);
+        int eagle = Spawn(world, 1, "Res - Eagle", 20, 20);
+        world.SetHerdPlayer(1);
+        int walker = world.SpawnUnit(2, Enemy, NavGrid.CellCenter(21, 20), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(3), 20));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { eagle }, FixVector2.Zero, walker));
+        Run(world, 10);
+        Assert.Equal(100, world.GetHitPoints(walker));
+
+        HerdRosterEntry falcon = HerdRoster.All.First(item => item.ObjectName == "Falcon");
+        int flyer = world.SpawnUnit(2, Types["Falcon"], NavGrid.CellCenter(21, 21), Fix64.Zero, falcon.Stats with { AttackDamage = 0 });
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { eagle }, FixVector2.Zero, flyer));
+        Run(world, 10);
+        Assert.True(world.GetHitPoints(flyer) < falcon.HitPoints);
+    }
+
+    [Fact]
+    public void AKilledHerdAnimalLeavesFoodForOtherNations()
+    {
+        SimWorld world = World();
+        Spawn(world, 1, "XSP - Ox", 2, 2);
+        int sheep = Spawn(world, 1, "Res - Sheep", 20, 20);
+        world.SetHerdPlayer(1);
+        int nodes = world.ResourceNodeCount;
+        world.SpawnUnit(2, Enemy, NavGrid.CellCenter(21, 20), Fix64.Zero, new UnitStats(500, 500, Fix64.Zero, Fix64.FromInt(3), 20));
+
+        Run(world, 3);
+        Assert.False(world.IsAlive(sheep));
+        Assert.Equal(nodes + 1, world.ResourceNodeCount);
+        Assert.Equal(ResourceKind.Food, world.GetNodeKind(nodes));
+        Assert.Equal(70 / 3, world.GetNodeAmount(nodes));
+        Assert.Equal(sheep, world.GetCarcassUnit(nodes));
+        Assert.True(world.HasCarcassLeft(sheep));
+    }
+
+    [Fact]
+    public void TheStampedeBringsAnArmyAtTheOxForFoodThenRests()
+    {
+        SimWorld world = World();
+        int ox = Spawn(world, 1, "XSP - Ox", 20, 20);
+        world.SetHerdPlayer(1);
+        world.AddToStockpile(1, ResourceKind.Food, SimWorld.StampedeFood - 1);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.HerdStampede, new[] { ox }, FixVector2.Zero));
+        world.Step();
+        Assert.Equal(1, world.UnitCount);
+
+        world.AddToStockpile(1, ResourceKind.Food, SimWorld.StampedeFood);
+        int before = world.GetStockpile(1, ResourceKind.Food);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.HerdStampede, new[] { ox }, FixVector2.Zero));
+        world.Step();
+        Assert.Equal(1 + HerdRoster.StampedeAnimals.Count, world.UnitCount);
+        Assert.True(world.GetStockpile(1, ResourceKind.Food) <= before - SimWorld.StampedeFood + 5);
+        for (int id = 1; id < world.UnitCount; id++)
+        {
+            FixVector2 at = world.GetPosition(id);
+            Assert.InRange(at.X.FloorToInt(), 14, 26);
+            Assert.InRange(at.Y.FloorToInt(), 14, 26);
+        }
+
+        // It must rest before the next one, food or not.
+        world.AddToStockpile(1, ResourceKind.Food, SimWorld.StampedeFood);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.HerdStampede, new[] { ox }, FixVector2.Zero));
+        world.Step();
+        Assert.Equal(1 + HerdRoster.StampedeAnimals.Count, world.UnitCount);
+    }
+
+    [Fact]
+    public void TheOxResearchesUpgradesForFood()
+    {
+        SimWorld world = World();
+        int ox = Spawn(world, 1, "XSP - Ox", 20, 20);
+        int sheep = Spawn(world, 1, "Res - Sheep", 25, 25);
+        world.SetHerdPlayer(1);
+        world.AddToStockpile(1, ResourceKind.Food, 300);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { ox }, FixVector2.Zero, HerdResearch.ThickHides));
+        world.Step();
+        Assert.True(world.GetStockpile(1, ResourceKind.Food) < 10);
+        Run(world, 41);
+        Assert.True(world.HasResearched(1, HerdResearch.ThickHides));
+        Assert.Equal(84, world.GetMaxHitPoints(sheep));
+        Assert.Equal(720, world.GetMaxHitPoints(ox));
     }
 
     [Fact]

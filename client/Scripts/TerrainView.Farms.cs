@@ -34,6 +34,7 @@ public partial class TerrainView
     private int _prospectsShown;
     private PlacedGroup? _prospectGroup;
     private int _treesShown;
+    private int _carcassesShown;
 
     /// <summary>How far each farm plot was built when it was last drawn, by node.</summary>
     private readonly Dictionary<int, int> _plotBuiltShown = new();
@@ -127,17 +128,30 @@ public partial class TerrainView
         int nextPlot = _farmPlotsShown;
         int nextMine = _prospectsShown;
         int nextTree = _treesShown;
+        List<int> carcasses = CarcassNodes();
+        int nextCarcass = _carcassesShown;
         while (true)
         {
             // The kind of the lowest node not drawn yet: 0 plot, 1 mine, 2 tree.
             int plotNode = nextPlot < plots.Count ? plots[nextPlot].Node : int.MaxValue;
             int mineNode = nextMine < mines.Count ? mines[nextMine] : int.MaxValue;
             int treeNode = nextTree < trees.Count ? trees[nextTree] : int.MaxValue;
-            int node = Math.Min(plotNode, Math.Min(mineNode, treeNode));
+            int carcassNode = nextCarcass < carcasses.Count ? carcasses[nextCarcass] : int.MaxValue;
+            int node = Math.Min(Math.Min(plotNode, carcassNode), Math.Min(mineNode, treeNode));
             if (node == int.MaxValue || node != _nodeObjects.Count)
             {
                 // Nodes made some other way would break the order; stop drawing new ones.
                 break;
+            }
+
+            if (node == carcassNode)
+            {
+                // A herd animal's body: the dead animal itself stays lying there while food is left.
+                nextCarcass++;
+                int dead = _world.GetCarcassUnit(node);
+                _nodeObjects.Add((_playUnits[dead].Group, -1));
+                _nodeShown.Add(true);
+                continue;
             }
 
             PlacedGroup? group;
@@ -185,6 +199,7 @@ public partial class TerrainView
         }
 
         _treesShown = nextTree;
+        _carcassesShown = nextCarcass;
         _prospectsShown = nextMine;
         _farmPlotsShown = nextPlot;
         foreach (FarmPlot plot in plots)

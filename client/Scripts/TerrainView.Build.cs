@@ -1326,6 +1326,11 @@ public partial class TerrainView
             }
 
             int slot = item.Slot > 0 ? item.Slot : 1;
+            if (IsGestator(first) && !OxPageShows(item.TypeId, ref slot))
+            {
+                continue;
+            }
+
             while (!used.Add(slot))
             {
                 slot++;
@@ -1368,6 +1373,7 @@ public partial class TerrainView
 
         AddPowerButtons(first, building, used);
         AddAbilityButtons(first, used);
+        AddHerdButtons(first, used);
     }
 
     private void PressHudButton(int index)
@@ -1378,7 +1384,7 @@ public partial class TerrainView
         }
 
         (char kind, int typeId) = _hudActions[index];
-        if (PressActionButton(kind, typeId))
+        if (PressHerdButton(kind, typeId) || PressActionButton(kind, typeId))
         {
             return;
         }

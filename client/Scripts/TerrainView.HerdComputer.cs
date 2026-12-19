@@ -29,6 +29,12 @@ public partial class TerrainView
     /// <summary>The most Oxen a computer herd keeps.</summary>
     private const int HerdMostOxen = 6;
 
+    /// <summary>Minute from which a computer herd saves for upgrades (one every two minutes at most).</summary>
+    private const int HerdUpgradeMinutes = 4;
+
+    /// <summary>Minute from which a computer herd saves for a Stampede.</summary>
+    private const int HerdStampedeMinutes = 8;
+
     private readonly Dictionary<int, int> _herdPick = new();
 
     private void RunHerdComputer(int player)
@@ -41,6 +47,7 @@ public partial class TerrainView
         var oxen = new List<int>();
         var raiders = new List<int>();
         var idleRaiders = new List<int>();
+        var wantAuto = new List<int>();
         int animals = 0;
         Vector2 home = Vector2.Zero;
         for (int id = 0; id < _playUnits.Count; id++)
@@ -63,9 +70,17 @@ public partial class TerrainView
                 continue;
             }
 
-            // Breeders stay home: every layer, and every other grazer by number.
+            // Breeders stay home: chickens (they never fight), birds (they guard the sky), sea
+            // animals, and every other grazer by number. Every animal but the Ox breeds by itself.
             HerdAnimal? animal = _world.GetHerdAnimal(type);
-            bool breeder = animal is { Role: HerdRole.Layer } || (animal is { Role: HerdRole.Grazer } && id % 2 == 0) || animal is { Role: HerdRole.Swimmer };
+            if (!_world.IsAutoBreeding(id))
+            {
+                wantAuto.Add(id);
+            }
+
+            bool breeder = animal is { Role: HerdRole.Layer or HerdRole.Swimmer or HerdRole.Nester }
+                || (animal is not null && (animal.Traits & HerdTrait.Forager) != 0)
+                || (animal is { Role: HerdRole.Grazer } && id % 2 == 0);
             if (breeder)
             {
                 continue;
@@ -83,8 +98,97 @@ public partial class TerrainView
             return;
         }
 
+        if (wantAuto.Count > 0)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.HerdAutoBreed, wantAuto.ToArray(), FixVector2.Zero, 1));
+        }
+
+        HerdUpgrade(player, oxen);
+        if (_world.Tick >= HerdStampedeMinutes * 60 * SimWorld.TicksPerSecond)
+        {
+            // Saved up and rested: the army comes out at home and joins the next swarm.
+            HerdStampede(player, oxen, home);
+        }
+
         HerdGestate(player, oxen, animals);
-        HerdFight(player, home, raiders, idleRaiders);
+        HerdFight(player, home, raiders, idleRaiders, oxen);
+    }
+
+    /// <summary>
+    /// After the opening, an idle Ox researches the next upgrade in the roster's order every
+    /// couple of minutes from minute 4; gestation waits (see <see cref="HerdSaving"/>) until it is paid for.
+    /// </summary>
+    private void HerdUpgrade(int player, List<int> oxen)
+    {
+        if (NextHerdUpgrade(player) is not { } upgrade || _world!.GetStockpile(player, ResourceKind.Food) < upgrade.Food
+            || _world.Tick < HerdUpgradeMinutes * 60 * SimWorld.TicksPerSecond)
+        {
+            return;
+        }
+
+        for (int i = oxen.Count - 1; i >= 0; i--)
+        {
+            if (_world.GetTrainQueueLength(oxen[i]) == 0)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { oxen[i] }, FixVector2.Zero, upgrade.Id));
+                _herdUpgradeTick[player] = _world.Tick;
+                return;
+            }
+        }
+    }
+
+    private readonly Dictionary<int, int> _herdUpgradeTick = new();
+
+    /// <summary>The next upgrade a herd has neither researched nor started, or null.</summary>
+    private HerdUpgrade? NextHerdUpgrade(int player)
+    {
+        foreach (HerdUpgrade upgrade in HerdRoster.Upgrades)
+        {
+            if (!_world!.HasResearched(player, upgrade.Id) && !_world.IsResearching(player, upgrade.Id))
+            {
+                return upgrade;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True while a computer herd saves its food: for the next upgrade (two minutes after the
+    /// last one, from minute 4), or for a Stampede once it is rested (from minute 8).
+    /// </summary>
+    private bool HerdSaving(int player)
+    {
+        int tick = _world!.Tick;
+        int minute = 60 * SimWorld.TicksPerSecond;
+        if (tick >= HerdUpgradeMinutes * minute && NextHerdUpgrade(player) is not null
+            && tick - _herdUpgradeTick.GetValueOrDefault(player) >= 2 * minute)
+        {
+            return true;
+        }
+
+        return tick >= HerdStampedeMinutes * minute && tick >= _world.GetStampedeReadyTick(player) && _world.StampedeSize > 0;
+    }
+
+    /// <summary>A Stampede at the Ox nearest the fight (or at home), when the herd can pay for it and is rested.</summary>
+    private void HerdStampede(int player, List<int> oxen, Vector2 at)
+    {
+        if (oxen.Count == 0 || _world!.Tick < _world.GetStampedeReadyTick(player)
+            || _world.GetStockpile(player, ResourceKind.Food) < SimWorld.StampedeFood)
+        {
+            return;
+        }
+
+        int best = oxen[0];
+        foreach (int ox in oxen)
+        {
+            if (_playUnits[ox].Current.DistanceSquaredTo(at) < _playUnits[best].Current.DistanceSquaredTo(at))
+            {
+                best = ox;
+            }
+        }
+
+        Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.HerdStampede, new[] { best }, FixVector2.Zero));
     }
 
     /// <summary>Each Ox with nothing in its belly starts the next animal it can pay for, or another Ox when room runs short.</summary>
@@ -123,6 +227,12 @@ public partial class TerrainView
                 return;
             }
 
+            if (HerdSaving(player))
+            {
+                // Food goes to the next upgrade or the Stampede first.
+                return;
+            }
+
             bool opening = _world.Tick < HerdOpeningMinutes * 60 * SimWorld.TicksPerSecond;
             string[] order = opening ? HerdOpening : HerdLater;
             int pick = _herdPick.GetValueOrDefault(player);
@@ -150,7 +260,7 @@ public partial class TerrainView
     }
 
     /// <summary>Defends the Oxen, then swarms the nearest known enemy when enough raiders stand ready.</summary>
-    private void HerdFight(int player, Vector2 home, List<int> raiders, List<int> idle)
+    private void HerdFight(int player, Vector2 home, List<int> raiders, List<int> idle, List<int> oxen)
     {
         if (idle.Count == 0)
         {
@@ -192,6 +302,7 @@ public partial class TerrainView
 
         if (intruder >= 0)
         {
+            HerdStampede(player, oxen, _playUnits[intruder].Current);
             Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, intruder));
             return;
         }
@@ -205,6 +316,7 @@ public partial class TerrainView
 
         if (target >= 0)
         {
+            HerdStampede(player, oxen, _playUnits[target].Current);
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
         }
         else if (FindUnexplored(player, centre) is { } look)

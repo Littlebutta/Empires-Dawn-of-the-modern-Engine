@@ -813,6 +813,7 @@ public partial class TerrainView
         _prospectsShown = 0;
         _prospectGroup = null;
         _treesShown = 0;
+        _carcassesShown = 0;
         _forestGroup = null;
         _plotBuiltShown.Clear();
         _spentMinesShown.Clear();
@@ -904,7 +905,7 @@ public partial class TerrainView
         var shown = new Transform3D(Basis.Identity, Vector3.Zero);
         for (int node = 0; node < _nodeObjects.Count; node++)
         {
-            if (!_nodeShown[node])
+            if (!_nodeShown[node] && _nodeObjects[node].Index >= 0)
             {
                 (PlacedGroup group, int index) = _nodeObjects[node];
                 ScenarioObject item = group.Items[index];
@@ -924,6 +925,7 @@ public partial class TerrainView
         _prospectsShown = 0;
         _prospectGroup = null;
         _treesShown = 0;
+        _carcassesShown = 0;
         _forestGroup = null;
         _plotBuiltShown.Clear();
         _spentMinesShown.Clear();
@@ -1131,7 +1133,10 @@ public partial class TerrainView
 
                 foreach ((InstanceSet instances, _) in group.Parts)
                 {
-                    instances.SetInstanceTransform(index, hidden);
+                    if (index >= 0)
+                    {
+                        instances.SetInstanceTransform(index, hidden);
+                    }
                 }
             }
         }
@@ -2197,7 +2202,7 @@ public partial class TerrainView
             return;
         }
 
-        if (unit.DeadFor > CorpseSeconds || !IsUsable(model.Death, model))
+        if ((unit.DeadFor > CorpseSeconds && !HasCarcassLeft(id)) || !IsUsable(model.Death, model))
         {
             unit.Gone = true;
             foreach (MeshInstance3D node in unit.Nodes)

@@ -602,8 +602,16 @@ public sealed partial class GameHud : Control
     /// <summary>The game's sheet of stat pictures: sword, winged foot, binoculars, armours.</summary>
     private const string StatSheet = "unit improvements_01";
 
+    /// <summary>Pictures made while the game runs (the herd's animal portraits), by the name buttons give them.</summary>
+    public static Dictionary<string, Texture2D> MadeTextures { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     private Texture2D? TextureOf(string name)
     {
+        if (MadeTextures.TryGetValue(name, out Texture2D? made))
+        {
+            return made;
+        }
+
         if (!_textures.TryGetValue(name, out Texture2D? texture))
         {
             texture = _loadTexture(name);
