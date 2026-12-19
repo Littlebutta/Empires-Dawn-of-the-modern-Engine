@@ -29,6 +29,12 @@ public partial class TerrainView
     /// <summary>The most Oxen a computer herd keeps.</summary>
     private const int HerdMostOxen = 6;
 
+    /// <summary>Minute from which a computer herd saves for upgrades (one every two minutes at most).</summary>
+    private const int HerdUpgradeMinutes = 4;
+
+    /// <summary>Minute from which a computer herd saves for a Stampede.</summary>
+    private const int HerdStampedeMinutes = 8;
+
     private readonly Dictionary<int, int> _herdPick = new();
 
     private void RunHerdComputer(int player)
@@ -98,7 +104,7 @@ public partial class TerrainView
         }
 
         HerdUpgrade(player, oxen);
-        if (_world.Tick >= 10 * 60 * SimWorld.TicksPerSecond)
+        if (_world.Tick >= HerdStampedeMinutes * 60 * SimWorld.TicksPerSecond)
         {
             // Saved up and rested: the army comes out at home and joins the next swarm.
             HerdStampede(player, oxen, home);
@@ -110,12 +116,12 @@ public partial class TerrainView
 
     /// <summary>
     /// After the opening, an idle Ox researches the next upgrade in the roster's order every
-    /// couple of minutes; gestation waits (see <see cref="HerdSaving"/>) until it is paid for.
+    /// couple of minutes from minute 4; gestation waits (see <see cref="HerdSaving"/>) until it is paid for.
     /// </summary>
     private void HerdUpgrade(int player, List<int> oxen)
     {
         if (NextHerdUpgrade(player) is not { } upgrade || _world!.GetStockpile(player, ResourceKind.Food) < upgrade.Food
-            || _world.Tick < HerdOpeningMinutes * 60 * SimWorld.TicksPerSecond)
+            || _world.Tick < HerdUpgradeMinutes * 60 * SimWorld.TicksPerSecond)
         {
             return;
         }
@@ -149,19 +155,19 @@ public partial class TerrainView
 
     /// <summary>
     /// True while a computer herd saves its food: for the next upgrade (two minutes after the
-    /// last one, from the end of the opening), or for a Stampede once it is rested (from minute 10).
+    /// last one, from minute 4), or for a Stampede once it is rested (from minute 8).
     /// </summary>
     private bool HerdSaving(int player)
     {
         int tick = _world!.Tick;
         int minute = 60 * SimWorld.TicksPerSecond;
-        if (tick >= HerdOpeningMinutes * minute && NextHerdUpgrade(player) is not null
+        if (tick >= HerdUpgradeMinutes * minute && NextHerdUpgrade(player) is not null
             && tick - _herdUpgradeTick.GetValueOrDefault(player) >= 2 * minute)
         {
             return true;
         }
 
-        return tick >= 10 * minute && tick >= _world.GetStampedeReadyTick(player) && _world.StampedeSize > 0;
+        return tick >= HerdStampedeMinutes * minute && tick >= _world.GetStampedeReadyTick(player) && _world.StampedeSize > 0;
     }
 
     /// <summary>A Stampede at the Ox nearest the fight (or at home), when the herd can pay for it and is rested.</summary>
