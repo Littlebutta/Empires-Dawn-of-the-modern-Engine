@@ -341,6 +341,15 @@ public sealed partial class SkirmishMap
             // Team Islands has its own rule: the players stand round a ring, team mates together.
             map.SeatTeamIslands(players, teams);
         }
+        else if (IsInlandSeaType(type))
+        {
+            // The players stand round the sea or gulf in the middle, not in it.
+            for (int player = 0; player < players; player++)
+            {
+                (int x, int y) = RingSpot(player, players);
+                map._starts.Add((tiles * x / 1000, tiles * y / 1000));
+            }
+        }
         else
         {
             map.ScatterStarts(players, new SimRandom(seed ^ 0x3C6EF372), IsIslandType(type));
@@ -389,16 +398,23 @@ public sealed partial class SkirmishMap
         return map;
     }
 
+    /// <summary>True for the map types with a sea or gulf in the middle that the players stand round.</summary>
+    private static bool IsInlandSeaType(SkirmishMapType type) =>
+        type is SkirmishMapType.Mediterranean or SkirmishMapType.CaspianSea or SkirmishMapType.Peloponnese;
+
     private void ShapeGround(int hillSeed, int sandSeed)
     {
         for (int row = 0; row < PointsPerSide; row++)
         {
             for (int column = 0; column < PointsPerSide; column++)
             {
-                // Two layers of smooth noise: broad hills and smaller bumps, lifted clear of the water.
+                // Layers of smooth noise: broad rises, hills, smaller bumps and a little roughness,
+                // lifted clear of the water.
                 int height = 300
-                    + (Noise(hillSeed, column, row, 24) * 1500 / 1024)
-                    + (Noise(hillSeed + 7919, column, row, 9) * 420 / 1024);
+                    + (Noise(hillSeed + 104729, column, row, 64) * 500 / 1024)
+                    + (Noise(hillSeed, column, row, 24) * 1150 / 1024)
+                    + (Noise(hillSeed + 7919, column, row, 9) * 380 / 1024)
+                    + (Noise(hillSeed + 15485, column, row, 4) * 110 / 1024);
                 _heights[(row * PointsPerSide) + column] = height;
                 _sand[(row * PointsPerSide) + column] = Noise(sandSeed, column, row, 14) > 760;
             }
@@ -502,19 +518,81 @@ public sealed partial class SkirmishMap
         }
     }
 
-    /// <summary>Puts the sea around the edge of the map, with an uneven coast.</summary>
+    /// <summary>
+    /// Puts the sea around the edge of the map, with an uneven coast: big bays bitten into the
+    /// land, capes, and islands off the shore.
+    /// </summary>
     private void SinkCoast(int coastSeed)
     {
-        int widest = Math.Max(3, Tiles / 9);
+        // As wide as on a Huge map at most; the shore is looked up through a bent copy of the map
+        // and pushed in and out at every scale.
+        var random = new SimRandom(coastSeed);
+        int widest = Math.Max(3, Scale / 9);
+        int bendSpacing = Math.Max(24, Scale / 3);
+        var bays = new LandShapes(this);
+        var isles = new LandShapes(this);
+        int along = 6 * (Tiles / Scale);
+        for (int i = 0; i < along; i++)
+        {
+            // A bay: a shaped piece of water reaching in from the coast, clear of every town.
+            int radius = Scale * (8 + random.Next(12)) / 100;
+            (int x, int y) = NearEdge(random, widest + random.Next(radius));
+            if (DistanceToStart(WrapCoord(x), WrapCoord(y)) > radius + StartClearRadius + 6)
+            {
+                ShapeIslands(new List<Blob> { new(x, y, radius) }, 0, random, bays);
+            }
+        }
+
+        var offshore = new List<Blob>();
+        for (int i = 0; i < 2 * along; i++)
+        {
+            (int x, int y) = NearEdge(random, 2 + random.Next(widest));
+            int radius = Math.Min(3 + random.Next(Math.Max(1, Scale / 26)), RoomForIsland(x, y, offshore) + IslandChannel - 3);
+            if (radius >= 3 && DistanceToStart(x, y) > radius + StartClearRadius + 6)
+            {
+                offshore.Add(new Blob(x, y, radius));
+            }
+        }
+
+        ShapeIslands(offshore, 0, random, isles);
         for (int row = 0; row < PointsPerSide; row++)
         {
             for (int column = 0; column < PointsPerSide; column++)
             {
-                int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
-                int shore = 1024 + (Noise(coastSeed, column, row, 18) * widest);
-                Sink(column, row, (edge * 1024) - shore);
+                (int x, int y) = Bent(coastSeed + 11, column, row, bendSpacing, BendFor(bendSpacing) * 3);
+                int edge = EdgeDistance(x, y);
+                int shore = 1024 + (WideDetail(coastSeed, column, row, Math.Max(18, Scale / 4)) * widest * 2);
+                int landness = Math.Min((edge * 1024) - shore, -bays.Landness(x, y));
+                landness = Math.Max(landness, isles.Landness(x, y) + ((Detail(coastSeed + 5, column, row, 12) - 512) * 3));
+                // The shore swings out round a town near the water in a broad sweep, and a patch
+                // round the town stays land whatever happens.
+                int toStart = DistanceToStart(column, row);
+                landness += Math.Max(0, StartClearRadius + 22 - toStart) * 768;
+                Sink(column, row, Math.Max(landness, (StartClearRadius + 3 - toStart) * 1024));
             }
         }
+    }
+
+    /// <summary>
+    /// Tiles from a point (which may lie a little off the map) to the nearest map edge; on a globe,
+    /// to the nearest join, the short way round, so shapes measured from it meet at the join.
+    /// </summary>
+    private int EdgeDistance(int x, int y) =>
+        Wraps ? Math.Min(Apart(x, 0), Apart(y, 0)) : Math.Min(Math.Min(x, y), Math.Min(Tiles - x, Tiles - y));
+
+    /// <summary>A random point <paramref name="depth"/> tiles in from one of the map's four edges.</summary>
+    private (int X, int Y) NearEdge(SimRandom random, int depth)
+    {
+        int side = random.Next(4);
+        int along = random.Next(Tiles + 1);
+        depth = Math.Min(depth, Tiles / 2);
+        return side switch
+        {
+            0 => (depth, along),
+            1 => (Tiles - depth, along),
+            2 => (along, depth),
+            _ => (along, Tiles - depth),
+        };
     }
 
     /// <summary>
@@ -569,20 +647,20 @@ public sealed partial class SkirmishMap
                 int landness = int.MaxValue;
                 // Every water feature is looked up a little aside by a broad noise, so shores and
                 // rivers wander instead of running straight or following the noise lattice in rings.
-                int bend = Math.Max(3, Tiles / 14);
-                int x = column + ((Noise(coastSeed + 31, column, row, Math.Max(10, Tiles / 6)) - 512) * bend / 512);
-                int y = row + ((Noise(coastSeed + 32, column, row, Math.Max(10, Tiles / 6)) - 512) * bend / 512);
+                int bend = Math.Max(3, Scale / 14);
+                int x = column + ((Noise(coastSeed + 31, column, row, Math.Max(10, Scale / 6)) - 512) * bend / 512);
+                int y = row + ((Noise(coastSeed + 32, column, row, Math.Max(10, Scale / 6)) - 512) * bend / 512);
                 if (coast)
                 {
                     // The sea along the map's edges, its shore pushed in and out a long way.
-                    int edge = Math.Min(Math.Min(x, y), Math.Min(Tiles - x, Tiles - y));
-                    landness = Math.Min(landness, (edge * 1024) - 1024 - (Fractal(coastSeed, column, row, 18) * Math.Max(4, Tiles / 7)));
+                    int edge = EdgeDistance(x, y);
+                    landness = Math.Min(landness, (edge * 1024) - 1024 - (WideDetail(coastSeed, column, row, Math.Max(18, Scale / 5)) * Math.Max(4, Scale / 6)));
                 }
 
                 if (lakes)
                 {
                     // Low ground of broad noise fills with water: ponds, lakes or inland seas.
-                    landness = Math.Min(landness, (lakeLevel - Fractal(lakeSeed, x, y, 30)) * 12);
+                    landness = Math.Min(landness, (lakeLevel - Detail(lakeSeed, x, y, 36)) * 12);
                 }
 
                 if (rivers && Noise(fordSeed, column, row, 16) < 800)

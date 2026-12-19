@@ -183,29 +183,8 @@ public sealed partial class SkirmishMap
         return room;
     }
 
-    /// <summary>
-    /// Lays up to <paramref name="count"/> small islands for nobody in the open sea, each tried at
-    /// a few places and shrunk to the room there; skipped where there is no room.
-    /// </summary>
-    private void AddSpareIslands(List<Blob> islands, int count, int largest, SimRandom random)
-    {
-        const int Tries = 8;
-        const int Smallest = 4;
-        for (int i = 0; i < count; i++)
-        {
-            for (int attempt = 0; attempt < Tries; attempt++)
-            {
-                int x = Tiles / 8 + random.Next(Math.Max(1, Tiles * 3 / 4));
-                int y = Tiles / 8 + random.Next(Math.Max(1, Tiles * 3 / 4));
-                int radius = Math.Min(Smallest + random.Next(Math.Max(1, largest - Smallest + 1)), RoomForIsland(x, y, islands));
-                if (radius >= Smallest)
-                {
-                    islands.Add(new Blob(x, y, radius));
-                    break;
-                }
-            }
-        }
-    }
+    /// <summary>Share of a map past Huge, in percent, that Small Islands' circles of land cover: about what a Huge map has.</summary>
+    private const int IslandsLand = 48;
 
     /// <summary>Narrowest neck of land worth laying between two starts of one island, in tiles.</summary>
     private const int MinBridge = 4;
@@ -245,38 +224,24 @@ public sealed partial class SkirmishMap
         }
     }
 
-    /// <summary>Leaves an island round every start and a few smaller ones in the sea between, and sinks the rest.</summary>
+    /// <summary>
+    /// Leaves an island round every start and smaller ones in the sea between, and sinks the rest.
+    /// Islands keep their Huge-map size on bigger maps; the spare islands grow in number instead.
+    /// </summary>
     private void SinkBetweenIslands(SimRandom random)
     {
         var islands = new List<Blob>();
         for (int i = 0; i < _starts.Count; i++)
         {
-            int radius = IslandRadius(i, Math.Max(SmallestIsland, Tiles * 19 / 100), landPercent: 40, static (_, _) => false);
+            int radius = IslandRadius(i, Math.Max(SmallestIsland, Scale * 21 / 100), landPercent: 44, static (_, _) => false);
             islands.Add(new Blob(_starts[i].X, _starts[i].Y, radius));
         }
 
-        AddSpareIslands(islands, 1 + (Tiles / 40), Math.Max(6, Tiles / 12), random);
-        int shapeSeed = random.Next(1 << 20);
-        for (int row = 0; row < PointsPerSide; row++)
-        {
-            for (int column = 0; column < PointsPerSide; column++)
-            {
-                int landness = int.MinValue;
-                foreach (Blob island in islands)
-                {
-                    landness = Math.Max(landness, (island.Radius * 1024) - Distance1024(column, row, island.X, island.Y));
-                }
-
-                landness += (Noise(shapeSeed, column, row, 12) - 512) * 5;
-                if (!Wraps)
-                {
-                    int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
-                    landness = Math.Min(landness, (edge - 2) * 1024);
-                }
-
-                Sink(column, row, landness);
-            }
-        }
+        AddSpareIslands(islands, 1 + (Scale / 40), Math.Max(6, Scale / 12), random);
+        FillWithIslands(islands, IslandsLand, Math.Max(SmallestIsland, Scale * 15 / 100), random);
+        var shapes = new LandShapes(this);
+        ShapeIslands(islands, _starts.Count, random, shapes);
+        SinkToShapes(shapes, random.Next(1 << 20), roughness: 5, keepEdgeSea: true);
     }
 
     /// <summary>The players of each team (counted from 0), in player order; a player with team 0 is a team alone.</summary>
