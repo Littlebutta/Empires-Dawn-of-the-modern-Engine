@@ -33,7 +33,10 @@ public sealed partial class SkirmishMap
             case SkirmishMapType.LargeIslands:
             {
                 // Neighbours pair up on one island; an odd one out gets its own.
-                List<(int A, int B)> pairs = PairNeighbours();
+                // Only neighbours near enough to share an island of the usual size pair up: on a
+                // Colossal map two far-off starts would otherwise be joined by a long neck of land.
+                int widest = Math.Max(SmallestIsland, Scale * 17 / 100);
+                List<(int A, int B)> pairs = PairNeighbours(widest * 3);
                 var islandOf = new int[_starts.Count];
                 var links = new List<(int, int)>();
                 for (int i = 0; i < pairs.Count; i++)
@@ -46,19 +49,23 @@ public sealed partial class SkirmishMap
                     }
                 }
 
-                LayIslands(islandOf, links, Math.Max(SmallestIsland, Tiles * 17 / 100), landPercent: 45, land, bridges);
+                LayIslands(islandOf, links, widest, landPercent: 45, land, bridges);
+                int owned = land.Count;
 
                 // The island in the middle for nobody, shrunk to the sea left there (none if too little).
-                int middle = Math.Min(Math.Max(6, Tiles * 9 / 100), RoomForIsland(centre, centre, land, bridges));
+                int middle = Math.Min(Math.Max(6, Scale * 9 / 100), RoomForIsland(centre, centre, land, bridges));
                 if (middle >= 6)
                 {
                     land.Add(new Blob(centre, centre, middle));
                 }
 
+                // On maps past Huge, more islands for nobody of the same sizes fill the open sea.
+                FillWithIslands(land, landPercent: 58, Math.Max(SmallestIsland, Scale * 15 / 100), random, bridges);
+
                 // Mountains first, so the sea then drowns them: raised after, their ridges stood
                 // up out of the sea bed and joined the islands.
                 RaiseMountains(ridgeSeed, rangeSeed);
-                SinkToShapes(land, bridges, shapeSeed, roughness: 6, keepEdgeSea: true);
+                SinkIslands(land, owned, bridges, shapeSeed, random, roughness: 6);
                 break;
             }
 
@@ -80,28 +87,44 @@ public sealed partial class SkirmishMap
                     }
                 }
 
-                LayIslands(islandOf, links, Math.Max(SmallestIsland, Tiles * 16 / 100), landPercent: 50, land, bridges);
+                LayIslands(islandOf, links, Math.Max(SmallestIsland, Scale * 16 / 100), landPercent: 50, land, bridges);
+                int owned = land.Count;
+                FillWithIslands(land, landPercent: 44, Math.Max(SmallestIsland, Scale * 15 / 100), random, bridges);
+
                 RaiseMountains(ridgeSeed, rangeSeed);
-                SinkToShapes(land, bridges, shapeSeed, roughness: 6, keepEdgeSea: true);
+                SinkIslands(land, owned, bridges, shapeSeed, random, roughness: 6);
                 break;
             }
 
             case SkirmishMapType.Mediterranean:
             case SkirmishMapType.CaspianSea:
             {
-                // An inland sea in the middle; the Caspian is smaller, drier and hillier.
+                // An inland sea in the middle; the Caspian is smaller, drier and hillier. On maps
+                // past Huge the seas keep their size and there are more of them, spread out.
                 bool caspian = type == SkirmishMapType.CaspianSea;
-                int sea = Tiles * (caspian ? 19 : 25) / 100;
-                var islands = new List<Blob>();
-                int count = caspian ? random.Next(2) : 1 + random.Next(3);
-                for (int i = 0; i < count; i++)
+                int seaRadius = Scale * (caspian ? 19 : 25) / 100;
+                List<Blob> seas = FeatureSpots(PerArea(1), seaRadius, StartClearRadius + 10, random);
+                var islands = new LandShapes(this);
+                var seaShapes = new LandShapes(this);
+                foreach (Blob sea in seas)
                 {
-                    int angle = random.Next(360);
-                    int away = sea * (30 + random.Next(40)) / 100;
-                    islands.Add(new Blob(
-                        centre + (away * SineThousandths(angle + 90) / 1000),
-                        centre + (away * SineThousandths(angle) / 1000),
-                        3 + random.Next(Math.Max(1, Tiles / 30))));
+                    // Each sea takes one of the island shapes, in water: a clump of basins, a long
+                    // sea, a crescent round a headland, or a sea with long gulfs running out.
+                    ShapeIslands(new List<Blob> { sea }, 0, random, seaShapes);
+
+                    int count = caspian ? random.Next(2) : 1 + random.Next(3);
+                    var isles = new List<Blob>();
+                    for (int i = 0; i < count; i++)
+                    {
+                        int angle = random.Next(360);
+                        int away = sea.Radius * (30 + random.Next(40)) / 100;
+                        isles.Add(new Blob(
+                            sea.X + (away * SineThousandths(angle + 90) / 1000),
+                            sea.Y + (away * SineThousandths(angle) / 1000),
+                            3 + random.Next(Math.Max(1, Scale / 30))));
+                    }
+
+                    ShapeIslands(isles, 0, random, islands);
                 }
 
                 RaiseMountains(ridgeSeed, rangeSeed);
@@ -110,42 +133,47 @@ public sealed partial class SkirmishMap
                     RaiseMountains(ridgeSeed ^ 0x3C6EF372, rangeSeed ^ 0x3C6EF372);
                 }
 
+                int bendSpacing = Math.Max(24, Scale / 4);
                 ForEachPoint((column, row) =>
                 {
-                    int fromMiddle = Distance1024(column, row, centre, centre);
-                    int landness = fromMiddle - (sea * 1024) + ((Noise(shapeSeed, column, row, 14) - 512) * 9);
-                    foreach (Blob island in islands)
-                    {
-                        landness = Math.Max(landness, (island.Radius * 1024) - Distance1024(column, row, island.X, island.Y) + ((Noise(shapeSeed + 17, column, row, 6) - 512) * 3));
-                    }
-
-                    return landness;
-                });
+                    (int x, int y) = Bent(shapeSeed + 11, column, row, bendSpacing, BendFor(bendSpacing) * 2);
+                    int landness = -seaShapes.Landness(x, y) + ((Detail(shapeSeed, column, row, 24) - 512) * 7);
+                    return Math.Max(landness, islands.Landness(x, y) + ((Detail(shapeSeed + 17, column, row, 12) - 512) * 3));
+                }, softStarts: true);
                 forestShare = caspian ? 60 : 90;
                 break;
             }
 
             case SkirmishMapType.Coastal:
             {
-                // The open sea along the west side (on a globe: round the join), with islands offshore.
-                int width = Math.Max(5, Tiles * 13 / 100);
+                // The open sea along the west side (on a globe: round the join), with islands
+                // offshore. The sea keeps its Huge-map width on bigger maps; the coast gets longer
+                // and has more islands off it.
+                int width = Math.Max(5, Scale * 13 / 100);
                 var islands = new List<Blob>();
-                for (int i = 0; i < 2; i++)
+                int offshore = 2 * Math.Max(1, Tiles / Scale);
+                for (int i = 0; i < offshore; i++)
                 {
-                    islands.Add(new Blob(Wraps ? 0 : width / 3, (Tiles / 4) + random.Next(Tiles / 2), 3 + random.Next(Math.Max(1, Tiles / 28))));
+                    int y = (Tiles / 8) + random.Next(Math.Max(1, Tiles * 3 / 4));
+                    int x = Wraps ? random.Next(width) - (width / 2) : width / 4 + random.Next(Math.Max(1, width / 2));
+                    int radius = Math.Min(3 + random.Next(Math.Max(1, Scale / 28)), RoomForIsland(WrapCoord(x), y, islands) + IslandChannel - 3);
+                    if (radius >= 3)
+                    {
+                        islands.Add(new Blob(WrapCoord(x), y, radius));
+                    }
                 }
 
+                var isles = new LandShapes(this);
+                ShapeIslands(islands, 0, random, isles);
                 RaiseMountains(ridgeSeed, rangeSeed);
+                int bendSpacing = Math.Max(24, Scale / 3);
                 ForEachPoint((column, row) =>
                 {
-                    int landness = (Apart(column, 0) * 1024) - (width * 1024) - (Noise(shapeSeed, column, row, 16) * width * 3 / 4);
-                    foreach (Blob island in islands)
-                    {
-                        landness = Math.Max(landness, (island.Radius * 1024) - Distance1024(column, row, island.X, island.Y) + ((Noise(shapeSeed + 5, column, row, 6) - 512) * 3));
-                    }
-
-                    return landness;
-                });
+                    (int x, int y) = Bent(shapeSeed + 11, column, row, bendSpacing, BendFor(bendSpacing) * 3);
+                    // Big bays and headlands from broad noise, ragged detail on top.
+                    int landness = (Apart(x, 0) * 1024) - (width * 1024) - (WideDetail(shapeSeed, column, row, Math.Max(16, Scale / 4)) * width * 2) + (width * 1024);
+                    return Math.Max(landness, isles.Landness(x, y) + ((Detail(shapeSeed + 5, column, row, 12) - 512) * 3));
+                }, softStarts: true);
                 break;
             }
 
@@ -154,13 +182,13 @@ public sealed partial class SkirmishMap
                 int fordSeed = random.Next(1 << 20);
                 int riverSeed = random.Next(1 << 20);
                 int bendSeed = random.Next(1 << 20);
-                int spacing = Math.Max(24, Tiles / 3);
+                int spacing = Math.Max(24, Scale / 3);
                 ForEachPoint((column, row) =>
                 {
                     // Two systems of rivers wind along the middle values of two noise fields. The
                     // points are looked up a little aside by a third field, so the rivers meander
                     // instead of following the lattice of the noise in arcs and rings.
-                    int warp = Math.Max(3, Tiles / 16);
+                    int warp = Math.Max(3, Scale / 16);
                     int x = column + ((Noise(bendSeed + 5, column, row, Math.Max(10, spacing / 2)) - 512) * warp / 512);
                     int y = row + ((Noise(bendSeed + 6, column, row, Math.Max(10, spacing / 2)) - 512) * warp / 512);
                     int a = Math.Abs(Fractal(riverSeed, x, y, spacing) - 512);
@@ -199,12 +227,12 @@ public sealed partial class SkirmishMap
 
                 int fordSeed = random.Next(1 << 20);
                 int bendSeed = random.Next(1 << 20);
-                int island = Math.Max(5, Tiles * 7 / 100);
+                int island = Math.Max(5, Scale * 7 / 100);
                 // The channels wind like rivers instead of running out from the middle in straight
                 // spokes (Devin: "star-shaped water streaks"): each point is looked up a little
                 // aside, by a broad, smooth noise, and the channels swell and narrow along their way.
-                int bendSpacing = Math.Max(8, Tiles / 6);
-                int bend = Math.Max(3, Tiles / 10);
+                int bendSpacing = Math.Max(8, Scale / 6);
+                int bend = Math.Max(3, Scale / 10);
                 RaiseMountains(ridgeSeed, rangeSeed);
                 ForEachPoint((column, row) =>
                 {
@@ -221,7 +249,7 @@ public sealed partial class SkirmishMap
                     }
 
                     // Wobble the banks; the island where the channels meet stands in the water.
-                    int landness = water + ((Noise(shapeSeed, column, row, 9) - 512) * 2);
+                    int landness = water + ((Detail(shapeSeed, column, row, 16) - 512) * 3);
                     int isle = (island * 1024) - Distance1024(column, row, centre, centre) - 2048;
                     if (isle > 0)
                     {
@@ -242,43 +270,65 @@ public sealed partial class SkirmishMap
             {
                 for (int i = 0; i < _starts.Count; i++)
                 {
-                    int radius = IslandRadius(i, Math.Max(SmallestIsland, Tiles * 12 / 100), landPercent: 30, static (_, _) => false);
+                    int radius = IslandRadius(i, Math.Max(SmallestIsland, Scale * 12 / 100), landPercent: 30, static (_, _) => false);
                     land.Add(new Blob(_starts[i].X, _starts[i].Y, radius));
                 }
 
+                int owned = land.Count;
                 int extra = 3 + (Tiles * Tiles / 1600);
                 for (int i = 0; i < extra; i++)
                 {
                     int x = random.Next(Tiles);
                     int y = random.Next(Tiles);
-                    int radius = Math.Min(2 + random.Next(Math.Max(1, Tiles / 22)), RoomForIsland(x, y, land));
+                    int radius = Math.Min(2 + random.Next(Math.Max(1, Scale / 22)), RoomForIsland(x, y, land));
                     if (radius >= 2 && IsClearOfStarts(x, y))
                     {
                         land.Add(new Blob(x, y, radius));
                     }
                 }
 
-                SinkToShapes(land, bridges, shapeSeed, roughness: 5, keepEdgeSea: true);
+                FillWithIslands(land, landPercent: 28, Math.Max(4, Scale / 14), random);
+                SinkIslands(land, owned, bridges, shapeSeed, random, roughness: 5);
                 forestShare = 70;
                 break;
             }
 
             case SkirmishMapType.Peloponnese:
             {
-                // A ring of sea round a peninsula in the middle, joined to the mainland by one neck.
-                int inner = Tiles * 15 / 100;
-                int outer = Tiles * 27 / 100;
-                int neckAngle = random.Next(360);
-                var neck = new Ridge(centre, centre, centre + (outer * 12 / 10 * SineThousandths(neckAngle + 90) / 1000), centre + (outer * 12 / 10 * SineThousandths(neckAngle) / 1000), 2);
+                // A ring of sea round a peninsula in the middle, joined to the mainland by one
+                // neck. On maps past Huge the gulfs keep their size and there are more of them.
+                int outerSize = Scale * 27 / 100;
+                List<Blob> gulfs = FeatureSpots(PerArea(1), outerSize, StartClearRadius + 8, random);
+                var gulfWater = new LandShapes(this);
+                var peninsulas = new LandShapes(this);
+                var necks = new List<Ridge>();
+                foreach (Blob gulf in gulfs)
+                {
+                    // The gulf takes one of the island shapes in water, the peninsula in it one in
+                    // land with a solid middle, and a neck joins it to the mainland.
+                    int outer = gulf.Radius;
+                    int inner = outer * (48 + random.Next(16)) / 100;
+                    ShapeIslands(new List<Blob> { gulf }, 0, random, gulfWater);
+                    ShapeIslands(new List<Blob> { gulf with { Radius = inner } }, 1, random, peninsulas);
+                    int neckAngle = random.Next(360);
+                    (int endX, int endY) = Toward(gulf.X, gulf.Y, neckAngle, outer * 12 / 10);
+                    necks.Add(new Ridge(gulf.X, gulf.Y, endX, endY, 2 + random.Next(2)));
+                }
+
                 RaiseMountains(ridgeSeed, rangeSeed);
+                int bendSpacing = Math.Max(24, Scale / 4);
                 ForEachPoint((column, row) =>
                 {
-                    int fromMiddle = Distance1024(column, row, centre, centre);
-                    int wobble = (Noise(shapeSeed, column, row, 12) - 512) * 6;
-                    int landness = Math.Max((inner * 1024) - fromMiddle, fromMiddle - (outer * 1024)) + wobble;
-                    landness = Math.Max(landness, (neck.HalfWidth * 1024) - RidgeDistance1024(column, row, neck) + 1024);
+                    (int x, int y) = Bent(shapeSeed + 11, column, row, bendSpacing, BendFor(bendSpacing) * 2);
+                    int wobble = (Detail(shapeSeed, column, row, 20) - 512) * 6;
+                    int landness = Math.Max(-gulfWater.Landness(x, y), peninsulas.Landness(x, y)) + wobble;
+                    foreach (Ridge neck in necks)
+                    {
+                        landness = Math.Max(landness, (neck.HalfWidth * 1024) - RidgeDistance1024(x, y, neck) + 1024);
+                    }
+
                     return landness;
-                });
+                }, softStarts: true);
                 break;
             }
         }
@@ -288,25 +338,31 @@ public sealed partial class SkirmishMap
     }
 
     /// <summary>
-    /// Sinks everything that is not inside one of the blobs or along one of the ridges, with a
-    /// ragged coast. <paramref name="keepEdgeSea"/> keeps open sea along the map edge on a normal map.
+    /// Sinks everything but the islands in <paramref name="land"/> (the first
+    /// <paramref name="owned"/> of them players' islands) and the necks in
+    /// <paramref name="bridges"/>, each island shaped from lobes and capes instead of a circle.
     /// </summary>
-    private void SinkToShapes(List<Blob> land, List<Ridge> ridges, int shapeSeed, int roughness, bool keepEdgeSea)
+    private void SinkIslands(List<Blob> land, int owned, List<Ridge> bridges, int shapeSeed, SimRandom random, int roughness)
     {
+        var shapes = new LandShapes(this);
+        ShapeIslands(land, owned, random, shapes);
+        shapes.AddAll(bridges);
+        SinkToShapes(shapes, shapeSeed, roughness, keepEdgeSea: true);
+    }
+
+    /// <summary>
+    /// Sinks everything that is not inside one of the shapes, with a ragged coast: the shapes are
+    /// looked up through a bent copy of the map, so shores get bays and headlands, and crinkled
+    /// with fine noise. <paramref name="keepEdgeSea"/> keeps open sea along the map edge on a normal map.
+    /// </summary>
+    private void SinkToShapes(LandShapes shapes, int shapeSeed, int roughness, bool keepEdgeSea)
+    {
+        int bendSpacing = Math.Max(24, Scale / 4);
+        int bend = BendFor(bendSpacing);
         ForEachPoint((column, row) =>
         {
-            int landness = int.MinValue;
-            foreach (Blob blob in land)
-            {
-                landness = Math.Max(landness, (blob.Radius * 1024) - Distance1024(column, row, blob.X, blob.Y));
-            }
-
-            foreach (Ridge ridge in ridges)
-            {
-                landness = Math.Max(landness, (ridge.HalfWidth * 1024) - RidgeDistance1024(column, row, ridge));
-            }
-
-            landness += (Noise(shapeSeed, column, row, 12) - 512) * roughness;
+            (int x, int y) = Bent(shapeSeed + 11, column, row, bendSpacing, bend);
+            int landness = shapes.Landness(x, y) + ((Detail(shapeSeed, column, row, 20) - 512) * roughness);
             if (keepEdgeSea && !Wraps)
             {
                 int edge = Math.Min(Math.Min(column, row), Math.Min(Tiles - column, Tiles - row));
@@ -321,7 +377,13 @@ public sealed partial class SkirmishMap
     /// Runs <paramref name="landness"/> for every grid point and sinks the ground where it is
     /// low; ground near a start always stays land.
     /// </summary>
-    private void ForEachPoint(Func<int, int, int> landness)
+    /// <param name="landness">How far inland each grid point is, in 1/1024 of a tile.</param>
+    /// <param name="softStarts">
+    /// True to also push the shore back in a broad, uneven sweep round a town that stands near the
+    /// water, instead of leaving it on a round patch of land poking out into the sea. Not for maps
+    /// where water must part the players (islands, channels).
+    /// </param>
+    private void ForEachPoint(Func<int, int, int> landness, bool softStarts = false)
     {
         for (int row = 0; row < PointsPerSide; row++)
         {
@@ -332,6 +394,11 @@ public sealed partial class SkirmishMap
                 foreach ((int x, int y) in _starts)
                 {
                     nearest = Math.Min(nearest, Distance1024(column, row, x, y));
+                }
+
+                if (softStarts)
+                {
+                    value += Math.Max(0, ((StartClearRadius + 22) * 1024) - nearest) * 3 / 4;
                 }
 
                 // A round patch of land round every start, so nobody starts in the water.
@@ -397,8 +464,11 @@ public sealed partial class SkirmishMap
         return best;
     }
 
-    /// <summary>Pairs every start with its nearest unpaired neighbour, in player order; the second of a pair is -1 for one left alone.</summary>
-    private List<(int A, int B)> PairNeighbours()
+    /// <summary>
+    /// Pairs every start with its nearest unpaired neighbour no more than <paramref name="farthest"/>
+    /// tiles away, in player order; the second of a pair is -1 for one left alone.
+    /// </summary>
+    private List<(int A, int B)> PairNeighbours(int farthest)
     {
         var pairs = new List<(int, int)>();
         var used = new bool[_starts.Count];
@@ -415,6 +485,11 @@ public sealed partial class SkirmishMap
             for (int b = 0; b < _starts.Count; b++)
             {
                 int distance = used[b] ? int.MaxValue : Distance1024(_starts[a].X, _starts[a].Y, _starts[b].X, _starts[b].Y);
+                if (distance > farthest * 1024)
+                {
+                    continue;
+                }
+
                 if (distance < bestDistance)
                 {
                     bestDistance = distance;
