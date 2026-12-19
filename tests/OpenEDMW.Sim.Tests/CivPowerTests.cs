@@ -346,6 +346,45 @@ public class CivPowerTests
     }
 
     [Fact]
+    public void AStrikeCountsFamilyToHitAndArmourAsTheOriginalProgramDoes()
+    {
+        SimWorld world = World();
+        var toHit = new int[SimWorld.DamageTypeCount, SimWorld.DamageTypeCount];
+        for (int defender = 0; defender < SimWorld.DamageTypeCount; defender++)
+        {
+            for (int attack = 0; attack < SimWorld.DamageTypeCount; attack++)
+            {
+                toHit[defender, attack] = 100;
+            }
+        }
+
+        toHit[0, 2] = 150;
+        world.DefineToHitTable(toHit);
+        const int Pikeman = 901;
+        const int Knight = 902;
+        const int Gunner = 903;
+        const int Tank = 904;
+        const int Laser = 905;
+        world.DefineDefence(Pikeman, 2, new[] { 0, 0, 0, 0, 0, 0 });
+        world.DefineDefence(Knight, 0, new[] { 4, 0, 0, 3, 0, 0 });
+        world.DefineDefence(Gunner, 3, new[] { 0, 0, 0, 0, 0, 0 });
+        world.DefineDefence(Tank, 3, new[] { 5, 5, 7, 3, 5, 0 });
+        world.DefineDefence(Laser, 4, new[] { 0, 0, 0, 0, 0, 0 });
+
+        // 26 x 75% x 150% = 29.25, less no armour: 29 (rounded to the nearest point).
+        Assert.Equal(29, world.Struck(Pikeman, Knight, 26, 75));
+        // 26 x 50% = 13, less 3 gun armour = 10; 27 x 50% = 13.5 - 3 = 10.5, rounded up to 11.
+        Assert.Equal(10, world.Struck(Gunner, Knight, 26, 50));
+        Assert.Equal(11, world.Struck(Gunner, Knight, 27, 50));
+        // Armour that outweighs the blow still lets one point through.
+        Assert.Equal(1, world.Struck(Gunner, Knight, 2, 100));
+        // A family the weapon cannot hurt takes nothing at all.
+        Assert.Equal(0, world.Struck(Gunner, Knight, 50, 0));
+        // The fifth armour slot counts against the fifth kind of damage.
+        Assert.Equal(15, world.Struck(Laser, Tank, 20, 100));
+    }
+
+    [Fact]
     public void AUnitHoldingItsFireAttacksOnlyWhenTold()
     {
         SimWorld world = World();

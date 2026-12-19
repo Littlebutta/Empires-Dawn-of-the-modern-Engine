@@ -17,25 +17,25 @@ public sealed class MomentumTests
     }
 
     [Fact]
-    public void UnitsPickUpPaceAndActionGamesDoItFaster()
+    public void UnitsPickUpPaceEvenlyAndActionGamesDoItSixteenTimesFaster()
     {
         (SimWorld builder, int slow) = Walker(GameVariant.EmpireBuilder);
         (SimWorld action, int fast) = Walker(GameVariant.Action);
-        for (int tick = 0; tick < SimWorld.AccelerationTicks / 2 + 1; tick++)
-        {
-            builder.Step();
-            action.Step();
-        }
+        builder.Step();
+        action.Step();
+        int firstStep = builder.GetPacePermille(slow);
 
+        // From standing, the first step adds one even share, as the original adds accel x dt to a velocity of 0.
+        Assert.Equal(1000 / SimWorld.AccelerationTicks, firstStep);
         Assert.Equal(1000, action.GetPacePermille(fast));
-        Assert.InRange(builder.GetPacePermille(slow), 201, 999);
-        Assert.True(action.GetPosition(fast).X > builder.GetPosition(slow).X);
-
-        for (int tick = 0; tick < SimWorld.AccelerationTicks; tick++)
+        for (int tick = 1; tick < SimWorld.AccelerationTicks - 1; tick++)
         {
             builder.Step();
         }
 
+        Assert.InRange(builder.GetPacePermille(slow), firstStep + 1, 999);
+        builder.Step();
+        builder.Step();
         Assert.Equal(1000, builder.GetPacePermille(slow));
     }
 

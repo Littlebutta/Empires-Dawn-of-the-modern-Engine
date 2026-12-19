@@ -36,19 +36,14 @@ public sealed partial class SimWorld
     /// <summary>Ticks from the start of the final approach until the plane is in the hangar (my guess; was 2 s).</summary>
     public const int LandingTicks = 4 * TicksPerSecond;
 
-    /// <summary>Spare seconds of fuel kept for the way home.</summary>
-    private const int FuelMarginTicks = 8 * TicksPerSecond;
-
-    /// <summary>How much faster planes fly than the tables' speed would move a ground unit (my guess; they felt sluggish).</summary>
-    private static readonly Fix64 PlaneSpeedFactor = Fix64.FromInt(2);
 
     /// <summary>
-    /// How much faster than its table speed an aircraft flies: planes twice, but the Korean
-    /// Falcon (a bird, 0.7 in the tables against a fighter's 1.2) at its own table speed, as in
-    /// the original (Devin: it "moves lightning quick").
+    /// How much faster than its table speed an aircraft flies: not at all. The original's airplane
+    /// physics (EEPMAirplane, 0x5b9ab3) caps a plane's speed at the same top speed as any unit
+    /// (0x6b6b80: the table speed times factors that start at 1), times a manoeuvre factor that
+    /// is always 1 (0x5b9f69). Kept as a method so every flying path reads one place.
     /// </summary>
-    private Fix64 AirSpeedFactor(int unit) =>
-        unit >= 0 && unit < _typeId.Count && _tirelessFlyers.Contains(_typeId[unit]) ? Fix64.One : PlaneSpeedFactor;
+    private Fix64 AirSpeedFactor(int unit) => Fix64.One;
 
     /// <summary>The tightest curve a plane flies, in tiles.</summary>
     public static readonly Fix64 TurnRadius = Fix64.FromRatio(5, 2);
@@ -316,10 +311,18 @@ public sealed partial class SimWorld
 
             if (full > 0)
             {
-                _fuelLeft[unit]--;
-                if (_fuelLeft[unit] <= 0)
+                if (_fuelLeft[unit] > 0)
                 {
-                    // Out of fuel in the air: it crashes.
+                    _fuelLeft[unit]--;
+                }
+
+                if (_fuelLeft[unit] <= 0 && !_flyingHome.ContainsKey(unit) && NearestAirbase(unit, out _) < 0)
+                {
+                    // Empty, and no airport of its own with room to ask for a landing: it is lost.
+                    // Proven from Empires_DMW.exe: FlightTimeAlarm (0x6d498c) turns true when the
+                    // tank is at 0, the unit script then runs RequestLanding (0x6d24df case 0x3fd),
+                    // and when no airport takes it (0x5ad359 returns 0) the plane is destroyed
+                    // (unit vtable +0x78). With an airport, it flies there on an empty tank.
                     _hitter = -1;
                     Damage(unit, _hitPoints[unit]);
                     continue;
@@ -514,6 +517,8 @@ public sealed partial class SimWorld
             _x[unit] = start.X;
             _y[unit] = start.Y;
             _rolling[unit] = new RunwayRoll(airbase, TakeOffTicks, false, start);
+            // The "Takeoff" action (id 1000, 0x6d09b2) fills the tank as the plane leaves.
+            _fuelLeft[unit] = FullTank(unit);
         }
 
         foreach (int unit in new List<int>(_launchAsked.Keys))
@@ -649,8 +654,9 @@ public sealed partial class SimWorld
             return false;
         }
 
-        int ticksHome = (way / (_speedPerTick[unit] * AirSpeedFactor(unit))).FloorToInt() + FuelMarginTicks;
-        if (_fuelLeft[unit] > ticksHome && !_outOfBombs.Contains(unit))
+        // The original turns a plane for home only when its tank is empty (FlightTimeAlarm,
+        // 0x6d498c: in the air and flight time 0), or when its bombs are gone.
+        if (_fuelLeft[unit] > 0 && !_outOfBombs.Contains(unit))
         {
             return false;
         }
@@ -714,11 +720,6 @@ public sealed partial class SimWorld
             FixVector2 approach = ApproachPoint(other);
             Fix64 length = new FixVector2(DeltaX(_x[unit], approach.X), DeltaY(_y[unit], approach.Y)).Length;
             if (length > DivertReach || (found >= 0 && length >= best))
-            {
-                continue;
-            }
-
-            if (speed > Fix64.Zero && _fuelLeft.TryGetValue(unit, out int fuel) && fuel < (length / speed).FloorToInt() + FuelMarginTicks)
             {
                 continue;
             }

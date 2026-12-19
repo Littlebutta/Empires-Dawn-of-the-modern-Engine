@@ -17,7 +17,14 @@ public sealed partial class SimWorld
     /// </summary>
     private static readonly Fix64 HullDriveCos = Fix64.FromRatio(1, 2);
 
+    /// <summary>
+    /// How many times faster units turn in an Action game: the Tournament row of dbgamevariant
+    /// (+244 = 8; the original multiplies turn rates by it at 0x7130e2). Standard (Empire Builder) is 1.
+    /// </summary>
+    public const int ActionTurnFactor = 8;
+
     private readonly SortedDictionary<int, (Fix64 Cos, Fix64 Sin)> _hullTurnTypes = new();
+    private readonly SortedDictionary<int, (Fix64 Cos, Fix64 Sin)> _hullTurnTypesAction = new();
     private readonly List<int> _restingGuns = new();
 
     /// <summary>
@@ -28,6 +35,8 @@ public sealed partial class SimWorld
     {
         float step = Math.Clamp(radiansPerSecond / TicksPerSecond, 0.001f, 1f);
         _hullTurnTypes[typeId] = (Fix64.FromFloatData(MathF.Cos(step)), Fix64.FromFloatData(MathF.Sin(step)));
+        float actionStep = Math.Clamp(radiansPerSecond * ActionTurnFactor / TicksPerSecond, 0.001f, 1f);
+        _hullTurnTypesAction[typeId] = (Fix64.FromFloatData(MathF.Cos(actionStep)), Fix64.FromFloatData(MathF.Sin(actionStep)));
     }
 
     /// <summary>True when a unit's type turns on the spot before driving off.</summary>
@@ -39,7 +48,7 @@ public sealed partial class SimWorld
     /// </summary>
     private bool TurnHullFirst(int unit, FixVector2 toward)
     {
-        if (!_hullTurnTypes.TryGetValue(_typeId[unit], out (Fix64 Cos, Fix64 Sin) turn) || IsShip(unit))
+        if (!(Rules.Variant == GameVariant.Action ? _hullTurnTypesAction : _hullTurnTypes).TryGetValue(_typeId[unit], out (Fix64 Cos, Fix64 Sin) turn) || IsShip(unit))
         {
             return false;
         }
@@ -111,7 +120,7 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            if (_target[unit] >= 0 || _broadsideTypes.Contains(_typeId[unit]) || !_aimingTypes.TryGetValue(_typeId[unit], out AimingGun gun))
+            if (_target[unit] >= 0 || _broadsideTypes.Contains(_typeId[unit]) || !AimingTypes.TryGetValue(_typeId[unit], out AimingGun gun))
             {
                 continue;
             }

@@ -183,7 +183,7 @@ public class ProjectTests
     }
 
     [Fact]
-    public void Heroes_take_a_tenth_of_the_damage_and_a_new_forest_grows_trees()
+    public void Heroes_take_half_damage_and_a_new_forest_grows_trees()
     {
         SimWorld world = World(out int university);
         int hero = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(10, 10), Fix64.FromInt(2), SoldierStats);

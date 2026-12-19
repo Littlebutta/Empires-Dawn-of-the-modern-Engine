@@ -1,21 +1,24 @@
 namespace OpenEDMW.Sim;
 
 /// <summary>
-/// Units on the ground do not start at full speed: they pick up pace over a moment and lose
-/// some of it on a sharp turn. The original's manual says units "turn and accelerate up to full
-/// speed faster in Action games", so Action halves the time. The time comes from the object
-/// table where it gives an acceleration, and is my guess where it gives none.
+/// Units on the ground do not start at full speed: they pick up pace at the object table's
+/// acceleration, as the original program does. Each physics step adds acceleration x step time
+/// to the velocity and caps it at the top speed (0x5b8357). The acceleration is the table's
+/// "Base Accel" (dbobjects +152) times the game variant's factor (0x7130e2), which is
+/// dbgamevariant +248: 1 for Standard (Empire Builder) and 16 for Tournament (Action).
+/// How the original slows a unit down before it stops or turns is not traced, so neither is modelled.
 /// </summary>
 public sealed partial class SimWorld
 {
-    /// <summary>Ticks from standing to full speed in an Empire Builder game (half a second).</summary>
+    /// <summary>
+    /// Ticks from standing to full speed in an Empire Builder game for a type the table gives no
+    /// acceleration (half a second). Every moving object in the original's table has one, so
+    /// this only covers types made up here.
+    /// </summary>
     public const int AccelerationTicks = TicksPerSecond / 2;
 
-    /// <summary>The share of full speed, in thousandths, a unit has on its first step.</summary>
-    private const int StartingPacePermille = 200;
-
-    /// <summary>The share of its pace a unit keeps through a turn of more than a right angle.</summary>
-    private const int SharpTurnPacePermille = 500;
+    /// <summary>How many times faster units pick up pace in an Action game: dbgamevariant +248 of the Tournament row.</summary>
+    public const int ActionAccelerationFactor = 16;
 
     private readonly SortedDictionary<int, (int Pace, long Tick)> _pacePermille = new();
     private readonly SortedDictionary<int, int> _accelerationTicks = new();
@@ -32,21 +35,16 @@ public sealed partial class SimWorld
         _pacePermille.TryGetValue(unitId, out (int Pace, long Tick) entry) && Tick - entry.Tick <= 1 ? entry.Pace : 0;
 
     /// <summary>
-    /// The share of this tick's step a walking unit covers, after it picks up pace; a turn of
-    /// more than a right angle from its last heading costs it some.
+    /// The share of this tick's step a walking unit covers, after it picks up pace: from standing,
+    /// each tick adds an even share until it reaches full speed.
     /// </summary>
-    private Fix64 PaceStep(int unit, Fix64 step, FixVector2 heading)
+    private Fix64 PaceStep(int unit, Fix64 step)
     {
         int ticks = _accelerationTicks.TryGetValue(_typeId[unit], out int own) ? own : AccelerationTicks;
-        int gain = Math.Max(1, (1000 - StartingPacePermille) / Math.Max(1, Rules.Variant == GameVariant.Action ? ticks / 2 : ticks));
+        int gain = Math.Max(1, 1000 * (Rules.Variant == GameVariant.Action ? ActionAccelerationFactor : 1) / Math.Max(1, ticks));
         // A unit that walked last tick (or the one before, between two paths) keeps its pace.
         int was = _pacePermille.TryGetValue(unit, out (int Pace, long Tick) entry) && Tick - entry.Tick <= 2 ? entry.Pace : 0;
-        int pace = was > 0 ? Math.Min(1000, was + gain) : StartingPacePermille;
-        if (was > 0 && (heading.X * _facingX[unit]) + (heading.Y * _facingY[unit]) < Fix64.Zero)
-        {
-            pace = Math.Max(StartingPacePermille, pace * SharpTurnPacePermille / 1000);
-        }
-
+        int pace = Math.Min(1000, was + gain);
         _pacePermille[unit] = (pace, Tick);
         return step * Fix64.FromRatio(pace, 1000);
     }

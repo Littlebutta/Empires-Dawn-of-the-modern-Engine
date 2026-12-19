@@ -10,8 +10,14 @@ public sealed partial class SimWorld
     /// <summary>Ticks a dropped bomb takes to fall to the ground (my guess; the tables do not say).</summary>
     public const int BombFallTicks = 14;
 
-    /// <summary>Ticks between two bombs of one stick (my guess).</summary>
-    public const int BombGapTicks = 2;
+    /// <summary>
+    /// Ticks between two bombs of one stick: the bomber's reload. Proven from Empires_DMW.exe and the
+    /// unit script "unit ai scripts/bomber.tai": DropBomb is followed by LoadBomb, which waits for
+    /// "Reloaded" (0x6fc953: the unit's reload timers +0x52c/+0x530 have run out) before the next
+    /// DropBomb. Each bomb that leaves (EEUCBomb 0x6e0523 -> 0x70193a) starts the timer at the
+    /// unit's reload (+0x6c +0x178, the table's +140 in ms). Most bombers: 0.75 s.
+    /// </summary>
+    private int BombGapTicks(int unit) => Math.Max(1, _cooldownTicks[unit] + _windupTicks[unit]);
 
     private int[,]? _damagePercent;
     private Func<int, WeaponInfo?>? _weaponLookup;
@@ -19,8 +25,12 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, (int Left, int Next, int Target)> _bombRuns = new();
     private readonly SortedSet<int> _outOfBombs = new();
 
-    /// <summary>Bombs a bomber lets go of on one pass over its target, at most (Devin: one to three, as in the original).</summary>
-    public const int MaxBombsPerPass = 3;
+    /// <summary>Bombs a bomber lets go of on one pass: dbobjects +496 (0x6d4820), never more than it carries.</summary>
+    private static int BombsPerPass(WeaponInfo weapon)
+    {
+        int carried = Math.Max(1, weapon.ShotsPerAttack);
+        return weapon.BombsPerPass > 0 ? Math.Min(weapon.BombsPerPass, carried) : carried;
+    }
 
     /// <summary>Ticks after a pass before a bomber may bomb again: time to fly on, turn and come back round.</summary>
     public const int BombPassGapTicks = 5 * TicksPerSecond;
@@ -107,6 +117,15 @@ public sealed partial class SimWorld
     private static int Scaled(int amount, int percent) => percent <= 0 ? 0 : Math.Max(1, (int)((long)amount * percent / 100));
 
     /// <summary>
+    /// The harm the unit now striking (<c>_hitter</c>) does to a target with an attack whose family
+    /// share is given: see <see cref="Struck"/>. With no striker known, the attack scaled by the share.
+    /// </summary>
+    private int StruckBy(int target, int attack, int familyPercent) =>
+        _hitter >= 0 && _hitter < _typeId.Count && target >= 0 && target < _typeId.Count
+            ? Struck(_typeId[_hitter], _typeId[target], attack, familyPercent, HeightPermille(_hitter, StrikeOrigin(), target))
+            : Scaled(attack, familyPercent);
+
+    /// <summary>
     /// How close to its target a bomber starts its stick: the bombs keep the plane's speed as they
     /// fall, so they are let go before the plane is over the target.
     /// </summary>
@@ -114,9 +133,9 @@ public sealed partial class SimWorld
     {
         WeaponInfo? weapon = GetWeapon(_typeId[unit]);
         Fix64 speed = _speedPerTick[unit] * AirSpeedFactor(unit);
-        int shots = Math.Clamp(weapon?.ShotsPerAttack ?? 1, 1, MaxBombsPerPass);
+        int shots = weapon is { } held ? BombsPerPass(held) : 1;
         // The middle of the stick lands on the target.
-        return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks * (shots - 1) / 2));
+        return speed * Fix64.FromInt(BombFallTicks + (BombGapTicks(unit) * (shots - 1) / 2));
     }
 
     /// <summary>Kinds of damage: shock, arrow, pierce, gun, laser, missile.</summary>
@@ -139,12 +158,12 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
-    /// The kind of damage a unit type deals and its armour against shock, arrow, pierce and gun
-    /// attacks, from the game's object table.
+    /// The kind of damage a unit type deals and its armour against each of the six kinds of damage
+    /// (shock, arrow, pierce, gun, laser, missile), from the game's object table (+192, +200..+220).
     /// </summary>
     public void DefineDefence(int typeId, int damageType, IReadOnlyList<int> armour)
     {
-        var plates = new int[4];
+        var plates = new int[DamageTypeCount];
         for (int i = 0; i < plates.Length && i < armour.Count; i++)
         {
             plates[i] = Math.Max(0, armour[i]);
@@ -153,11 +172,66 @@ public sealed partial class SimWorld
         _defence[typeId] = (damageType, plates);
     }
 
+    // Set by Struck when the damage it returns already counts the target's armour, so that Damage
+    // does not take it off a second time.
+    private bool _armourCounted;
+
     /// <summary>
-    /// What is left of a blow from one unit type on another: the table's percent for the two kinds
-    /// of troops, less the target's armour against that kind of attack. The table does not say how
-    /// armour counts; taking it off the blow, as in the same studio's Empire Earth, is my guess.
-    /// A blow that would do harm always does at least one point.
+    /// The harm a weapon does, worked out as the original program does it (Empires_DMW.exe 0x700f3d
+    /// for a shot or blow, 0x700433 for a blast): the attack, times the family table's share for the
+    /// target's family and the attacker's weapon class, times the to-hit table's share for the
+    /// target's kind of damage and the attacker's, less the target's armour against the attacker's
+    /// kind of damage; rounded to the nearest point, and never less than one. When the two shares
+    /// multiply to nothing the weapon does no harm at all.
+    /// </summary>
+    public int Struck(int attackerTypeId, int targetTypeId, int attack, int familyPercent, int heightPermille = 1000)
+    {
+        _armourCounted = true;
+        if (familyPercent <= 0 || attack <= 0)
+        {
+            return 0;
+        }
+
+        long toHit = 100;
+        long armour = 0;
+        if (_defence.TryGetValue(attackerTypeId, out (int DamageType, int[] Armour) attacker)
+            && attacker.DamageType >= 0 && attacker.DamageType < DamageTypeCount
+            && _defence.TryGetValue(targetTypeId, out (int DamageType, int[] Armour) target))
+        {
+            if (_toHitPercent is not null && target.DamageType >= 0 && target.DamageType < DamageTypeCount)
+            {
+                toHit = _toHitPercent[target.DamageType, attacker.DamageType];
+            }
+
+            armour = target.Armour[attacker.DamageType];
+        }
+
+        if (toHit <= 0)
+        {
+            return 0;
+        }
+
+        // In ten-thousandths of a point: attack x family percent x to-hit percent, less the armour,
+        // The height factor then moves it by at least a whole point (0x7011e3); then a half to round.
+        long value = ((long)attack * familyPercent * toHit) - (armour * 10000);
+        if (heightPermille > 1000)
+        {
+            value = Math.Max(value + 10000, value * heightPermille / 1000);
+        }
+        else if (heightPermille < 1000)
+        {
+            value = Math.Min(value - 10000, value * heightPermille / 1000);
+        }
+
+        value += 5000;
+        long points = value >= 0 ? value / 10000 : -((-value + 9999) / 10000);
+        return (int)Math.Max(1, Math.Min(int.MaxValue / 4, points));
+    }
+
+    /// <summary>
+    /// What is left of a blow that did not go through <see cref="Struck"/> (a fixed amount from an
+    /// ability): the to-hit table's share for the two kinds of damage, less the target's armour
+    /// against the attacker's kind, at least one point.
     /// </summary>
     public int AfterArmour(int attackerTypeId, int targetTypeId, int amount)
     {
@@ -173,11 +247,7 @@ public sealed partial class SimWorld
             amount = (int)((long)amount * _toHitPercent[target.DamageType, attacker.DamageType] / 100);
         }
 
-        if (attacker.DamageType < target.Armour.Length)
-        {
-            amount -= target.Armour[attacker.DamageType];
-        }
-
+        amount -= target.Armour[attacker.DamageType];
         return Math.Max(1, amount);
     }
 
@@ -284,7 +354,7 @@ public sealed partial class SimWorld
     {
         WeaponInfo weapon = GetWeapon(_typeId[unit]) ?? default;
         int left = _bombsLeft.TryGetValue(unit, out int aboard) ? aboard : Math.Max(1, weapon.ShotsPerAttack);
-        int drop = Math.Clamp(left, 1, MaxBombsPerPass);
+        int drop = Math.Clamp(left, 1, BombsPerPass(weapon));
         _bombsLeft[unit] = left - drop;
         _bombRuns[unit] = (drop, Tick, target);
     }
@@ -324,7 +394,7 @@ public sealed partial class SimWorld
             DropBomb(unit, target);
             if (left > 1)
             {
-                _bombRuns[unit] = (left - 1, Tick + BombGapTicks, target);
+                _bombRuns[unit] = (left - 1, Tick + BombGapTicks(unit), target);
                 continue;
             }
 
@@ -370,8 +440,8 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
-    /// A blast where a shot lands: every unit of another side within its radius is hurt, fully at the
-    /// centre and less toward the rim, by as much as the weapon class may hurt its family. Units of the
+    /// A blast where a shot lands: every unit of another side within its radius is hurt by the whole
+    /// blow, as much as the weapon class may hurt its family, less its armour. Units of the
     /// shooter's side are spared, except by bombs dropped from aircraft, which hurt everything (Devin,
     /// from the original game).
     /// </summary>
@@ -391,6 +461,7 @@ public sealed partial class SimWorld
 
         SeeWhereStruck(shot.Type, shot.Owner, centre);
         _hitter = shot.Shooter;
+        _strikeFrom = shot.From;
         for (int other = 0; other < _alive.Count; other++)
         {
             // Bombs dropped from aircraft hurt everything they land on, friend or foe (as in the original);
@@ -415,12 +486,12 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            Fix64 gap = Fix64.Max(Fix64.Zero, new FixVector2(dx, dy).Length - _radius[other]);
-            int outward = radius > Fix64.Zero ? (Fix64.Min(Fix64.One, gap / radius) * Fix64.FromInt(100)).FloorToInt() : 0;
-            int falloff = 100 - ((100 - shot.BlastEdgePercent) * outward / 100);
-            Damage(other, Scaled(Scaled(shot.Damage, percent), falloff));
+            // The original program (Empires_DMW.exe 0x700433) hurts every unit inside the radius by the
+            // whole blow: there is no weakening toward the rim.
+            Damage(other, StruckBy(other, shot.Damage, percent));
         }
 
+        _strikeFrom = null;
         _hitter = -1;
     }
 
