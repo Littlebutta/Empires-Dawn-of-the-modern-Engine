@@ -84,8 +84,7 @@ public static class HerdRoster
         new HerdRosterEntry("Domestic Wolf", "Wolf", HerdRole.Predator, HerdTrait.Pack | HerdTrait.Herding, 90, 9, 20, 9, 20, 60, 15, 0, 2)
         { Icon = "but_xGscoutdog_09T" },
         new HerdRosterEntry("Res - Bear", "Bear", HerdRole.Predator, HerdTrait.Regenerate | HerdTrait.Swipe, 450, 22, 34, 6, 12, 200, 35, 0, 3),
-        new HerdRosterEntry("Res - Eagle", "Eagle", HerdRole.Nester, HerdTrait.AntiAir, 80, 14, 24, 14, 30, 70, 18, 60, Flies: true)
-        { Icon = "but_xcfalconscout_06t" },
+        new HerdRosterEntry("Res - Eagle", "Eagle", HerdRole.Nester, HerdTrait.AntiAir, 80, 14, 24, 14, 30, 70, 18, 60, Flies: true),
         new HerdRosterEntry("Falcon", "Falcon", HerdRole.Nester, HerdTrait.AntiAir, 50, 8, 16, 18, 40, 40, 10, 45, Flies: true)
         { Icon = "but_xKfalconscout_06" },
         new HerdRosterEntry("Res - Fish", "Fish", HerdRole.Swimmer, HerdTrait.Aquatic, 30, 2, 20, 5, 12, 20, 8, 60)

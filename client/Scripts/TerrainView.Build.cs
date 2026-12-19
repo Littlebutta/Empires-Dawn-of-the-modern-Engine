@@ -1321,6 +1321,11 @@ public partial class TerrainView
             }
 
             int slot = item.Slot > 0 ? item.Slot : 1;
+            if (IsGestator(first) && !OxPageShows(item.TypeId, ref slot))
+            {
+                continue;
+            }
+
             while (!used.Add(slot))
             {
                 slot++;

@@ -18,8 +18,17 @@ public partial class TerrainView
     /// <summary>Herd action: call a Stampede at the selected Ox.</summary>
     private const char StampedeAction = 'H';
 
-    /// <summary>Bar place of the Stampede among the Ox's action buttons; the upgrades take the places before it.</summary>
-    private const int StampedePlace = 8;
+    /// <summary>Herd action: turn the Ox's bar to its other page.</summary>
+    private const char OxPageAction = 'P';
+
+    /// <summary>Bar place of the button that turns the Ox's page.</summary>
+    private const int OxPagePlace = 14;
+
+    /// <summary>
+    /// The Ox's bar has two pages, since its 14 places cannot hold every animal and the upgrades:
+    /// the land animals and birds first; the sea animals, the upgrades and the Stampede second.
+    /// </summary>
+    private bool _oxSecondPage;
 
     /// <summary>Pixels of a drawn animal portrait.</summary>
     private const int PortraitSize = 96;
@@ -208,39 +217,7 @@ public partial class TerrainView
 
         if (IsGestator(first))
         {
-            for (int i = 0; i < HerdRoster.Upgrades.Count && i < StampedePlace - 1; i++)
-            {
-                HerdUpgrade upgrade = HerdRoster.Upgrades[i];
-                if (_world.HasResearched(_humanPlayer, upgrade.Id))
-                {
-                    continue;
-                }
-
-                bool running = _world.IsResearching(_humanPlayer, upgrade.Id);
-                var cost = new TrainCost(0, 0, upgrade.Food, 0, upgrade.Seconds * 1000);
-                _hudButtons.Add(new HudButton(0, upgrade.Icon, upgrade.Name, $"{upgrade.Name} ({CostText(cost)})", !running && CanAfford(_humanPlayer, cost), running ? 1 : 0,
-                    _world.GetResearchInProgress(first) == upgrade.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
-                {
-                    Control = $"SRMAction Button {i + 1}",
-                    Help = upgrade.Help + " Researched at the Ox.",
-                });
-                _hudActions.Add(('r', upgrade.Id));
-            }
-
-            int wait = _world.GetStampedeReadyTick(_humanPlayer) - _world.Tick;
-            int rest = SimWorld.StampedeCooldownSeconds * SimWorld.TicksPerSecond;
-            string tip = wait > 0
-                ? $"Stampede: the herd is resting ({(wait + SimWorld.TicksPerSecond - 1) / SimWorld.TicksPerSecond} s)"
-                : $"Stampede ({CostText(new TrainCost(0, 0, SimWorld.StampedeFood, 0, 0))}): {_world.StampedeSize} animals charge out of this Ox";
-            _hudButtons.Add(new HudButton(0, HerdRoster.StampedeIcon, "Stampede", tip,
-                wait <= 0 && _world.StampedeSize > 0 && _world.GetStockpile(_humanPlayer, ResourceKind.Food) >= SimWorld.StampedeFood, 0,
-                wait > 0 ? 1f - (wait / (float)rest) : -1f)
-            {
-                Control = $"SRMAction Button {StampedePlace}",
-                Help = $"Calls a small army of wild animals (wolves, pigs, elk, horses and a bear) to this Ox at once. "
-                    + $"Costs {SimWorld.StampedeFood} food; the herd rests {SimWorld.StampedeCooldownSeconds / 60} minutes before the next.",
-            });
-            _hudActions.Add((StampedeAction, first));
+            AddOxPageButtons(first, used);
             return;
         }
 
@@ -265,6 +242,90 @@ public partial class TerrainView
                 + "(chickens, sheep, goats, deer), an enemy's first, else a few of their own herd's when there are more than four.",
         });
         _hudActions.Add((AutoBreedAction, allOn ? 0 : 1));
+    }
+
+    /// <summary>True when an animal's gestate button shows on the Ox's page now; sets its place there.</summary>
+    private bool OxPageShows(int typeId, ref int slot)
+    {
+        bool sea = _herdTypes.TryGetValue(typeId, out HerdRosterEntry? entry) && entry.Role == HerdRole.Swimmer;
+        if (sea != _oxSecondPage)
+        {
+            return false;
+        }
+
+        if (sea)
+        {
+            // The sea animals open the second page, in roster order.
+            slot = 1;
+            foreach (HerdRosterEntry other in HerdRoster.All)
+            {
+                if (other == entry)
+                {
+                    break;
+                }
+
+                slot += other.Role == HerdRole.Swimmer ? 1 : 0;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The Ox's page button, and on its second page the upgrades and the Stampede after the sea animals.</summary>
+    private void AddOxPageButtons(int first, HashSet<int> used)
+    {
+        used.Add(OxPagePlace);
+        _hudButtons.Add(new HudButton(OxPagePlace, _oxSecondPage ? HerdRoster.Ox.Icon : HerdRoster.StampedeIcon,
+            _oxSecondPage ? "Animals" : "Upgrades",
+            _oxSecondPage ? "Back to the land animals and birds" : "Sea animals, upgrades and the Stampede", true, 0, -1f)
+        {
+            Help = _oxSecondPage ? "Shows the land animals and birds the Ox gestates." : "Shows the fish and dolphins, the herd's food upgrades and the Stampede.",
+        });
+        _hudActions.Add((OxPageAction, 0));
+        if (!_oxSecondPage)
+        {
+            return;
+        }
+
+        int place = 1;
+        foreach (HerdRosterEntry entry in HerdRoster.All)
+        {
+            place += entry.Role == HerdRole.Swimmer ? 1 : 0;
+        }
+
+        foreach (HerdUpgrade upgrade in HerdRoster.Upgrades)
+        {
+            int slot = place++;
+            if (_world!.HasResearched(_humanPlayer, upgrade.Id))
+            {
+                continue;
+            }
+
+            used.Add(slot);
+            bool running = _world.IsResearching(_humanPlayer, upgrade.Id);
+            var cost = new TrainCost(0, 0, upgrade.Food, 0, upgrade.Seconds * 1000);
+            _hudButtons.Add(new HudButton(slot, upgrade.Icon, upgrade.Name, $"{upgrade.Name} ({CostText(cost)})", !running && CanAfford(_humanPlayer, cost), running ? 1 : 0,
+                _world.GetResearchInProgress(first) == upgrade.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
+            {
+                Help = upgrade.Help + " Researched at the Ox.",
+            });
+            _hudActions.Add(('r', upgrade.Id));
+        }
+
+        int wait = _world!.GetStampedeReadyTick(_humanPlayer) - _world.Tick;
+        int rest = SimWorld.StampedeCooldownSeconds * SimWorld.TicksPerSecond;
+        string tip = wait > 0
+            ? $"Stampede: the herd is resting ({(wait + SimWorld.TicksPerSecond - 1) / SimWorld.TicksPerSecond} s)"
+            : $"Stampede ({CostText(new TrainCost(0, 0, SimWorld.StampedeFood, 0, 0))}): {_world.StampedeSize} animals charge out of this Ox";
+        used.Add(place);
+        _hudButtons.Add(new HudButton(place, HerdRoster.StampedeIcon, "Stampede", tip,
+            wait <= 0 && _world.StampedeSize > 0 && _world.GetStockpile(_humanPlayer, ResourceKind.Food) >= SimWorld.StampedeFood, 0,
+            wait > 0 ? 1f - (wait / (float)rest) : -1f)
+        {
+            Help = $"Calls a small army of wild animals (wolves, pigs, elk, horses and a bear) to this Ox at once. "
+                + $"Costs {SimWorld.StampedeFood} food; the herd rests {SimWorld.StampedeCooldownSeconds / 60} minutes before the next.",
+        });
+        _hudActions.Add((StampedeAction, first));
     }
 
     /// <summary>The selected animals of the human herd that can breed by themselves (not the Ox).</summary>
@@ -297,6 +358,10 @@ public partial class TerrainView
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.HerdAutoBreed, SelectedBreeders(), FixVector2.Zero, value));
                 PlayOrderSound();
                 return true;
+            case OxPageAction:
+                _oxSecondPage = !_oxSecondPage;
+                Sounds?.Play("game-select building");
+                return true;
             case StampedeAction:
                 Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.HerdStampede, new[] { value }, FixVector2.Zero));
                 Sounds?.Play("game-select building");
@@ -324,6 +389,7 @@ public partial class TerrainView
         }
 
         _herdIcons.Clear();
+        _oxSecondPage = false;
     }
 
     /// <summary>For automated checks: presses the human's bar button of that name, as a click would.</summary>
@@ -331,6 +397,14 @@ public partial class TerrainView
     {
         CollectHudButtons();
         int index = _hudButtons.FindIndex(button => string.Equals(button.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0 && _hudActions.FindIndex(action => action.Kind == OxPageAction) is var page and >= 0)
+        {
+            // On the Ox the button may be on the other page.
+            PressHudButton(page);
+            CollectHudButtons();
+            index = _hudButtons.FindIndex(button => string.Equals(button.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+
         if (index < 0)
         {
             var names = _hudButtons.ConvertAll(button => button.Name);

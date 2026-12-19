@@ -41,6 +41,9 @@ public partial class GameChat : Control
         _box.AnchorTop = 0.35f;
         _box.AnchorBottom = 0.68f;
         _box.OffsetLeft = 16;
+
+        // A width of its own: under a parent that has no size yet, wrapped lines broke after every letter.
+        _box.CustomMinimumSize = new Vector2(520f, 0f);
         AddChild(_box);
 
         _entry = new LineEdit

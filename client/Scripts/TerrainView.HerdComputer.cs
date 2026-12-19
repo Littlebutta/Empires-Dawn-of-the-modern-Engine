@@ -98,54 +98,77 @@ public partial class TerrainView
         }
 
         HerdUpgrade(player, oxen);
+        if (_world.Tick >= 10 * 60 * SimWorld.TicksPerSecond)
+        {
+            // Saved up and rested: the army comes out at home and joins the next swarm.
+            HerdStampede(player, oxen, home);
+        }
+
         HerdGestate(player, oxen, animals);
         HerdFight(player, home, raiders, idleRaiders, oxen);
     }
 
     /// <summary>
-    /// With a second Ox and food to spare, an idle Ox researches the next upgrade in the roster's
-    /// order; the first Ox keeps gestating.
+    /// After the opening, an idle Ox researches the next upgrade in the roster's order every
+    /// couple of minutes; gestation waits (see <see cref="HerdSaving"/>) until it is paid for.
     /// </summary>
     private void HerdUpgrade(int player, List<int> oxen)
     {
-        if (oxen.Count < 2)
+        if (NextHerdUpgrade(player) is not { } upgrade || _world!.GetStockpile(player, ResourceKind.Food) < upgrade.Food
+            || _world.Tick < HerdOpeningMinutes * 60 * SimWorld.TicksPerSecond)
         {
             return;
         }
 
-        foreach (HerdUpgrade upgrade in HerdRoster.Upgrades)
+        for (int i = oxen.Count - 1; i >= 0; i--)
         {
-            if (_world!.HasResearched(player, upgrade.Id) || _world.IsResearching(player, upgrade.Id))
+            if (_world.GetTrainQueueLength(oxen[i]) == 0)
             {
-                continue;
-            }
-
-            if (_world.GetStockpile(player, ResourceKind.Food) < upgrade.Food + HerdFoodReserve)
-            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { oxen[i] }, FixVector2.Zero, upgrade.Id));
+                _herdUpgradeTick[player] = _world.Tick;
                 return;
             }
-
-            for (int i = 1; i < oxen.Count; i++)
-            {
-                if (_world.GetTrainQueueLength(oxen[i]) == 0)
-                {
-                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { oxen[i] }, FixVector2.Zero, upgrade.Id));
-                    return;
-                }
-            }
-
-            return;
         }
     }
 
-    /// <summary>Food a computer herd keeps back for animals when it researches or stampedes.</summary>
-    private const int HerdFoodReserve = 250;
+    private readonly Dictionary<int, int> _herdUpgradeTick = new();
 
-    /// <summary>A Stampede at the Ox nearest the fight, when the herd can pay for it and is rested.</summary>
+    /// <summary>The next upgrade a herd has neither researched nor started, or null.</summary>
+    private HerdUpgrade? NextHerdUpgrade(int player)
+    {
+        foreach (HerdUpgrade upgrade in HerdRoster.Upgrades)
+        {
+            if (!_world!.HasResearched(player, upgrade.Id) && !_world.IsResearching(player, upgrade.Id))
+            {
+                return upgrade;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True while a computer herd saves its food: for the next upgrade (two minutes after the
+    /// last one, from the end of the opening), or for a Stampede once it is rested (from minute 10).
+    /// </summary>
+    private bool HerdSaving(int player)
+    {
+        int tick = _world!.Tick;
+        int minute = 60 * SimWorld.TicksPerSecond;
+        if (tick >= HerdOpeningMinutes * minute && NextHerdUpgrade(player) is not null
+            && tick - _herdUpgradeTick.GetValueOrDefault(player) >= 2 * minute)
+        {
+            return true;
+        }
+
+        return tick >= 10 * minute && tick >= _world.GetStampedeReadyTick(player) && _world.StampedeSize > 0;
+    }
+
+    /// <summary>A Stampede at the Ox nearest the fight (or at home), when the herd can pay for it and is rested.</summary>
     private void HerdStampede(int player, List<int> oxen, Vector2 at)
     {
         if (oxen.Count == 0 || _world!.Tick < _world.GetStampedeReadyTick(player)
-            || _world.GetStockpile(player, ResourceKind.Food) < SimWorld.StampedeFood + HerdFoodReserve)
+            || _world.GetStockpile(player, ResourceKind.Food) < SimWorld.StampedeFood)
         {
             return;
         }
@@ -195,6 +218,12 @@ public partial class TerrainView
 
             if (animals + carried >= room)
             {
+                return;
+            }
+
+            if (HerdSaving(player))
+            {
+                // Food goes to the next upgrade or the Stampede first.
                 return;
             }
 
