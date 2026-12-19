@@ -1363,6 +1363,7 @@ public partial class TerrainView
 
         AddPowerButtons(first, building, used);
         AddAbilityButtons(first, used);
+        AddHerdButtons(first, used);
     }
 
     private void PressHudButton(int index)
@@ -1373,7 +1374,7 @@ public partial class TerrainView
         }
 
         (char kind, int typeId) = _hudActions[index];
-        if (PressActionButton(kind, typeId))
+        if (PressHerdButton(kind, typeId) || PressActionButton(kind, typeId))
         {
             return;
         }

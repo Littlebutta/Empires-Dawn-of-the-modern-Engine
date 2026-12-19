@@ -247,6 +247,6 @@ public partial class TerrainView
             return $"{DisplayName(_nodeObjects[node].Group.Model.Name)}: worked out, gold comes slowly";
         }
 
-        return $"{DisplayName(_nodeObjects[node].Group.Model.Name)}: {_world.GetNodeAmount(node)} {kind.ToString().ToLowerInvariant()} left";
+        return $"{NodeName(node)}: {_world.GetNodeAmount(node)} {kind.ToString().ToLowerInvariant()} left";
     }
 }

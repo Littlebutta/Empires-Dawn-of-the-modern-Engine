@@ -265,7 +265,7 @@ public partial class TerrainView : IHudSource
 
             int id = HudSubject;
             PlayUnit unit = _playUnits[id];
-            string? icon = ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon;
+            string? icon = IconOfType(_world.GetTypeId(id));
             string name = _typeNames.TryGetValue(_world.GetTypeId(id), out string? known) ? known : DisplayName(unit.Group.Model.Name);
             float progress = -1f;
             if (unit.Building && _world.IsUnderConstruction(id))
@@ -692,7 +692,7 @@ public partial class TerrainView : IHudSource
         foreach (int id in _selected)
         {
             int most = Math.Max(1, _world.GetMaxHitPoints(id));
-            into.Add((ButtonLookup?.Invoke(_world.GetTypeId(id)).Icon, Math.Clamp(_world.GetHitPoints(id) / (float)most, 0f, 1f)));
+            into.Add((IconOfType(_world.GetTypeId(id)), Math.Clamp(_world.GetHitPoints(id) / (float)most, 0f, 1f)));
         }
     }
 
@@ -819,7 +819,7 @@ public partial class TerrainView : IHudSource
         }
 
         ResourceKind kind = _world.GetNodeKind(_selectedNode);
-        string name = DisplayName(_nodeObjects[_selectedNode].Group.Model.Name);
+        string name = NodeName(_selectedNode);
         string? icon = kind switch
         {
             ResourceKind.Gold => "but_xgoldminet",
@@ -863,7 +863,7 @@ public partial class TerrainView : IHudSource
                 string name = _makes.TryGetValue(_world.GetTypeId(building), out List<Production>? made)
                     ? made.Find(entry => entry.TypeId == item)?.Name ?? "Unit"
                     : "Unit";
-                into.Add((ButtonLookup?.Invoke(item).Icon, name, progress));
+                into.Add((IconOfType(item), name, progress));
             }
         }
     }
@@ -890,7 +890,7 @@ public partial class TerrainView : IHudSource
             int type = _world.GetTypeId(plane);
             string name = _typeNames.TryGetValue(type, out string? known) ? DisplayName(known) : "Aircraft";
             float health = _world.GetMaxHitPoints(plane) > 0 ? _world.GetHitPoints(plane) / (float)_world.GetMaxHitPoints(plane) : 1f;
-            into.Add((ButtonLookup?.Invoke(type).Icon, name, Mathf.Clamp(health, 0f, 1f), _world.GetFuelPermille(plane) / 1000f));
+            into.Add((IconOfType(type), name, Mathf.Clamp(health, 0f, 1f), _world.GetFuelPermille(plane) / 1000f));
         }
     }
 

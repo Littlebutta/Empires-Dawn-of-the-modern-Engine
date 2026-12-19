@@ -82,13 +82,14 @@ public partial class TerrainView
                 _world.DefineAircraft(typeId, 0);
             }
 
-            string? icon = ButtonLookup?.Invoke(typeId).Icon;
+            string? icon = entry.Icon ?? ButtonLookup?.Invoke(typeId).Icon;
             var cost = new TrainCost(0, 0, entry.Food, 0, entry.GestateSeconds * 1000);
             productions.Add(new Production(typeId, entry.DisplayName, icon, slot++, cost) { Help = HerdHelp(entry) });
             _typeNames[typeId] = entry.DisplayName;
         }
 
-        _makes[_oxTypeId] = productions;
+        SetUpHerdExtras();
+        _makes[_oxTypeId] = productions.ConvertAll(item => item with { Icon = IconOfType(item.TypeId) ?? item.Icon });
         SetUpWater();
         foreach (int player in herds)
         {
@@ -140,7 +141,8 @@ public partial class TerrainView
             HerdRole.Leader => "Grazes for food and gestates the herd. Each Ox makes room for " + SimWorld.HerdRoomPerOx + " animals.",
             HerdRole.Grazer => $"Two grazing side by side have young every {entry.BreedSeconds} s; the grass under them goes bare.",
             HerdRole.Layer => $"Lays alone every {entry.BreedSeconds} s of grazing.",
-            HerdRole.Predator => $"Does not graze: has young after {entry.KillsToBreed} kills.",
+            HerdRole.Predator => $"Does not graze: has young after eating {entry.KillsToBreed} small, timid animals (chickens, sheep, goats, deer).",
+            HerdRole.Nester => $"Two resting side by side have young every {entry.BreedSeconds} s.",
             HerdRole.Swimmer => $"Lives in water; two together multiply every {entry.BreedSeconds} s.",
             _ => string.Empty,
         });
@@ -175,6 +177,9 @@ public partial class TerrainView
         HerdTrait.SureFooted => "Sure-footed: slopes do not slow it.",
         HerdTrait.Herding => "Herding: grazers close by breed half as fast again.",
         HerdTrait.Wrecker => "Roots under buildings: double damage to them.",
+        HerdTrait.Prey => "Small and timid: wolves and bears must eat these to have young.",
+        HerdTrait.Forager => "Never fights: pecks the grass for food (1 every 2 s) for upgrades and animals.",
+        HerdTrait.AntiAir => "Strikes only at things that fly: planes, kites, balloons, other birds.",
         _ => string.Empty,
     };
 
@@ -315,7 +320,7 @@ public partial class TerrainView
         int young = _world.GetBreedProgressPermille(id);
         if (entry.Role == HerdRole.Predator && entry.KillsToBreed > 0)
         {
-            details.Add(new HudDetail(null, $"Young: {young * entry.KillsToBreed / 1000}/{entry.KillsToBreed} kills"));
+            details.Add(new HudDetail(null, $"Young: {young * entry.KillsToBreed / 1000}/{entry.KillsToBreed} eaten"));
         }
         else if (entry.BreedSeconds > 0)
         {
@@ -358,7 +363,15 @@ public partial class TerrainView
             bare++;
         }
 
-        text.Append($"; herds: {_world.HerdBirths} born, {bare} bare tiles");
+        int carcasses = 0;
+        int eaten = 0;
+        foreach ((int node, int _) in _world.Carcasses())
+        {
+            carcasses++;
+            eaten += _world.GetNodeAmount(node) <= 0 ? 1 : 0;
+        }
+
+        text.Append($"; herds: {_world.HerdBirths} born, {bare} bare tiles, {carcasses} carcasses ({eaten} gathered up), {_herdIcons.Count} animal pictures");
         foreach ((int player, SortedDictionary<string, int> kinds) in players)
         {
             var parts = new List<string>();
@@ -367,7 +380,20 @@ public partial class TerrainView
                 parts.Add($"{count} {name}");
             }
 
-            text.Append($"; herd {player} (room {_world.GetPopulationCapacity(player)}): {string.Join(", ", parts)}");
+            int upgrades = 0;
+            foreach (HerdUpgrade upgrade in HerdRoster.Upgrades)
+            {
+                upgrades += _world.HasResearched(player, upgrade.Id) ? 1 : 0;
+            }
+
+            int auto = 0;
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                auto += _world.IsAlive(id) && _world.GetOwner(id) == player && _world.IsAutoBreeding(id) ? 1 : 0;
+            }
+
+            text.Append($"; herd {player} (room {_world.GetPopulationCapacity(player)}, food {_world.GetStockpile(player, ResourceKind.Food)}, "
+                + $"{upgrades} upgrades, {auto} auto-breeding, stampede {(_world.GetStampedeReadyTick(player) > 0 ? "used" : "not used")}): {string.Join(", ", parts)}");
         }
 
         return text.ToString();
@@ -376,6 +402,7 @@ public partial class TerrainView
     /// <summary>Forgets the herd's drawing when the match ends.</summary>
     private void ClearHerds()
     {
+        ClearHerdExtras();
         _herdTypes.Clear();
         _oxTypeId = -1;
         _barrenNode = null;

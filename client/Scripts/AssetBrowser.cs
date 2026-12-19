@@ -1585,6 +1585,14 @@ public partial class AssetBrowser : Control
             OnChatCommand("gooch");
         }
 
+        if (GetArgument("--herd-press=") is { } herdPress)
+        {
+            // name[,seconds]: presses a bar button of the selected unit after that long (default 5 s).
+            string[] press = herdPress.Split(',');
+            double wait = press.Length > 1 && double.TryParse(press[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ? seconds : 5.0;
+            GetTree().CreateTimer(wait).Timeout += () => GD.Print(_terrainView.PressHudButtonNamed(press[0]));
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--play-air"))
         {
             GD.Print(_terrainView.RunAirTest());
