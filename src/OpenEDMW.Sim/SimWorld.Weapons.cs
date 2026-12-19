@@ -78,6 +78,12 @@ public sealed partial class SimWorld
             return 0;
         }
 
+        if (RefusesTarget(attacker, target))
+        {
+            // Eagles and falcons of a herd go only for what flies.
+            return 0;
+        }
+
         int bombClass = FusedWeaponClassOf(attacker);
         return PercentAgainst(bombClass >= 0 ? bombClass : GetWeapon(_typeId[attacker])?.WeaponClass ?? -1, target);
     }

@@ -1312,7 +1312,7 @@ public sealed partial class SimWorld
                             && _owner[unit] == command.PlayerId
                             && _buildLeft[unit] == 0
                             && _researches.TryGetValue(command.TargetUnitId, out ResearchType? research)
-                            && research.FromEpoch == GetEpoch(command.PlayerId)
+                            && (research.FromEpoch == GetEpoch(command.PlayerId) || (research.FromEpoch < 0 && _herdPlayers.Contains(command.PlayerId)))
                             && (research.Effect is not null || !IsBeyondLastEpoch(research.ToEpoch))
                             && research.AtTypeIds.Contains(_typeId[unit])
                             && (research.Effect is null ? !IsAdvancing(command.PlayerId) : !HasResearched(command.PlayerId, research.Id) && !IsResearching(command.PlayerId, research.Id))
@@ -1342,6 +1342,12 @@ public sealed partial class SimWorld
                         GiveInnovation(command.PlayerId, command.TargetUnitId, command.UnitIds[0]);
                     }
 
+                    break;
+                case CommandType.HerdAutoBreed:
+                    SetAutoBreed(command);
+                    break;
+                case CommandType.HerdStampede:
+                    StartStampede(command);
                     break;
                 case CommandType.Cheat:
                     ToggleCheat(command.PlayerId, (CheatCode)command.TargetUnitId);

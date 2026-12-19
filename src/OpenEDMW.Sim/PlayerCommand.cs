@@ -201,6 +201,16 @@ public enum CommandType
     MoveFacing = 42,
 
     /// <summary>
+    /// Herd animals breed by themselves, or stop: <c>TargetUnitId</c> 1 turns it on for the units,
+    /// 0 off. Auto-breeding grazers, birds and sea animals go to a mate of their kind close by;
+    /// wolves and bears hunt small animals to feed their young.
+    /// </summary>
+    HerdAutoBreed = 60,
+
+    /// <summary>A herd's Stampede: the first of <c>UnitIds</c> is the Ox where the animals appear.</summary>
+    HerdStampede = 61,
+
+    /// <summary>
     /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
     /// is switched on or off for the player who typed it.
     /// </summary>

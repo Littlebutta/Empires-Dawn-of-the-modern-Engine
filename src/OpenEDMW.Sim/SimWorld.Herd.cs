@@ -20,6 +20,9 @@ public enum HerdRole
 
     /// <summary>Dogs: they neither graze nor hunt for young, but grazers near them breed faster.</summary>
     Guardian = 5,
+
+    /// <summary>Birds: two of a kind resting or circling side by side have young, slowly; no grass is used.</summary>
+    Nester = 6,
 }
 
 /// <summary>What sets one animal apart in a fight or on the move. Several can be combined.</summary>
@@ -73,6 +76,15 @@ public enum HerdTrait
 
     /// <summary>Lives in water only.</summary>
     Aquatic = 1 << 14,
+
+    /// <summary>Small, timid animals that wolves and bears must eat to have young (chickens, sheep, goats, deer).</summary>
+    Prey = 1 << 15,
+
+    /// <summary>Pecks grass for food while it grazes, a little at a time (chickens).</summary>
+    Forager = 1 << 16,
+
+    /// <summary>Fights only what flies: planes, kites, balloons and other birds (eagles, falcons).</summary>
+    AntiAir = 1 << 17,
 }
 
 /// <summary>How one kind of animal of a herd nation lives.</summary>
@@ -81,7 +93,8 @@ public enum HerdTrait
 /// <param name="Traits">What sets it apart.</param>
 /// <param name="BreedSeconds">Seconds of grazing (or idling in water) until it can have young; 0 for never.</param>
 /// <param name="KillsToBreed">For predators: kills until a young one is born; 0 for never.</param>
-public sealed record HerdAnimal(int TypeId, HerdRole Role, HerdTrait Traits, int BreedSeconds, int KillsToBreed = 0);
+/// <param name="CarcassFood">Food its carcass holds for other nations' citizens to gather when it dies on land; 0 for none.</param>
+public sealed record HerdAnimal(int TypeId, HerdRole Role, HerdTrait Traits, int BreedSeconds, int KillsToBreed = 0, int CarcassFood = 0);
 
 /// <summary>
 /// Herd nations: players whose people are animals. They never advance an epoch and gather
@@ -255,7 +268,7 @@ public sealed partial class SimWorld
             return animal.KillsToBreed <= 0 ? 0 : Math.Min(1000, _kills.GetValueOrDefault(unitId) * 1000 / animal.KillsToBreed);
         }
 
-        int needed = BreedTicksOf(animal);
+        int needed = BreedTicksFor(unitId, animal);
         return needed <= 0 ? 0 : Math.Min(1000, (int)(_breedProgress.GetValueOrDefault(unitId) * 1000L / needed));
     }
 
@@ -359,6 +372,10 @@ public sealed partial class SimWorld
 
     private static int BreedTicksOf(HerdAnimal animal) => animal.BreedSeconds * TicksPerSecond;
 
+    /// <summary>Ticks to an animal's next young: Fertile Herds takes a quarter off.</summary>
+    private int BreedTicksFor(int unit, HerdAnimal animal) =>
+        HasResearched(_owner[unit], HerdResearch.FertileHerds) ? BreedTicksOf(animal) * 3 / 4 : BreedTicksOf(animal);
+
     private void Restat(int unit, UnitType type)
     {
         UnitStats stats = type.Stats;
@@ -410,8 +427,14 @@ public sealed partial class SimWorld
                     GrazeToBreed(unit, animal);
                     break;
                 case HerdRole.Swimmer:
+                case HerdRole.Nester:
                     SwimToBreed(unit, animal);
                     break;
+            }
+
+            if (_alive[unit] && _autoBreed.Contains(unit))
+            {
+                SeekMate(unit, animal);
             }
         }
     }
@@ -490,12 +513,12 @@ public sealed partial class SimWorld
         }
 
         _grazeTicks[unit] = 0;
-        AddToStockpile(_owner[unit], ResourceKind.Food, OxFoodPerSecond);
+        AddToStockpile(_owner[unit], ResourceKind.Food, OxFoodPerSecond + (HasResearched(_owner[unit], HerdResearch.RichPastures) ? 1 : 0));
         int cell = (y * Grid.Width) + x;
         _tileEaten![cell]++;
         if (_tileEaten[cell] >= OxSecondsPerTile)
         {
-            MakeBarren(x, y);
+            MakeBarren(x, y, _owner[unit]);
         }
     }
 
@@ -515,7 +538,12 @@ public sealed partial class SimWorld
             return;
         }
 
-        int needed = BreedTicksOf(animal);
+        if ((animal.Traits & HerdTrait.Forager) != 0)
+        {
+            Forage(unit, x, y);
+        }
+
+        int needed = BreedTicksFor(unit, animal);
         if (needed <= 0)
         {
             return;
@@ -538,7 +566,7 @@ public sealed partial class SimWorld
         if (animal.Role == HerdRole.Layer)
         {
             _breedProgress[unit] = 0;
-            MakeBarren(x, y);
+            MakeBarren(x, y, _owner[unit]);
             Bear(unit, animal.TypeId);
             return;
         }
@@ -551,21 +579,21 @@ public sealed partial class SimWorld
 
         _breedProgress[unit] = 0;
         _breedProgress[partner] = 0;
-        MakeBarren(x, y);
-        MakeBarren(_x[partner].FloorToInt(), _y[partner].FloorToInt());
+        MakeBarren(x, y, _owner[unit]);
+        MakeBarren(_x[partner].FloorToInt(), _y[partner].FloorToInt(), _owner[unit]);
         Bear(unit, animal.TypeId);
     }
 
     /// <summary>Sea animals: two of a kind idling in the water multiply, slowly; no grass is used.</summary>
     private void SwimToBreed(int unit, HerdAnimal animal)
     {
-        if (!IsQuietAnimal(unit) || animal.BreedSeconds <= 0)
+        if (!(animal.Role == HerdRole.Nester ? IsRestingBird(unit) : IsQuietAnimal(unit)) || animal.BreedSeconds <= 0)
         {
             return;
         }
 
         int progress = _breedProgress.GetValueOrDefault(unit) + 1;
-        int needed = BreedTicksOf(animal);
+        int needed = BreedTicksFor(unit, animal);
         if (progress < needed)
         {
             _breedProgress[unit] = progress;
@@ -578,7 +606,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        int partner = FindPartner(unit, SwimPartnerReach, needOnGrass: false);
+        int partner = FindPartner(unit, animal.Role == HerdRole.Nester ? NestPartnerReach : SwimPartnerReach, needOnGrass: false);
         if (partner < 0)
         {
             return;
@@ -596,7 +624,7 @@ public sealed partial class SimWorld
         Fix64 best = reach * reach;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (other == unit || !_alive[other] || _owner[other] != _owner[unit] || _typeId[other] != _typeId[unit] || !IsQuietAnimal(other))
+            if (other == unit || !_alive[other] || _owner[other] != _owner[unit] || _typeId[other] != _typeId[unit] || !(IsQuietAnimal(other) || IsRestingBird(other)))
             {
                 continue;
             }
@@ -689,15 +717,17 @@ public sealed partial class SimWorld
         };
     }
 
-    private void MakeBarren(int x, int y)
+    private void MakeBarren(int x, int y, int grazer)
     {
         if (_barrenUntil is null || x < 0 || y < 0 || x >= Grid.Width || y >= Grid.Height)
         {
             return;
         }
 
+        // Rich Pastures: the herd's grazing grounds grow back twice as fast.
         int cell = (y * Grid.Width) + x;
-        _barrenUntil[cell] = Tick + (RegrowSeconds * TicksPerSecond);
+        int regrow = RegrowSeconds * TicksPerSecond;
+        _barrenUntil[cell] = Tick + (HasResearched(grazer, HerdResearch.RichPastures) ? regrow / 2 : regrow);
         _tileEaten![cell] = 0;
     }
 
@@ -731,6 +761,13 @@ public sealed partial class SimWorld
         _births++;
         int born = SpawnUnit(_owner[parent], typeId, at, type.SpeedPerSecond, type.Stats);
         OnAircraftMade(born, -1);
+        ApplyBoosts(born);
+        if (_autoBreed.Contains(parent))
+        {
+            // Young of an auto-breeding parent breed by themselves too.
+            _autoBreed.Add(born);
+        }
+
         return born;
     }
 
@@ -866,9 +903,13 @@ public sealed partial class SimWorld
     /// <summary>A hunter of a herd fed: after enough kills a young one is born beside it.</summary>
     private void OnHerdKill(int killer, int victim)
     {
+        LeaveCarcass(victim);
+        _eating.Remove(killer);
+
+        // Hunters are fed only by small, timid animals: what else they kill does not bring young.
         if (killer < 0 || killer >= _alive.Count || !_alive[killer] || !_herdPlayers.Contains(_owner[killer])
             || !_herdAnimals.TryGetValue(_typeId[killer], out HerdAnimal? animal) || animal.KillsToBreed <= 0
-            || _buildingTypes.ContainsKey(_typeId[victim]))
+            || _buildingTypes.ContainsKey(_typeId[victim]) || !IsPreyType(_typeId[victim]))
         {
             return;
         }
@@ -917,6 +958,8 @@ public sealed partial class SimWorld
         {
             mix(unit);
         }
+
+        MixHerdLife(mix);
 
         if (_barrenUntil is not null && _tileEaten is not null)
         {
