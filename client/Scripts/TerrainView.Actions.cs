@@ -51,7 +51,9 @@ public partial class TerrainView
             return Array.Empty<int>();
         }
 
-        return Array.FindAll(SelectedFighters(), id => _world.MayKeepFormation(id));
+        // Not a herd's animals: their Set Formation button (the table's plain "orders" picture,
+        // a black square with a dot) looked like a stray map on a selected sheep.
+        return Array.FindAll(SelectedFighters(), id => _world.MayKeepFormation(id) && !_world.IsHerdPlayer(_world.GetOwner(id)));
     }
 
     /// <summary>True while the behaviour buttons are open (after Set Unit Behavior was pressed).</summary>
