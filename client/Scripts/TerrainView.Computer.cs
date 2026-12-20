@@ -1225,8 +1225,9 @@ public partial class TerrainView
 
         List<Vector2>? drops = nearOnly && !_world.IsShip(unitId) ? DropOffsOf(_world.GetOwner(unitId), kind) : null;
         FixVector2 from = _world.GetPosition(unitId);
+        var here = new Vector2(from.X.ToFloat(), from.Y.ToFloat());
         int nearest = -1;
-        Fix64 best = Fix64.Zero;
+        float best = 0f;
         for (int node = 0; node < _world.ResourceNodeCount; node++)
         {
             if (_world.GetNodeKind(node) != kind || !_world.MayGather(unitId, node))
@@ -1235,24 +1236,36 @@ public partial class TerrainView
             }
 
             FixVector2 at = _world.GetNodePosition(node);
-            if (drops is not null && !drops.Exists(drop => drop.DistanceTo(new Vector2(at.X.ToFloat(), at.Y.ToFloat())) <= FarthestWork))
+            var spot = new Vector2(at.X.ToFloat(), at.Y.ToFloat());
+            float cost = here.DistanceTo(spot);
+            if (drops is not null)
             {
-                continue;
+                float drop = float.MaxValue;
+                foreach (Vector2 place in drops)
+                {
+                    drop = MathF.Min(drop, place.DistanceTo(spot));
+                }
+
+                if (drop > FarthestWork)
+                {
+                    continue;
+                }
+
+                // Every load is carried to the nearest drop-off and back: a tree beside the
+                // town is worth more than one beside the citizen but far from any drop-off.
+                cost += 2f * drop;
             }
 
-            Fix64 dx = at.X - from.X;
-            Fix64 dy = at.Y - from.Y;
-            Fix64 distance = (dx * dx) + (dy * dy);
             if (_world.IsFarmPlot(node))
             {
                 // A free plot of its own is worth walking further for than a bush.
-                distance /= Fix64.FromInt(16);
+                cost /= 4f;
             }
 
-            if (nearest < 0 || distance < best)
+            if (nearest < 0 || cost < best)
             {
                 nearest = node;
-                best = distance;
+                best = cost;
             }
         }
 
