@@ -307,7 +307,10 @@ public partial class TerrainView
                     styleWeight *= 2;
                 }
 
-                long need = held / styleWeight;
+                // A heap divides by the weight and a shortfall multiplies by it, so a wanted kind
+                // comes first either way (dividing a shortfall put food, doubled while growing,
+                // behind gold: a duel town had 5 miners, 1 farmer and 30 food for 10 minutes).
+                long need = held >= 0 ? held / styleWeight : held * styleWeight;
                 if ((CostOf(reserve, kind) == 0 && saving == 0 && stock > SpareHeap)
                     || stock > HoardHeap + (2 * (CostOf(reserve, kind) + saving)))
                 {
@@ -341,9 +344,11 @@ public partial class TerrainView
 
         if (idle.Count == 0 && richest != neediest && highest - lowest > RebalanceGap && workersOn.TryGetValue(richest, out List<int>? movable) && movable.Count > 1)
         {
-            int mover = movable[^1];
-            int node = NearestNodeOfKind(mover, neediest, nearOnly: true);
-            if (node >= 0 && _world.GetCarriedAmount(mover) == 0)
+            // One with empty hands (the last one was nearly always carrying, so nobody moved).
+            int at = movable.FindLastIndex(id => _world.GetCarriedAmount(id) == 0);
+            int mover = at >= 0 ? movable[at] : -1;
+            int node = mover >= 0 ? NearestNodeOfKind(mover, neediest, nearOnly: true) : -1;
+            if (node >= 0)
             {
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Gather, new[] { mover }, FixVector2.Zero, node));
                 workers[richest]--;
