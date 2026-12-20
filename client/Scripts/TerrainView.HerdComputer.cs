@@ -26,6 +26,9 @@ public partial class TerrainView
     /// <summary>Minutes of the opening, before heavier animals come.</summary>
     private const int HerdOpeningMinutes = 6;
 
+    /// <summary>Raiders a computer herd keeps by its Ox while the swarm is out.</summary>
+    private const int HerdHomeGuard = 2;
+
     /// <summary>The most Oxen a computer herd keeps.</summary>
     private const int HerdMostOxen = 6;
 
@@ -423,6 +426,20 @@ public partial class TerrainView
         if (raiders.Count < swarm)
         {
             return;
+        }
+
+        // Two stay by the Ox when the swarm goes: with every raider away, a neighbour's wolves
+        // killed a herd's only Ox at under four minutes and the herd was finished.
+        if (oxen.Count > 0)
+        {
+            Vector2 ox = _playUnits[oxen[0]].Current;
+            idle.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(ox).CompareTo(_playUnits[b].Current.DistanceSquaredTo(ox)));
+            int stay = Math.Min(HerdHomeGuard, idle.Count);
+            idle = idle.GetRange(stay, idle.Count - stay);
+            if (idle.Count == 0)
+            {
+                return;
+            }
         }
 
         if (target >= 0)
