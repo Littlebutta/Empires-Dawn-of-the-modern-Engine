@@ -662,6 +662,8 @@ public partial class TerrainView
         int damaged = -1;
         float worst = RepairBelow;
         bool constructing = false;
+        bool guild = _world.HasPower(player, CivPowers.MasonsGuild);
+        int guildSites = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
@@ -677,7 +679,16 @@ public partial class TerrainView
                     // A wall line waits for its sections to be paid for and goes up on its own
                     // time; it does not hold the rest of the town back. Nor does a site its
                     // builders were sent to again and again and never reached.
-                    if (!_world.IsWallType(type) && _siteSends.GetValueOrDefault(id) < SiteSendsBeforeGivingUp)
+                    if (guild && !_world.IsWallType(type) && _world.GetBuildProgressPermille(id) > 0)
+                    {
+                        // England's Masons Guild raises a started building by itself at one
+                        // worker's pace: several go up side by side, and the town plans on
+                        // them as if standing (one at a time, an English town of 45 citizens
+                        // seldom got past its houses and barracks to its food warehouses).
+                        guildSites++;
+                        have[type] = have.GetValueOrDefault(type) + 1;
+                    }
+                    else if (!_world.IsWallType(type) && _siteSends.GetValueOrDefault(id) < SiteSendsBeforeGivingUp)
                     {
                         unfinished = id;
                     }
@@ -735,7 +746,7 @@ public partial class TerrainView
             builders.RemoveAt(builders.Count - 1);
         }
 
-        if (constructing)
+        if (constructing || guildSites >= GuildSitesAtOnce)
         {
             return;
         }
@@ -744,8 +755,9 @@ public partial class TerrainView
         {
             // One thing at a time: a building left half done (its builders called away or
             // killed) gets hands again before anything new is started.
-            // (England's Masons Guild finishes what a worker started by itself.)
-            if (builders.Count > 0 && !_world.HasPower(player, CivPowers.MasonsGuild) && !HasHands(player, unfinished))
+            // (For England only a site at nothing done gets here: the guild raises the started
+            // ones, but this one still needs a worker to begin it.)
+            if (builders.Count > 0 && !HasHands(player, unfinished))
             {
                 _siteSends[unfinished] = _siteSends.GetValueOrDefault(unfinished) + 1;
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, builders.ToArray(), FixVector2.Zero, unfinished));
@@ -784,10 +796,12 @@ public partial class TerrainView
         plan.AddRange(BuildOrderOf(StyleOf(player)));
         // Food keeps a growing town going once the bushes and game near home run out: a granary
         // (eight farm plots, one farmer each) for every eight citizens, or for England, whose food
-        // warehouse pays food by itself instead of planting plots, one for every five.
+        // warehouse pays food by itself instead of planting plots (10 every 14.3 s, about what
+        // two farmers bring), one for every three: at one for every five an English town of 49
+        // citizens had 250 food and no farmer and never reached the next age.
         bool paysFood = can.Exists(item => item.Name.Contains("Food Mining Camp", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
         // (Not while it already holds far more food than it spends.)
-        int granaries = _world.GetStockpile(player, ResourceKind.Food) > HoardHeap ? 1 : 1 + (gatherers / (paysFood ? 5 : 8));
+        int granaries = _world.GetStockpile(player, ResourceKind.Food) > HoardHeap ? 1 : 1 + (gatherers / (paysFood ? 3 : 8));
         plan.Insert(Math.Min(4, plan.Count), ("Granary", granaries));
         if (_wantsDock.Remove(player))
         {
@@ -1091,6 +1105,9 @@ public partial class TerrainView
 
     /// <summary>Stock of a resource, beyond twice what is saved for, that counts as a hoard (my choice).</summary>
     private const long HoardHeap = 3000;
+
+    /// <summary>Started English buildings the Masons Guild raises side by side before a new one is begun.</summary>
+    private const int GuildSitesAtOnce = 3;
 
     /// <summary>How much further behind the neediest resource must be before a citizen is moved to it.</summary>
     private const long RebalanceGap = 150;
