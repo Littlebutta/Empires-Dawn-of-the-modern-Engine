@@ -33,6 +33,9 @@ public partial class TerrainView
     /// </summary>
     private const float NearMine = 12f;
 
+    /// <summary>How far from home a town may go for gold when its mines are full.</summary>
+    private const float FarthestOreTown = 64f;
+
     /// <summary>The longest a computer player's citizens shelter before they go back to work, and how long it then waits before it rings again.</summary>
     private const int BellTicks = 60 * SimWorld.TicksPerSecond;
 
@@ -272,37 +275,19 @@ public partial class TerrainView
             }
         }
 
+        // A town short of ore goes to that ore when any is known: a mine further off beats wood
+        // nearer (an Empire Builder rusher founded three towns by trees and kept 6 miners on
+        // its one mine, short of gold for the next age with 4,000 food in store).
         int best = -1;
-        float bestScore = float.MaxValue;
-        for (int node = 0; node < _nodeObjects.Count; node++)
+        // Early (at half the citizens a town wants), only for the ore.
+        int passes = cramped is not null && citizens.Count < CitizensPerTown * towns ? 1 : 2;
+        for (int pass = cramped is null ? 1 : 0; pass < passes && best < 0; pass++)
         {
-            int amount = _world.GetNodeAmount(node);
-            ResourceKind kind = _world.GetNodeKind(node);
-            if (amount <= 0 || _world.IsWaterNode(node) || kind is not (ResourceKind.Gold or ResourceKind.Stone or ResourceKind.Wood))
+            best = BestTownSpot(player, home.Value, buildings, others, pass == 0 ? cramped : null, cramped);
+            if (pass == 0 && best < 0)
             {
-                continue;
-            }
-
-            FixVector2 spot = _world.GetNodePosition(node);
-            var at = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
-            float fromHome = at.DistanceTo(home.Value);
-            if (fromHome < NearestTown || fromHome > FarthestTown || !_world.IsTileExplored(player, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y))
-                || buildings.Exists(own => own.DistanceTo(at) < TownGap) || others.Exists(theirs => theirs.DistanceTo(at) < TownGap * 1.5f))
-            {
-                continue;
-            }
-
-            // Mines first (the crowded kind before all), then the nearest.
-            if (cramped is not null && citizens.Count < CitizensPerTown * towns && kind != cramped)
-            {
-                continue;
-            }
-
-            float score = fromHome + (kind == ResourceKind.Wood ? 20f : 0f) + (cramped is not null && kind != cramped ? 20f : 0f);
-            if (score < bestScore)
-            {
-                bestScore = score;
-                best = node;
+                // None seen: a soldier goes to look meanwhile.
+                ScoutForTown(player, home.Value);
             }
         }
 
@@ -359,6 +344,47 @@ public partial class TerrainView
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The richest seen gold, stone or wood for a new town: away from home and from every
+    /// building of anyone, of <paramref name="only"/> when given; -1 for none.
+    /// </summary>
+    private int BestTownSpot(int player, Vector2 home, List<Vector2> buildings, List<Vector2> others, ResourceKind? only, ResourceKind? cramped)
+    {
+        int best = -1;
+        float bestScore = float.MaxValue;
+        for (int node = 0; node < _nodeObjects.Count; node++)
+        {
+            int amount = _world!.GetNodeAmount(node);
+            ResourceKind kind = _world.GetNodeKind(node);
+            if (amount <= 0 || _world.IsWaterNode(node) || kind is not (ResourceKind.Gold or ResourceKind.Stone or ResourceKind.Wood)
+                || (only is not null && kind != only))
+            {
+                continue;
+            }
+
+            FixVector2 spot = _world.GetNodePosition(node);
+            var at = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
+            // Gold is worth a longer way (every age and most technologies ask for it): on an
+            // Empire Builder map a town's second gold mine can lie 55 tiles out.
+            float fromHome = at.DistanceTo(home);
+            if (fromHome < NearestTown || fromHome > (only == ResourceKind.Gold ? FarthestOreTown : FarthestTown) || !_world.IsTileExplored(player, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y))
+                || buildings.Exists(own => own.DistanceTo(at) < TownGap) || others.Exists(theirs => theirs.DistanceTo(at) < TownGap * 1.5f))
+            {
+                continue;
+            }
+
+            // Mines first, then the nearest.
+            float score = fromHome + (kind == ResourceKind.Wood ? 20f : 0f) + (cramped is not null && kind != cramped ? 20f : 0f);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = node;
+            }
+        }
+
+        return best;
     }
 
     /// <summary>How many of a player's citizens the mines of one kind near its towns take at a time.</summary>
