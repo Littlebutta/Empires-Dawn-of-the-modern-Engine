@@ -430,7 +430,7 @@ public partial class TerrainView
             HerdStampede(player, oxen, _playUnits[target].Current);
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
         }
-        else if (FindUnexplored(player, centre) is { } look)
+        else if (FindUnexplored(player, FarSide(home)) is { } look)
         {
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, idle.ToArray(),
                 new FixVector2(Fix64.FromInt((int)look.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)look.Y) + Fix64.FromRatio(1, 2)), -1));

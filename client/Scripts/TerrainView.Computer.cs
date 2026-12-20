@@ -1039,7 +1039,7 @@ public partial class TerrainView
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
             }
         }
-        else if (FindUnexplored(player, centre) is { } look && !ComputerCross(player, idle, look))
+        else if (FindUnexplored(player, homeFound ? FarSide(home) : centre) is { } look && !ComputerCross(player, idle, look))
         {
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, idle.ToArray(),
                 new FixVector2(Fix64.FromInt((int)look.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)look.Y) + Fix64.FromRatio(1, 2)), -1));
@@ -1138,6 +1138,14 @@ public partial class TerrainView
 
         return found;
     }
+
+    /// <summary>
+    /// The point across the middle of the map from home, where an enemy most likely started: an
+    /// army looking for one goes that way rather than to the unseen ground nearest itself (a
+    /// rusher's first band walked about near home for eight minutes in a duel and never found
+    /// the other town).
+    /// </summary>
+    private Vector2 FarSide(Vector2 home) => new(_world!.Grid.Width - home.X, _world.Grid.Height - home.Y);
 
     /// <summary>Soldiers (units that do not gather) a player has.</summary>
     private int CountSoldiers(int player)
