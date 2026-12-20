@@ -17,6 +17,9 @@ public partial class TerrainView
     /// <summary>How far from the town's first building the wall arc runs, in tiles.</summary>
     private const int ComputerWallRadius = 13;
 
+    /// <summary>The most wall sections a computer player has paid for and not finished.</summary>
+    private const int WallSectionsAtOnce = 6;
+
     /// <summary>Half the arc the wall covers, in degrees, round the line to the middle of the map.</summary>
     private const float ComputerWallHalfArc = 65f;
 
@@ -161,6 +164,23 @@ public partial class TerrainView
             return false;
         }
 
+        // Not while sections already paid for stand unfinished: a Turtle had 21 sections at
+        // 10% after 26 minutes, its stone spent on them.
+        int unfinished = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == player
+                && _world.IsUnderConstruction(id) && _world.IsWallType(_world.GetTypeId(id)))
+            {
+                unfinished++;
+            }
+        }
+
+        if (unfinished >= WallSectionsAtOnce)
+        {
+            return false;
+        }
+
         // As many sections as the stockpile pays for; the rest on a later turn. A wall that cannot
         // be paid for yet does not hold up the rest of the plan.
         int afford = free.Count;
@@ -168,7 +188,8 @@ public partial class TerrainView
         afford = Math.Min(afford, Affordable(player, ResourceKind.Stone, wall.Cost.Stone));
         afford = Math.Min(afford, Affordable(player, ResourceKind.Food, wall.Cost.Food));
         afford = Math.Min(afford, Affordable(player, ResourceKind.Gold, wall.Cost.Gold));
-        if (afford < Math.Min(6, free.Count))
+        afford = Math.Min(afford, WallSectionsAtOnce - unfinished);
+        if (afford < Math.Min(WallSectionsAtOnce - unfinished, free.Count))
         {
             return false;
         }
