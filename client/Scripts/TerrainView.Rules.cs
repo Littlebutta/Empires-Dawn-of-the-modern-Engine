@@ -84,6 +84,17 @@ public partial class TerrainView
     /// <summary>Finishes a player's age advances one after another until the starting age.</summary>
     private void AdvanceToStartingAge(int player, int epoch)
     {
+        // The pictures learn the types they were placed as first, so that the conversions below
+        // (a modern nation's Town Centre for the English one) show on the next frame.
+        for (int id = 0; id < _playUnits.Count && id < _world!.UnitCount; id++)
+        {
+            if (_playUnits[id].TypeId < 0)
+            {
+                _playUnits[id].TypeId = _world.GetTypeId(id);
+                _playUnits[id].Owner = _world.GetOwner(id);
+            }
+        }
+
         for (int step = 0; step < 8 && _world!.GetEpoch(player) < epoch; step++)
         {
             int from = _world.GetEpoch(player);
