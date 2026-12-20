@@ -316,6 +316,47 @@ public class SimTests
         }
     }
 
+    [Theory]
+    [InlineData(80, 2)]
+    [InlineData(128, 4)]
+    [InlineData(160, 6)]
+    [InlineData(240, 8)]
+    public void Every_player_gets_gold_mines_in_rings_round_its_own_town(int tiles, int players)
+    {
+        // As the game's Plains scripts lay them: a ring of gold 12 to 15 tiles out, and more
+        // further out, each nearer its own town than any other.
+        for (int seed = 1; seed <= 6; seed++)
+        {
+            SkirmishMap map = SkirmishMap.Generate(seed, tiles, players);
+            int[] own = new int[players];
+            foreach (MapObject mine in map.Objects.Where(o => o.Kind == MapObjectKind.GoldMine))
+            {
+                int x = mine.X.FloorToInt();
+                int y = mine.Y.FloorToInt();
+                int nearest = 0;
+                long best = long.MaxValue;
+                for (int player = 0; player < players; player++)
+                {
+                    long dx = x - map.Starts[player].X;
+                    long dy = y - map.Starts[player].Y;
+                    if ((dx * dx) + (dy * dy) < best)
+                    {
+                        best = (dx * dx) + (dy * dy);
+                        nearest = player;
+                    }
+                }
+
+                if (best <= 16 * 16)
+                {
+                    own[nearest]++;
+                }
+            }
+
+            // The town's own mine at 7 to 9 tiles and the first ring at 12 to 15/16.
+            Assert.All(own, count => Assert.True(count >= 2, $"seed {seed}: {string.Join(",", own)} near mines"));
+        }
+    }
+
     [Fact]
     public void Skirmish_maps_are_repeatable_and_give_every_player_a_fair_start()
     {
