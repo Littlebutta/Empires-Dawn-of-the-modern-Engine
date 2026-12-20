@@ -177,7 +177,7 @@ public partial class TerrainView
                 continue;
             }
 
-            if (_world.IsGatherer(id) && !_world.IsStowed(id) && !_world.IsConstructing(id))
+            if (_world.IsGatherer(id) && !_world.IsShip(id) && !_world.IsStowed(id) && !_world.IsConstructing(id))
             {
                 citizens.Add(id);
                 if (can is null && _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? makes) && makes.Count > 0)
