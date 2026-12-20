@@ -985,7 +985,18 @@ public partial class TerrainView
             return true;
         }
 
-        if (army < ComputerArmySize(player) || idle.Count == 0)
+        // Soldiers out in the field go on fighting; those at home wait until there are enough
+        // of them to march as one band (before, once the first band was out every new soldier
+        // walked to the enemy alone as soon as it was trained, and fell alone).
+        Vector2 gather = homeFound ? home : centre / Math.Max(1, army);
+        float homeReach = DefenceRange * DefenceRange;
+        var atHome = idle.FindAll(id => _playUnits[id].Current.DistanceSquaredTo(gather) <= homeReach);
+        if (atHome.Count < ComputerArmySize(player))
+        {
+            idle.RemoveAll(atHome.Contains);
+        }
+
+        if (idle.Count == 0)
         {
             return false;
         }
