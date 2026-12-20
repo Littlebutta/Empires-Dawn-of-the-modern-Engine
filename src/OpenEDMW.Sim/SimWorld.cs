@@ -426,6 +426,47 @@ public sealed partial class SimWorld
     public bool NeedsRepair(int unitId) =>
         IsAlive(unitId) && _buildLeft[unitId] == 0 && _hitPoints[unitId] < _maxHitPoints[unitId] && _buildingTypes.ContainsKey(_typeId[unitId]);
 
+    /// <summary>
+    /// True when a unit can walk to the side of a building of a type put down at a point: the
+    /// ground the unit moves on joins at least one cell around the footprint. (A site up a cliff
+    /// or across a river from its builders could never be started.)
+    /// </summary>
+    public bool CanReachSite(int unit, int buildingType, FixVector2 at)
+    {
+        NavGrid grid = GridOf(unit);
+        int fromX = _x[unit].FloorToInt();
+        int fromY = _y[unit].FloorToInt();
+        if (!grid.IsWalkable(fromX, fromY) && !grid.TryFindNearestWalkable(fromX, fromY, 2, out fromX, out fromY))
+        {
+            return false;
+        }
+
+        int region = grid.GetRegion(fromX, fromY);
+        int wide = 1;
+        int deep = 1;
+        if (_buildingTypes.TryGetValue(buildingType, out BuildingType type))
+        {
+            wide = type.CellsWide;
+            deep = type.CellsDeep;
+        }
+
+        int left = (at.X - Fix64.FromRatio(wide, 2) + Fix64.Half).FloorToInt();
+        int top = (at.Y - Fix64.FromRatio(deep, 2) + Fix64.Half).FloorToInt();
+        for (int y = top - 1; y <= top + deep; y++)
+        {
+            for (int x = left - 1; x <= left + wide; x++)
+            {
+                bool edge = y == top - 1 || y == top + deep || x == left - 1 || x == left + wide;
+                if (edge && grid.GetRegion(x, y) == region)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The building a unit is on its way to or working on (building or repairing it), or -1.</summary>
     public int GetBuildJob(int unitId) => _buildJob[unitId];
 

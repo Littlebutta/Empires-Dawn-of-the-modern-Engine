@@ -55,6 +55,7 @@ public partial class TerrainView
         _settlersSent.Clear();
         _computerSaving.Clear();
         _dockSearchAfter.Clear();
+        _siteSends.Clear();
         _crossings.Clear();
         _wantsDock.Clear();
         _bellRungAt.Clear();
@@ -320,6 +321,11 @@ public partial class TerrainView
 
                 var target = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
                 citizens.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(target).CompareTo(_playUnits[b].Current.DistanceSquaredTo(target)));
+                if (!_world.CanReachSite(citizens[0], settlement.TypeId, spot))
+                {
+                    continue;
+                }
+
                 int[] builders = citizens.GetRange(0, Math.Min(3, citizens.Count)).ToArray();
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders, spot, settlement.TypeId));
                 GD.Print($"Computer player {player} founds a settlement by the {_world.GetNodeKind(best)} {target.DistanceTo(home.Value):0} tiles from home at {ClockText()} ({towns} towns, {citizens.Count} citizens)");

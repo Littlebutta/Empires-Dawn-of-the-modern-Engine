@@ -575,6 +575,26 @@ public partial class TerrainView
     /// <summary>No repair while an enemy soldier is this many tiles or nearer to the building.</summary>
     private const float RepairSafeRange = 14f;
 
+    /// <summary>A building site is left alone after its builders were sent to it this many times.</summary>
+    private const int SiteSendsBeforeGivingUp = 4;
+
+    /// <summary>How many times builders were sent to each unfinished building (by unit id).</summary>
+    private readonly Dictionary<int, int> _siteSends = new();
+
+    /// <summary>True when a citizen of the player is already on its way to or at work on a building.</summary>
+    private bool HasHands(int player, int building)
+    {
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world!.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.GetBuildJob(id) == building)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True when a known armed enemy (not a building) stands within a range of a place.</summary>
     private bool EnemiesNear(int player, Vector2 place, float range)
     {
@@ -627,8 +647,9 @@ public partial class TerrainView
                 if (_world.IsUnderConstruction(id))
                 {
                     // A wall line waits for its sections to be paid for and goes up on its own
-                    // time; it does not hold the rest of the town back.
-                    if (!_world.IsWallType(type))
+                    // time; it does not hold the rest of the town back. Nor does a site its
+                    // builders were sent to again and again and never reached.
+                    if (!_world.IsWallType(type) && _siteSends.GetValueOrDefault(id) < SiteSendsBeforeGivingUp)
                     {
                         unfinished = id;
                     }
@@ -682,8 +703,9 @@ public partial class TerrainView
             // One thing at a time: a building left half done (its builders called away or
             // killed) gets hands again before anything new is started.
             // (England's Masons Guild finishes what a worker started by itself.)
-            if (builders.Count > 0 && !_world.HasPower(player, CivPowers.MasonsGuild))
+            if (builders.Count > 0 && !_world.HasPower(player, CivPowers.MasonsGuild) && !HasHands(player, unfinished))
             {
+                _siteSends[unfinished] = _siteSends.GetValueOrDefault(unfinished) + 1;
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, builders.ToArray(), FixVector2.Zero, unfinished));
             }
 
@@ -694,7 +716,11 @@ public partial class TerrainView
         {
             // A badly hurt building is mended (free, at the rate it went up) before the next is
             // started, once the fighting near it is over: one citizen does it.
-            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, new[] { builders[0] }, FixVector2.Zero, damaged));
+            if (!HasHands(player, damaged))
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, new[] { builders[0] }, FixVector2.Zero, damaged));
+            }
+
             return;
         }
 
@@ -811,7 +837,7 @@ public partial class TerrainView
                     var spot = new FixVector2(
                         Fix64.FromInt((int)MathF.Floor(centre.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
                         Fix64.FromInt((int)MathF.Floor(centre.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
-                    if (_world.CanPlaceBuilding(choice.TypeId, spot))
+                    if (_world.CanPlaceBuilding(choice.TypeId, spot) && _world.CanReachSite(builders[0], choice.TypeId, spot))
                     {
                         Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
                         return;

@@ -235,6 +235,26 @@ public class BuildTests
     }
 
     [Fact]
+    public void A_site_across_a_closed_line_cannot_be_reached()
+    {
+        // Column 10 is closed from top to bottom: the map is two pieces of ground.
+        var walkable = new bool[32 * 32];
+        Array.Fill(walkable, true);
+        for (int y = 0; y < 32; y++)
+        {
+            walkable[(y * 32) + 10] = false;
+        }
+
+        var world = new SimWorld(new NavGrid(32, 32, walkable));
+        world.DefineBuildingType(new BuildingType(House, 400, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 25, 0, 0, 0, 40, 1, 1, false));
+        int builder = world.SpawnUnit(1, Citizen, NavGrid.CellCenter(4, 4), Fix64.FromInt(3));
+        Assert.True(world.CanReachSite(builder, House, NavGrid.CellCenter(5, 14)));
+        Assert.False(world.CanReachSite(builder, House, NavGrid.CellCenter(20, 14)));
+        // A footprint against the line is reached from its own side.
+        Assert.True(world.CanReachSite(builder, House, NavGrid.CellCenter(8, 14)));
+    }
+
+    [Fact]
     public void AnotherOrderTakesTheBuilderOffTheSite()
     {
         SimWorld world = World(out int builder);
