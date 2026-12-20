@@ -434,7 +434,7 @@ public sealed partial class SimWorld
     {
         int job = _buildJob[unitId];
         return job >= 0 && _alive[job] && (_buildLeft[job] > 0 || NeedsRepair(job)) && !IsMoving(unitId)
-            && AtBuildSite(unitId, job);
+            && (AtBuildSite(unitId, job) || (_walkTried[unitId] && GapToFootprint(unitId, job) <= BuildStandOffAfterWalk));
     }
 
     /// <summary>
@@ -2240,6 +2240,14 @@ public sealed partial class SimWorld
     /// <summary>How far from the edge of a footprint a builder's middle may be and still work on it (a cell beside it, corners too).</summary>
     private static readonly Fix64 BuildStandOff = Fix64.FromRatio(9, 10);
 
+    /// <summary>
+    /// How far from the footprint a builder may still work once its walk there has ended. A
+    /// site by the shore or among other buildings has its nearest open cell a step off, and
+    /// its builders stopped about 1.0 to 1.2 tiles out and gave up: the site stayed at
+    /// nothing done for good (seen on island maps).
+    /// </summary>
+    private static readonly Fix64 BuildStandOffAfterWalk = Fix64.FromRatio(3, 2);
+
     /// <summary>How far a unit's middle is from the nearest edge of a building's footprint (0 inside it).</summary>
     private Fix64 GapToFootprint(int unit, int building)
     {
@@ -2337,6 +2345,13 @@ public sealed partial class SimWorld
 
         if (_walkTried[unit])
         {
+            if (GapToFootprint(unit, job) <= BuildStandOffAfterWalk)
+            {
+                // The walk ended a little short (the cell beside it was taken, or water or
+                // a cliff edge kept the builder a step away): close enough to work.
+                return true;
+            }
+
             // The walk ended out of reach of the site.
             _gatherPhase[unit] = GatherIdle;
             return false;

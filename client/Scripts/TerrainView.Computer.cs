@@ -528,10 +528,13 @@ public partial class TerrainView
                     homeFound = true;
                 }
             }
-            else if (_makes.TryGetValue(type, out List<Production>? makes) && makes.Count > 0)
+            else if (_world.IsGatherer(id) && !_world.IsShip(id) && _makes.TryGetValue(type, out List<Production>? makes) && makes.Count > 0)
             {
+                // Citizens only: other units with a build list (a saboteur's mines, a scout's
+                // traps) cannot put up the town's buildings, and builders sent from among them
+                // left a site at nothing done for good.
                 can = makes;
-                gatherers += _world.IsGatherer(id) ? 1 : 0;
+                gatherers++;
                 if (_world.IsConstructing(id))
                 {
                     constructing = true;

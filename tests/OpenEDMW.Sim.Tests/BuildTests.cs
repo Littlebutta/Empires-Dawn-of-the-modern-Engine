@@ -176,6 +176,36 @@ public class BuildTests
     }
 
     [Fact]
+    public void A_builder_kept_a_step_from_the_site_still_builds_it()
+    {
+        // Every cell touching the footprint (13-15, 9-11) is closed, as water or a cliff edge
+        // would be: the nearest a builder gets is a cell further out.
+        var walkable = new bool[32 * 32];
+        Array.Fill(walkable, true);
+        for (int x = 12; x <= 16; x++)
+        {
+            for (int y = 8; y <= 12; y++)
+            {
+                bool footprint = x is >= 13 and <= 15 && y is >= 9 and <= 11;
+                walkable[(y * 32) + x] = footprint;
+            }
+        }
+
+        var world = new SimWorld(new NavGrid(32, 32, walkable));
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        world.DefineBuildingType(new BuildingType(House, 400, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 25, 0, 0, 0, 40, 1, 1, false));
+        // It stands 1.2 tiles from the west edge of the footprint, as close as the ground lets it.
+        int builder = world.SpawnUnit(1, Citizen, new FixVector2(Fix64.FromRatio(118, 10), Fix64.FromRatio(105, 10)), Fix64.FromInt(3));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        for (int i = 0; i < 600 && (world.Tick < 2 || world.IsUnderConstruction(1)); i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsUnderConstruction(1));
+    }
+
+    [Fact]
     public void AnotherOrderTakesTheBuilderOffTheSite()
     {
         SimWorld world = World(out int builder);
