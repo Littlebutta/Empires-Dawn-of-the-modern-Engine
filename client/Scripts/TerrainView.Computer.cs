@@ -307,6 +307,7 @@ public partial class TerrainView
         ComputerAbilities(player);
 
         int wanted = WantedCitizens(player, advancing) + (style == ComputerStyle.Boomer ? 6 : 0);
+        bool? guard = null;
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != player
@@ -368,8 +369,11 @@ public partial class TerrainView
             // advance (a rusher the cheapest, for numbers). Under attack the savings are spent too. While the
             // town is short of citizens, a citizen's price is kept back first, except by a rusher whose first
             // army is not out yet.
+            // A guard of half the army it wants comes before the saving, so that a town is not
+            // left with no soldiers for the many minutes the next age takes to save for.
             Production? soldier = null;
-            TrainCost keep = threatened ? default : reserve;
+            guard ??= CountSoldiers(player) < ComputerArmySize(player) / 2;
+            TrainCost keep = threatened || guard.Value ? default : reserve;
             if (!threatened && citizens < wanted && !(style == ComputerStyle.Rusher && CountSoldiers(player) < ComputerArmySize(player) / 2))
             {
                 keep = Add(keep, CitizenPrice(player));
