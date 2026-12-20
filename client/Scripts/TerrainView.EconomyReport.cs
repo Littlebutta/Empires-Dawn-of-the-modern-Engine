@@ -129,7 +129,7 @@ public partial class TerrainView
             int room = _world.GetPopulationCapacity(player);
             text.Append(System.Globalization.CultureInfo.InvariantCulture,
                 $" | P{player + 1} {StyleOf(player)} age {_world.GetEpoch(player)}{(_world.IsAdvancing(player) ? "+" : string.Empty)} cit {citizens[player]}({idle[player]}) sol {soldiers[player]} bld {buildings[player]} pop {_world.GetPopulation(player)}/{(room == int.MaxValue ? "-" : room.ToString(System.Globalization.CultureInfo.InvariantCulture))}"
-                + $" on[{onKind[player, 0]},{onKind[player, 1]},{onKind[player, 2]},{onKind[player, 3]},{onKind[player, 4]}] working[{harvesting[player, 0]},{harvesting[player, 1]},{harvesting[player, 2]},{harvesting[player, 3]},{harvesting[player, 4]}] standing[{standing[player, 0]},{standing[player, 1]},{standing[player, 2]},{standing[player, 3]},{standing[player, 4]}] handed in W{GatheredSinceLast(player, ResourceKind.Wood)} S{GatheredSinceLast(player, ResourceKind.Stone)} F{GatheredSinceLast(player, ResourceKind.Food)} G{GatheredSinceLast(player, ResourceKind.Gold)} trip[{Trip(0)},{Trip(1)},{Trip(2)},{Trip(3)}] walking-loaded {carrying[player]} next {Short(NextAdvanceCost(player))} saving {Short(_computerSaving.TryGetValue(player, out TrainCost saving) ? saving : default)}"
+                + $" on[{onKind[player, 0]},{onKind[player, 1]},{onKind[player, 2]},{onKind[player, 3]},{onKind[player, 4]}] working[{harvesting[player, 0]},{harvesting[player, 1]},{harvesting[player, 2]},{harvesting[player, 3]},{harvesting[player, 4]}] standing[{standing[player, 0]},{standing[player, 1]},{standing[player, 2]},{standing[player, 3]},{standing[player, 4]}] handed in W{GatheredSinceLast(player, ResourceKind.Wood)} S{GatheredSinceLast(player, ResourceKind.Stone)} F{GatheredSinceLast(player, ResourceKind.Food)} G{GatheredSinceLast(player, ResourceKind.Gold)} trip[{Trip(0)},{Trip(1)},{Trip(2)},{Trip(3)}] walking-loaded {carrying[player]} next {Short(NextAdvanceCost(player))} saving {Short(_computerSaving.TryGetValue(player, out TrainCost saving) ? saving : default)} techs {TechsResearched(player)}"
                 + $" F{_world.GetStockpile(player, ResourceKind.Food)} W{_world.GetStockpile(player, ResourceKind.Wood)} S{_world.GetStockpile(player, ResourceKind.Stone)} G{_world.GetStockpile(player, ResourceKind.Gold)}");
         }
 
@@ -137,4 +137,22 @@ public partial class TerrainView
     }
 
     private static string Short(TrainCost cost) => $"{cost.Wood}w {cost.Stone}s {cost.Food}f {cost.Gold}g";
+
+    /// <summary>How many technologies (not advances) the player has finished.</summary>
+    private int TechsResearched(int player)
+    {
+        var done = new HashSet<int>();
+        foreach (List<Research> list in _researchAt.Values)
+        {
+            foreach (Research item in list)
+            {
+                if (item.Effect is not null && _world!.HasResearched(player, item.Id))
+                {
+                    done.Add(item.Id);
+                }
+            }
+        }
+
+        return done.Count;
+    }
 }
