@@ -2244,9 +2244,12 @@ public sealed partial class SimWorld
     /// How far from the footprint a builder may still work once its walk there has ended. A
     /// site by the shore or among other buildings has its nearest open cell a step off, and
     /// its builders stopped about 1.0 to 1.2 tiles out and gave up: the site stayed at
-    /// nothing done for good (seen on island maps).
+    /// nothing done for good (seen on island maps). When the whole ring of cells around it is
+    /// taken (other buildings, a crowd), the walk ends in the next ring out, whose cell centres
+    /// lie 1.5 (straight) to 2.12 (corner) tiles from the footprint, and pushing in a crowd
+    /// moves a builder a little further: the reach covers that ring.
     /// </summary>
-    private static readonly Fix64 BuildStandOffAfterWalk = Fix64.FromRatio(3, 2);
+    private static readonly Fix64 BuildStandOffAfterWalk = Fix64.FromRatio(9, 4);
 
     /// <summary>How far a unit's middle is from the nearest edge of a building's footprint (0 inside it).</summary>
     private Fix64 GapToFootprint(int unit, int building)
@@ -2357,13 +2360,24 @@ public sealed partial class SimWorld
             return false;
         }
 
-        _walkTried[unit] = true;
         if (TryFindCellBeside(unit, job, out int cellX, out int cellY) && TryPathTo(unit, cellX, cellY))
         {
+            _walkTried[unit] = true;
             return false;
         }
 
-        return WalkWithin(unit, _x[job], _y[job], BuildReach(job));
+        if (GapToFootprint(unit, job) <= BuildStandOffAfterWalk)
+        {
+            // No open cell beside the footprint, and already as near as the ground lets it.
+            _walkTried[unit] = true;
+            return true;
+        }
+
+        // WalkWithin only walks for a unit that has not tried yet (it once came here already
+        // marked as tried, so every builder without an open cell beside its site gave up at once).
+        bool there = WalkWithin(unit, _x[job], _y[job], BuildReach(job));
+        _walkTried[unit] = true;
+        return there;
     }
 
     /// <summary>The open cell around a building's footprint nearest to a unit, that the unit can walk to.</summary>

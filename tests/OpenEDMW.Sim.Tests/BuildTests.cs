@@ -206,6 +206,35 @@ public class BuildTests
     }
 
     [Fact]
+    public void A_builder_held_two_cells_out_still_builds_it()
+    {
+        // Two rings of cells around the footprint (13-15, 9-11) are closed, as a crowd of
+        // buildings would close them: the walk ends in the next ring, about two tiles out.
+        var walkable = new bool[32 * 32];
+        Array.Fill(walkable, true);
+        for (int x = 11; x <= 17; x++)
+        {
+            for (int y = 7; y <= 13; y++)
+            {
+                bool footprint = x is >= 13 and <= 15 && y is >= 9 and <= 11;
+                walkable[(y * 32) + x] = footprint;
+            }
+        }
+
+        var world = new SimWorld(new NavGrid(32, 32, walkable));
+        world.AddToStockpile(1, ResourceKind.Wood, 100);
+        world.DefineBuildingType(new BuildingType(House, 400, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 25, 0, 0, 0, 40, 1, 1, false));
+        int builder = world.SpawnUnit(1, Citizen, new FixVector2(Fix64.FromRatio(109, 10), Fix64.FromRatio(105, 10)), Fix64.FromInt(3));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Build, new[] { builder }, NavGrid.CellCenter(14, 10), House));
+        for (int i = 0; i < 600 && (world.Tick < 2 || world.IsUnderConstruction(1)); i++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsUnderConstruction(1));
+    }
+
+    [Fact]
     public void AnotherOrderTakesTheBuilderOffTheSite()
     {
         SimWorld world = World(out int builder);

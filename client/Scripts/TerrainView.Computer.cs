@@ -569,6 +569,33 @@ public partial class TerrainView
 
     private static int Total(TrainCost cost) => cost.Wood + cost.Stone + cost.Food + cost.Gold;
 
+    /// <summary>A building under this share of its hit points is repaired before the next is started.</summary>
+    private const float RepairBelow = 0.75f;
+
+    /// <summary>No repair while an enemy soldier is this many tiles or nearer to the building.</summary>
+    private const float RepairSafeRange = 14f;
+
+    /// <summary>True when a known armed enemy (not a building) stands within a range of a place.</summary>
+    private bool EnemiesNear(int player, Vector2 place, float range)
+    {
+        if (_world is null)
+        {
+            return false;
+        }
+
+        float reach = range * range;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsAlive(id) && !_playUnits[id].Building && !_world.IsStowed(id) && _world.GetOwner(id) != player
+                && _playUnits[id].Current.DistanceSquaredTo(place) <= reach && IsKnownEnemy(player, id) && _world.GetAttackDamage(id) > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Starts the next building of the build order when nothing of the player's is being built.</summary>
     private void ComputerBuild(int player, List<int>? idle, TrainCost reserve)
     {
@@ -584,6 +611,8 @@ public partial class TerrainView
         var builders = new List<int>();
         int gatherers = 0;
         int unfinished = -1;
+        int damaged = -1;
+        float worst = RepairBelow;
         bool constructing = false;
         for (int id = 0; id < _playUnits.Count; id++)
         {
@@ -608,6 +637,16 @@ public partial class TerrainView
                 }
 
                 have[type] = have.GetValueOrDefault(type) + 1;
+                if (_world.NeedsRepair(id) && !_world.IsWallType(type))
+                {
+                    float share = _world.GetHitPoints(id) / (float)Math.Max(1, _world.GetMaxHitPoints(id));
+                    if (share < worst)
+                    {
+                        worst = share;
+                        damaged = id;
+                    }
+                }
+
                 if (!homeFound)
                 {
                     home = _playUnits[id].Current;
@@ -648,6 +687,14 @@ public partial class TerrainView
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, builders.ToArray(), FixVector2.Zero, unfinished));
             }
 
+            return;
+        }
+
+        if (damaged >= 0 && builders.Count > 0 && !EnemiesNear(player, _playUnits[damaged].Current, RepairSafeRange))
+        {
+            // A badly hurt building is mended (free, at the rate it went up) before the next is
+            // started, once the fighting near it is over: one citizen does it.
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, new[] { builders[0] }, FixVector2.Zero, damaged));
             return;
         }
 
