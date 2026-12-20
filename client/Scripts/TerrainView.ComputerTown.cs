@@ -48,6 +48,12 @@ public partial class TerrainView
     /// <summary>When each computer player last rang the bell.</summary>
     private readonly Dictionary<int, int> _bellRungAt = new();
 
+    /// <summary>When and by what each computer player last founded a town.</summary>
+    private readonly Dictionary<int, (int Tick, Vector2 At)> _lastFounded = new();
+
+    /// <summary>How long before a town is founded again by the spot of the last one (when that one did not stand).</summary>
+    private const int FoundAgainTicks = 5 * 60 * SimWorld.TicksPerSecond;
+
     /// <summary>For each settlement a computer player is filling, the citizens sent into it.</summary>
     private readonly Dictionary<int, List<int>> _settlersSent = new();
 
@@ -62,6 +68,7 @@ public partial class TerrainView
     private void ResetComputerTowns()
     {
         _settlersSent.Clear();
+        _lastFounded.Clear();
         _herdHome.Clear();
         _herdPick.Clear();
         _herdUpgradeTick.Clear();
@@ -371,6 +378,17 @@ public partial class TerrainView
             return false;
         }
 
+        // Not under fire, and not again where the last one was lost: a town under attack paid
+        // for five settlements on one spot in seven minutes, each torn down before it stood.
+        FixVector2 bestAt = _world.GetNodePosition(best);
+        var bestSpot = new Vector2(bestAt.X.ToFloat(), bestAt.Y.ToFloat());
+        if (EnemiesNear(player, home.Value, DefenceRange) || EnemiesNear(player, bestSpot, TownGap)
+            || (_lastFounded.TryGetValue(player, out (int Tick, Vector2 At) last)
+                && _world.Tick - last.Tick < FoundAgainTicks && last.At.DistanceTo(bestSpot) < TownGap))
+        {
+            return false;
+        }
+
         // A town out of room at its mines does not keep the age saving back from a new town:
         // the saving waits on that mine's ore. Short of the price, the town saves for it (the
         // plan waits, as it does for its own buildings): a town that spent every load of wood
@@ -409,6 +427,7 @@ public partial class TerrainView
 
                 int[] builders = citizens.GetRange(0, Math.Min(3, citizens.Count)).ToArray();
                 _computerSaving.Remove(player);
+                _lastFounded[player] = (_world.Tick, bestSpot);
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders, spot, settlement.TypeId));
                 GD.Print($"Computer player {player} founds a settlement by the {_world.GetNodeKind(best)} {target.DistanceTo(home.Value):0} tiles from home at {ClockText()} ({towns} towns, {citizens.Count} citizens)");
                 return true;
