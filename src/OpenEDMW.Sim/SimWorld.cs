@@ -2026,13 +2026,7 @@ public sealed partial class SimWorld
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other)
-                || !CanHarm(unit, other) || HiddenFrom(other, owner))
-            {
-                continue;
-            }
-
-            if (!canWalk && TooClose(unit, new FixVector2(DeltaX(_x[unit], _x[other]), DeltaY(_y[unit], _y[other])).Length - _radius[other]))
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused))
             {
                 continue;
             }
@@ -2040,6 +2034,22 @@ public sealed partial class SimWorld
             Fix64 dx = DeltaX(_x[unit], _x[other]);
             Fix64 dy = DeltaY(_y[unit], _y[other]);
             Fix64 squared = (dx * dx) + (dy * dy);
+            if (squared > best)
+            {
+                // Out of sight, or no nearer than one found already: the dearer checks below
+                // cannot make it the choice (most of the map, every tick, for every soldier).
+                continue;
+            }
+
+            if (_landedAt.ContainsKey(other) || !CanHarm(unit, other) || HiddenFrom(other, owner))
+            {
+                continue;
+            }
+
+            if (!canWalk && TooClose(unit, new FixVector2(dx, dy).Length - _radius[other]))
+            {
+                continue;
+            }
 
             // Skip enemies that can be seen but neither hit from here nor walked to.
             Fix64 bodyReach = _attackRange[unit] + _radius[other];
