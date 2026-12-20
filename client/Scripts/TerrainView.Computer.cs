@@ -873,6 +873,7 @@ public partial class TerrainView
                     var spot = new FixVector2(
                         Fix64.FromInt((int)MathF.Floor(centre.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
                         Fix64.FromInt((int)MathF.Floor(centre.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
+                    spot = _world.SnapBuildingPosition(choice.TypeId, spot);
                     if (_world.CanPlaceBuilding(choice.TypeId, spot) && _world.CanReachSite(builders[0], choice.TypeId, spot))
                     {
                         Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));

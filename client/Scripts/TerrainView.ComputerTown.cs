@@ -56,6 +56,7 @@ public partial class TerrainView
         _computerSaving.Clear();
         _dockSearchAfter.Clear();
         _siteSends.Clear();
+        _scoutAfter.Clear();
         _crossings.Clear();
         _wantsDock.Clear();
         _bellRungAt.Clear();
@@ -154,7 +155,13 @@ public partial class TerrainView
             {
                 if (_world.IsUnderConstruction(id))
                 {
-                    // One thing at a time: a building going up is finished first.
+                    // One thing at a time: a building going up is finished first (not a wall
+                    // section, which goes up beside everything else, nor a site given up on).
+                    if (_world.IsWallType(_world.GetTypeId(id)) || _siteSends.GetValueOrDefault(id) >= SiteSendsBeforeGivingUp)
+                    {
+                        continue;
+                    }
+
                     return false;
                 }
 
@@ -247,8 +254,10 @@ public partial class TerrainView
             return false;
         }
 
-        Production? settlement = can.Find(item => item.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
-        if (settlement is null || !CanPayKeeping(player, settlement.Cost, reserve))
+        // Nations without a Settlement (China) put up a Town Centre itself.
+        Production? settlement = can.Find(item => item.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId))
+            ?? can.Find(item => item.Name.Contains("Town Center", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
+        if (settlement is null)
         {
             return false;
         }
@@ -299,7 +308,20 @@ public partial class TerrainView
 
         if (best < 0)
         {
+            // Nowhere known for a town: one soldier goes to look (a Turtle's army never leaves
+            // home, and its town never saw any land for a second one).
+            ScoutForTown(player, home.Value);
             return false;
+        }
+
+        // A town out of room at its mines does not keep the age saving back from a new town:
+        // the saving waits on that mine's ore. Short of the price, the town saves for it (the
+        // plan waits, as it does for its own buildings): a town that spent every load of wood
+        // as it came in never had the price of a second town in 20 minutes.
+        if (!CanPayKeeping(player, settlement.Cost, cramped is null ? reserve : default))
+        {
+            _computerSaving[player] = settlement.Cost with { Milliseconds = 0 };
+            return true;
         }
 
         FixVector2 near = _world.GetNodePosition(best);
@@ -314,6 +336,8 @@ public partial class TerrainView
                 var spot = new FixVector2(
                     Fix64.FromInt((int)MathF.Floor(centre.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
                     Fix64.FromInt((int)MathF.Floor(centre.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
+                // Checked where the order will put it: the sim snaps a building to its grid.
+                spot = _world.SnapBuildingPosition(settlement.TypeId, spot);
                 if (!_world.CanPlaceBuilding(settlement.TypeId, spot))
                 {
                     continue;
@@ -327,6 +351,7 @@ public partial class TerrainView
                 }
 
                 int[] builders = citizens.GetRange(0, Math.Min(3, citizens.Count)).ToArray();
+                _computerSaving.Remove(player);
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders, spot, settlement.TypeId));
                 GD.Print($"Computer player {player} founds a settlement by the {_world.GetNodeKind(best)} {target.DistanceTo(home.Value):0} tiles from home at {ClockText()} ({towns} towns, {citizens.Count} citizens)");
                 return true;
@@ -356,5 +381,29 @@ public partial class TerrainView
         }
 
         return room;
+    }
+
+    /// <summary>When each computer player may next send a scout to look for land for a town.</summary>
+    private readonly Dictionary<int, int> _scoutAfter = new();
+
+    /// <summary>Sends one idle soldier of the player toward land it has not seen, at most once in 90 seconds.</summary>
+    private void ScoutForTown(int player, Vector2 home)
+    {
+        if (_world is null || _scoutAfter.GetValueOrDefault(player) > _world.Tick || FindUnexplored(player, home) is not { } look)
+        {
+            return;
+        }
+
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && !_world.IsGatherer(id) && !_world.IsShip(id)
+                && !_world.IsStowed(id) && !_world.IsMoving(id) && _world.GetTarget(id) < 0 && _world.GetAttackDamage(id) > 0)
+            {
+                _scoutAfter[player] = _world.Tick + (90 * SimWorld.TicksPerSecond);
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, new[] { id },
+                    new FixVector2(Fix64.FromInt((int)look.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)look.Y) + Fix64.FromRatio(1, 2)), -1));
+                return;
+            }
+        }
     }
 }
