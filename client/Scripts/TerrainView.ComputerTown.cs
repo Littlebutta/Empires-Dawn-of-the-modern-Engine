@@ -27,6 +27,12 @@ public partial class TerrainView
     private const float FarthestTown = 48f;
     private const float TownGap = 14f;
 
+    /// <summary>
+    /// How far from a Town Centre, Settlement or Capitol a mine counts as near, in tiles. Citizens
+    /// carry 10 at a time, so a miner who walks further spends more time on the road than at work.
+    /// </summary>
+    private const float NearMine = 12f;
+
     /// <summary>The longest a computer player's citizens shelter before they go back to work, and how long it then waits before it rings again.</summary>
     private const int BellTicks = 60 * SimWorld.TicksPerSecond;
 
@@ -120,7 +126,7 @@ public partial class TerrainView
     /// Fills the player's unfinished settlements with citizens, or founds a new one when the town
     /// has grown enough. True when it gave a building order this turn.
     /// </summary>
-    private bool ComputerExpand(int player, TrainCost reserve)
+    private bool ComputerExpand(int player, TrainCost reserve, Dictionary<ResourceKind, int> workers)
     {
         if (_world is null || _world.HasRungBell(player))
         {
@@ -129,6 +135,7 @@ public partial class TerrainView
 
         int towns = 0;
         var buildings = new List<Vector2>();
+        var drops = new List<Vector2>();
         Vector2? home = null;
         var citizens = new List<int>();
         List<Production>? can = null;
@@ -153,6 +160,7 @@ public partial class TerrainView
                 if (_world.IsSettlement(id) || name.Contains("Town Center", StringComparison.OrdinalIgnoreCase) || name.Contains("Capitol", StringComparison.OrdinalIgnoreCase))
                 {
                     towns++;
+                    drops.Add(_playUnits[id].Current);
                 }
 
                 continue;
@@ -218,7 +226,19 @@ public partial class TerrainView
             return false;
         }
 
-        if (can is null || towns >= MostComputerTowns || citizens.Count < CitizensPerTown * towns)
+        // Miners beyond what the mines near a town take walk far with each load of ten: a new
+        // town by a mine then comes at half the citizens.
+        ResourceKind? cramped = null;
+        foreach (ResourceKind mined in new[] { ResourceKind.Gold, ResourceKind.Stone })
+        {
+            if (workers.GetValueOrDefault(mined) > 0 && workers.GetValueOrDefault(mined) >= NearMineRoom(player, mined, drops))
+            {
+                cramped ??= mined;
+            }
+        }
+
+        int perTown = cramped is null ? CitizensPerTown : CitizensPerTown / 2;
+        if (can is null || towns >= MostComputerTowns || citizens.Count < perTown * towns)
         {
             return false;
         }
@@ -259,8 +279,13 @@ public partial class TerrainView
                 continue;
             }
 
-            // Mines first, then the nearest.
-            float score = fromHome + (kind == ResourceKind.Wood ? 20f : 0f);
+            // Mines first (the crowded kind before all), then the nearest.
+            if (cramped is not null && citizens.Count < CitizensPerTown * towns && kind != cramped)
+            {
+                continue;
+            }
+
+            float score = fromHome + (kind == ResourceKind.Wood ? 20f : 0f) + (cramped is not null && kind != cramped ? 20f : 0f);
             if (score < bestScore)
             {
                 bestScore = score;
@@ -300,5 +325,27 @@ public partial class TerrainView
         }
 
         return false;
+    }
+
+    /// <summary>How many of a player's citizens the mines of one kind near its towns take at a time.</summary>
+    private int NearMineRoom(int player, ResourceKind kind, List<Vector2> drops)
+    {
+        int room = 0;
+        for (int node = 0; node < _world!.ResourceNodeCount; node++)
+        {
+            if (_world.GetNodeKind(node) != kind || _world.GetNodeAmount(node) <= 0 || _world.IsWaterNode(node))
+            {
+                continue;
+            }
+
+            FixVector2 spot = _world.GetNodePosition(node);
+            var at = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
+            if (drops.Exists(town => town.DistanceTo(at) <= NearMine))
+            {
+                room += _world.GatherersAllowedAt(node, player);
+            }
+        }
+
+        return room;
     }
 }

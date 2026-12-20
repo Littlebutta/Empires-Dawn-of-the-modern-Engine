@@ -260,7 +260,7 @@ public partial class TerrainView
         if (idle.Count == 0 && richest != neediest && highest - lowest > RebalanceGap && workersOn.TryGetValue(richest, out List<int>? movable) && movable.Count > 1)
         {
             int mover = movable[^1];
-            int node = NearestNodeOfKind(mover, neediest);
+            int node = NearestNodeOfKind(mover, neediest, nearOnly: true);
             if (node >= 0 && _world.GetCarriedAmount(mover) == 0)
             {
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Gather, new[] { mover }, FixVector2.Zero, node));
@@ -271,21 +271,31 @@ public partial class TerrainView
 
         foreach (int id in idle)
         {
-            // When the map has none of the neediest resource left in reach, the next one.
+            // When the map has none of the neediest resource left near a town, the next one; with
+            // nothing near at all, the nearest of anything.
             List<(ResourceKind Kind, long Need)> order = Needs();
-            foreach ((ResourceKind kind, _) in order)
+            for (int pass = 0; pass < 2; pass++)
             {
-                int node = NearestNodeOfKind(id, kind);
+                int node = -1;
+                foreach ((ResourceKind kind, _) in order)
+                {
+                    node = NearestNodeOfKind(id, kind, nearOnly: pass == 0);
+                    if (node >= 0)
+                    {
+                        Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Gather, new[] { id }, FixVector2.Zero, node));
+                        workers[kind] = workers.GetValueOrDefault(kind) + 1;
+                        break;
+                    }
+                }
+
                 if (node >= 0)
                 {
-                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Gather, new[] { id }, FixVector2.Zero, node));
-                    workers[kind] = workers.GetValueOrDefault(kind) + 1;
                     break;
                 }
             }
         }
 
-        if (!ComputerExpand(player, reserve))
+        if (!ComputerExpand(player, reserve, workers))
         {
             ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
         }
@@ -907,14 +917,23 @@ public partial class TerrainView
         && _world.GetStockpile(player, ResourceKind.Food) >= cost.Food
         && _world.GetStockpile(player, ResourceKind.Gold) >= cost.Gold;
 
+    /// <summary>
+    /// Farthest a computer player's citizens go to work from the nearest place they can hand the
+    /// load in, in tiles. A citizen carries ten, so a mine across the map (a neighbour's home
+    /// mine, when its own is full) gives a fraction of what nearer work does.
+    /// </summary>
+    private const float FarthestWork = 20f;
+
     /// <summary>The nearest resource of one kind that still holds something, or -1. Ties go to the lower number.</summary>
-    private int NearestNodeOfKind(int unitId, ResourceKind kind)
+    /// <param name="nearOnly">Only resources within <see cref="FarthestWork"/> of one of the owner's drop-off buildings.</param>
+    private int NearestNodeOfKind(int unitId, ResourceKind kind, bool nearOnly = false)
     {
         if (_world is null)
         {
             return -1;
         }
 
+        List<Vector2>? drops = nearOnly && !_world.IsShip(unitId) ? DropOffsOf(_world.GetOwner(unitId), kind) : null;
         FixVector2 from = _world.GetPosition(unitId);
         int nearest = -1;
         Fix64 best = Fix64.Zero;
@@ -926,6 +945,11 @@ public partial class TerrainView
             }
 
             FixVector2 at = _world.GetNodePosition(node);
+            if (drops is not null && !drops.Exists(drop => drop.DistanceTo(new Vector2(at.X.ToFloat(), at.Y.ToFloat())) <= FarthestWork))
+            {
+                continue;
+            }
+
             Fix64 dx = at.X - from.X;
             Fix64 dy = at.Y - from.Y;
             Fix64 distance = (dx * dx) + (dy * dy);
@@ -943,5 +967,27 @@ public partial class TerrainView
         }
 
         return nearest;
+    }
+
+    /// <summary>Where a player's finished buildings take a load of one kind: towns take everything, granaries food.</summary>
+    private List<Vector2> DropOffsOf(int player, ResourceKind kind)
+    {
+        var drops = new List<Vector2>();
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_playUnits[id].Building || !_world!.IsAlive(id) || _world.GetOwner(id) != player || _world.IsUnderConstruction(id))
+            {
+                continue;
+            }
+
+            string name = _playUnits[id].Group.Model.Name;
+            if (_world.IsSettlement(id) || name.Contains("Town Center", StringComparison.OrdinalIgnoreCase) || name.Contains("Capitol", StringComparison.OrdinalIgnoreCase)
+                || (kind == ResourceKind.Food && name.Contains("Granary", StringComparison.OrdinalIgnoreCase)))
+            {
+                drops.Add(_playUnits[id].Current);
+            }
+        }
+
+        return drops;
     }
 }

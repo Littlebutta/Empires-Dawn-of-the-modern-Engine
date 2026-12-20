@@ -9,7 +9,7 @@ namespace OpenEDMW.Client;
 /// <summary>
 /// Check option <c>--economy-report=N</c>: every N simulation ticks, one line per player with its age,
 /// citizens (idle ones in brackets), soldiers, buildings, people against room, citizens on each
-/// resource (wood, stone, food, gold, iron), what was handed in since the last line, the next age's
+/// resource (wood, stone, food, gold, iron) and how many of them are at work there or standing, what was handed in since the last line, the next age's
 /// price, the building being saved for, and stockpile. Used to
 /// watch how the computer players grow over a long automated match.
 /// </summary>
@@ -52,6 +52,8 @@ public partial class TerrainView
         var buildings = new int[players];
         var onKind = new int[players, 5];
         var carrying = new int[players];
+        var harvesting = new int[players, 5];
+        var standing = new int[players, 5];
         for (int id = 0; id < _playUnits.Count; id++)
         {
             int owner = _world.GetOwner(id);
@@ -70,7 +72,16 @@ public partial class TerrainView
                 int node = _world.GetGatherNode(id);
                 if (node >= 0)
                 {
-                    onKind[owner, Math.Clamp((int)_world.GetNodeKind(node), 0, 4)]++;
+                    int kind = Math.Clamp((int)_world.GetNodeKind(node), 0, 4);
+                    onKind[owner, kind]++;
+                    if (_world.IsHarvesting(id))
+                    {
+                        harvesting[owner, kind]++;
+                    }
+                    else if (!_world.IsMoving(id))
+                    {
+                        standing[owner, kind]++;
+                    }
                 }
 
                 if (_world.GetCarriedAmount(id) > 0 && _world.IsMoving(id))
@@ -95,7 +106,7 @@ public partial class TerrainView
             int room = _world.GetPopulationCapacity(player);
             text.Append(System.Globalization.CultureInfo.InvariantCulture,
                 $" | P{player + 1} {StyleOf(player)} age {_world.GetEpoch(player)}{(_world.IsAdvancing(player) ? "+" : string.Empty)} cit {citizens[player]}({idle[player]}) sol {soldiers[player]} bld {buildings[player]} pop {_world.GetPopulation(player)}/{(room == int.MaxValue ? "-" : room.ToString(System.Globalization.CultureInfo.InvariantCulture))}"
-                + $" on[{onKind[player, 0]},{onKind[player, 1]},{onKind[player, 2]},{onKind[player, 3]},{onKind[player, 4]}] handed in W{GatheredSinceLast(player, ResourceKind.Wood)} S{GatheredSinceLast(player, ResourceKind.Stone)} F{GatheredSinceLast(player, ResourceKind.Food)} G{GatheredSinceLast(player, ResourceKind.Gold)} walking-loaded {carrying[player]} next {Short(NextAdvanceCost(player))} saving {Short(_computerSaving.TryGetValue(player, out TrainCost saving) ? saving : default)}"
+                + $" on[{onKind[player, 0]},{onKind[player, 1]},{onKind[player, 2]},{onKind[player, 3]},{onKind[player, 4]}] working[{harvesting[player, 0]},{harvesting[player, 1]},{harvesting[player, 2]},{harvesting[player, 3]},{harvesting[player, 4]}] standing[{standing[player, 0]},{standing[player, 1]},{standing[player, 2]},{standing[player, 3]},{standing[player, 4]}] handed in W{GatheredSinceLast(player, ResourceKind.Wood)} S{GatheredSinceLast(player, ResourceKind.Stone)} F{GatheredSinceLast(player, ResourceKind.Food)} G{GatheredSinceLast(player, ResourceKind.Gold)} walking-loaded {carrying[player]} next {Short(NextAdvanceCost(player))} saving {Short(_computerSaving.TryGetValue(player, out TrainCost saving) ? saving : default)}"
                 + $" F{_world.GetStockpile(player, ResourceKind.Food)} W{_world.GetStockpile(player, ResourceKind.Wood)} S{_world.GetStockpile(player, ResourceKind.Stone)} G{_world.GetStockpile(player, ResourceKind.Gold)}");
         }
 
