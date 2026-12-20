@@ -55,6 +55,8 @@ public partial class TerrainView
         _settlersSent.Clear();
         _computerSaving.Clear();
         _dockSearchAfter.Clear();
+        _crossings.Clear();
+        _wantsDock.Clear();
         _bellRungAt.Clear();
     }
 

@@ -670,6 +670,12 @@ public partial class TerrainView
         bool paysFood = can.Exists(item => item.Name.Contains("Food Mining Camp", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
         int granaries = 1 + (gatherers / (paysFood ? 5 : 8));
         plan.Insert(Math.Min(4, plan.Count), ("Granary", granaries));
+        if (_wantsDock.Remove(player))
+        {
+            // Its army waits for a transport across the water.
+            plan.Insert(0, ("Dock", 1));
+        }
+
         if (HasFishLeft())
         {
             // A dock for fishing boats where the sea is near home (see the training above).
@@ -821,8 +827,9 @@ public partial class TerrainView
                 continue;
             }
 
-            if (_world.IsGatherer(id))
+            if (_world.IsGatherer(id) || _world.IsShip(id) || _world.IsStowed(id))
             {
+                // Ships, and soldiers aboard one or in a building, are not part of the field army.
                 continue;
             }
 
@@ -896,9 +903,12 @@ public partial class TerrainView
 
         if (target >= 0)
         {
-            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
+            if (!ComputerCross(player, idle, _playUnits[target].Current))
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
+            }
         }
-        else if (FindUnexplored(player, centre) is { } look)
+        else if (FindUnexplored(player, centre) is { } look && !ComputerCross(player, idle, look))
         {
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, idle.ToArray(),
                 new FixVector2(Fix64.FromInt((int)look.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)look.Y) + Fix64.FromRatio(1, 2)), -1));
