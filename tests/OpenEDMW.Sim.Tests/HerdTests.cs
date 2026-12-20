@@ -120,7 +120,8 @@ public class HerdTests
         Spawn(world, 1, "Res - Sheep", 30, 30);
         world.SetHerdPlayer(1);
 
-        Run(world, 24);
+        // 25 seconds of grazing, slowed by a herd of four: (3 + 4) / 3 of it, 58.3 seconds.
+        Run(world, 58);
         Assert.Equal(0, world.HerdBirths);
         Run(world, 2);
         Assert.Equal(1, world.HerdBirths);
@@ -149,15 +150,16 @@ public class HerdTests
         world.SetHerdPlayer(1);
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Attack, new[] { lone }, FixVector2.Zero, enemy));
 
-        Run(world, 32);
-        Run(baseline, 32);
+        // 30 seconds, slowed by a herd of four: 70 seconds, and a few for the hens to meet.
+        Run(world, 76);
+        Run(baseline, 76);
         Assert.Equal(1, world.HerdBirths);
         Assert.Equal(Chicken, world.GetTypeId(world.UnitCount - 1));
         Assert.True(world.GetBreedProgressPermille(hen) < 200);
 
-        // Three chickens pecking for 32 seconds: about one food every two seconds each.
+        // Three chickens pecking for 76 seconds: about one food every two seconds each.
         int pecked = world.GetStockpile(1, ResourceKind.Food) - baseline.GetStockpile(1, ResourceKind.Food);
-        Assert.InRange(pecked, 30, 50);
+        Assert.InRange(pecked, 76, 130);
 
         // Told to attack, a chicken does nothing to the enemy.
         Assert.Equal(40, world.GetHitPoints(enemy));
@@ -282,7 +284,8 @@ public class HerdTests
                 world.Enqueue(new PlayerCommand(0, 1, CommandType.HerdAutoBreed, new[] { a, b }, FixVector2.Zero, 1));
             }
 
-            Run(world, 45);
+            // 25 seconds slowed by a herd of three: 50, and the walk.
+            Run(world, 70);
             return world.HerdBirths;
         }
 
@@ -399,8 +402,9 @@ public class HerdTests
         Assert.Equal(Fish, world.GetTypeId(made));
         Assert.True(world.GetPosition(made).X.FloorToInt() >= 30);
 
-        // The two fish of the start idle side by side and multiply after a minute.
-        Run(world, 52);
+        // The two fish of the start idle side by side and multiply after a minute, slowed by
+        // a herd of five: 160 seconds.
+        Run(world, 155);
         Assert.Equal(1, world.HerdBirths);
 
         // Sent towards land, a fish stops at the shore.
