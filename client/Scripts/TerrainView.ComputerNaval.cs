@@ -18,6 +18,9 @@ public partial class TerrainView
     /// <summary>How far around a building the land it stands on is looked for, in tiles.</summary>
     private const int LandSearch = 6;
 
+    /// <summary>How far (tiles) an empty transport may lie from the waiting soldiers before it is called back to them.</summary>
+    private const float ShipFetchRange = 12f;
+
     /// <summary>One computer player's crossing: its transport and whether it is under way.</summary>
     private sealed class Crossing
     {
@@ -87,6 +90,17 @@ public partial class TerrainView
                 crossing.Since = _world.Tick;
             }
 
+            return true;
+        }
+
+        Vector2 waiting = _playUnits[idle[0]].Current;
+        if (aboard == 0 && !_world.IsMoving(transport) && _playUnits[transport].Current.DistanceTo(waiting) > ShipFetchRange)
+        {
+            // The transport is still off the shore where it put the last band down: it comes
+            // back for the next one (soldiers only walk to the shore by it, and that shore was
+            // across the water, so no second band ever boarded).
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Unload, new[] { transport }, new FixVector2(Fix64.FromFloatData(waiting.X), Fix64.FromFloatData(waiting.Y))));
+            crossing.Since = _world.Tick;
             return true;
         }
 
