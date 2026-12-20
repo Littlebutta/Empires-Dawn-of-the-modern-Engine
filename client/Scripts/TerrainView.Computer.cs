@@ -308,8 +308,11 @@ public partial class TerrainView
                 }
 
                 long need = held / styleWeight;
-                if (CostOf(reserve, kind) == 0 && saving == 0 && stock > SpareHeap)
+                if ((CostOf(reserve, kind) == 0 && saving == 0 && stock > SpareHeap)
+                    || stock > HoardHeap + (2 * (CostOf(reserve, kind) + saving)))
                 {
+                    // More than it can spend: no more hands for it (a long match left towns
+                    // with 34,000 food and half their citizens farming, short of gold).
                     need += stock;
                 }
 
@@ -668,7 +671,8 @@ public partial class TerrainView
         // (eight farm plots, one farmer each) for every eight citizens, or for England, whose food
         // warehouse pays food by itself instead of planting plots, one for every five.
         bool paysFood = can.Exists(item => item.Name.Contains("Food Mining Camp", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
-        int granaries = 1 + (gatherers / (paysFood ? 5 : 8));
+        // (Not while it already holds far more food than it spends.)
+        int granaries = _world.GetStockpile(player, ResourceKind.Food) > HoardHeap ? 1 : 1 + (gatherers / (paysFood ? 5 : 8));
         plan.Insert(Math.Min(4, plan.Count), ("Granary", granaries));
         if (_wantsDock.Remove(player))
         {
@@ -941,6 +945,9 @@ public partial class TerrainView
 
     /// <summary>A stock this big of a resource the next age does not ask for counts as plenty.</summary>
     private const long SpareHeap = 300;
+
+    /// <summary>Stock of a resource, beyond twice what is saved for, that counts as a hoard (my choice).</summary>
+    private const long HoardHeap = 3000;
 
     /// <summary>How much further behind the neediest resource must be before a citizen is moved to it.</summary>
     private const long RebalanceGap = 150;
