@@ -114,6 +114,15 @@ public partial class TerrainView
         ("Barracks", 1), ("Archery", 1), ("Armory", 1), ("University", 1), ("House", 5), ("Stable", 3), ("Tank Factory", 1),
     };
 
+    /// <summary>Food (and half as much gold) in stock above which a computer player builds <see cref="RichBuildOrder"/>.</summary>
+    private const int RichStock = 1500;
+
+    /// <summary>More soldier buildings for a town with more than it spends.</summary>
+    private static readonly (string Name, int Count)[] RichBuildOrder =
+    {
+        ("Barracks", 3), ("Tank Factory", 2), ("Siege", 2), ("Stable", 2), ("Airport", 1),
+    };
+
     /// <summary>The resources a computer player gathers, with how much of each it likes to hold against the others.</summary>
     private static readonly (ResourceKind Kind, int Weight)[] ComputerWants =
     {
@@ -488,6 +497,8 @@ public partial class TerrainView
         List<Production>? can = null;
         var builders = new List<int>();
         int gatherers = 0;
+        int unfinished = -1;
+        bool constructing = false;
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
@@ -500,7 +511,14 @@ public partial class TerrainView
             {
                 if (_world.IsUnderConstruction(id))
                 {
-                    return;
+                    // A wall line waits for its sections to be paid for and goes up on its own
+                    // time; it does not hold the rest of the town back.
+                    if (!_world.IsWallType(type))
+                    {
+                        unfinished = id;
+                    }
+
+                    continue;
                 }
 
                 have[type] = have.GetValueOrDefault(type) + 1;
@@ -516,7 +534,7 @@ public partial class TerrainView
                 gatherers += _world.IsGatherer(id) ? 1 : 0;
                 if (_world.IsConstructing(id))
                 {
-                    return;
+                    constructing = true;
                 }
 
                 if (builders.Count < 2 && !_world.IsStowed(id) && !_world.IsSheltering(id) && (idle is null || idle.Contains(id) || builders.Count == 0))
@@ -524,6 +542,24 @@ public partial class TerrainView
                     builders.Add(id);
                 }
             }
+        }
+
+        if (constructing)
+        {
+            return;
+        }
+
+        if (unfinished >= 0)
+        {
+            // One thing at a time: a building left half done (its builders called away or
+            // killed) gets hands again before anything new is started.
+            // (England's Masons Guild finishes what a worker started by itself.)
+            if (builders.Count > 0 && !_world.HasPower(player, CivPowers.MasonsGuild))
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, builders.ToArray(), FixVector2.Zero, unfinished));
+            }
+
+            return;
         }
 
         if (can is null || builders.Count == 0 || !homeFound)
@@ -548,6 +584,13 @@ public partial class TerrainView
         bool paysFood = can.Exists(item => item.Name.Contains("Food Mining Camp", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
         int granaries = 1 + (gatherers / (paysFood ? 5 : 8));
         plan.Insert(Math.Min(4, plan.Count), ("Granary", granaries));
+        // A town with more than it can spend (the last age reached, or long saved for) puts up
+        // more buildings that train soldiers, so that its army grows with its stock.
+        if (_world.GetStockpile(player, ResourceKind.Food) >= RichStock && _world.GetStockpile(player, ResourceKind.Gold) >= RichStock / 2)
+        {
+            plan.AddRange(RichBuildOrder);
+        }
+
         AddFortifications(player, home, plan);
         int entry = 0;
         int towersStanding = 0;
