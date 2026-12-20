@@ -391,6 +391,9 @@ public partial class TerrainView
     /// </summary>
     private void DefineProductions(SimWorld world)
     {
+        // Names are per match too: kept from an earlier match, their types joined this one's
+        // technology groups, so a loaded game (or a computer that had played before) drifted.
+        _typeNames.Clear();
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
