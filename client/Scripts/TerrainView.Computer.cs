@@ -114,6 +114,76 @@ public partial class TerrainView
         ("Barracks", 1), ("Archery", 1), ("Armory", 1), ("University", 1), ("House", 5), ("Stable", 3), ("Tank Factory", 1),
     };
 
+    /// <summary>When each computer player may look for a shore for a dock again.</summary>
+    private readonly Dictionary<int, int> _dockSearchAfter = new();
+
+    /// <summary>Farthest from home, in tiles, a computer player puts its dock.</summary>
+    private const int FarthestDock = 30;
+
+    /// <summary>The place nearest to home where a dock fits on the shore, or null.</summary>
+    private FixVector2? ShoreSpot(int dockType, Vector2 home)
+    {
+        int cx = (int)MathF.Floor(home.X);
+        int cy = (int)MathF.Floor(home.Y);
+        for (int ring = 4; ring <= FarthestDock; ring++)
+        {
+            for (int dx = -ring; dx <= ring; dx++)
+            {
+                for (int dy = -ring; dy <= ring; dy++)
+                {
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != ring)
+                    {
+                        continue;
+                    }
+
+                    // Cell middles, and cell corners for docks of an even size.
+                    var spot = new FixVector2(Fix64.FromInt(cx + dx) + Fix64.FromRatio(1, 2), Fix64.FromInt(cy + dy) + Fix64.FromRatio(1, 2));
+                    if (_world!.CanPlaceBuilding(dockType, spot))
+                    {
+                        return spot;
+                    }
+
+                    var corner = new FixVector2(Fix64.FromInt(cx + dx), Fix64.FromInt(cy + dy));
+                    if (_world.CanPlaceBuilding(dockType, corner))
+                    {
+                        return corner;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Fishing boats a computer player keeps (my choice).</summary>
+    private const int FishingBoats = 4;
+
+    /// <summary>How many living units of a type a player has.</summary>
+    private int CountOwn(int player, int typeId)
+    {
+        int count = 0;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            count += _world!.IsAlive(id) && _world.GetOwner(id) == player && _world.GetTypeId(id) == typeId ? 1 : 0;
+        }
+
+        return count;
+    }
+
+    /// <summary>True while the map has fish to catch.</summary>
+    private bool HasFishLeft()
+    {
+        for (int node = 0; node < _world!.ResourceNodeCount; node++)
+        {
+            if (_world.IsWaterNode(node) && _world.GetNodeAmount(node) > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Food (and half as much gold) in stock above which a computer player builds <see cref="RichBuildOrder"/>.</summary>
     private const int RichStock = 1500;
 
@@ -362,6 +432,19 @@ public partial class TerrainView
                 continue;
             }
 
+            if (makes.Exists(item => _resolveScenery?.Invoke(item.TypeId) is { } boat && IsFishingBoat(boat)))
+            {
+                // A dock: fishing boats, up to a few, while there are fish to catch. Warships and
+                // transports are left out: the computer does not yet know how to fight at sea.
+                Production? fisher = makes.Find(item => _world.IsTypeAvailable(player, item.TypeId) && _resolveScenery?.Invoke(item.TypeId) is { } boat && IsFishingBoat(boat));
+                if (fisher is not null && CountOwn(player, fisher.TypeId) < FishingBoats && HasFishLeft() && CanPayKeeping(player, fisher.Cost, reserve))
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, fisher.TypeId));
+                }
+
+                continue;
+            }
+
             Production? citizen = makes.Find(item => citizenTypes.Contains(item.TypeId) && _world.IsTypeAvailable(player, item.TypeId));
             if (citizen is not null)
             {
@@ -587,6 +670,12 @@ public partial class TerrainView
         bool paysFood = can.Exists(item => item.Name.Contains("Food Mining Camp", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
         int granaries = 1 + (gatherers / (paysFood ? 5 : 8));
         plan.Insert(Math.Min(4, plan.Count), ("Granary", granaries));
+        if (HasFishLeft())
+        {
+            // A dock for fishing boats where the sea is near home (see the training above).
+            plan.Insert(Math.Min(6, plan.Count), ("Dock", 1));
+        }
+
         // A town with more than it can spend (the last age reached, or long saved for) puts up
         // more buildings that train soldiers, so that its army grows with its stock.
         if (_world.GetStockpile(player, ResourceKind.Food) >= RichStock && _world.GetStockpile(player, ResourceKind.Gold) >= RichStock / 2)
@@ -639,6 +728,20 @@ public partial class TerrainView
                 standing += n;
             }
 
+            if (name == "Dock")
+            {
+                // A dock needs a shore: the nearest one to home that fits, looked for now and
+                // then (the search covers many cells).
+                if (_world.Tick >= _dockSearchAfter.GetValueOrDefault(player) && ShoreSpot(choice.TypeId, home) is { } shore)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), shore, choice.TypeId));
+                    return;
+                }
+
+                _dockSearchAfter[player] = _world.Tick + (60 * SimWorld.TicksPerSecond);
+                continue;
+            }
+
             // A tower goes beside a building that trains the army; the rest round the town.
             bool tower = name == "Tower";
             towersStanding = tower ? have.GetValueOrDefault(choice.TypeId) : towersStanding;
@@ -659,7 +762,7 @@ public partial class TerrainView
                 }
             }
 
-            return;
+            // No room for it near home (a dock with no shore near): the plan goes on without it.
         }
     }
 
