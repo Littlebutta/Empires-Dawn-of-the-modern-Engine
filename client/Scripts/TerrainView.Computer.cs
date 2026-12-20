@@ -383,6 +383,7 @@ public partial class TerrainView
         }
 
         bool threatened = ComputerArmy(player);
+        ComputerFleet(player);
         ComputerBell(player);
         ComputerProjects(player, threatened, reserve);
         ComputerPowers(player, threatened, reserve);
@@ -437,12 +438,32 @@ public partial class TerrainView
 
             if (makes.Exists(item => _resolveScenery?.Invoke(item.TypeId) is { } boat && IsFishingBoat(boat)))
             {
-                // A dock: fishing boats, up to a few, while there are fish to catch. Warships and
-                // transports are left out: the computer does not yet know how to fight at sea.
+                // A dock: fishing boats, up to a few, while there are fish to catch; then, for a
+                // player whose enemies are across the water, a few warships to guard its crossings.
+                // (Transports are ordered when soldiers are to cross.)
                 Production? fisher = makes.Find(item => _world.IsTypeAvailable(player, item.TypeId) && _resolveScenery?.Invoke(item.TypeId) is { } boat && IsFishingBoat(boat));
                 if (fisher is not null && CountOwn(player, fisher.TypeId) < FishingBoats && HasFishLeft() && CanPayKeeping(player, fisher.Cost, reserve))
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, fisher.TypeId));
+                    continue;
+                }
+
+                if (OwnWarships(player).Count < WarshipsWanted(player))
+                {
+                    Production? warship = null;
+                    foreach (Production item in makes)
+                    {
+                        if (_world.IsTypeAvailable(player, item.TypeId) && _resolveScenery?.Invoke(item.TypeId) is { } ship && IsWarshipModel(ship)
+                            && CanPayKeeping(player, item.Cost, reserve) && (warship is null || Total(item.Cost) > Total(warship.Cost)))
+                        {
+                            warship = item;
+                        }
+                    }
+
+                    if (warship is not null)
+                    {
+                        Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, warship.TypeId));
+                    }
                 }
 
                 continue;

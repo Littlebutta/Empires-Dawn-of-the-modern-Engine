@@ -156,4 +156,89 @@ public partial class TerrainView
 
         return dock;
     }
+    /// <summary>How near (in tiles) a known enemy ship must come before the warships go for it.</summary>
+    private const float FleetReach = 40f;
+
+    /// <summary>Whether a unit model is a warship: a ship that fights and carries nobody (not a fishing boat).</summary>
+    private static bool IsWarshipModel(SceneryModel model) =>
+        IsShipModel(model) && model.Attack > 0 && model.Capacity == 0 && !IsFishingBoat(model);
+
+    /// <summary>How many warships a computer player that crosses the water keeps.</summary>
+    private int WarshipsWanted(int player) => _crossings.ContainsKey(player) ? System.Math.Max(2, ComputerArmySize(player) / 4) : 0;
+
+    /// <summary>The player's warships at sea (built, not aboard anything).</summary>
+    private List<int> OwnWarships(int player)
+    {
+        var ships = new List<int>();
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world!.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.IsShip(id)
+                && !_world.IsStowed(id) && _world.GetAttackDamage(id) > 0 && _world.GetTransportCapacity(id) == 0
+                && _resolveScenery?.Invoke(_world.GetTypeId(id)) is { } model && !IsFishingBoat(model))
+            {
+                ships.Add(id);
+            }
+        }
+
+        return ships;
+    }
+
+    /// <summary>
+    /// Sends the warships of a computer player that crosses the water: beside its transport
+    /// while soldiers are on the way, after a known enemy ship that comes near, and otherwise
+    /// they wait by their dock (they fight back where they stand).
+    /// </summary>
+    private void ComputerFleet(int player)
+    {
+        if (_world is null || !_crossings.TryGetValue(player, out Crossing? crossing))
+        {
+            return;
+        }
+
+        List<int> ships = OwnWarships(player);
+        if (ships.Count == 0)
+        {
+            return;
+        }
+
+        var free = ships.FindAll(id => !_world.IsMoving(id) && _world.GetTarget(id) < 0);
+        if (free.Count == 0)
+        {
+            return;
+        }
+
+        int transport = crossing.Transport;
+        if (crossing.Sailing && transport >= 0 && _world.IsAlive(transport) && _world.GetOwner(transport) == player)
+        {
+            Vector2 at = _playUnits[transport].Current;
+            var near = free.FindAll(id => _playUnits[id].Current.DistanceTo(at) > 6f);
+            if (near.Count > 0)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.AttackMove, near.ToArray(), new FixVector2(Fix64.FromFloatData(at.X), Fix64.FromFloatData(at.Y))));
+            }
+
+            return;
+        }
+
+        Vector2 from = _playUnits[free[0]].Current;
+        int prey = -1;
+        float best = FleetReach * FleetReach;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world.IsAlive(id) && _world.IsShip(id) && !_world.IsStowed(id) && _world.GetOwner(id) != player && IsKnownEnemy(player, id))
+            {
+                float distance = _playUnits[id].Current.DistanceSquaredTo(from);
+                if (distance < best)
+                {
+                    best = distance;
+                    prey = id;
+                }
+            }
+        }
+
+        if (prey >= 0)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, free.ToArray(), FixVector2.Zero, prey));
+        }
+    }
 }
