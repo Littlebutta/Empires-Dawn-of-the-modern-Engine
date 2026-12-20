@@ -172,7 +172,37 @@ public partial class TerrainView
 
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
         bool towering = Array.IndexOf(NukeEffects, name.ToLowerInvariant()) >= 0;
+        if (!towering && !NearView(at) && IsBrief(effect.Root))
+        {
+            // Out of sight and gone before the camera could get there (a puff of dust, falling
+            // leaves, a muzzle flash): every woodcutter and gun of a big match made thousands of
+            // these, which took the effects 18 ms a frame with 16 players.
+            return true;
+        }
+
         Spawn(effect.Root, at, facing.Orthonormalized(), scale, Vector3.Zero, 0, lifeShare, towering: towering);
+        return true;
+    }
+
+    /// <summary>Longest an effect may run, in milliseconds, to be left out when it plays out of view.</summary>
+    private const int BriefEffectMs = 10_000;
+
+    /// <summary>True when no part of an effect lives longer than <see cref="BriefEffectMs"/> (nor for ever).</summary>
+    private static bool IsBrief(EffectNode node)
+    {
+        if (node.LifeMs <= 0 || node.LifeMs + node.ExtraLifeMs > BriefEffectMs)
+        {
+            return false;
+        }
+
+        foreach (EffectNode child in node.Children)
+        {
+            if (!IsBrief(child))
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 

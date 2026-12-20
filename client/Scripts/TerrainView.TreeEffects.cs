@@ -99,7 +99,7 @@ public partial class TerrainView
                 left += ChopEverySeconds;
                 SceneryModel model = _nodeObjects[node].Group.Model;
                 FixVector2 at = _world.GetNodePosition(node);
-                if (TreeEffect(model, "treechop") is { } chop && SeenAt(new Vector2(at.X.ToFloat(), at.Y.ToFloat())))
+                if (TreeEffect(model, "treechop") is { } chop && SeenAt(new Vector2(at.X.ToFloat(), at.Y.ToFloat())) && NearView(NodeSpot(node)))
                 {
                     PlayEffect(chop.Name, NodeSpot(node), Basis.Identity, Math.Max(0.1f, chop.Scale) * _nodeObjects[node].Group.Scale);
                 }
