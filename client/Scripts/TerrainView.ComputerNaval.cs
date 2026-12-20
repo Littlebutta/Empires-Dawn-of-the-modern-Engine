@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Godot;
 using OpenEDMW.Sim;
@@ -99,6 +100,13 @@ public partial class TerrainView
             }
         }
 
+        if (aboard == 0 && going.Count < ComputerArmySize(player))
+        {
+            // Too few to land on their own (two stragglers back from the field): they wait for
+            // the next band from home, and cross with it.
+            return true;
+        }
+
         if (going.Count > 0)
         {
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Board, going.ToArray(), FixVector2.Zero, transport));
@@ -164,7 +172,7 @@ public partial class TerrainView
         IsShipModel(model) && model.Attack > 0 && model.Capacity == 0 && !IsFishingBoat(model);
 
     /// <summary>How many warships a computer player that crosses the water keeps.</summary>
-    private int WarshipsWanted(int player) => _crossings.ContainsKey(player) ? System.Math.Max(2, ComputerArmySize(player) / 4) : 0;
+    private int WarshipsWanted(int player) => _crossings.ContainsKey(player) ? Math.Max(2, ComputerArmySize(player) / 4) : 0;
 
     /// <summary>The player's warships at sea (built, not aboard anything).</summary>
     private List<int> OwnWarships(int player)
