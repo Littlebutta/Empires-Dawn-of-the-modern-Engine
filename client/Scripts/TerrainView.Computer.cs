@@ -273,8 +273,9 @@ public partial class TerrainView
 
                 list.Add(id);
             }
-            else if (!_world.IsMoving(id) && !_world.IsConstructing(id))
+            else if (!_world.IsMoving(id) && !_world.IsConstructing(id) && _world.GetTarget(id) < 0)
             {
+                // Not one fighting (a citizen sent against raiders stands still to swing).
                 idle.Add(id);
             }
         }

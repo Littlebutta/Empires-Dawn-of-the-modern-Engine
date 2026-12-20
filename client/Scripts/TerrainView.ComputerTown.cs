@@ -16,6 +16,12 @@ public partial class TerrainView
     /// <summary>Enemy soldiers near home that make a computer player ring the bell when its own are fewer.</summary>
     private const int BellThreat = 4;
 
+    /// <summary>How many times the raiders' strength (hit points times attack) the town's own near home must be before its citizens fight them instead of ringing the bell.</summary>
+    private const long MilitiaOdds = 3;
+
+    /// <summary>Citizens sent against each raider that is fighting the town.</summary>
+    private const int MilitiaPerRaider = 3;
+
     /// <summary>Citizens a computer player has before it founds a first new town, and for each one after.</summary>
     private const int CitizensPerTown = 20;
 
@@ -96,10 +102,14 @@ public partial class TerrainView
 
         int enemies = 0;
         int guards = 0;
+        long enemyPower = 0;
+        long ownPower = 0;
+        var raiders = new List<int>();
+        var hands = new List<int>();
         float reach = DefenceRange * DefenceRange;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsGatherer(id) || _world.IsStowed(id)
+            if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsStowed(id)
                 || _playUnits[id].Current.DistanceSquaredTo(home.Value) > reach)
             {
                 continue;
@@ -107,15 +117,61 @@ public partial class TerrainView
 
             if (_world.GetOwner(id) == player)
             {
-                guards++;
+                if (!_world.IsGatherer(id))
+                {
+                    guards++;
+                }
+                else if (_world.GetAttackDamage(id) > 0 && !_world.IsShip(id) && _world.GetTarget(id) < 0)
+                {
+                    hands.Add(id);
+                }
             }
-            else if (IsKnownEnemy(player, id) && _world.GetAttackDamage(id) > 0)
+            else if (!_world.IsGatherer(id) && IsKnownEnemy(player, id) && _world.GetAttackDamage(id) > 0)
             {
                 enemies++;
+                raiders.Add(id);
             }
         }
 
         bool rung = _world.HasRungBell(player);
+        if (!rung && raiders.Count > 0 && hands.Count > 0)
+        {
+            // Strength as each side's hit points times what one blow does to the other after
+            // armour (raw attack let citizens take on men-at-arms, and towns lost citizens).
+            int sample = hands[0];
+            long blows = 0;
+            foreach (int raider in raiders)
+            {
+                enemyPower += (long)_world.GetHitPoints(raider) * Blow(raider, sample);
+                blows += Blow(sample, raider);
+            }
+
+            ownPower = (long)hands.Count * _world.GetHitPoints(sample) * blows / raiders.Count;
+        }
+
+        if (!rung && raiders.Count > 0 && hands.Count > 0 && ownPower >= MilitiaOdds * enemyPower)
+        {
+            // A few raiders against many strong citizens (a herd's wolves, 90 hit points, against
+            // English citizens with 400 and an axe): the citizens near them fight instead of
+            // hiding, which left a town ringing its bell every two minutes for a whole match.
+            foreach (int raider in raiders)
+            {
+                if (AttacksPlayer(raider, player))
+                {
+                    Vector2 at = _playUnits[raider].Current;
+                    hands.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(at).CompareTo(_playUnits[b].Current.DistanceSquaredTo(at)));
+                    int[] militia = hands.GetRange(0, Math.Min(MilitiaPerRaider, hands.Count)).ToArray();
+                    if (militia.Length > 0)
+                    {
+                        Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, militia, FixVector2.Zero, raider));
+                        hands.RemoveAll(unit => Array.IndexOf(militia, unit) >= 0);
+                    }
+                }
+            }
+
+            return;
+        }
+
         int since = _bellRungAt.TryGetValue(player, out int rangAt) ? _world.Tick - rangAt : int.MaxValue;
         if (!rung && enemies >= BellThreat && enemies > guards && since > 2 * BellTicks)
         {
@@ -128,6 +184,17 @@ public partial class TerrainView
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.TownBell, Array.Empty<int>(), FixVector2.Zero, 0));
             GD.Print($"Computer player {player} sends its citizens back to work at {ClockText()}");
         }
+    }
+
+    /// <summary>What one blow of the attacker does to the target: its attack, the damage table's share, less armour.</summary>
+    private int Blow(int attacker, int target) =>
+        _world!.AfterArmour(_world.GetTypeId(attacker), _world.GetTypeId(target), _world.GetAttackDamage(attacker) * _world.DamagePercent(attacker, target) / 100);
+
+    /// <summary>True when the unit is fighting something of the player's.</summary>
+    private bool AttacksPlayer(int unit, int player)
+    {
+        int target = _world!.GetTarget(unit);
+        return target >= 0 && target < _playUnits.Count && _world.IsAlive(target) && _world.GetOwner(target) == player;
     }
 
     /// <summary>
