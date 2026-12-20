@@ -64,6 +64,9 @@ public partial class TerrainView
         _settlersSent.Clear();
         _herdHome.Clear();
         _herdPick.Clear();
+        _herdUpgradeTick.Clear();
+        _computerEpochs.Clear();
+        _computerMonsoonTick.Clear();
         _computerSaving.Clear();
         _dockSearchAfter.Clear();
         _siteSends.Clear();
