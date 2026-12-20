@@ -95,6 +95,14 @@ public partial class TerrainView
 
         if (oxen.Count == 0)
         {
+            // The last Ox is gone: no more young, so every animal left goes to fight (they stood
+            // idle for the rest of the match before).
+            HerdLastStand(player);
+            return;
+        }
+
+        if (HerdGuardOxen(player, oxen, raiders))
+        {
             return;
         }
 
@@ -209,7 +217,9 @@ public partial class TerrainView
             }
 
             int food = _world.GetStockpile(player, ResourceKind.Food);
-            bool needRoom = animals + carried >= room - 3 && oxen.Count < HerdMostOxen;
+            // A second Ox after the opening, so one lost Ox does not end the herd's young.
+            bool opening = _world.Tick < HerdOpeningMinutes * 60 * SimWorld.TicksPerSecond;
+            bool needRoom = (animals + carried >= room - 3 || (!opening && oxen.Count + carried < 2)) && oxen.Count < HerdMostOxen;
             if (needRoom)
             {
                 // Saves up for the next Ox rather than spending on small animals it has no room for.
@@ -233,7 +243,6 @@ public partial class TerrainView
                 return;
             }
 
-            bool opening = _world.Tick < HerdOpeningMinutes * 60 * SimWorld.TicksPerSecond;
             string[] order = opening ? HerdOpening : HerdLater;
             int pick = _herdPick.GetValueOrDefault(player);
             for (int tries = 0; tries < order.Length; tries++)
@@ -256,6 +265,108 @@ public partial class TerrainView
                 carried++;
                 break;
             }
+        }
+    }
+
+    /// <summary>Where each computer herd started: its Oxen graze within reach of it.</summary>
+    private readonly Dictionary<int, Vector2> _herdHome = new();
+
+    /// <summary>How far an Ox of a computer herd may graze from where the herd started, in tiles.</summary>
+    private const float HerdRoam = 12f;
+
+    /// <summary>
+    /// Keeps the Oxen safe: one under attack runs home and every fighting animal turns on its
+    /// attacker; one grazed too far walks back (a lone Ox grazed its way 30 tiles to a
+    /// neighbour's army and the herd had no more young by 8 minutes). True when it gave orders.
+    /// </summary>
+    private bool HerdGuardOxen(int player, List<int> oxen, List<int> raiders)
+    {
+        if (!_herdHome.TryGetValue(player, out Vector2 home))
+        {
+            home = _playUnits[oxen[0]].Current;
+            _herdHome[player] = home;
+        }
+
+        bool ordered = false;
+        foreach (int ox in oxen)
+        {
+            int attacker = -1;
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (_world!.IsAlive(id) && _world.GetTarget(id) == ox && _world.GetOwner(id) != player)
+                {
+                    attacker = id;
+                    break;
+                }
+            }
+
+            Vector2 at = _playUnits[ox].Current;
+            if (attacker >= 0)
+            {
+                // Away from the attacker, toward home when that is the other way.
+                Vector2 away = (at - _playUnits[attacker].Current).Normalized();
+                Vector2 toHome = home - at;
+                Vector2 run = toHome.Length() > 4f && toHome.Normalized().Dot(away) > -0.3f ? home : at + (away * 10f);
+                Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Move, new[] { ox },
+                    new FixVector2(Fix64.FromFloatData(run.X), Fix64.FromFloatData(run.Y)), -1));
+                var defenders = raiders.FindAll(id => _world.GetTarget(id) < 0 || _world.GetTarget(id) != attacker);
+                if (defenders.Count > 0)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, defenders.ToArray(), FixVector2.Zero, attacker));
+                }
+
+                ordered = true;
+            }
+            else if (!_world!.IsMoving(ox) && at.DistanceTo(home) > HerdRoam)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, new[] { ox },
+                    new FixVector2(Fix64.FromFloatData(home.X), Fix64.FromFloatData(home.Y)), -1));
+            }
+        }
+
+        return ordered;
+    }
+
+    /// <summary>A herd with no Ox left: each idle animal that can fight goes for the nearest known enemy, or looks for one.</summary>
+    private void HerdLastStand(int player)
+    {
+        var idle = new List<int>();
+        Vector2 middle = Vector2.Zero;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (_world!.IsAlive(id) && _world.GetOwner(id) == player && _world.GetAttackDamage(id) > 0
+                && _world.GetTarget(id) < 0 && !_world.IsMoving(id))
+            {
+                idle.Add(id);
+                middle += _playUnits[id].Current;
+            }
+        }
+
+        if (idle.Count == 0)
+        {
+            return;
+        }
+
+        middle /= idle.Count;
+        int target = -1;
+        float best = float.MaxValue;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (IsKnownEnemy(player, id) && _playUnits[id].Current.DistanceSquaredTo(middle) < best)
+            {
+                best = _playUnits[id].Current.DistanceSquaredTo(middle);
+                target = id;
+            }
+        }
+
+        if (target >= 0)
+        {
+            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, target));
+        }
+        else if (FindUnexplored(player, middle) is { } look)
+        {
+            Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Move, idle.ToArray(),
+                new FixVector2(Fix64.FromInt((int)look.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)look.Y) + Fix64.FromRatio(1, 2)), -1));
         }
     }
 

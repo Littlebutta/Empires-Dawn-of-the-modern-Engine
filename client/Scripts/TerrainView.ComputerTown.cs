@@ -62,6 +62,8 @@ public partial class TerrainView
     private void ResetComputerTowns()
     {
         _settlersSent.Clear();
+        _herdHome.Clear();
+        _herdPick.Clear();
         _computerSaving.Clear();
         _dockSearchAfter.Clear();
         _siteSends.Clear();
