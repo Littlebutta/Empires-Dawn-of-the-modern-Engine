@@ -992,6 +992,22 @@ public partial class TerrainView
             return true;
         }
 
+        // The starting scout (the Domestic Wolf) looks for the enemy on its own instead of
+        // waiting at home as one of the band.
+        int scoutType = ExactObjectLookup?.Invoke("Domestic Wolf") ?? -1;
+        if (scoutType >= 0 && !_world.IsHerdPlayer(player))
+        {
+            foreach (int scout in idle.FindAll(id => _world.GetTypeId(id) == scoutType))
+            {
+                idle.Remove(scout);
+                if (FindUnexplored(player, homeFound ? FarSide(home) : _playUnits[scout].Current) is { } spot)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Move, new[] { scout },
+                        new FixVector2(Fix64.FromInt((int)spot.X) + Fix64.FromRatio(1, 2), Fix64.FromInt((int)spot.Y) + Fix64.FromRatio(1, 2)), -1));
+                }
+            }
+        }
+
         // Soldiers out in the field go on fighting; those at home wait until there are enough
         // of them to march as one band (before, once the first band was out every new soldier
         // walked to the enemy alone as soon as it was trained, and fell alone).
@@ -1147,7 +1163,7 @@ public partial class TerrainView
     /// </summary>
     private Vector2 FarSide(Vector2 home) => new(_world!.Grid.Width - home.X, _world.Grid.Height - home.Y);
 
-    /// <summary>Soldiers (units that do not gather) a player has.</summary>
+    /// <summary>Soldiers (units that do not gather) a player has; not the starting scout, which goes its own way.</summary>
     private int CountSoldiers(int player)
     {
         if (_world is null)
@@ -1155,10 +1171,12 @@ public partial class TerrainView
             return 0;
         }
 
+        int scoutType = _world.IsHerdPlayer(player) ? -1 : ExactObjectLookup?.Invoke("Domestic Wolf") ?? -1;
         int soldiers = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            soldiers += _world.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && !_world.IsGatherer(id) ? 1 : 0;
+            soldiers += _world.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && !_world.IsGatherer(id)
+                && _world.GetTypeId(id) != scoutType ? 1 : 0;
         }
 
         return soldiers;
