@@ -47,6 +47,7 @@ public partial class TerrainView
     private void ResetComputerTowns()
     {
         _settlersSent.Clear();
+        _computerSaving.Clear();
         _bellRungAt.Clear();
     }
 
@@ -223,7 +224,7 @@ public partial class TerrainView
         }
 
         Production? settlement = can.Find(item => item.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
-        if (settlement is null || !CanPay(player, Add(settlement.Cost, reserve)))
+        if (settlement is null || !CanPayKeeping(player, settlement.Cost, reserve))
         {
             return false;
         }

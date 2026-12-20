@@ -55,7 +55,7 @@ public partial class TerrainView
                 && item.FromEpoch == _world.GetEpoch(player)
                 && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
                 && ComputerWouldUse((ProjectKind)effect.Group) && (effect.Group != (int)ProjectKind.Buddhism || HasMonks(player))
-                && CanPay(player, Add(item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve)));
+                && CanPayKeeping(player, item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve));
             if (buy is not null)
             {
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, buy.Id));

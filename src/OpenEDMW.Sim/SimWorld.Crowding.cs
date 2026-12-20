@@ -183,16 +183,48 @@ public sealed partial class SimWorld
         {
             Fix64 moveX = Fix64.Max(-MaxPushPerTick, Fix64.Min(MaxPushPerTick, x));
             Fix64 moveY = Fix64.Max(-MaxPushPerTick, Fix64.Min(MaxPushPerTick, pushY[unit]));
+            if (TryHeading(unit, out FixVector2 heading))
+            {
+                // A walker is never pushed back by more than half its own step: in a crowd it
+                // still gets on (more slowly) instead of standing locked against those coming the
+                // other way, as citizens between a mine and the town centre did.
+                Fix64 back = -((moveX * heading.X) + (moveY * heading.Y));
+                Fix64 most = StepOf(unit) * CrowdHoldBack;
+                if (back > most)
+                {
+                    moveX += heading.X * (back - most);
+                    moveY += heading.Y * (back - most);
+                }
+            }
+
             Fix64 newX = _x[unit] + moveX;
             Fix64 newY = _y[unit] + moveY;
-            if (GridOf(unit).IsWalkable(newX.FloorToInt(), newY.FloorToInt()))
+            NavGrid grid = GridOf(unit);
+            if (!grid.IsWalkable(newX.FloorToInt(), newY.FloorToInt()))
             {
-                _x[unit] = newX;
-                _y[unit] = newY;
-                WrapUnit(unit);
+                // Against a wall or a building: slide along it with the part of the push that fits.
+                if (grid.IsWalkable(newX.FloorToInt(), _y[unit].FloorToInt()))
+                {
+                    newY = _y[unit];
+                }
+                else if (grid.IsWalkable(_x[unit].FloorToInt(), newY.FloorToInt()))
+                {
+                    newX = _x[unit];
+                }
+                else
+                {
+                    continue;
+                }
             }
+
+            _x[unit] = newX;
+            _y[unit] = newY;
+            WrapUnit(unit);
         }
     }
+
+    /// <summary>The share of its own step a crowd may push a walker back by in one tick.</summary>
+    private static readonly Fix64 CrowdHoldBack = Fix64.FromRatio(1, 2);
 
     /// <summary>
     /// A packed building on the move (China's town centre) is solid like a big unit: the units in

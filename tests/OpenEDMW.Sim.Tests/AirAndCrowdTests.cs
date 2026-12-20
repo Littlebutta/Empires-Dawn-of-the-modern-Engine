@@ -39,6 +39,49 @@ public class AirAndCrowdTests
     }
 
     [Fact]
+    public void Two_lines_of_walkers_pass_each_other_in_a_narrow_lane_beside_a_wall()
+    {
+        // Citizens between a gold mine and the town centre: a lane two tiles wide with walls on
+        // both sides, six walking each way. Before walkers kept part of their own step, those who
+        // met head on pushed each other back to a standstill.
+        const int size = 40;
+        var walkable = new bool[size * size];
+        for (int x = 0; x < size; x++)
+        {
+            walkable[(20 * size) + x] = true;
+            walkable[(21 * size) + x] = true;
+        }
+
+        var world = new SimWorld(new NavGrid(size, size, walkable));
+        var east = new List<int>();
+        var west = new List<int>();
+        for (int i = 0; i < 6; i++)
+        {
+            east.Add(world.SpawnUnit(1, Tank, new FixVector2(Fix64.FromRatio(30 + (i * 6), 10), Fix64.FromRatio(203 + ((i % 2) * 14), 10)), Fix64.FromRatio(55, 100)));
+            west.Add(world.SpawnUnit(1, Tank, new FixVector2(Fix64.FromRatio(340 - (i * 6), 10), Fix64.FromRatio(203 + (((i + 1) % 2) * 14), 10)), Fix64.FromRatio(55, 100)));
+        }
+
+        foreach (int unit in east)
+        {
+            world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { unit }, NavGrid.CellCenter(35, 20)));
+        }
+
+        foreach (int unit in west)
+        {
+            world.Enqueue(new PlayerCommand(0, 1, CommandType.Move, new[] { unit }, NavGrid.CellCenter(3, 21)));
+        }
+
+        // 31 tiles at 0.55 tiles a second is 56 s alone; a crowd may cost some time, not all of it.
+        for (int tick = 0; tick < 100 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.All(east, unit => Assert.True(world.GetPosition(unit).X > Fix64.FromInt(30), $"east walker {unit} at {world.GetPosition(unit).X.ToFloat()}"));
+        Assert.All(west, unit => Assert.True(world.GetPosition(unit).X < Fix64.FromInt(8), $"west walker {unit} at {world.GetPosition(unit).X.ToFloat()}"));
+    }
+
+    [Fact]
     public void Units_sent_one_by_one_to_the_same_spot_spread_out_instead_of_stacking()
     {
         SimWorld world = OpenWorld();

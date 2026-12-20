@@ -2920,6 +2920,7 @@ public sealed partial class SimWorld
                     }
 
                     _stockpiles[owner][_carryKind[unit]] += _carryAmount[unit];
+                    NoteGathered(owner, _carryKind[unit], _carryAmount[unit]);
                     _carryAmount[unit] = 0;
                     _walkTried[unit] = false;
                     // Sent here only to drop off: wait beside the building afterwards.

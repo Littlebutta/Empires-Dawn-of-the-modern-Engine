@@ -428,6 +428,7 @@ public partial class TerrainView
             WatchEpoch();
             ProfileEnd("WatchEpoch");
             WatchAttacks();
+            PrintEconomyReport();
         }
 
         FinishCatchingUp();

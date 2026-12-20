@@ -241,7 +241,7 @@ public partial class TerrainView
         }
 
         if (weapon is not null && have < HandMadeWanted && CountSoldiers(player) >= ComputerArmySize(player) / 2
-            && CanPay(player, Add(weapon.Cost with { Milliseconds = 0 }, reserve)))
+            && CanPayKeeping(player, weapon.Cost with { Milliseconds = 0 }, reserve))
         {
             Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Train, new[] { maker }, FixVector2.Zero, weapon.TypeId));
         }

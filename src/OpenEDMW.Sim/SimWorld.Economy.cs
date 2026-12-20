@@ -8,6 +8,27 @@ public sealed partial class SimWorld
 
     private readonly Dictionary<int, int[]> _workMilliseconds = new();
 
+    // Everything each player's gatherers have handed in, by resource; for statistics only (it
+    // decides nothing in the match).
+    private readonly List<long[]> _gathered = new();
+
+    private void NoteGathered(int player, int kind, int amount)
+    {
+        while (_gathered.Count <= player)
+        {
+            _gathered.Add(new long[ResourceKindCount]);
+        }
+
+        if ((uint)kind < (uint)ResourceKindCount)
+        {
+            _gathered[player][kind] += amount;
+        }
+    }
+
+    /// <summary>All of a resource the player's gatherers have handed in since the match began.</summary>
+    public long GetGathered(int player, ResourceKind kind) =>
+        (uint)player < (uint)_gathered.Count && (uint)kind < (uint)ResourceKindCount ? _gathered[player][(int)kind] : 0;
+
     /// <summary>
     /// Sets how many milliseconds of work a unit of a type needs for one unit of each resource,
     /// indexed by <see cref="GatherGroup"/>. A zero entry falls back to the unit's own ticks per resource.

@@ -218,7 +218,10 @@ public partial class TerrainView
             foreach ((ResourceKind kind, int weight) in ComputerWants)
             {
                 long stock = _world.GetStockpile(player, kind);
-                long held = stock + (workers.GetValueOrDefault(kind) * 150L) - CostOf(reserve, kind);
+                long saving = _computerSaving.TryGetValue(player, out TrainCost next) ? CostOf(next, kind) : 0;
+                // The building waited for counts several times over: it holds the town back now,
+                // while the next age is a longer saving.
+                long held = stock + (workers.GetValueOrDefault(kind) * 150L) - CostOf(reserve, kind) - (saving * SavingUrgency);
                 int styleWeight = style == ComputerStyle.Turtle && kind == ResourceKind.Stone ? weight + 2 : weight;
                 if (growing && kind == ResourceKind.Food)
                 {
@@ -226,7 +229,7 @@ public partial class TerrainView
                 }
 
                 long need = held / styleWeight;
-                if (CostOf(reserve, kind) == 0 && stock > SpareHeap)
+                if (CostOf(reserve, kind) == 0 && saving == 0 && stock > SpareHeap)
                 {
                     need += stock;
                 }
@@ -242,8 +245,19 @@ public partial class TerrainView
         // difference is large, so that a town does not keep mining stone it has no use for.
         List<(ResourceKind Kind, long Need)> needs = Needs();
         (ResourceKind neediest, long lowest) = needs[0];
+        // The least needed resource that has hands to spare (a heap nobody works, such as the
+        // starting stone, has none to give).
         (ResourceKind richest, long highest) = needs[^1];
-        if (idle.Count == 0 && highest - lowest > RebalanceGap && workersOn.TryGetValue(richest, out List<int>? movable) && movable.Count > 1)
+        for (int i = needs.Count - 1; i > 0; i--)
+        {
+            if (workersOn.TryGetValue(needs[i].Kind, out List<int>? hands) && hands.Count > 1)
+            {
+                (richest, highest) = needs[i];
+                break;
+            }
+        }
+
+        if (idle.Count == 0 && richest != neediest && highest - lowest > RebalanceGap && workersOn.TryGetValue(richest, out List<int>? movable) && movable.Count > 1)
         {
             int mover = movable[^1];
             int node = NearestNodeOfKind(mover, neediest);
@@ -315,7 +329,7 @@ public partial class TerrainView
                 Research? tech = technologies.Find(item => item.FromEpoch == _world.GetEpoch(player)
                     && item.Effect is { Kind: ResearchEffectKind.GatherRate or ResearchEffectKind.IncomeRate or ResearchEffectKind.Boosts }
                     && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
-                    && CanPay(player, Add(item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve)));
+                    && CanPayKeeping(player, item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve));
                 if (tech is not null)
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, tech.Id));
@@ -353,7 +367,7 @@ public partial class TerrainView
 
             foreach (Production item in makes)
             {
-                if (_world.IsTypeAvailable(player, item.TypeId) && CanPay(player, Add(item.Cost, keep))
+                if (_world.IsTypeAvailable(player, item.TypeId) && CanPayKeeping(player, item.Cost, keep)
                     && (soldier is null || (style == ComputerStyle.Rusher ? Total(item.Cost) < Total(soldier.Cost) : Total(item.Cost) > Total(soldier.Cost))))
                 {
                     soldier = item;
@@ -459,6 +473,7 @@ public partial class TerrainView
         bool homeFound = false;
         List<Production>? can = null;
         var builders = new List<int>();
+        int gatherers = 0;
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
@@ -484,6 +499,7 @@ public partial class TerrainView
             else if (_makes.TryGetValue(type, out List<Production>? makes) && makes.Count > 0)
             {
                 can = makes;
+                gatherers += _world.IsGatherer(id) ? 1 : 0;
                 if (_world.IsConstructing(id))
                 {
                     return;
@@ -512,6 +528,12 @@ public partial class TerrainView
         }
 
         plan.AddRange(BuildOrderOf(StyleOf(player)));
+        // Food keeps a growing town going once the bushes and game near home run out: a granary
+        // (eight farm plots, one farmer each) for every eight citizens, or for England, whose food
+        // warehouse pays food by itself instead of planting plots, one for every five.
+        bool paysFood = can.Exists(item => item.Name.Contains("Food Mining Camp", StringComparison.OrdinalIgnoreCase) && _world.IsTypeAvailable(player, item.TypeId));
+        int granaries = 1 + (gatherers / (paysFood ? 5 : 8));
+        plan.Insert(Math.Min(4, plan.Count), ("Granary", granaries));
         AddFortifications(player, home, plan);
         int entry = 0;
         int towersStanding = 0;
@@ -541,10 +563,14 @@ public partial class TerrainView
             }
 
             // The first few buildings go up at once; later ones wait while the next age is saved for.
-            if (!CanPay(player, entry <= 3 ? choice.Cost : Add(choice.Cost, reserve)))
+            if (!CanPayKeeping(player, choice.Cost, entry <= 3 ? default : reserve))
             {
+                // Saved for: the citizens' work leans toward what this building costs.
+                _computerSaving[player] = choice.Cost with { Milliseconds = 0 };
                 return;
             }
+
+            _computerSaving.Remove(player);
 
             // Rings around the first building, starting at a different turn for each building already standing.
             int standing = 0;
@@ -591,6 +617,7 @@ public partial class TerrainView
         else if (kind == "Granary")
         {
             yield return "Warehouse";
+            yield return "Food Mining Camp";
         }
     }
 
@@ -733,6 +760,12 @@ public partial class TerrainView
         return default;
     }
 
+    /// <summary>How many times over the price of a building being waited for counts against what is held.</summary>
+    private const long SavingUrgency = 4;
+
+    /// <summary>The building each computer player is saving up for, so its citizens gather what it costs.</summary>
+    private readonly Dictionary<int, TrainCost> _computerSaving = new();
+
     /// <summary>A stock this big of a resource the next age does not ask for counts as plenty.</summary>
     private const long SpareHeap = 300;
 
@@ -853,6 +886,19 @@ public partial class TerrainView
         ResourceKind.Gold => cost.Gold,
         _ => 0,
     };
+
+    /// <summary>
+    /// True when the player can pay the cost and still hold what it keeps back, counting only the
+    /// resources the cost asks for: a building paid in wood need not wait while gold is saved for the
+    /// next age.
+    /// </summary>
+    private bool CanPayKeeping(int player, TrainCost cost, TrainCost keep) =>
+        CanPay(player, new TrainCost(
+            cost.Wood > 0 ? cost.Wood + keep.Wood : 0,
+            cost.Stone > 0 ? cost.Stone + keep.Stone : 0,
+            cost.Food > 0 ? cost.Food + keep.Food : 0,
+            cost.Gold > 0 ? cost.Gold + keep.Gold : 0,
+            0));
 
     private bool CanPay(int player, TrainCost cost) =>
         _world is not null

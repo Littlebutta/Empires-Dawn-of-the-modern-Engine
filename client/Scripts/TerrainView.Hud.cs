@@ -234,7 +234,22 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
-    public int HudEpoch => _world is null || _humanPlayer < 0 ? 0 : _world.GetEpoch(_humanPlayer);
+    public int HudEpoch => _world is null ? 0 : _humanPlayer >= 0 ? _world.GetEpoch(_humanPlayer) : SpectatedEpoch();
+
+    /// <summary>
+    /// What a spectator's title shows: the furthest age any player has reached (there is no own
+    /// player, and epoch 0 would name the game's unused "Prehistoric" age).
+    /// </summary>
+    private int SpectatedEpoch()
+    {
+        int furthest = FirstEpoch;
+        for (int player = 0; player < 20; player++)
+        {
+            furthest = Math.Max(furthest, _world!.GetEpoch(player));
+        }
+
+        return furthest;
+    }
 
     /// <inheritdoc/>
     public int HudAdvancePermille => _world is null || _humanPlayer <= 0 ? -1 : _world.GetAdvanceProgressPermille(_humanPlayer);
