@@ -652,6 +652,7 @@ public partial class TerrainView
         var builders = new List<int>();
         int gatherers = 0;
         int unfinished = -1;
+        int wallSite = -1;
         int damaged = -1;
         float worst = RepairBelow;
         bool constructing = false;
@@ -673,6 +674,10 @@ public partial class TerrainView
                     if (!_world.IsWallType(type) && _siteSends.GetValueOrDefault(id) < SiteSendsBeforeGivingUp)
                     {
                         unfinished = id;
+                    }
+                    else if (_world.IsWallType(type))
+                    {
+                        wallSite = id;
                     }
 
                     continue;
@@ -702,8 +707,9 @@ public partial class TerrainView
                 // left a site at nothing done for good.
                 can = makes;
                 gatherers++;
-                if (_world.IsConstructing(id))
+                if (_world.IsConstructing(id) && !_world.IsWallType(_world.GetTypeId(_world.GetBuildJob(id))))
                 {
+                    // (Wall sections go up beside the rest of the plan.)
                     constructing = true;
                 }
 
@@ -712,6 +718,15 @@ public partial class TerrainView
                     builders.Add(id);
                 }
             }
+        }
+
+        if (wallSite >= 0 && builders.Count > 1 && !HasHands(player, wallSite))
+        {
+            // A paid-for wall section nobody works on (an order for a whole line gives the
+            // builders only its last section): one builder goes along the line, the sim sending
+            // it on to the next section close by, while the other keeps to the plan.
+            Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, new[] { builders[^1] }, FixVector2.Zero, wallSite));
+            builders.RemoveAt(builders.Count - 1);
         }
 
         if (constructing)
