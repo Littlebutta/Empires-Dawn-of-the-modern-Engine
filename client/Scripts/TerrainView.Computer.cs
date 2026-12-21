@@ -886,6 +886,7 @@ public partial class TerrainView
 
         AddFortifications(player, home, plan);
         AddAntiAircraft(player, plan);
+        AddMineShafts(player, can, have, plan);
         int entry = 0;
         int towersStanding = 0;
         foreach ((string name, int count) in plan)
@@ -901,8 +902,8 @@ public partial class TerrainView
                 continue;
             }
 
-            Production? choice = null;
-            foreach (string kind in BuildingNamesFor(name))
+            Production? choice = name == MineShaftName ? MineShaftOf(player, can) : null;
+            foreach (string kind in name == MineShaftName ? Array.Empty<string>() : BuildingNamesFor(name))
             {
                 choice ??= can.Find(item => item.Name.Contains(kind, StringComparison.OrdinalIgnoreCase)
                     && _world.IsTypeAvailable(player, item.TypeId)
@@ -929,6 +930,18 @@ public partial class TerrainView
             foreach (int n in have.Values)
             {
                 standing += n;
+            }
+
+            if (name == MineShaftName)
+            {
+                // On a gold mine near a town (TerrainView.ComputerShafts.cs).
+                if (ShaftSpot(player, choice.TypeId, builders[0], home) is { } shaft)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, new[] { builders[0] }, shaft, choice.TypeId));
+                    return;
+                }
+
+                continue;
             }
 
             if (name == "Dock")

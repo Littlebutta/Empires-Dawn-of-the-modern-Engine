@@ -394,6 +394,7 @@ public partial class TerrainView
         // Names are per match too: kept from an earlier match, their types joined this one's
         // technology groups, so a loaded game (or a computer that had played before) drifted.
         _typeNames.Clear();
+        _mineShaftTypes.Clear();
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
@@ -720,6 +721,8 @@ public partial class TerrainView
 
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
                 {
+                    // (Shown as "Mining Camp".)
+                    _mineShaftTypes.Add(item.TypeId);
                     // The table gives the Mine Shaft 10 a payment (+416) and a work time for each unit
                     // of gold (872 ms) and of stone (1250 ms), like a citizen's. Read as: it works at
                     // that pace and pays ten at a time, so 10 gold every 8.7 s or 10 stone every 12.5 s.
