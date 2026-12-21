@@ -82,6 +82,7 @@ public partial class TerrainView
         _wantsDock.Clear();
         _bellRungAt.Clear();
         _enemiesSeen.Clear();
+        _counterWaitSince.Clear();
     }
 
     /// <summary>

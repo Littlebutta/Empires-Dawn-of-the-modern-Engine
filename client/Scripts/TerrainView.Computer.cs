@@ -537,8 +537,7 @@ public partial class TerrainView
             }
 
             // Against an enemy army it has seen, the kind that does most against it for its price.
-            Production? soldier = CounterSoldier(player, makes, keep);
-            if (soldier is null)
+            if (!CounterSoldier(player, id, makes, keep, threatened, out Production? soldier))
             {
                 foreach (Production item in makes)
                 {

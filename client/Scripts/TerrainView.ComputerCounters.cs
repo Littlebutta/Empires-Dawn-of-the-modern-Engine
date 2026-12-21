@@ -25,11 +25,25 @@ public partial class TerrainView
     /// <summary>Longest a soldier is counted on to stand, in seconds (against an army that cannot hurt it at all).</summary>
     private const double CounterLongestStand = 600.0;
 
+    /// <summary>
+    /// A building waits for a soldier it cannot pay for yet when that one does at least this many
+    /// times as much for its price as the best it can pay for now, and less than half its price is
+    /// missing (a German barracks trained Soldats while an MG42 team, eight times the worth, was a
+    /// little short of gold).
+    /// </summary>
+    private const double CounterWaitRatio = 2.0;
+
+    /// <summary>Longest a building waits for the better soldier, in seconds; then it trains what it can pay for.</summary>
+    private const int CounterWaitSeconds = 45;
+
     /// <summary>For each computer player, the enemy soldiers it has seen: unit, its type and the tick it was last seen.</summary>
     private readonly Dictionary<int, Dictionary<int, (int Type, int Tick)>> _enemiesSeen = new();
 
     private readonly List<int> _enemiesForgotten = new();
     private readonly Dictionary<int, int> _counterArmy = new();
+
+    /// <summary>Buildings waiting for a better soldier than they can pay for, and the tick they began to wait.</summary>
+    private readonly Dictionary<int, int> _counterWaitSince = new();
 
     /// <summary>Notes the enemy soldiers the player sees now and forgets those not seen for a while.</summary>
     private void NoteEnemySoldiers(int player)
@@ -75,16 +89,19 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// The soldier of those a building trains that does most against the enemy army the player has
-    /// seen, for its price, among those it can pay for while keeping <paramref name="keep"/>; null
-    /// when it has seen too few enemy soldiers or none of the kinds can fight.
+    /// Chooses the soldier of those a building trains that does most against the enemy army the
+    /// player has seen, for its price, among those it can pay for while keeping <paramref name="keep"/>.
+    /// False when the choice is not made this way (too few enemy soldiers seen, an easy computer, or
+    /// no kind there can fight); true with no soldier when it cannot pay for any, or waits for a far
+    /// better one it can nearly pay for (not when <paramref name="threatened"/>).
     /// </summary>
-    private Production? CounterSoldier(int player, List<Production> makes, TrainCost keep)
+    private bool CounterSoldier(int player, int building, List<Production> makes, TrainCost keep, bool threatened, out Production? soldier)
     {
+        soldier = null;
         if (_world is null || ComputerDifficulty < CounterLeastDifficulty
             || !_enemiesSeen.TryGetValue(player, out Dictionary<int, (int Type, int Tick)>? seen) || seen.Count < CounterLeastSeen)
         {
-            return null;
+            return false;
         }
 
         _counterArmy.Clear();
@@ -95,10 +112,11 @@ public partial class TerrainView
 
         Production? best = null;
         double bestValue = 0.0;
+        Production? paid = null;
+        double paidValue = 0.0;
         foreach (Production item in makes)
         {
-            if (!_world.IsTypeAvailable(player, item.TypeId) || !CanPayKeeping(player, item.Cost, keep)
-                || _resolveScenery?.Invoke(item.TypeId) is not { Attack: > 0, HitPoints: > 0 } model)
+            if (!_world.IsTypeAvailable(player, item.TypeId) || _resolveScenery?.Invoke(item.TypeId) is not { Attack: > 0, HitPoints: > 0 } model)
             {
                 continue;
             }
@@ -109,9 +127,47 @@ public partial class TerrainView
                 bestValue = value;
                 best = item;
             }
+
+            if (value > paidValue && CanPayKeeping(player, item.Cost, keep))
+            {
+                paidValue = value;
+                paid = item;
+            }
         }
 
-        return best;
+        if (best is null)
+        {
+            return false;
+        }
+
+        if (!threatened && !ReferenceEquals(best, paid) && bestValue >= CounterWaitRatio * paidValue
+            && Missing(player, best.Cost, keep) * 2 < Total(best.Cost))
+        {
+            if (!_counterWaitSince.TryGetValue(building, out int since))
+            {
+                since = _world.Tick;
+                _counterWaitSince[building] = since;
+            }
+
+            if (_world.Tick - since < CounterWaitSeconds * SimWorld.TicksPerSecond)
+            {
+                return true;
+            }
+        }
+
+        _counterWaitSince.Remove(building);
+        soldier = paid;
+        return true;
+    }
+
+    /// <summary>How much of a price the player is short of, counting what it keeps back for the resources the price asks for.</summary>
+    private int Missing(int player, TrainCost cost, TrainCost keep)
+    {
+        int Short(ResourceKind kind, int price, int kept) =>
+            price > 0 ? Math.Max(0, Math.Min(price, price + kept - _world!.GetStockpile(player, kind))) : 0;
+
+        return Short(ResourceKind.Wood, cost.Wood, keep.Wood) + Short(ResourceKind.Stone, cost.Stone, keep.Stone)
+            + Short(ResourceKind.Food, cost.Food, keep.Food) + Short(ResourceKind.Gold, cost.Gold, keep.Gold);
     }
 
     /// <summary>
