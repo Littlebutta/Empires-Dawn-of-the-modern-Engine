@@ -395,6 +395,10 @@ public partial class TerrainView
         // technology groups, so a loaded game (or a computer that had played before) drifted.
         _typeNames.Clear();
         _mineShaftTypes.Clear();
+        _antiAircraftTowerTypes.Clear();
+        _siteWeaponOf.Clear();
+        _wonderTypes.Clear();
+        _missileBaseTypes.Clear();
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
@@ -698,6 +702,7 @@ public partial class TerrainView
                 if (model.Name.Contains("Missile Base", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Rocket Base", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineMissileBase(item.TypeId);
+                    _missileBaseTypes.Add(item.TypeId);
                 }
 
                 if (SiteUnitLookup?.Invoke(item.TypeId) is int becomes and > 0 && _resolveScenery(becomes) is { } weapon
@@ -711,12 +716,19 @@ public partial class TerrainView
                     }
 
                     world.DefineSiteBecomes(item.TypeId, becomes);
+                    _siteWeaponOf[item.TypeId] = becomes;
                     GD.Print($"Siege Craft: {item.Name} becomes {weapon.Name}");
                 }
 
                 if (model.Name.Contains("Fortress", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineFortressType(item.TypeId);
+                }
+
+                if (model.Name.Contains(AntiAircraftTower, StringComparison.OrdinalIgnoreCase))
+                {
+                    // (Shown as "AA Flak Cannon".)
+                    _antiAircraftTowerTypes.Add(item.TypeId);
                 }
 
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
@@ -757,6 +769,7 @@ public partial class TerrainView
                 if (model.Name.Contains("Wonder", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineWonder(item.TypeId);
+                    _wonderTypes.Add(item.TypeId);
                     DefineWonderPower(world, item.TypeId, model);
                 }
 

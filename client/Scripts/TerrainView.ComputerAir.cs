@@ -131,6 +131,13 @@ public partial class TerrainView
     private const string AntiAircraftTower = "Tower - AA";
 
     /// <summary>
+    /// The anti-aircraft tower types ("Tower - AA" in the table), noted as the productions are
+    /// read. The game shows them as "AA Flak Cannon", so the plan finds them by type: by name, no
+    /// computer player ever built one.
+    /// </summary>
+    private readonly HashSet<int> _antiAircraftTowerTypes = new();
+
+    /// <summary>
     /// Once the player has seen enemy aircraft: anti-aircraft towers early in its plan, one and one
     /// more for every three aircraft seen, up to four.
     /// </summary>

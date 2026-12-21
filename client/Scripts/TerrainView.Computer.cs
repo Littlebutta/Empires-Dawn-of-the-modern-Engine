@@ -69,6 +69,14 @@ public partial class TerrainView
         return Math.Max(3, (int)MathF.Round(size * ArmyScaleByDifficulty[Math.Clamp(ComputerDifficulty, 0, 4)]));
     }
 
+    /// <summary>
+    /// Soldiers a computer player trains before saving for the next age counts: half the band it
+    /// marches with, or one for every five citizens in a bigger town. With half a band alone, a
+    /// Chinese town of 48 citizens kept 4 to 5 soldiers for twenty minutes while it saved age
+    /// after age, and any raid would have taken it.
+    /// </summary>
+    private int GuardSize(int player, int citizens) => Math.Max(ComputerArmySize(player) / 2, citizens / 5);
+
     /// <summary>What each style builds, in order, by words in the building's name, with how many of each it wants.</summary>
     private static (string Name, int Count)[] BuildOrderOf(ComputerStyle style) => style switch
     {
@@ -417,6 +425,7 @@ public partial class TerrainView
         bool threatened = ComputerArmy(player);
         ComputerFleet(player);
         ComputerAir(player);
+        ComputerRockets(player);
         ComputerBell(player);
         ComputerProjects(player, threatened, reserve);
         ComputerInnovations(player);
@@ -451,7 +460,12 @@ public partial class TerrainView
                 }
             }
 
-            if (_researchAt.TryGetValue(type, out List<Research>? technologies))
+            // A building that trains soldiers trains them, not technologies, while the town has
+            // fewer than its guard or is under attack: China's War Camp (its one soldier building)
+            // spent the match on line upgrades, and a Chinese town of 43 citizens kept 3 soldiers.
+            bool soldiersFirst = _makes.TryGetValue(type, out List<Production>? trains) && TrainsSoldiers(player, trains)
+                && (threatened || (guard ??= CountSoldiers(player) < GuardSize(player, citizens)));
+            if (!soldiersFirst && _researchAt.TryGetValue(type, out List<Research>? technologies))
             {
                 // A unit line moving up (Regular, Grenadier, Sherman Tank, Spitfire...) as soon as it
                 // can be paid for beside the saving: it is cheap, on offer only in its own age, and
@@ -540,11 +554,22 @@ public partial class TerrainView
             // army is not out yet.
             // A guard of half the army it wants comes before the saving, so that a town is not
             // left with no soldiers for the many minutes the next age takes to save for.
-            guard ??= CountSoldiers(player) < ComputerArmySize(player) / 2;
+            guard ??= CountSoldiers(player) < GuardSize(player, citizens);
             TrainCost keep = threatened || guard.Value ? default : reserve;
             if (!threatened && citizens < wanted && !(style == ComputerStyle.Rusher && CountSoldiers(player) < ComputerArmySize(player) / 2))
             {
                 keep = Add(keep, CitizenPrice(player));
+            }
+
+            if (_world.IsMissileBase(id))
+            {
+                // A missile base: a couple of missiles kept ready (TerrainView.ComputerRockets.cs).
+                if (MissileToMake(player, id, makes, keep) is { } missile)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, missile.TypeId));
+                }
+
+                continue;
             }
 
             if (_world.IsAirbase(id))
@@ -558,12 +583,21 @@ public partial class TerrainView
                 continue;
             }
 
+            // A healer for every few soldiers (TerrainView.ComputerHealers.cs).
+            if (!threatened && HealerToTrain(player, makes, keep) is { } healer)
+            {
+                Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, healer.TypeId));
+                continue;
+            }
+
             // Against an enemy army it has seen, the kind that does most against it for its price.
+            // Otherwise a soldier: something with a weapon (a priest, spy or medic only by the rule above).
             if (!CounterSoldier(player, id, makes, keep, threatened, out Production? soldier))
             {
                 foreach (Production item in makes)
                 {
                     if (_world.IsTypeAvailable(player, item.TypeId) && CanPayKeeping(player, item.Cost, keep)
+                        && _resolveScenery?.Invoke(item.TypeId) is { Attack: > 0 } && !_world.IsHealerType(item.TypeId)
                         && (soldier is null || (style == ComputerStyle.Rusher ? Total(item.Cost) < Total(soldier.Cost) : Total(item.Cost) > Total(soldier.Cost))))
                     {
                         soldier = item;
@@ -720,6 +754,7 @@ public partial class TerrainView
         int gatherers = 0;
         int unfinished = -1;
         int wallSite = -1;
+        int wonderSite = -1;
         int damaged = -1;
         float worst = RepairBelow;
         bool constructing = false;
@@ -739,8 +774,14 @@ public partial class TerrainView
                 {
                     // A wall line waits for its sections to be paid for and goes up on its own
                     // time; it does not hold the rest of the town back. Nor does a site its
-                    // builders were sent to again and again and never reached.
-                    if (guild && !_world.IsWallType(type) && _world.GetBuildProgressPermille(id) > 0)
+                    // builders were sent to again and again and never reached, nor a wonder
+                    // (a crew of its own works on it: TerrainView.ComputerWonders.cs).
+                    if (_wonderTypes.Contains(type))
+                    {
+                        wonderSite = id;
+                        have[type] = have.GetValueOrDefault(type) + 1;
+                    }
+                    else if (guild && !_world.IsWallType(type) && _world.GetBuildProgressPermille(id) > 0)
                     {
                         // England's Masons Guild raises a started building by itself at one
                         // worker's pace: several go up side by side, and the town plans on
@@ -785,13 +826,15 @@ public partial class TerrainView
                 // left a site at nothing done for good.
                 can = makes;
                 gatherers++;
-                if (_world.IsConstructing(id) && !_world.IsWallType(_world.GetTypeId(_world.GetBuildJob(id))))
+                if (_world.IsConstructing(id) && !_world.IsWallType(_world.GetTypeId(_world.GetBuildJob(id)))
+                    && !_wonderTypes.Contains(_world.GetTypeId(_world.GetBuildJob(id))))
                 {
-                    // (Wall sections go up beside the rest of the plan.)
+                    // (Wall sections and a wonder go up beside the rest of the plan.)
                     constructing = true;
                 }
 
                 if (builders.Count < 2 && !_world.IsStowed(id) && !_world.IsSheltering(id) && _world.GetBoardingTarget(id) < 0
+                    && (_world.GetBuildJob(id) < 0 || !_wonderTypes.Contains(_world.GetTypeId(_world.GetBuildJob(id))))
                     && (idle is null || idle.Contains(id) || builders.Count == 0))
                 {
                     builders.Add(id);
@@ -806,6 +849,11 @@ public partial class TerrainView
             // it on to the next section close by, while the other keeps to the plan.
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Assist, new[] { builders[^1] }, FixVector2.Zero, wallSite));
             builders.RemoveAt(builders.Count - 1);
+        }
+
+        if (wonderSite >= 0)
+        {
+            StaffWonder(player, wonderSite);
         }
 
         if (constructing || guildSites >= GuildSitesAtOnce)
@@ -856,6 +904,7 @@ public partial class TerrainView
         }
 
         plan.AddRange(BuildOrderOf(StyleOf(player)));
+        AddTemple(player, can, plan);
         // Food keeps a growing town going once the bushes and game near home run out: a granary
         // (eight farm plots, one farmer each) for every eight citizens, or for England, whose food
         // warehouse pays food by itself instead of planting plots (10 every 14.3 s, about what
@@ -887,9 +936,13 @@ public partial class TerrainView
         AddFortifications(player, home, plan);
         AddAntiAircraft(player, plan);
         AddMineShafts(player, can, have, plan);
+        CountSiteWeapons(player, have);
+        AddWonder(player, can, have, plan);
+        AddMissileBase(player, can, have, plan);
         int entry = 0;
         int towersStanding = 0;
-        foreach ((string name, int count) in plan)
+        var askedFor = new Dictionary<(int Type, string Name), int>();
+        foreach ((string name, int planned) in plan)
         {
             entry++;
             if (name == "Wall")
@@ -902,15 +955,23 @@ public partial class TerrainView
                 continue;
             }
 
-            Production? choice = name == MineShaftName ? MineShaftOf(player, can) : null;
-            foreach (string kind in name == MineShaftName ? Array.Empty<string>() : BuildingNamesFor(name))
+            Production? choice = PlanChoice(player, name, can);
+            if (choice is null)
             {
-                choice ??= can.Find(item => item.Name.Contains(kind, StringComparison.OrdinalIgnoreCase)
-                    && _world.IsTypeAvailable(player, item.TypeId)
-                    && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary")
-                    && (name != "Tower" || !item.Name.Contains(AntiAircraftTower, StringComparison.OrdinalIgnoreCase)));
+                continue;
             }
-            if (choice is null || have.GetValueOrDefault(choice.TypeId) >= count)
+
+            // Entries of different names that come to the same building add up: China trains its
+            // whole army at the War Camp, so its barracks, stable and archery range entries are
+            // three War Camps (it kept one, which trained one soldier at a time).
+            askedFor[(choice.TypeId, name)] = Math.Max(askedFor.GetValueOrDefault((choice.TypeId, name)), planned);
+            long count = 0;
+            foreach (((int askedType, _), int asked) in askedFor)
+            {
+                count += askedType == choice.TypeId ? asked : 0;
+            }
+
+            if (have.GetValueOrDefault(choice.TypeId) >= count)
             {
                 continue;
             }
@@ -984,6 +1045,11 @@ public partial class TerrainView
                     if (_world.CanPlaceBuilding(choice.TypeId, spot) && _world.CanReachSite(builders[0], choice.TypeId, spot))
                     {
                         Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders.ToArray(), spot, choice.TypeId));
+                        if (name is WonderEntry or MissileBaseEntry)
+                        {
+                            GD.Print($"Computer player {player} begins its {choice.Name} at {ClockText()}");
+                        }
+
                         return;
                     }
                 }
@@ -993,6 +1059,83 @@ public partial class TerrainView
             // and the search (hundreds of spots) is not made again for a while.
             _noRoomUntil[(player, choice.TypeId)] = _world.Tick + (NoRoomRetrySeconds * SimWorld.TicksPerSecond);
         }
+    }
+
+    /// <summary>
+    /// China's Siege Craft sites (the commoners put one up and it becomes the weapon) and the weapon
+    /// each becomes, noted as the productions are read.
+    /// </summary>
+    private readonly Dictionary<int, int> _siteWeaponOf = new();
+
+    /// <summary>
+    /// A Siege Craft site's weapons count as standing sites of its kind: once a site became its
+    /// weapon the plan saw none left and put up another, and another, for 900 a time.
+    /// </summary>
+    private void CountSiteWeapons(int player, Dictionary<int, int> have)
+    {
+        if (_siteWeaponOf.Count == 0)
+        {
+            return;
+        }
+
+        for (int id = 0; id < _playUnits.Count && id < _world!.UnitCount; id++)
+        {
+            if (_playUnits[id].Building || !_world.IsAlive(id) || _world.GetOwner(id) != player)
+            {
+                continue;
+            }
+
+            int type = _world.GetTypeId(id);
+            foreach ((int site, int weapon) in _siteWeaponOf)
+            {
+                if (weapon == type)
+                {
+                    have[site] = have.GetValueOrDefault(site) + 1;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The building the player's citizens can put up now for a plan entry, or null. Mine Shafts and
+    /// anti-aircraft towers are found by type (the game shows them under other names); the rest by
+    /// name. Buildings that cost nothing count too: Germany's University is free in the table, and
+    /// when such buildings were skipped no German town ever built one.
+    /// </summary>
+    private Production? PlanChoice(int player, string name, List<Production> can)
+    {
+        if (name == MineShaftName)
+        {
+            return MineShaftOf(player, can);
+        }
+
+        if (name == WonderEntry)
+        {
+            return WonderOf(player, can);
+        }
+
+        if (name == MissileBaseEntry)
+        {
+            return MissileBaseOf(player, can);
+        }
+
+        if (name == AntiAircraftTower)
+        {
+            return can.Find(item => _antiAircraftTowerTypes.Contains(item.TypeId) && _world!.IsTypeAvailable(player, item.TypeId));
+        }
+
+        foreach (string kind in BuildingNamesFor(name))
+        {
+            Production? choice = can.Find(item => item.Name.Contains(kind, StringComparison.OrdinalIgnoreCase)
+                && _world!.IsTypeAvailable(player, item.TypeId)
+                && !_antiAircraftTowerTypes.Contains(item.TypeId));
+            if (choice is not null)
+            {
+                return choice;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -1010,6 +1153,10 @@ public partial class TerrainView
         {
             yield return "Warehouse";
             yield return "Food Mining Camp";
+        }
+        else if (kind == "Temple")
+        {
+            yield return "Church";
         }
     }
 
@@ -1151,6 +1298,11 @@ public partial class TerrainView
             {
                 // Raiders go for citizens.
                 distance *= 0.15f;
+            }
+            else if (IsVictoryWonder(id))
+            {
+                // A wonder that would win the match comes down first.
+                distance *= WonderTargetPull;
             }
 
             if (distance < best)

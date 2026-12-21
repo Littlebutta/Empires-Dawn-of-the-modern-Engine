@@ -49,6 +49,9 @@ public sealed partial class SimWorld
     /// <summary>True for a unit whose type heals.</summary>
     public bool IsHealer(int unitId) => IsAlive(unitId) && _healerTypes.ContainsKey(_typeId[unitId]);
 
+    /// <summary>True for a type that heals (priests, medics, engineers, ambulances, repair ships).</summary>
+    public bool IsHealerType(int typeId) => _healerTypes.ContainsKey(typeId);
+
     /// <summary>The unit a healer is tending; -1 when none.</summary>
     public int GetHealTarget(int unitId) => _healing.TryGetValue(unitId, out int friend) && IsAlive(friend) ? friend : -1;
 
