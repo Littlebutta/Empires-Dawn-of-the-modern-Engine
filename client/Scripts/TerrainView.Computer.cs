@@ -1015,11 +1015,14 @@ public partial class TerrainView
             }
         }
 
-        // Defence first: the nearest enemy the player can see close to its buildings.
+        // Defence first: the nearest enemy the player can see close to any of its buildings, or to
+        // an ally's not far from home (before, only its first building was watched, so a new town
+        // or an ally next door could be razed while the army stood at home).
         int intruder = -1;
         float nearest = DefenceRange * DefenceRange;
         if (homeFound)
         {
+            List<Vector2> guarded = GuardedPlaces(player, home);
             for (int id = 0; id < _playUnits.Count; id++)
             {
                 if (!IsKnownEnemy(player, id))
@@ -1027,18 +1030,23 @@ public partial class TerrainView
                     continue;
                 }
 
-                float distance = _playUnits[id].Current.DistanceSquaredTo(home);
-                if (distance < nearest)
+                Vector2 at = _playUnits[id].Current;
+                foreach (Vector2 place in guarded)
                 {
-                    nearest = distance;
-                    intruder = id;
+                    float distance = at.DistanceSquaredTo(place);
+                    if (distance < nearest)
+                    {
+                        nearest = distance;
+                        intruder = id;
+                    }
                 }
             }
         }
 
         if (intruder >= 0)
         {
-            if (idle.Count > 0)
+            // (A town on other land is reached by ship, as an attack is.)
+            if (idle.Count > 0 && !ComputerCross(player, idle, _playUnits[intruder].Current))
             {
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, idle.ToArray(), FixVector2.Zero, intruder));
             }
@@ -1116,6 +1124,37 @@ public partial class TerrainView
         }
 
         return false;
+    }
+
+    /// <summary>How far from home, in tiles, a computer player's army comes to an ally's buildings when they are attacked.</summary>
+    private const float AllyHelpRange = 40f;
+
+    private readonly List<Vector2> _guardedPlaces = new();
+
+    /// <summary>
+    /// The places a computer player's army defends: its own buildings (not wall sections) and its
+    /// allies' within <see cref="AllyHelpRange"/> of home. The list is reused from call to call.
+    /// </summary>
+    private List<Vector2> GuardedPlaces(int player, Vector2 home)
+    {
+        _guardedPlaces.Clear();
+        float allyReach = AllyHelpRange * AllyHelpRange;
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            PlayUnit unit = _playUnits[id];
+            if (!unit.Building || !_world!.IsAlive(id) || _world.IsWallType(_world.GetTypeId(id)))
+            {
+                continue;
+            }
+
+            int owner = _world.GetOwner(id);
+            if (owner == player || (owner != SimWorld.NeutralPlayer && _world.AreAllies(owner, player) && unit.Current.DistanceSquaredTo(home) <= allyReach))
+            {
+                _guardedPlaces.Add(unit.Current);
+            }
+        }
+
+        return _guardedPlaces;
     }
 
     /// <summary>What one citizen costs the player at its town centre now; nothing when it cannot make one.</summary>
