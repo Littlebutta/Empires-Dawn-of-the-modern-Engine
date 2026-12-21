@@ -101,6 +101,23 @@ public sealed partial class SimWorld
     /// <summary>True when a unit's weapon can hurt another unit at all.</summary>
     public bool CanHarm(int attacker, int target) => DamagePercent(attacker, target) > 0;
 
+    /// <summary>
+    /// Percent of its attack a unit of one type deals to a unit of another, by the family damage
+    /// table (100 when the tables say nothing; 0 when it cannot hurt it). For estimates, such as a
+    /// computer player choosing which soldier to train; a blow itself goes by <see cref="DamagePercent"/>.
+    /// </summary>
+    public int TypeDamagePercent(int attackerTypeId, int targetTypeId)
+    {
+        int weaponClass = GetWeapon(attackerTypeId)?.WeaponClass ?? -1;
+        if (_damagePercent is null || weaponClass < 0 || weaponClass >= _damagePercent.GetLength(1))
+        {
+            return 100;
+        }
+
+        int family = GetWeapon(targetTypeId)?.Family ?? -1;
+        return family < 0 || family >= _damagePercent.GetLength(0) ? 100 : _damagePercent[family, weaponClass];
+    }
+
     /// <summary>True for a bomber with no bombs left, on its way home to load more.</summary>
     public bool IsOutOfBombs(int unit) => _outOfBombs.Contains(unit);
 

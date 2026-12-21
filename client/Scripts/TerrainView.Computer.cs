@@ -403,6 +403,7 @@ public partial class TerrainView
             ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
         }
 
+        NoteEnemySoldiers(player);
         bool threatened = ComputerArmy(player);
         ComputerFleet(player);
         ComputerBell(player);
@@ -521,13 +522,13 @@ public partial class TerrainView
                 continue;
             }
 
-            // A military building: train the dearest soldier it can pay for while keeping enough for the next
-            // advance (a rusher the cheapest, for numbers). Under attack the savings are spent too. While the
+            // A military building: the soldier that does most for its price against the enemy army the
+            // player has seen (TerrainView.ComputerCounters.cs); before any is seen, the dearest it can pay
+            // for while keeping enough for the next advance (a rusher the cheapest, for numbers). Under attack the savings are spent too. While the
             // town is short of citizens, a citizen's price is kept back first, except by a rusher whose first
             // army is not out yet.
             // A guard of half the army it wants comes before the saving, so that a town is not
             // left with no soldiers for the many minutes the next age takes to save for.
-            Production? soldier = null;
             guard ??= CountSoldiers(player) < ComputerArmySize(player) / 2;
             TrainCost keep = threatened || guard.Value ? default : reserve;
             if (!threatened && citizens < wanted && !(style == ComputerStyle.Rusher && CountSoldiers(player) < ComputerArmySize(player) / 2))
@@ -535,12 +536,17 @@ public partial class TerrainView
                 keep = Add(keep, CitizenPrice(player));
             }
 
-            foreach (Production item in makes)
+            // Against an enemy army it has seen, the kind that does most against it for its price.
+            Production? soldier = CounterSoldier(player, makes, keep);
+            if (soldier is null)
             {
-                if (_world.IsTypeAvailable(player, item.TypeId) && CanPayKeeping(player, item.Cost, keep)
-                    && (soldier is null || (style == ComputerStyle.Rusher ? Total(item.Cost) < Total(soldier.Cost) : Total(item.Cost) > Total(soldier.Cost))))
+                foreach (Production item in makes)
                 {
-                    soldier = item;
+                    if (_world.IsTypeAvailable(player, item.TypeId) && CanPayKeeping(player, item.Cost, keep)
+                        && (soldier is null || (style == ComputerStyle.Rusher ? Total(item.Cost) < Total(soldier.Cost) : Total(item.Cost) > Total(soldier.Cost))))
+                    {
+                        soldier = item;
+                    }
                 }
             }
 
