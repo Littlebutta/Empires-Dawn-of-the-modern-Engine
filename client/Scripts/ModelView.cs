@@ -26,13 +26,27 @@ uniform vec3 team_color : source_color = vec3(0.1, 0.3, 0.9);
 uniform bool has_texture = false;
 // 0: plain texture, 1: texture alpha marks team-coloured areas, 2: tint the whole surface, 3: alpha cut-out, 4: tint and cut-out
 uniform int mode = 0;
+// Parts that move by themselves, as the game's program reads their names: an ""orbital"" part turns
+// about its own upright axis (radians a second); a ""scroll"" part slides its texture along V
+// (texture heights a second); a tank's ""tread"" slides it by a set amount (uv_scroll, per material
+// copy, as the tank drives).
+uniform float spin_speed = 0.0;
+uniform float uv_scroll_speed = 0.0;
+uniform float uv_scroll = 0.0;
 // How far to move from this keyframe toward the next one (stored in CUSTOM0 and CUSTOM1).
 instance uniform float frame_blend = 0.0;
 
 void vertex() {
+    UV.y += uv_scroll + fract(uv_scroll_speed * TIME);
     if (frame_blend > 0.0) {
         VERTEX = mix(VERTEX, CUSTOM0.xyz, frame_blend);
         NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));
+    }
+    if (spin_speed != 0.0) {
+        float turn = mod(spin_speed * TIME, 6.28318530718);
+        mat3 spin = mat3(vec3(cos(turn), 0.0, -sin(turn)), vec3(0.0, 1.0, 0.0), vec3(sin(turn), 0.0, cos(turn)));
+        VERTEX = spin * VERTEX;
+        NORMAL = spin * NORMAL;
     }
 }
 

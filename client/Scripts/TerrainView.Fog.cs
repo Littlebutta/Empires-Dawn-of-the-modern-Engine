@@ -124,7 +124,7 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     {
         string code = ModelView.ModelShaderCode.Replace("\r\n", "\n");
         code = ReplaceOnce(code, "instance uniform float frame_blend = 0.0;", "uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
-        code = ReplaceOnce(code, "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
+        code = ReplaceOnce(code, "        NORMAL = spin * NORMAL;\n    }\n}", "        NORMAL = spin * NORMAL;\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
         code = ReplaceOnce(
             code,
             "    ALBEDO = colour;\n",

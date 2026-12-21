@@ -84,8 +84,8 @@ public partial class TerrainView
         /// <summary>What each drawn part of the model does on its own (a tank's turret turns, its wheels roll); null until the first frame is built.</summary>
         public MovingPart[]? PartKinds { get; set; }
 
-        /// <summary>For each drawn part, how fast it spins (propellers, radians per second); 0 for the rest.</summary>
-        public float[]? PartSpins { get; set; }
+        /// <summary>For each drawn part, how far a tread's texture slides per model unit driven ("tread_0.90"); 0 for the rest; null when the model has no treads.</summary>
+        public float[]? TreadSpeeds { get; set; }
 
         /// <summary>True when the model has a turret that aims on its own.</summary>
         public bool HasTurret { get; set; }
@@ -115,8 +115,17 @@ public partial class TerrainView
         /// <summary>Where a building that moves was last drawn (between two ticks), for what rides on it.</summary>
         public Vector2? DrawnSpot { get; set; }
 
-        /// <summary>Seconds the propellers have run, wrapped so the turn stays precise.</summary>
-        public float PropellerTurn { get; set; }
+        /// <summary>Ground the unit has driven, in model units (its treads roll with it).</summary>
+        public double TreadRoll { get; set; }
+
+        /// <summary>The step of its slide each tread part shows (-1: not set yet); null for a model with no treads.</summary>
+        public int[]? TreadPhases { get; set; }
+
+        /// <summary>The blend step the parts are shown at (of <see cref="ShownSteps"/>).</summary>
+        public int ShownStep { get; set; }
+
+        /// <summary>The number of blend steps when the parts were last shown.</summary>
+        public int ShownSteps { get; set; }
 
         /// <summary>The swing whose muzzle flash was last shown (its start tick); -1 before any.</summary>
         public int FlashTick { get; set; } = -1;
@@ -1682,7 +1691,8 @@ public partial class TerrainView
                 if (group.PartKinds is null)
                 {
                     group.PartKinds = names.ConvertAll(PartKindOf).ToArray();
-                    group.PartSpins = names.ConvertAll(name => PartKindOf(name) == MovingPart.Orbital ? OrbitalSpin(name) : 0f).ToArray();
+                    float[] treads = names.ConvertAll(TreadSpeed).ToArray();
+                    group.TreadSpeeds = Array.Exists(treads, speed => speed != 0f) ? treads : null;
                     group.HasTurret = Array.IndexOf(group.PartKinds, MovingPart.Turret) >= 0;
                 }
             }
@@ -1746,10 +1756,31 @@ public partial class TerrainView
         {
             unit.ShownBlend = amount;
             unit.ShownStepKey = key;
+            unit.ShownStep = step;
+            unit.ShownSteps = steps;
+            float[]? treads = unit.Group.TreadSpeeds;
+            if (treads is not null && (unit.TreadPhases is null || unit.TreadPhases.Length < treads.Length))
+            {
+                unit.TreadPhases = new int[treads.Length];
+            }
+
             for (int i = 0; i < unit.NodeInstances.Count && i < unit.ShownParts.Count; i++)
             {
                 Rid instance = unit.NodeInstances[i];
-                Rid[] row = DrawOf(unit.ShownParts[i].Mesh).Row(this, step, steps);
+                MeshDraw draw = DrawOf(unit.ShownParts[i].Mesh);
+                Rid[] row;
+                if (treads is not null && i < treads.Length && treads[i] != 0f)
+                {
+                    // A tank's tracks keep the slide they have rolled to.
+                    int phase = TreadPhase(unit.TreadRoll, treads[i]);
+                    unit.TreadPhases![i] = phase;
+                    row = draw.TreadRow(this, step, steps, phase);
+                }
+                else
+                {
+                    row = draw.Row(this, step, steps);
+                }
+
                 for (int surface = 0; surface < row.Length; surface++)
                 {
                     RenderingServer.InstanceSetSurfaceOverrideMaterial(instance, surface, row[surface]);
@@ -1809,6 +1840,32 @@ public partial class TerrainView
                 }
 
                 _rows[step] = row;
+            }
+
+            return row;
+        }
+
+        /// <summary>For each blend step and tread slide (see <see cref="TreadVariant"/>), each surface's material; filled in as needed, for tread parts only.</summary>
+        private Dictionary<int, Rid[]>? _treadRows;
+
+        public Rid[] TreadRow(TerrainView view, int step, int steps, int phase)
+        {
+            _treadRows ??= new Dictionary<int, Rid[]>();
+            int key = (steps * 4096 * TreadPhases) + (step * TreadPhases) + phase;
+            if (!_treadRows.TryGetValue(key, out Rid[]? row))
+            {
+                row = new Rid[Plain.Length];
+                for (int surface = 0; surface < Plain.Length; surface++)
+                {
+                    if (Plain[surface] is { } material && (step > 0 || phase > 0))
+                    {
+                        Material shown = view.TreadVariant(step > 0 ? view.BlendVariant(material, step, steps) : material, phase);
+                        _held.Add(shown);
+                        row[surface] = shown.GetRid();
+                    }
+                }
+
+                _treadRows[key] = row;
             }
 
             return row;
@@ -1966,6 +2023,8 @@ public partial class TerrainView
 
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             Vector2 step = unit.Current - unit.Previous;
+            // Ground covered in one tick (a jump across a Globe map's edge is no drive).
+            float covered = step.Length() < 1f ? step.Length() : 0f;
             bool heavy = IsHeavyVehicle(unit.Group) && !aircraft;
             if (aircraft && _world.IsPlane(id))
             {
@@ -1981,8 +2040,6 @@ public partial class TerrainView
                 PlayMoveSound(unit, unit.Group.Model.MoveSounds, 1.6f);
 
                 unit.AnimationTime += delta;
-                // A whole number of turns at every spin rate passes in 100 s, so wrapping there shows no jump.
-                unit.PropellerTurn = (unit.PropellerTurn + (float)delta) % 100f;
                 if (IsUsable(unit.Group.Model.Walk, unit.Group.Model))
                 {
                     // The propellers turn.
@@ -2087,7 +2144,9 @@ public partial class TerrainView
             {
                 PlayMoveSound(unit);
                 // Wheels roll with the ground covered (their radius in the models is about 0.11).
-                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (step.Length() / Math.Max(0.01f, unit.Group.Scale) / 0.11f * (float)(delta / TickSeconds)), -Mathf.Pi, Mathf.Pi);
+                // (Not with "step", which a tank on the move turns into its heading.)
+                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (covered / Math.Max(0.01f, unit.Group.Scale) / 0.11f * (float)(delta / TickSeconds)), -Mathf.Pi, Mathf.Pi);
+                RollTreads(unit, covered, delta);
             }
 
             SceneryModel model = unit.Group.Model;
@@ -2554,15 +2613,13 @@ public partial class TerrainView
                 MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
                 // Models face the game's +Y, which is -Z here, so a wheel rolling forward turns backwards about +X.
                 MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, -unit.WheelSpin), Vector3.Zero),
-                // Propellers spin on their hub about the part's own Z (the game's up, Y here): each
-                // propeller part is a flat disc or blade laid across its own Z, turned to face ahead.
-                MovingPart.Orbital => parts[i].Local * new Transform3D(
-                    new Basis(Vector3.Up, Mathf.Wrap(unit.PropellerTurn * (unit.Group.PartSpins is { } spins && i < spins.Length ? spins[i] : 0f), -Mathf.Pi, Mathf.Pi)),
-                    Vector3.Zero),
+                // (Propellers and other "orbital" parts turn in the object shader; see PartMotionMaterial.)
                 _ => parts[i].Local,
             };
             unit.Nodes[i].Transform = placement * local;
         }
+
+        ShowTreads(unit);
     }
 
     private const float RingMeshRadius = 0.4f;

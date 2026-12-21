@@ -616,6 +616,8 @@ void fragment() {
         _placedGroups.Clear();
         _objectMaterials.Clear();
         _blendVariants.Clear();
+        _partMotionMaterials.Clear();
+        _treadVariants.Clear();
         _meshDraws.Clear();
         foreach (Node child in _scenery.GetChildren())
         {
@@ -687,6 +689,9 @@ void fragment() {
             var mesh = new ArrayMesh();
             int partNext = nextFrame < 0 ? -1 : Math.Clamp(nextFrame, 0, model.Frames.Count - 1);
             List<int> surfaces = GodotAssetConverter.BuildMesh(model, partFrame, 0, mesh, partNext, true);
+            // Propellers, sails and clock hands turn by themselves; fountains and belts flow.
+            float spin = OrbitalSpin(model.Name);
+            float scroll = ScrollSpeed(model.Name);
             for (int s = 0; s < surfaces.Count; s++)
             {
                 CemMaterial material = model.Materials[surfaces[s]];
@@ -699,7 +704,7 @@ void fragment() {
                     ? (byAlpha && textureHasAlpha ? 1 : textureHasAlpha ? 4 : 2)
                     : textureHasAlpha ? (hasColorByAlpha ? 1 : 3) : 0;
 
-                mesh.SurfaceSetMaterial(s, ObjectMaterial(texture, mode, teamColor, floating == true));
+                mesh.SurfaceSetMaterial(s, PartMotionMaterial(ObjectMaterial(texture, mode, teamColor, floating == true), spin, scroll));
             }
 
             if (surfaces.Count > 0)
