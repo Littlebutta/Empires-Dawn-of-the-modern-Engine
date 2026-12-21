@@ -279,6 +279,12 @@ public partial class TerrainView
     /// <summary>Extra speed for automated checks only (<c>--play-rate=</c>); 1 in play.</summary>
     public double CheckRate { get; set; } = 1.0;
 
+    /// <summary>For checks: from this match tick on, <see cref="CheckRate"/> becomes <see cref="LaterCheckRate"/> (0: never).</summary>
+    public int LaterRateTick { get; set; }
+
+    /// <inheritdoc cref="LaterRateTick"/>
+    public double LaterCheckRate { get; set; } = 1.0;
+
     /// <summary>Place of the current speed in <see cref="GameSpeeds"/>.</summary>
     public int GameSpeed
     {
@@ -372,6 +378,13 @@ public partial class TerrainView
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
         // In a network match the clock waits whenever this computer lacks the orders of the next turn.
+        if (LaterRateTick > 0 && _world is not null && _world.Tick >= LaterRateTick)
+        {
+            // (A check that hurries to late in a match, then watches it at another speed.)
+            CheckRate = LaterCheckRate;
+            LaterRateTick = 0;
+        }
+
         int catchUp = CatchUpTicks();
         if (catchUp > 0)
         {
@@ -474,6 +487,8 @@ public partial class TerrainView
         // A paused match stands still: units hold their pose, effects and falling trees wait.
         double gameDelta = Paused ? 0.0 : delta;
         StepSceneryAnimations(gameDelta);
+        // What the camera sees, for leaving out units and effects out of view this frame.
+        UpdateViewPlanes();
         DrawUnits((float)(_tickAccumulator / TickSeconds), gameDelta);
         ProfileEnd("DrawUnits");
         ProfileStart();
@@ -1834,7 +1849,6 @@ public partial class TerrainView
             return;
         }
 
-        UpdateViewPlanes();
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
@@ -2420,7 +2434,7 @@ public partial class TerrainView
     private void UpdateViewPlanes()
     {
         _viewPlaneCount = 0;
-        if (!_camera.IsInsideTree())
+        if (_camera is null || !_camera.IsInsideTree())
         {
             return;
         }

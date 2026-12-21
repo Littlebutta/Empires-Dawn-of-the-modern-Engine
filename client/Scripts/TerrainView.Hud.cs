@@ -234,7 +234,7 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
-    public int HudEpoch => _world is null ? 0 : _humanPlayer >= 0 ? _world.GetEpoch(_humanPlayer) : SpectatedEpoch();
+    public int HudEpoch => _world is null ? 0 : _humanPlayer > SimWorld.NeutralPlayer ? _world.GetEpoch(_humanPlayer) : SpectatedEpoch();
 
     /// <summary>
     /// What a spectator's title shows: the furthest age any player has reached (there is no own

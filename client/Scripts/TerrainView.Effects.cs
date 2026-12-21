@@ -116,6 +116,18 @@ public partial class TerrainView
         public required string Key { get; init; }
 
         public bool InUse { get; set; }
+
+        /// <summary>What <see cref="Node"/>'s visibility was last set to (each set crosses into the engine).</summary>
+        public bool Shown { get; set; }
+
+        public void Show(bool shown)
+        {
+            if (Shown != shown)
+            {
+                Shown = shown;
+                Node.Visible = shown;
+            }
+        }
     }
 
     /// <summary>An effect that starts again and again at one place until stopped.</summary>
@@ -655,7 +667,20 @@ public partial class TerrainView
         Color color = start.Lerp(end, share);
         Vector3 at = copy.Position;
 
-        if (node.ModelName.Length > 0)
+        // Out of the camera's view (past its own size and a margin): hidden, and nothing is sent
+        // to the renderer for it until it is in view again (placing every puff of smoke and every
+        // fire on the map each frame was the largest cost of a late match at normal speed).
+        // A prop's model reaches some way past its scale.
+        bool model = node.ModelName.Length > 0;
+        float reach = Math.Abs(model ? Math.Max(size, copy.Scale) * 4f : size) + ViewMargin;
+        if (!InCameraView(NearCamera(at), reach))
+        {
+            copy.Sprite?.Show(false);
+            copy.Model?.Show(false);
+            return;
+        }
+
+        if (model)
         {
             DrawEffectModel(copy, at, size, share);
             return;
@@ -741,7 +766,7 @@ public partial class TerrainView
         float tumble = copy.Velocity.LengthSquared() > 0.01f ? copy.Age * (2f + (copy.Seed * 4f)) : 0f;
         Basis basis = copy.Frame * new Basis(new Vector3(1f, copy.Seed, 0.3f).Normalized(), tumble) * new Basis(Vector3.Up, node.Spin * copy.Age);
         float modelScale = Math.Max(0.01f, size > 0f ? size : copy.Scale);
-        copy.Model.Node.Visible = true;
+        copy.Model.Show(true);
         copy.Model.Node.Transform = new Transform3D(basis.Scaled(Vector3.One * modelScale), at);
     }
 
@@ -855,7 +880,7 @@ public partial class TerrainView
 
         if (copy.Model is not null)
         {
-            copy.Model.Node.Visible = false;
+            copy.Model.Show(false);
             copy.Model.InUse = false;
             if (!_freeModels.TryGetValue(copy.Model.Key, out Stack<EffectModel>? spare))
             {

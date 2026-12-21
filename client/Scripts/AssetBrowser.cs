@@ -1532,6 +1532,15 @@ public partial class AssetBrowser : Control
             _terrainView.CheckRate = rate;
         }
 
+        if (GetArgument("--rate-at=")?.Split(',') is [string laterTick, string laterRate]
+            && int.TryParse(laterTick, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rateTick)
+            && double.TryParse(laterRate, NumberStyles.Float, CultureInfo.InvariantCulture, out double later) && later > 0)
+        {
+            // tick,rate: the play rate changes to rate at that tick (late-match checks at normal speed).
+            _terrainView.LaterRateTick = rateTick;
+            _terrainView.LaterCheckRate = later;
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--nation-choice"))
         {
             GD.Print(_terrainView.RunNationChoiceTest());
