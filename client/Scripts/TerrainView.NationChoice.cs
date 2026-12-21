@@ -53,8 +53,8 @@ public partial class TerrainView
         bool advancing = _world.IsAdvancing(_humanPlayer);
         string name = sample.ChoiceName.Length > 0 ? sample.ChoiceName : "Advance to World War I";
         _hudButtons.Add(new HudButton(
-            place, sample.ChoiceIcon ?? sample.Icon, name, $"{name} ({CostText(sample.Cost)}): click to choose the nation you join",
-            !advancing && CanAfford(_humanPlayer, sample.Cost), advancing ? 1 : 0,
+            place, sample.ChoiceIcon ?? sample.Icon, name, $"{name} ({CostText(PriceNow(_humanPlayer, sample))}): click to choose the nation you join",
+            !advancing && CanAfford(_humanPlayer, PriceNow(_humanPlayer, sample)), advancing ? 1 : 0,
             running > 0 && _researchAt.TryGetValue(_world.GetTypeId(building), out List<Research>? offered) && offered.Exists(item => item.Id == running && item.Becomes is not null)
                 ? _world.GetTrainProgressPermille(building) / 1000f
                 : -1f)
@@ -113,8 +113,8 @@ public partial class TerrainView
                 ExpandIcon = true,
                 CustomMinimumSize = new Vector2(150f, 120f),
                 ClipText = true,
-                Disabled = !CanAfford(_humanPlayer, choice.Cost),
-                TooltipText = $"{choice.Name} ({CostText(choice.Cost)})",
+                Disabled = !CanAfford(_humanPlayer, PriceNow(_humanPlayer, choice)),
+                TooltipText = $"{choice.Name} ({CostText(PriceNow(_humanPlayer, choice))})",
             };
             if (choice.Icon is not null && _textureLoader?.Invoke(choice.Icon) is { } picture)
             {

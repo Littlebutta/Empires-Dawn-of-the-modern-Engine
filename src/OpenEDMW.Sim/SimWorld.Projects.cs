@@ -828,11 +828,27 @@ public sealed partial class SimWorld
         return (dx * dx) + (dy * dy) > Fix64.One;
     }
 
+    /// <summary>
+    /// What a research or age advance costs the player now (wood, stone, food, gold), as the
+    /// sim will charge it: age advances by the variant's factors, half while Natural Philosophy
+    /// holds; all zero for an unknown research.
+    /// </summary>
+    public (int Wood, int Stone, int Food, int Gold) GetResearchPrice(int player, int researchId)
+    {
+        if (!_researches.TryGetValue(researchId, out ResearchType? research))
+        {
+            return default;
+        }
+
+        UnitType price = ResearchPrice(player, research);
+        return (price.Wood, price.Stone, price.Food, price.Gold);
+    }
+
     /// <summary>What a research costs the player: half while Natural Philosophy holds for this epoch.</summary>
     private UnitType ResearchPrice(int player, ResearchType research)
     {
         bool half = _halfPriceEpoch.TryGetValue(player, out int epoch) && epoch == GetEpoch(player);
-        int variant = research.Effect is null ? VariantAdvancePercent : 100;
+        int variant = research.Effect is null ? VariantAdvancePercent(player) : 100;
         int Cut(int amount) => (half ? amount / 2 : amount) * variant / 100;
         return new UnitType(0, default, Fix64.Zero, 0, 0, 0, Cut(research.Wood), Cut(research.Stone), Cut(research.Food), Cut(research.Gold), 0);
     }

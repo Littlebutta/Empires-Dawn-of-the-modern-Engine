@@ -414,7 +414,7 @@ public partial class TerrainView
                 if (open.Count > 0)
                 {
                     Research pick = open[player % open.Count];
-                    if (CanPay(player, pick.Cost))
+                    if (CanPay(player, PriceNow(player, pick)))
                     {
                         Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, pick.Id));
                         advancing = true;
@@ -1218,11 +1218,26 @@ public partial class TerrainView
             Research? advance = researches.Find(item => item.FromEpoch == _world.GetEpoch(player) && item.Effect is null);
             if (advance is not null)
             {
-                return advance.Cost with { Milliseconds = 0 };
+                return PriceNow(player, advance) with { Milliseconds = 0 };
             }
         }
 
         return default;
+    }
+
+    /// <summary>
+    /// What a research or age advance costs the player now, as the sim will charge it (an age
+    /// advance at the variant's share of the table price, half price under Natural Philosophy).
+    /// </summary>
+    private TrainCost PriceNow(int player, Research research)
+    {
+        if (_world is null)
+        {
+            return research.Cost;
+        }
+
+        (int wood, int stone, int food, int gold) = _world.GetResearchPrice(player, research.Id);
+        return new TrainCost(wood, stone, food, gold, research.Cost.Milliseconds);
     }
 
     private static TrainCost Add(TrainCost a, TrainCost b) =>

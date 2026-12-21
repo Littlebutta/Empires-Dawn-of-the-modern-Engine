@@ -1266,9 +1266,10 @@ public partial class TerrainView
                 }
 
                 bool running = _world.IsResearching(_humanPlayer, research.Id);
+                TrainCost price = PriceNow(_humanPlayer, research);
                 _hudButtons.Add(new HudButton(
-                    place, research.Icon, research.Name, $"{research.Name} ({CostText(research.Cost)})",
-                    (research.Effect is null ? !_world.IsAdvancing(_humanPlayer) : !running) && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
+                    place, research.Icon, research.Name, $"{research.Name} ({CostText(price)})",
+                    (research.Effect is null ? !_world.IsAdvancing(_humanPlayer) : !running) && CanAfford(_humanPlayer, price), running ? 1 : 0,
                     _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
                 {
                     Help = research.Help,

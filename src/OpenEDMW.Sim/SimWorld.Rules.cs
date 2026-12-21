@@ -110,6 +110,9 @@ public sealed partial class SimWorld
                 ExploreMap(player);
             }
 
+            // Advances are priced by how many ages a player has gone up since now.
+            _startEpoch[player] = GetEpoch(player);
+
             if (rules.Deathmatch)
             {
                 for (int kind = 0; kind < ResourceKindCount; kind++)
@@ -485,8 +488,25 @@ public sealed partial class SimWorld
     /// <summary>How many gatherers were at work on a site when this tick began.</summary>
     public int GetGatherersAt(int nodeId) => nodeId >= 0 && nodeId < _siteCounts.Length ? _siteCounts[nodeId] : 0;
 
-    /// <summary>Price of an age advance in the variant, in percent: dearer in Empire Builder, cheaper in Action (by a quarter, my guess).</summary>
-    private int VariantAdvancePercent => Rules.Variant == GameVariant.Action ? 75 : 100;
+    // The game's age advance price (EETechTreeEpoch, exe 0x66f352): the table price times the
+    // variant's factors from dbgamevariant, chosen by how many ages the player has advanced
+    // since the match began: the first by rec192 x rec224, the second by rec192 x rec228, every
+    // later one by rec192. Empire Builder ("Standard"): 1.6, 0.5, 1.0; Action ("Tournament"):
+    // 1.2, 0.5, 0.625. Devin confirmed the first: Korea's 1300 food and gold is 1040 in the
+    // original.
+    private static readonly int[] EmpireBuilderAdvancePercent = { 80, 160, 160 };
+    private static readonly int[] ActionAdvancePercent = { 60, 75, 120 };
+
+    /// <summary>The epoch each player stood in when the match began (set by <see cref="ApplyRules"/>).</summary>
+    private readonly SortedDictionary<int, int> _startEpoch = new();
+
+    /// <summary>Price of the player's next age advance in the variant, in percent of the table price.</summary>
+    private int VariantAdvancePercent(int player)
+    {
+        int[] steps = Rules.Variant == GameVariant.Action ? ActionAdvancePercent : EmpireBuilderAdvancePercent;
+        int advanced = Math.Max(0, GetEpoch(player) - _startEpoch.GetValueOrDefault(player, GetEpoch(player)));
+        return steps[Math.Min(advanced, steps.Length - 1)];
+    }
 
     private void MixRuleState(Action<long> mix)
     {
@@ -494,6 +514,12 @@ public sealed partial class SimWorld
         mix((long)Rules.Variant);
         mix(Rules.EndEpoch);
         mix(Rules.DayCycleMinutes);
+        foreach ((int player, int epoch) in _startEpoch)
+        {
+            mix(player);
+            mix(epoch);
+        }
+
         mix(_noHousesNeeded.Count);
         foreach (int player in _noHousesNeeded)
         {
