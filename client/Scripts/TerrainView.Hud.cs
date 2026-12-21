@@ -415,15 +415,28 @@ public partial class TerrainView : IHudSource
             ReadOnlySpan<byte> map = _humanPlayer > 0 && ShowFog ? _world.GetFogMap(_humanPlayer) : ReadOnlySpan<byte>.Empty;
             // Redrawn when the fog changes, and at least every few seconds for used-up resources.
             int version = _world.FogVersion + (_world.Tick / 100 * 100000);
-            if (_hudFogPicture is not null && _hudFogVersion == version)
+            // The fog moves with every step of every unit: redrawn at most four times a second
+            // (rebuilt and sent to the graphics card every frame, it took 15% of a busy frame).
+            ulong now = Time.GetTicksMsec();
+            if (_hudFogPicture is not null && (_hudFogVersion == version || now - _hudFogDrawnAt < HudFogEveryMs))
             {
                 return _hudFogPicture;
             }
 
             _hudFogVersion = version;
+            _hudFogDrawnAt = now;
             int side = Math.Max(1, _terrain.GridSize - 1);
             int width = _world.Grid.Width;
-            var pixels = new byte[side * side * 4];
+            if (_hudFogPixels is null || _hudFogPixels.Length != side * side * 4)
+            {
+                _hudFogPixels = new byte[side * side * 4];
+            }
+            else
+            {
+                Array.Clear(_hudFogPixels);
+            }
+
+            byte[] pixels = _hudFogPixels;
 
             static byte FogAt(ReadOnlySpan<byte> map, int width, int column, int row)
             {
@@ -503,20 +516,34 @@ public partial class TerrainView : IHudSource
                 }
             }
 
-            Image image = Image.CreateFromData(side, side, false, Image.Format.Rgba8, pixels);
-            if (_hudFogPicture is null || _hudFogPicture.GetWidth() != side)
+            if (_hudFogImage is null || _hudFogImage.GetWidth() != side)
             {
-                _hudFogPicture = ImageTexture.CreateFromImage(image);
+                _hudFogImage = Image.CreateFromData(side, side, false, Image.Format.Rgba8, pixels);
             }
             else
             {
-                _hudFogPicture.Update(image);
+                _hudFogImage.SetData(side, side, false, Image.Format.Rgba8, pixels);
+            }
+
+            if (_hudFogPicture is null || _hudFogPicture.GetWidth() != side)
+            {
+                _hudFogPicture = ImageTexture.CreateFromImage(_hudFogImage);
+            }
+            else
+            {
+                _hudFogPicture.Update(_hudFogImage);
             }
 
             return _hudFogPicture;
         }
     }
 
+    /// <summary>Least time between two redraws of the small map's fog, in milliseconds of real time.</summary>
+    private const ulong HudFogEveryMs = 250;
+
+    private ulong _hudFogDrawnAt;
+    private byte[]? _hudFogPixels;
+    private Image? _hudFogImage;
     private ImageTexture? _hudFogPicture;
     private int _hudFogVersion = -1;
 
