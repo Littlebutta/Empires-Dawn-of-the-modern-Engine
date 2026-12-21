@@ -19,6 +19,9 @@ public partial class TerrainView
     /// <summary>Enemy soldiers a computer player must have seen before it trains against them.</summary>
     private const int CounterLeastSeen = 3;
 
+    /// <summary>The lowest difficulty whose computer players train against what they have seen (the two easiest do not, which is kinder to a beginner).</summary>
+    private const int CounterLeastDifficulty = 2;
+
     /// <summary>Longest a soldier is counted on to stand, in seconds (against an army that cannot hurt it at all).</summary>
     private const double CounterLongestStand = 600.0;
 
@@ -78,7 +81,8 @@ public partial class TerrainView
     /// </summary>
     private Production? CounterSoldier(int player, List<Production> makes, TrainCost keep)
     {
-        if (_world is null || !_enemiesSeen.TryGetValue(player, out Dictionary<int, (int Type, int Tick)>? seen) || seen.Count < CounterLeastSeen)
+        if (_world is null || ComputerDifficulty < CounterLeastDifficulty
+            || !_enemiesSeen.TryGetValue(player, out Dictionary<int, (int Type, int Tick)>? seen) || seen.Count < CounterLeastSeen)
         {
             return null;
         }
