@@ -22,7 +22,10 @@ public sealed class NavGrid
     private readonly int[]? _speed;
     private int[] _region;
     private readonly Stack<int> _labelStack = new();
-    private readonly PriorityQueue<int, (int Estimate, int Order)> _open = new();
+    // FindPath's open list. Each entry's priority is its estimate in the high 32 bits and its
+    // order number in the low ones: one long compares exactly as the pair (estimate, order) did,
+    // and a lot faster.
+    private readonly PriorityQueue<int, long> _open = new();
 
     // Gates: a gate cell is closed in _walkable like any building, and opens only for the
     // players whose bit is in the pass mask a search is given. -1 where there is no gate.
@@ -453,19 +456,30 @@ public sealed class NavGrid
             _search = 0;
         }
 
-        _search++;
+        int search = ++_search;
+        int width = Width;
+        int height = Height;
+        bool wraps = Wraps;
+        bool[] walkable = _walkable;
+        int[]? speed = _speed;
+        // Gates open only for searches that pass some player's gates.
+        int[]? gateOwner = passMask != 0 ? _gateOwner : null;
         int[] cost = _cost;
         int[] cameFrom = _cameFrom;
+        int[] stamp = _stamp;
         bool[] closed = _closed;
         // Kept from search to search (each one made a new queue): every entry's order number makes
         // its priority unique, so a reused queue gives cells back in exactly the same order.
-        PriorityQueue<int, (int Estimate, int Order)> open = _open;
+        // The cells are visited in the same order as by the plain search this replaced (same
+        // neighbours, costs, estimates and ties), so the paths are the same to the cell.
+        PriorityQueue<int, long> open = _open;
         open.Clear();
-        int order = 0;
-        Touch(start);
+        uint order = 0;
+        stamp[start] = search;
+        closed[start] = false;
         cost[start] = 0;
         cameFrom[start] = -1;
-        open.Enqueue(start, (Heuristic(startX, startY, goalX, goalY), order++));
+        open.Enqueue(start, ((long)Heuristic(startX, startY, goalX, goalY) << 32) | order++);
 
         while (open.TryDequeue(out int current, out _))
         {
@@ -479,7 +493,7 @@ public sealed class NavGrid
                 var path = new List<(int, int)>();
                 for (int cell = goal; cell != start; cell = cameFrom[cell])
                 {
-                    path.Add((cell % Width, cell / Width));
+                    path.Add((cell % width, cell / width));
                 }
 
                 path.Reverse();
@@ -487,50 +501,73 @@ public sealed class NavGrid
             }
 
             closed[current] = true;
-            int cx = current % Width;
-            int cy = current / Width;
-            foreach ((int dx, int dy) in Neighbours)
+            int cx = current % width;
+            int cy = current / width;
+            int costHere = cost[current];
+            for (int n = 0; n < Neighbours.Length; n++)
             {
-                int nx = WrapX(cx + dx);
-                int ny = WrapY(cy + dy);
-                if (!CanEnter(nx, ny, passMask))
+                (int dx, int dy) = Neighbours[n];
+                int nx = cx + dx;
+                int ny = cy + dy;
+                if (wraps)
+                {
+                    nx = nx < 0 ? nx + width : nx >= width ? nx - width : nx;
+                    ny = ny < 0 ? ny + height : ny >= height ? ny - height : ny;
+                }
+                else if ((uint)nx >= (uint)width || (uint)ny >= (uint)height)
+                {
+                    continue;
+                }
+
+                int next = (ny * width) + nx;
+                if (!walkable[next] && (gateOwner is null || !Passes(gateOwner[next], passMask)))
                 {
                     continue;
                 }
 
                 bool diagonal = dx != 0 && dy != 0;
-                if (diagonal && (!CanEnter(cx + dx, cy, passMask) || !CanEnter(cx, cy + dy, passMask)))
+                if (diagonal)
+                {
+                    // Never across a blocked corner.
+                    int side = (cy * width) + nx;
+                    int other = (ny * width) + cx;
+                    if ((!walkable[side] && (gateOwner is null || !Passes(gateOwner[side], passMask)))
+                        || (!walkable[other] && (gateOwner is null || !Passes(gateOwner[other], passMask))))
+                    {
+                        continue;
+                    }
+                }
+
+                if (stamp[next] != search)
+                {
+                    stamp[next] = search;
+                    cost[next] = int.MaxValue;
+                    closed[next] = false;
+                }
+                else if (closed[next])
                 {
                     continue;
                 }
 
-                int next = (ny * Width) + nx;
-                Touch(next);
-                int stepCost = (diagonal ? DiagonalCost : StraightCost) * FullSpeed / GetSpeedPermille(nx, ny);
-                int newCost = cost[current] + stepCost;
-                if (closed[next] || newCost >= cost[next])
+                int stepCost = (diagonal ? DiagonalCost : StraightCost) * FullSpeed / (speed is null ? FullSpeed : speed[next]);
+                int newCost = costHere + stepCost;
+                if (newCost >= cost[next])
                 {
                     continue;
                 }
 
                 cost[next] = newCost;
                 cameFrom[next] = current;
-                open.Enqueue(next, (newCost + Heuristic(nx, ny, goalX, goalY), order++));
+                int estimate = newCost + (wraps ? Heuristic(nx, ny, goalX, goalY) : Octile(Math.Abs(nx - goalX), Math.Abs(ny - goalY)));
+                open.Enqueue(next, ((long)estimate << 32) | order++);
             }
         }
 
         return null;
     }
 
-    private void Touch(int cell)
-    {
-        if (_stamp[cell] != _search)
-        {
-            _stamp[cell] = _search;
-            _cost[cell] = int.MaxValue;
-            _closed[cell] = false;
-        }
-    }
+    /// <summary>True when a gate of <paramref name="owner"/> (-1: no gate) opens for the players in <paramref name="passMask"/>.</summary>
+    private static bool Passes(int owner, int passMask) => owner >= 0 && ((passMask >> owner) & 1) != 0;
 
     /// <summary>
     /// Numbers the connected pieces of walkable ground. Sideways steps are enough: a diagonal
@@ -632,10 +669,8 @@ public sealed class NavGrid
         }
     }
 
-    private int Heuristic(int x, int y, int goalX, int goalY)
-    {
-        int dx = Math.Abs(StepX(goalX, x));
-        int dy = Math.Abs(StepY(goalY, y));
-        return (StraightCost * Math.Max(dx, dy)) + ((DiagonalCost - StraightCost) * Math.Min(dx, dy));
-    }
+    private int Heuristic(int x, int y, int goalX, int goalY) => Octile(Math.Abs(StepX(goalX, x)), Math.Abs(StepY(goalY, y)));
+
+    /// <summary>The cost of the shortest way over open level ground across dx columns and dy rows.</summary>
+    private static int Octile(int dx, int dy) => (StraightCost * Math.Max(dx, dy)) + ((DiagonalCost - StraightCost) * Math.Min(dx, dy));
 }
