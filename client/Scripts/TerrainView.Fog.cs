@@ -306,7 +306,8 @@ vec3 fog_haze(vec2 fog, vec3 world) {
             unit.FogHidden = hidden;
             foreach (MeshInstance3D node in unit.Nodes)
             {
-                node.Visible = !hidden;
+                // (A unit out of the camera's view stays hidden until it comes into view.)
+                node.Visible = !hidden && !unit.OutOfView;
             }
 
             if (unit.Building)

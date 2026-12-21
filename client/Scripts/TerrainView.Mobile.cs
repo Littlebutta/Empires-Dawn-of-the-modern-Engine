@@ -170,6 +170,7 @@ public partial class TerrainView
         }
 
         unit.Nodes.Clear();
+        unit.NodeInstances.Clear();
         unit.ShownKey = -1;
         unit.ShownFrame = -1;
         unit.ShownBlend = 0f;

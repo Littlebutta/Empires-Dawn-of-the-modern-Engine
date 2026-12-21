@@ -2470,6 +2470,7 @@ public partial class TerrainView
             }
 
             old.Nodes.Clear();
+            old.NodeInstances.Clear();
             bool nowBuilding = old.Building;
             if (old.Building && _resolveScenery?.Invoke(typeId) is { } newModel && newModel.Speed > 0.01f && float.IsFinite(newModel.Speed) && newModel.FamilyId != BuildingFamily)
             {

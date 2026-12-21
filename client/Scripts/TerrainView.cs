@@ -616,6 +616,7 @@ void fragment() {
         _placedGroups.Clear();
         _objectMaterials.Clear();
         _blendVariants.Clear();
+        _meshDraws.Clear();
         foreach (Node child in _scenery.GetChildren())
         {
             _scenery.RemoveChild(child);

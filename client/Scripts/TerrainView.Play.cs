@@ -162,6 +162,9 @@ public partial class TerrainView
         /// <summary>One node per model part, used while the play test runs so each unit can animate on its own.</summary>
         public List<MeshInstance3D> Nodes { get; } = new();
 
+        /// <summary>The rendering server's instance of each of <see cref="Nodes"/>, which the poses are set on.</summary>
+        public List<Rid> NodeInstances { get; } = new();
+
         public int ShownFrame { get; set; } = -1;
 
         /// <summary>The keyframe pair on show; see <see cref="FrameMeshes"/>.</summary>
@@ -191,6 +194,12 @@ public partial class TerrainView
 
         /// <summary>True while the fog of war hides the unit from the human player.</summary>
         public bool FogHidden { get; set; }
+
+        /// <summary>
+        /// True while the unit is out of the camera's view: its model is hidden and neither posed
+        /// nor moved until it comes into view again.
+        /// </summary>
+        public bool OutOfView { get; set; }
 
         /// <summary>Ticks the unit has stood on the same spot (for checks of idle workers).</summary>
         public int StillTicks { get; set; }
@@ -1664,9 +1673,21 @@ public partial class TerrainView
                 unit.Nodes.Add(node);
             }
 
-            for (int i = 0; i < unit.Nodes.Count; i++)
+            if (unit.NodeInstances.Count != unit.Nodes.Count)
             {
-                unit.Nodes[i].Mesh = i < unit.ShownParts.Count ? unit.ShownParts[i].Mesh : null;
+                unit.NodeInstances.Clear();
+                foreach (MeshInstance3D node in unit.Nodes)
+                {
+                    unit.NodeInstances.Add(node.GetInstance());
+                }
+            }
+
+            // Straight to the rendering server: through the node, each change of mesh also
+            // rewired its signals and lists, which took twice as long (a unit changes its mesh
+            // at every keyframe). The node's own mesh stays unset.
+            for (int i = 0; i < unit.NodeInstances.Count; i++)
+            {
+                RenderingServer.InstanceSetBase(unit.NodeInstances[i], i < unit.ShownParts.Count ? DrawOf(unit.ShownParts[i].Mesh).Mesh : default);
             }
         }
 
@@ -1679,17 +1700,86 @@ public partial class TerrainView
         {
             unit.ShownBlend = amount;
             unit.ShownStepKey = key;
-            for (int i = 0; i < unit.Nodes.Count && i < unit.ShownParts.Count; i++)
+            for (int i = 0; i < unit.NodeInstances.Count && i < unit.ShownParts.Count; i++)
             {
-                MeshInstance3D node = unit.Nodes[i];
-                ArrayMesh mesh = unit.ShownParts[i].Mesh;
-                for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
+                Rid instance = unit.NodeInstances[i];
+                Rid[] row = DrawOf(unit.ShownParts[i].Mesh).Row(this, step, steps);
+                for (int surface = 0; surface < row.Length; surface++)
                 {
-                    Material? material = mesh.SurfaceGetMaterial(surface);
-                    node.SetSurfaceOverrideMaterial(surface, material is null || step == 0 ? null : BlendVariant(material, step, steps));
+                    RenderingServer.InstanceSetSurfaceOverrideMaterial(instance, surface, row[surface]);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// What the rendering server needs to show a keyframe mesh: its id, and the materials its
+    /// surfaces show at each blend step, filled in as needed (asking the engine for the surfaces
+    /// and their materials every frame cost as much as setting them).
+    /// </summary>
+    private sealed class MeshDraw
+    {
+        public MeshDraw(ArrayMesh mesh)
+        {
+            Mesh = mesh.GetRid();
+            Plain = new Material?[mesh.GetSurfaceCount()];
+            for (int surface = 0; surface < Plain.Length; surface++)
+            {
+                Plain[surface] = mesh.SurfaceGetMaterial(surface);
+            }
+        }
+
+        public Rid Mesh { get; }
+
+        /// <summary>Each surface's own material.</summary>
+        public Material?[] Plain { get; }
+
+        /// <summary>For each blend step, each surface's material (an empty id: the surface's own); null until first needed.</summary>
+        private Rid[]?[] _rows = Array.Empty<Rid[]?>();
+
+        /// <summary>The blend copies the rows use, held so that their ids stay good.</summary>
+        private readonly List<Material> _held = new();
+
+        public Rid[] Row(TerrainView view, int step, int steps)
+        {
+            if (_rows.Length != steps + 1)
+            {
+                // (The HD look blends in more steps.)
+                _rows = new Rid[]?[steps + 1];
+            }
+
+            Rid[]? row = _rows[step];
+            if (row is null)
+            {
+                row = new Rid[Plain.Length];
+                for (int surface = 0; surface < Plain.Length; surface++)
+                {
+                    if (Plain[surface] is { } material && step > 0)
+                    {
+                        Material variant = view.BlendVariant(material, step, steps);
+                        _held.Add(variant);
+                        row[surface] = variant.GetRid();
+                    }
+                }
+
+                _rows[step] = row;
+            }
+
+            return row;
+        }
+    }
+
+    private readonly Dictionary<ArrayMesh, MeshDraw> _meshDraws = new();
+
+    private MeshDraw DrawOf(ArrayMesh mesh)
+    {
+        if (!_meshDraws.TryGetValue(mesh, out MeshDraw? draw))
+        {
+            draw = new MeshDraw(mesh);
+            _meshDraws[mesh] = draw;
+        }
+
+        return draw;
     }
 
     /// <summary>Shows the pose of a looping animation at a time, blended between its keyframes.</summary>
@@ -1744,6 +1834,7 @@ public partial class TerrainView
             return;
         }
 
+        UpdateViewPlanes();
         for (int id = 0; id < _playUnits.Count; id++)
         {
             PlayUnit unit = _playUnits[id];
@@ -1774,6 +1865,12 @@ public partial class TerrainView
 
             if (!_world.IsAlive(id))
             {
+                if (unit.OutOfView)
+                {
+                    // Its fall and body are drawn wherever it died.
+                    ShowOutOfView(unit, false);
+                }
+
                 StopMoveSound(unit);
                 DrawDying(unit, id, delta);
                 continue;
@@ -1792,6 +1889,27 @@ public partial class TerrainView
             if (!moving && !fighting && !unit.WasMoving && !aircraft)
             {
                 continue;
+            }
+
+            if (!aircraft && !InCameraView(NearCamera(ToWorld(unit.Current.X, unit.Current.Y, unit.ShownHeight)), ViewMargin))
+            {
+                // Out of the view: heard as before, but its pose and place wait until it is in
+                // view again (posing every walking unit of a big map was most of the drawing).
+                if (!unit.OutOfView)
+                {
+                    // Hidden, so that the model left where the unit went out of view is not
+                    // seen there when the camera comes by after the unit has gone on.
+                    ShowOutOfView(unit, true);
+                }
+
+                KeepSoundsOutOfView(unit, id, moving, fighting, hammering, delta);
+                continue;
+            }
+
+            if (unit.OutOfView)
+            {
+                // Shown again, posed and put in place below before the frame is drawn.
+                ShowOutOfView(unit, false);
             }
 
             unit.WasMoving = moving || fighting;
@@ -2286,6 +2404,88 @@ public partial class TerrainView
         unit.Pitch = -0.7f * share;
         unit.Bank += 0.06f;
         PlaceUnit(unit, spot.X, spot.Y, height, unit.Yaw);
+    }
+
+    /// <summary>The camera's view as planes facing out, worked out once a frame for <see cref="InCameraView"/>.</summary>
+    private readonly Plane[] _viewPlanes = new Plane[6];
+
+    private int _viewPlaneCount;
+
+    /// <summary>
+    /// How far outside the view (in tiles) units are still posed: a unit's model and shadow
+    /// reach a little past its spot, and the camera may move on before the frame is drawn.
+    /// </summary>
+    private const float ViewMargin = 4f * GridSpacing;
+
+    private void UpdateViewPlanes()
+    {
+        _viewPlaneCount = 0;
+        if (!_camera.IsInsideTree())
+        {
+            return;
+        }
+
+        Godot.Collections.Array<Plane> planes = _camera.GetFrustum();
+        _viewPlaneCount = Math.Min(planes.Count, _viewPlanes.Length);
+        for (int i = 0; i < _viewPlaneCount; i++)
+        {
+            _viewPlanes[i] = planes[i];
+        }
+    }
+
+    /// <summary>True when a place is inside the camera's view or within <paramref name="margin"/> of it.</summary>
+    private bool InCameraView(Vector3 at, float margin)
+    {
+        for (int i = 0; i < _viewPlaneCount; i++)
+        {
+            if (_viewPlanes[i].DistanceTo(at) > margin)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Hides a unit's model as it goes out of the camera's view, or shows it again (unless the fog hides it).</summary>
+    private static void ShowOutOfView(PlayUnit unit, bool outOfView)
+    {
+        unit.OutOfView = outOfView;
+        foreach (MeshInstance3D node in unit.Nodes)
+        {
+            node.Visible = !outOfView && !unit.FogHidden;
+        }
+    }
+
+    /// <summary>
+    /// The sounds of a unit out of view, as <see cref="DrawUnits"/> plays them for one in view:
+    /// moving, working (to the beat of its work, whose time still runs) and fighting.
+    /// </summary>
+    private void KeepSoundsOutOfView(PlayUnit unit, int id, bool moving, bool fighting, bool hammering, double delta)
+    {
+        // Posed and put where it stands as soon as it is in view again.
+        unit.WasMoving = true;
+        if (moving)
+        {
+            PlayMoveSound(unit);
+            return;
+        }
+
+        StopMoveSound(unit);
+        SceneryModel model = unit.Group.Model;
+        if (hammering || _world!.IsHarvesting(id))
+        {
+            AnimationRange action = hammering ? model.Hammer : WorkAnimation(model, _world!.GetGatherNode(id));
+            if (IsUsable(action, model))
+            {
+                unit.AnimationTime += delta;
+                PlayWorkSound(unit, id, action);
+            }
+        }
+        else if (fighting && _world.GetTarget(id) >= 0)
+        {
+            PlayAttackSound(unit, id);
+        }
     }
 
     private void PlaceUnit(PlayUnit unit, float column, float row, float height, float yaw)
