@@ -135,6 +135,48 @@ public partial class TerrainView
 
     private Nation? _humanNation;
 
+    /// <summary>The nation each nation-changing advance joins, by research id.</summary>
+    private readonly Dictionary<int, Nation> _advanceNations = new();
+
+    /// <summary>The nation-changing advance last seen for each player (see <see cref="WatchNations"/>).</summary>
+    private readonly Dictionary<int, int> _nationAdvanceSeen = new();
+
+    /// <summary>
+    /// Keeps <see cref="PlayerNations"/> up to date after an advance in the match made a player a
+    /// new nation (Korea joining France at World War I), for the diplomacy list, the herald and
+    /// the computer players' choices.
+    /// </summary>
+    private void WatchNations()
+    {
+        if (_world is null || PlayerNations is null || _advanceNations.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<int, Nation>? changed = null;
+        foreach ((int player, Nation old) in PlayerNations)
+        {
+            int advance = _world.GetNationAdvance(player);
+            if (advance < 0 || (_nationAdvanceSeen.TryGetValue(player, out int seen) && seen == advance))
+            {
+                continue;
+            }
+
+            _nationAdvanceSeen[player] = advance;
+            if (_advanceNations.TryGetValue(advance, out Nation? joined) && joined != old)
+            {
+                changed ??= new Dictionary<int, Nation>(PlayerNations);
+                changed[player] = joined;
+                GD.Print($"Player {player} is now {joined.Name} (was {old.Name}).");
+            }
+        }
+
+        if (changed is not null)
+        {
+            PlayerNations = changed;
+        }
+    }
+
     /// <summary>The wave file of a nation's epoch-up announcement (the game's "Q Epoch Up (...)" sounds).</summary>
     private static string AdvancedAnnouncement(Nation? nation) => HeraldPrefix(nation) + "_civadvanced.wav";
 
@@ -399,6 +441,8 @@ public partial class TerrainView
         _siteWeaponOf.Clear();
         _wonderTypes.Clear();
         _missileBaseTypes.Clear();
+        _advanceNations.Clear();
+        _nationAdvanceSeen.Clear();
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
@@ -534,8 +578,11 @@ public partial class TerrainView
                     }
                     if (research.Becomes is { } nation)
                     {
-                        // Joining a new nation trades the old nation's powers for the new one's.
+                        // Joining a new nation trades the old nation's powers for the new one's,
+                        // and its rule on houses.
                         world.DefineAdvancePowers(research.Id, nation.Powers);
+                        world.DefineAdvanceHousing(research.Id, NeedsNoHouses(nation));
+                        _advanceNations[research.Id] = nation;
                     }
 
                     if (research.NewTownCenter >= 0)

@@ -43,11 +43,32 @@ public sealed partial class SimWorld
 
     private readonly SortedDictionary<int, CivPowers> _advancePowers = new();
 
+    /// <summary>
+    /// Whether the nation an advance joins needs no houses (France and Germany): England becoming
+    /// Germany, or Korea becoming France, then has room up to the limit; its old houses, turned
+    /// into the new nation's, give none.
+    /// </summary>
+    public void DefineAdvanceHousing(int researchId, bool noHouses) => _advanceNoHouses[researchId] = noHouses;
+
+    private readonly SortedDictionary<int, bool> _advanceNoHouses = new();
+
+    /// <summary>The last advance that made each player a new nation.</summary>
+    private readonly SortedDictionary<int, int> _joinedBy = new();
+
+    /// <summary>The last advance that made a player a new nation, or -1 while it is still its starting nation.</summary>
+    public int GetNationAdvance(int player) => _joinedBy.TryGetValue(player, out int researchId) ? researchId : -1;
+
     private void TakeAdvancePowers(int player, int researchId)
     {
         if (_advancePowers.TryGetValue(researchId, out CivPowers powers))
         {
             SetCivPowers(player, powers);
+            _joinedBy[player] = researchId;
+        }
+
+        if (_advanceNoHouses.TryGetValue(researchId, out bool noHouses))
+        {
+            SetNoHousesNeeded(player, noHouses);
         }
     }
 

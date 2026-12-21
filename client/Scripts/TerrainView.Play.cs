@@ -489,6 +489,7 @@ public partial class TerrainView
             ProfileEnd("UpdateConstruction");
             ProfileStart();
             WatchEpoch();
+            WatchNations();
             ProfileEnd("WatchEpoch");
             ProfileStart();
             DecodeAheadForMakers();

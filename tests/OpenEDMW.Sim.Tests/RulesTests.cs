@@ -74,6 +74,33 @@ public class RulesTests
     }
 
     [Fact]
+    public void Joining_a_nation_without_houses_gives_room_up_to_the_limit()
+    {
+        const int ToFrance = 4300;
+        const int ToEngland = 4301;
+        SimWorld world = World(out int hall);
+        world.ApplyRules(new MatchRules(PopulationLimit: 25), 2);
+        world.DefineResearch(new ResearchType(ToFrance, new[] { Hall }, 8, 9, 0, 0, 0, 0, 10));
+        world.DefineResearch(new ResearchType(ToEngland, new[] { Hall }, 9, 10, 0, 0, 0, 0, 10));
+        world.DefineAdvancePowers(ToFrance, CivPowers.None);
+        world.DefineAdvanceHousing(ToFrance, true);
+        world.DefineAdvancePowers(ToEngland, CivPowers.None);
+        world.DefineAdvanceHousing(ToEngland, false);
+        Assert.Equal(world.BasePopulationCapacity + 10, world.GetPopulationCapacity(1));
+        Assert.Equal(-1, world.GetNationAdvance(1));
+
+        world.GrantAdvance(1, ToFrance);
+        Assert.Equal(25, world.GetPopulationCapacity(1));
+        Assert.Equal(ToFrance, world.GetNationAdvance(1));
+        Train(world, hall, 26);
+        Assert.Equal(25, world.GetPopulation(1));
+
+        world.GrantAdvance(1, ToEngland);
+        Assert.Equal(Math.Min(25, world.BasePopulationCapacity + 10), world.GetPopulationCapacity(1));
+        Assert.Equal(ToEngland, world.GetNationAdvance(1));
+    }
+
+    [Fact]
     public void Deathmatch_reveal_teams_and_the_last_epoch_come_from_the_rules()
     {
         SimWorld world = World(out _);
