@@ -1206,6 +1206,7 @@ public partial class TerrainView
         _researchAt.Clear();
         ResetWalls();
         ResetRoads();
+        ResetDecodeAhead();
         ClearHerds();
     }
 

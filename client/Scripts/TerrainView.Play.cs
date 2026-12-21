@@ -490,6 +490,9 @@ public partial class TerrainView
             ProfileStart();
             WatchEpoch();
             ProfileEnd("WatchEpoch");
+            ProfileStart();
+            DecodeAheadForMakers();
+            ProfileEnd("DecodeAhead");
             WatchAttacks();
             PrintEconomyReport();
         }

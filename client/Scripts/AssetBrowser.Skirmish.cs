@@ -816,6 +816,7 @@ public partial class AssetBrowser
         _terrainView.TrainCostLookup = FindTrainCost;
         _terrainView.ObjectIdLookup = name => FindObject(name);
         _terrainView.ExactObjectLookup = FindExactObject;
+        _terrainView.DecodeAheadLookup = DecodeAhead;
         _terrainView.PropLookup = ResolveProp;
         _terrainView.EffectLookup = ResolveEffect;
         _terrainView.EffectFileLookup = ReadEffectFile;

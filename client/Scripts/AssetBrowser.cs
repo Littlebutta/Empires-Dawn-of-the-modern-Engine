@@ -373,6 +373,7 @@ public partial class AssetBrowser : Control
         _objectsById = null;
         _graphics = null;
         _textureCache.Clear();
+        ForgetDecodedAhead();
         HdTextures.Clear();
         HdModels.Clear();
         _fileSystem?.Dispose();
@@ -989,18 +990,39 @@ public partial class AssetBrowser : Control
             return cached;
         }
 
+        // Unpacked ahead on the worker when the match saw it coming; else here and now.
+        Image? original = _decodedAhead.TryRemove(name, out Image? ready) ? ready : DecodeTexture(_fileSystem, name);
         Texture2D? result = null;
+        if (original is not null)
+        {
+            ImageTexture texture = ImageTexture.CreateFromImage(original);
+            // World textures get an enlarged copy for the HD look (made on this computer from the install).
+            HdTextures.Track(name, texture, original);
+            result = texture;
+        }
+
+        _textureCache[name] = result;
+        return result;
+    }
+
+    /// <summary>
+    /// A texture's picture with its mipmaps, read and unpacked from the install; null when the
+    /// install has none of that name. Touches nothing but its arguments, so the decode-ahead
+    /// worker can call it too.
+    /// </summary>
+    private static Image? DecodeTexture(GameFileSystem fileSystem, string name)
+    {
         bool winter = SnowArt.TryParse(name, out string source, out SnowLook look);
         foreach (string candidate in new[] { $"textures/{source}.sst", $"textures/{source}.tga", $"models/{source}.tga" })
         {
-            if (!_fileSystem.TryGetFile(candidate, out GameFile? file))
+            if (!fileSystem.TryGetFile(candidate, out GameFile? file))
             {
                 continue;
             }
 
             try
             {
-                byte[] data = _fileSystem.ReadAllBytes(file);
+                byte[] data = fileSystem.ReadAllBytes(file);
                 DecodedImage image = candidate.EndsWith(".sst", StringComparison.Ordinal)
                     ? SstTexture.Read(data).Image
                     : TgaDecoder.Decode(data);
@@ -1012,12 +1034,7 @@ public partial class AssetBrowser : Control
                 }
 
                 original.GenerateMipmaps();
-                ImageTexture texture = ImageTexture.CreateFromImage(original);
-                // World textures get an enlarged copy for the HD look (made on this computer from the install).
-                HdTextures.Track(name, texture, original);
-
-                result = texture;
-                break;
+                return original;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
@@ -1025,8 +1042,81 @@ public partial class AssetBrowser : Control
             }
         }
 
-        _textureCache[name] = result;
-        return result;
+        return null;
+    }
+
+    // Decode-ahead: pictures a match will soon want (what its players can make now) are read and
+    // unpacked on a worker thread, so the first building or soldier of a kind does not stop a
+    // frame for it (10-15 ms each, for the archive's unpacking and the picture's decoding).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Image?> _decodedAhead = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _aheadQueue = new();
+    private readonly HashSet<string> _aheadAsked = new(StringComparer.OrdinalIgnoreCase);
+    private int _aheadRunning;
+    private int _aheadGeneration;
+
+    /// <summary>Queues pictures to be unpacked on the worker thread (each name once), and starts it when idle.</summary>
+    private void DecodeAhead(IEnumerable<string> names)
+    {
+        if (_fileSystem is null)
+        {
+            return;
+        }
+
+        foreach (string name in names)
+        {
+            if (!string.IsNullOrWhiteSpace(name) && !_textureCache.ContainsKey(name) && _aheadAsked.Add(name))
+            {
+                _aheadQueue.Enqueue(name);
+            }
+        }
+
+        if (!_aheadQueue.IsEmpty && System.Threading.Interlocked.CompareExchange(ref _aheadRunning, 1, 0) == 0)
+        {
+            GameFileSystem fileSystem = _fileSystem;
+            int generation = _aheadGeneration;
+            System.Threading.Tasks.Task.Run(() => DecodeQueued(fileSystem, generation));
+        }
+    }
+
+    /// <summary>The worker: unpacks queued pictures until the queue is empty.</summary>
+    private void DecodeQueued(GameFileSystem fileSystem, int generation)
+    {
+        while (true)
+        {
+            while (_aheadQueue.TryDequeue(out string? name))
+            {
+                try
+                {
+                    Image? image = DecodeTexture(fileSystem, name);
+                    if (System.Threading.Volatile.Read(ref _aheadGeneration) == generation)
+                    {
+                        // (Not one from an install that has been closed since.)
+                        _decodedAhead[name] = image;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // The install was closed under it, or a picture is broken: the main thread
+                    // will try again itself when it needs it.
+                    GD.PushWarning($"Texture '{name}' could not be unpacked ahead: {ex.Message}");
+                }
+            }
+
+            System.Threading.Interlocked.Exchange(ref _aheadRunning, 0);
+            if (_aheadQueue.IsEmpty || System.Threading.Interlocked.CompareExchange(ref _aheadRunning, 1, 0) != 0)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Forgets pictures unpacked ahead and the names asked for (a new install, or the end of a match).</summary>
+    private void ForgetDecodedAhead()
+    {
+        System.Threading.Interlocked.Increment(ref _aheadGeneration);
+        _aheadQueue.Clear();
+        _aheadAsked.Clear();
+        _decodedAhead.Clear();
     }
 
     private void ShowObjects(byte[] data)
