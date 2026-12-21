@@ -62,6 +62,7 @@ public partial class TerrainView
         if (_world.IsOver && !_toldOver)
         {
             _toldOver = true;
+            GD.Print($"Match over at {ClockText()}: {string.Join(", ", System.Linq.Enumerable.Select(_world.Victors, NameOfPlayer))} won.");
             foreach (int player in _world.Victors)
             {
                 Announced?.Invoke(GameText(31815, "Player '%s' is victorious!").Replace("%s", NameOfPlayer(player), StringComparison.Ordinal));
