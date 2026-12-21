@@ -266,9 +266,12 @@ public partial class TerrainView
 
             citizens++;
             citizenTypes.Add(_world.GetTypeId(id));
-            if (_world.IsStowed(id) || _world.IsSheltering(id))
+            if (_world.IsStowed(id) || _world.IsSheltering(id) || _world.GetBoardingTarget(id) >= 0)
             {
                 // Sheltering in a house from the Town Bell: left there until the bell is answered.
+                // On its way into a new settlement: left to get there (put back to work or to
+                // building on the way, the six a new town needs were called away one by one and
+                // sent again every few seconds, and the town never filled).
                 continue;
             }
 
@@ -742,7 +745,8 @@ public partial class TerrainView
                     constructing = true;
                 }
 
-                if (builders.Count < 2 && !_world.IsStowed(id) && !_world.IsSheltering(id) && (idle is null || idle.Contains(id) || builders.Count == 0))
+                if (builders.Count < 2 && !_world.IsStowed(id) && !_world.IsSheltering(id) && _world.GetBoardingTarget(id) < 0
+                    && (idle is null || idle.Contains(id) || builders.Count == 0))
                 {
                     builders.Add(id);
                 }

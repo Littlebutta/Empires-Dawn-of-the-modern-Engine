@@ -288,7 +288,9 @@ public partial class TerrainView
                 _settlersSent[id] = sent;
             }
 
-            sent.RemoveAll(unit => !_world.IsAlive(unit) || _world.IsStowed(unit) || !_world.IsMoving(unit));
+            // Still counted while on the way in (the sim's boarding order): one given other work, or
+            // inside, is not.
+            sent.RemoveAll(unit => !_world.IsAlive(unit) || _world.IsStowed(unit) || _world.GetBoardingTarget(unit) != id);
             int wanted = SimWorld.SettlementCitizens - _world.GetSettlers(id) - sent.Count;
             Vector2 at = _playUnits[id].Current;
             citizens.RemoveAll(sent.Contains);
@@ -301,7 +303,9 @@ public partial class TerrainView
                     break;
                 }
 
-                if (_world.MayRide(unit, id))
+                // Not one on its way into somewhere else, nor one on other land (it would walk to
+                // the shore facing the settlement and stand there for good).
+                if (_world.GetBoardingTarget(unit) < 0 && _world.MayRide(unit, id) && _world.CanReachSite(unit, _world.GetTypeId(id), _world.GetPosition(id)))
                 {
                     going.Add(unit);
                 }
