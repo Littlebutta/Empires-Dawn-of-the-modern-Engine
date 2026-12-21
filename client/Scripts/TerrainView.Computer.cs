@@ -979,6 +979,14 @@ public partial class TerrainView
             // The first few buildings go up at once; later ones wait while the next age is saved for.
             if (!CanPayKeeping(player, choice.Cost, entry <= 3 ? default : reserve))
             {
+                if (name == MineShaftName)
+                {
+                    // A shaft goes up once the wood is there; it never holds the plan back (an
+                    // English town under raids saved for one 250 wood shaft after another and
+                    // put up no barracks and no food warehouse in 15 minutes).
+                    continue;
+                }
+
                 // Saved for: the citizens' work leans toward what this building costs.
                 _computerSaving[player] = choice.Cost with { Milliseconds = 0 };
                 return;
@@ -1222,7 +1230,7 @@ public partial class TerrainView
             List<Vector2> guarded = GuardedPlaces(player, home);
             for (int id = 0; id < _playUnits.Count; id++)
             {
-                if (!IsKnownEnemy(player, id))
+                if (!IsIntruder(player, id))
                 {
                     continue;
                 }
@@ -1420,6 +1428,35 @@ public partial class TerrainView
         }
 
         return _world.IsUnitVisibleTo(player, id);
+    }
+
+    /// <summary>
+    /// True for a known enemy that calls the army home when it comes near the player's buildings:
+    /// an armed soldier or ship (or one casting a spell), citizens only while they fight the
+    /// player's units, and a building only when it is armed (a tower, a fortress) and finished.
+    /// Before, an enemy settlement founded next door, a passing scout dog or citizens at work
+    /// nearby kept a town "under attack" all match: its soldiers went at the enemy town one by
+    /// one, its soldier buildings did no research, and its savings for the next age went on soldiers.
+    /// </summary>
+    private bool IsIntruder(int player, int id)
+    {
+        if (!IsKnownEnemy(player, id))
+        {
+            return false;
+        }
+
+        if (_playUnits[id].Building)
+        {
+            return _world!.GetAttackDamage(id) > 0 && !_world.IsUnderConstruction(id);
+        }
+
+        if (_world!.IsGatherer(id))
+        {
+            int target = _world.GetTarget(id);
+            return target >= 0 && _world.IsAlive(target) && _world.GetOwner(target) == player;
+        }
+
+        return _world.GetAttackDamage(id) > 0 || _world.IsCasting(id);
     }
 
     /// <summary>The unexplored tile nearest to a point, looked for on a coarse grid; null when the player has seen everything.</summary>
