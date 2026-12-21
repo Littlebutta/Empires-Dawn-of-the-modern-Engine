@@ -1571,6 +1571,8 @@ public sealed partial class SimWorld
                 continue;
             }
 
+            // Straight across open ground, not in steps of 0 and 45 degrees.
+            grid.Smooth(startX, startY, path, passMask);
             taken.Add((goalX, goalY));
             foreach ((int x, int y) in path)
             {
@@ -3278,6 +3280,8 @@ public sealed partial class SimWorld
         {
             return false;
         }
+
+        grid.Smooth(startX, startY, path, passMask);
 
         // Made at its full size (grown a step at a time, it was a sixteenth of all garbage).
         var waypoints = new List<FixVector2>(path.Count + 1);

@@ -669,6 +669,157 @@ public sealed class NavGrid
         }
     }
 
+    /// <summary>The longest straight stretch <see cref="Smooth"/> makes, in steps of the path it straightens.</summary>
+    public const int LongestStraight = 24;
+
+    // Scratch space for Smooth: the path's cells with the globe's edges unwrapped.
+    private int[] _straightX = new int[64];
+    private int[] _straightY = new int[64];
+
+    /// <summary>
+    /// Straightens, in place, a path that <see cref="FindPath(int, int, int, int, int)"/> found from
+    /// (<paramref name="startX"/>, <paramref name="startY"/>): from each kept cell the walk goes
+    /// straight to a cell further on, keeping the half cell of room from every closed cell that
+    /// a path from cell to cell keeps, over ground no slower than the slowest the path itself
+    /// crosses in between. Units then walk straight across open ground instead of in steps of 0
+    /// and 45 degrees. The last cell is always kept; a straight stretch spans at most
+    /// <see cref="LongestStraight"/> of the path's steps.
+    /// </summary>
+    public void Smooth(int startX, int startY, List<(int X, int Y)> path, int passMask = 0)
+    {
+        int count = path.Count;
+        if (count < 2)
+        {
+            return;
+        }
+
+        if (_gateCount == 0)
+        {
+            passMask = 0;
+        }
+
+        if (_straightX.Length < count + 1)
+        {
+            _straightX = new int[Math.Max(count + 1, _straightX.Length * 2)];
+            _straightY = new int[_straightX.Length];
+        }
+
+        // Unwrapped: on a globe, a path across the map's edge goes on past it.
+        int[] ux = _straightX;
+        int[] uy = _straightY;
+        ux[0] = WrapX(startX);
+        uy[0] = WrapY(startY);
+        for (int i = 0; i < count; i++)
+        {
+            (int x, int y) = path[i];
+            ux[i + 1] = ux[i] + StepX(WrapX(ux[i]), x);
+            uy[i + 1] = uy[i] + StepY(WrapY(uy[i]), y);
+        }
+
+        int kept = 0;
+        int anchor = 0;
+        while (anchor < count)
+        {
+            // The next cell of the path is always reachable; the farthest one in reach that can be
+            // walked to straight is found by halving (a near one is taken when a far one is not
+            // clear, which is still a straight walk that was checked).
+            int reached = anchor + 1;
+            int beyond = Math.Min(count, anchor + LongestStraight);
+            if (beyond > reached)
+            {
+                if (IsStraightWalk(ux, uy, anchor, beyond, passMask))
+                {
+                    reached = beyond;
+                }
+                else
+                {
+                    while (beyond - reached > 1)
+                    {
+                        int middle = (reached + beyond) / 2;
+                        if (IsStraightWalk(ux, uy, anchor, middle, passMask))
+                        {
+                            reached = middle;
+                        }
+                        else
+                        {
+                            beyond = middle;
+                        }
+                    }
+                }
+            }
+
+            path[kept++] = path[reached - 1];
+            anchor = reached;
+        }
+
+        path.RemoveRange(kept, count - kept);
+    }
+
+    /// <summary>
+    /// True when a unit can walk straight from unwrapped path point <paramref name="from"/> to
+    /// <paramref name="to"/>: every cell within half a cell of the line between their centres can
+    /// be entered, and every cell the line itself crosses is no slower than the slowest of the
+    /// path's own cells from one to the other.
+    /// </summary>
+    private bool IsStraightWalk(int[] ux, int[] uy, int from, int to, int passMask)
+    {
+        int slowest = FullSpeed;
+        for (int i = from; i <= to; i++)
+        {
+            slowest = Math.Min(slowest, GetSpeedPermille(ux[i], uy[i]));
+        }
+
+        int ax = ux[from];
+        int ay = uy[from];
+        int dx = ux[to] - ax;
+        int dy = uy[to] - ay;
+        int reach = Math.Abs(dx) + Math.Abs(dy);
+        if (reach == 0)
+        {
+            return true;
+        }
+
+        // In cell units with the cell centres on whole numbers, a cell is within half a cell of
+        // the line when the line meets the open square of side 2 round its centre, and is crossed
+        // by the line when it meets the cell's own square. Along x and y that is any cell between
+        // the ends; across the line, |dy (cx - ax) - dx (cy - ay)| below (|dx| + |dy|) for the
+        // first and below half of it for the second (exact, in whole numbers).
+        bool alongX = Math.Abs(dx) >= Math.Abs(dy);
+        int lowX = Math.Min(ax, ax + dx);
+        int highX = Math.Max(ax, ax + dx);
+        int lowY = Math.Min(ay, ay + dy);
+        int highY = Math.Max(ay, ay + dy);
+        int first = alongX ? lowX : lowY;
+        int last = alongX ? highX : highY;
+        for (int major = first; major <= last; major++)
+        {
+            // Where the line is across at this column (or row), to within one cell.
+            int minorAt = alongX ? ay + ((major - ax) * dy / dx) : ax + ((major - ay) * dx / dy);
+            for (int minor = minorAt - 2; minor <= minorAt + 2; minor++)
+            {
+                int cx = alongX ? major : minor;
+                int cy = alongX ? minor : major;
+                if (cx < lowX || cx > highX || cy < lowY || cy > highY)
+                {
+                    continue;
+                }
+
+                int across = Math.Abs((dy * (cx - ax)) - (dx * (cy - ay)));
+                if (across >= reach)
+                {
+                    continue;
+                }
+
+                if (!CanEnter(cx, cy, passMask) || (2 * across < reach && GetSpeedPermille(cx, cy) < slowest))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     private int Heuristic(int x, int y, int goalX, int goalY) => Octile(Math.Abs(StepX(goalX, x)), Math.Abs(StepY(goalY, y)));
 
     /// <summary>The cost of the shortest way over open level ground across dx columns and dy rows.</summary>
