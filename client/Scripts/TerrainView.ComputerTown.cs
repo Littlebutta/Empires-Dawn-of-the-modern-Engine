@@ -84,6 +84,7 @@ public partial class TerrainView
         _enemiesSeen.Clear();
         _counterWaitSince.Clear();
         _ownSoldierKinds.Clear();
+        _noRoomUntil.Clear();
     }
 
     /// <summary>

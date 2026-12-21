@@ -184,6 +184,9 @@ public sealed partial class SimWorld
     /// <summary>True when an airport keeps aircraft that came home for fuel instead of sending them back out.</summary>
     public bool KeepsAircraft(int airbase) => _keepsAircraft.Contains(airbase);
 
+    /// <summary>True while a plane heads for an airport to land: for fuel, for bombs, or when told to.</summary>
+    public bool IsFlyingHome(int unitId) => _flyingHome.ContainsKey(unitId);
+
     /// <summary>True while a stored aircraft waits for the runway to take off.</summary>
     public bool IsWaitingToLaunch(int unitId) => _launchAsked.ContainsKey(unitId);
 

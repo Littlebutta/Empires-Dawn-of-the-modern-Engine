@@ -80,39 +80,49 @@ public partial class TerrainView
     };
 
     // An Armory is in every plan because the nations' special units wait for one, and a Tank
-    // Factory (which waits for a Barracks) closes each plan for the nations that have it.
+    // Factory (which waits for a Barracks) and an Airport close each plan for the nations and ages
+    // that have them (an entry nobody can build yet is passed over).
     /// <summary>What a balanced computer player builds. The first entry its citizens can build and it does not have enough of is started next.</summary>
     private static readonly (string Name, int Count)[] ComputerBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("House", 2), ("Stable", 1), ("House", 3),
-        ("Archery", 1), ("Armory", 1), ("Siege", 1), ("University", 1), ("House", 5), ("Barracks", 2), ("Tank Factory", 1),
+        ("Archery", 1), ("Armory", 1), ("Siege", 1), ("University", 1), ("House", 5), ("Barracks", 2), ("Tank Factory", 1), ("Airport", 1),
     };
 
     private static readonly (string Name, int Count)[] BoomerBuildOrder =
     {
         ("House", 1), ("Granary", 1), ("House", 2), ("Barracks", 1), ("House", 3), ("Granary", 2),
         ("Stable", 1), ("House", 4), ("University", 1), ("Archery", 1), ("Armory", 1), ("Siege", 1), ("House", 6), ("Barracks", 2), ("Stable", 2),
-        ("Tank Factory", 1),
+        ("Tank Factory", 1), ("Airport", 1),
     };
 
     private static readonly (string Name, int Count)[] RusherBuildOrder =
     {
         ("Barracks", 1), ("House", 1), ("Barracks", 2), ("Granary", 1), ("House", 2), ("Archery", 1),
-        ("House", 3), ("Barracks", 3), ("Stable", 1), ("Armory", 1), ("House", 5), ("Siege", 1), ("University", 1), ("Tank Factory", 1),
+        ("House", 3), ("Barracks", 3), ("Stable", 1), ("Armory", 1), ("House", 5), ("Siege", 1), ("University", 1), ("Tank Factory", 1), ("Airport", 1),
     };
 
     private static readonly (string Name, int Count)[] TurtleBuildOrder =
     {
         ("House", 1), ("Barracks", 1), ("Granary", 1), ("Tower", 1), ("House", 2), ("Tower", 2), ("Archery", 1),
         ("Tower", 3), ("House", 3), ("University", 1), ("Armory", 1), ("Fortress", 1), ("Tower", 5), ("Siege", 1), ("House", 5),
-        ("Tank Factory", 1),
+        ("Tank Factory", 1), ("Airport", 1),
     };
 
     private static readonly (string Name, int Count)[] RaiderBuildOrder =
     {
         ("House", 1), ("Stable", 1), ("Granary", 1), ("House", 2), ("Stable", 2), ("House", 3),
-        ("Barracks", 1), ("Archery", 1), ("Armory", 1), ("University", 1), ("House", 5), ("Stable", 3), ("Tank Factory", 1),
+        ("Barracks", 1), ("Archery", 1), ("Armory", 1), ("University", 1), ("House", 5), ("Stable", 3), ("Tank Factory", 1), ("Airport", 1),
     };
+
+    /// <summary>Farthest from the town's first building, in tiles, a computer player lays out a building.</summary>
+    private const int FarthestBuildRing = 28;
+
+    /// <summary>Seconds before a computer player looks again for room for a kind of building that found none.</summary>
+    private const int NoRoomRetrySeconds = 30;
+
+    /// <summary>For each computer player and kind of building that found no room, when it may look again.</summary>
+    private readonly Dictionary<(int Player, int Type), int> _noRoomUntil = new();
 
     /// <summary>When each computer player may look for a shore for a dock again.</summary>
     private readonly Dictionary<int, int> _dockSearchAfter = new();
@@ -190,7 +200,7 @@ public partial class TerrainView
     /// <summary>More soldier buildings for a town with more than it spends.</summary>
     private static readonly (string Name, int Count)[] RichBuildOrder =
     {
-        ("Barracks", 3), ("Tank Factory", 2), ("Siege", 2), ("Stable", 2), ("Airport", 1),
+        ("Barracks", 3), ("Tank Factory", 2), ("Siege", 2), ("Stable", 2), ("Airport", 2),
     };
 
     /// <summary>The resources a computer player gathers, with how much of each it likes to hold against the others.</summary>
@@ -406,6 +416,7 @@ public partial class TerrainView
         NoteEnemySoldiers(player);
         bool threatened = ComputerArmy(player);
         ComputerFleet(player);
+        ComputerAir(player);
         ComputerBell(player);
         ComputerProjects(player, threatened, reserve);
         ComputerInnovations(player);
@@ -534,6 +545,17 @@ public partial class TerrainView
             if (!threatened && citizens < wanted && !(style == ComputerStyle.Rusher && CountSoldiers(player) < ComputerArmySize(player) / 2))
             {
                 keep = Add(keep, CitizenPrice(player));
+            }
+
+            if (_world.IsAirbase(id))
+            {
+                // An airport: a few fighters and bombers (TerrainView.ComputerAir.cs).
+                if (PlaneToTrain(player, makes, keep) is { } plane)
+                {
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Train, new[] { id }, FixVector2.Zero, plane.TypeId));
+                }
+
+                continue;
             }
 
             // Against an enemy army it has seen, the kind that does most against it for its price.
@@ -863,6 +885,7 @@ public partial class TerrainView
         }
 
         AddFortifications(player, home, plan);
+        AddAntiAircraft(player, plan);
         int entry = 0;
         int towersStanding = 0;
         foreach ((string name, int count) in plan)
@@ -883,7 +906,8 @@ public partial class TerrainView
             {
                 choice ??= can.Find(item => item.Name.Contains(kind, StringComparison.OrdinalIgnoreCase)
                     && _world.IsTypeAvailable(player, item.TypeId)
-                    && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary"));
+                    && (item.Cost.Wood + item.Cost.Stone > 0 || name == "Granary")
+                    && (name != "Tower" || !item.Name.Contains(AntiAircraftTower, StringComparison.OrdinalIgnoreCase)));
             }
             if (choice is null || have.GetValueOrDefault(choice.TypeId) >= count)
             {
@@ -921,15 +945,25 @@ public partial class TerrainView
                 continue;
             }
 
-            // A tower goes beside a building that trains the army; the rest round the town.
+            if (_world.Tick < _noRoomUntil.GetValueOrDefault((player, choice.TypeId)))
+            {
+                // No room was found for it a moment ago: the plan goes on without it for now.
+                continue;
+            }
+
+            // A tower goes beside a building that trains the army; the rest round the town, in
+            // rings out to FarthestBuildRing with more spots on the wider rings (an airport found
+            // no room within 16 tiles of a town of 40 buildings, and fits between the 12 spots of
+            // a wide ring more often than on one).
             bool tower = name == "Tower";
             towersStanding = tower ? have.GetValueOrDefault(choice.TypeId) : towersStanding;
             Vector2 centre = tower ? ProductionSpot(player, home, towersStanding) : home;
-            for (int ring = tower ? 4 : 6; ring < 18; ring += 2)
+            for (int ring = tower ? 4 : 6; ring <= FarthestBuildRing; ring += 2)
             {
-                for (int step = 0; step < 12; step++)
+                int steps = Math.Max(12, ring * 3 / 2);
+                for (int step = 0; step < steps; step++)
                 {
-                    float angle = ((step + (standing * 5)) % 12) * Mathf.Tau / 12f;
+                    float angle = ((step + (standing * 5)) % steps) * Mathf.Tau / steps;
                     var spot = new FixVector2(
                         Fix64.FromInt((int)MathF.Floor(centre.X + (MathF.Cos(angle) * ring))) + Fix64.FromRatio(1, 2),
                         Fix64.FromInt((int)MathF.Floor(centre.Y + (MathF.Sin(angle) * ring))) + Fix64.FromRatio(1, 2));
@@ -942,7 +976,9 @@ public partial class TerrainView
                 }
             }
 
-            // No room for it near home (a dock with no shore near): the plan goes on without it.
+            // No room for it near home (a dock with no shore near): the plan goes on without it,
+            // and the search (hundreds of spots) is not made again for a while.
+            _noRoomUntil[(player, choice.TypeId)] = _world.Tick + (NoRoomRetrySeconds * SimWorld.TicksPerSecond);
         }
     }
 
@@ -1001,9 +1037,10 @@ public partial class TerrainView
                 continue;
             }
 
-            if (_world.IsGatherer(id) || _world.IsShip(id) || _world.IsStowed(id))
+            if (_world.IsGatherer(id) || _world.IsShip(id) || _world.IsStowed(id) || _world.NeedsFuel(id))
             {
-                // Ships, and soldiers aboard one or in a building, are not part of the field army.
+                // Ships, soldiers aboard one or in a building, and planes (TerrainView.ComputerAir.cs)
+                // are not part of the field army.
                 continue;
             }
 
