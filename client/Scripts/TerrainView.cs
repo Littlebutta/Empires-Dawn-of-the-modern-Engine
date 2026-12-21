@@ -629,6 +629,8 @@ void fragment() {
         _effectRoot = null;
         _effectSprites.Clear();
         _effectModels.Clear();
+        _freeSprites.Clear();
+        _freeModels.Clear();
         _flashRoot = null;
         _flashes.Clear();
         _shotRoot = null;

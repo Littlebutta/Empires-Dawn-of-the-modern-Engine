@@ -89,6 +89,24 @@ public partial class TerrainView
         public required StandardMaterial3D Material { get; init; }
 
         public bool InUse { get; set; }
+
+        /// <summary>What <see cref="Node"/>'s visibility was last set to (each set crosses into the engine).</summary>
+        public bool Shown { get; set; }
+
+        /// <summary>True when the picture is laid over by its alpha (darkens at night); false when added (glows, fire).</summary>
+        public bool Mixed { get; set; }
+
+        /// <summary>The colour last given to the material, so an unchanged one is not sent again.</summary>
+        public Color Tint { get; set; }
+
+        public void Show(bool shown)
+        {
+            if (Shown != shown)
+            {
+                Shown = shown;
+                Node.Visible = shown;
+            }
+        }
     }
 
     private sealed class EffectModel
@@ -133,7 +151,14 @@ public partial class TerrainView
 
     private readonly List<EffectCopy> _effectCopies = new();
     private readonly List<EffectCopy> _effectBorn = new();
+    private readonly List<EffectCopy> _effectBornSwap = new();
     private readonly List<EffectSprite> _effectSprites = new();
+
+    /// <summary>Pictures not in use, ready to be taken (a scan of all 1,400 for a free one took 9% of a busy frame).</summary>
+    private readonly Stack<EffectSprite> _freeSprites = new();
+
+    /// <summary>Effect models not in use, by model and picture.</summary>
+    private readonly Dictionary<string, Stack<EffectModel>> _freeModels = new(StringComparer.Ordinal);
     private readonly List<EffectModel> _effectModels = new();
     private readonly Dictionary<string, EffectDefinition?> _effectFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<(ArrayMesh Mesh, Transform3D Local)>?> _effectModelMeshes = new(StringComparer.OrdinalIgnoreCase);
@@ -444,7 +469,9 @@ public partial class TerrainView
         // their first step happens now so that a burst at age 0 is seen at once.
         while (_effectBorn.Count > 0)
         {
-            var born = new List<EffectCopy>(_effectBorn);
+            List<EffectCopy> born = _effectBornSwap;
+            born.Clear();
+            born.AddRange(_effectBorn);
             _effectBorn.Clear();
             foreach (EffectCopy copy in born)
             {
@@ -636,11 +663,7 @@ public partial class TerrainView
 
         if (size <= 0.001f || opacity <= 0.002f)
         {
-            if (copy.Sprite is not null)
-            {
-                copy.Sprite.Node.Visible = false;
-            }
-
+            copy.Sprite?.Show(false);
             return;
         }
 
@@ -665,16 +688,24 @@ public partial class TerrainView
             // Pictures without an alpha channel (fire, glows, the bright smoke) are black where they are
             // clear and are added to what is behind them; the rest, and dark marks on white (the
             // scorch, given an alpha from its darkness), are laid over by their alpha.
-            material.BlendMode = alpha || marks ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add;
+            copy.Sprite.Mixed = alpha || marks;
+            material.BlendMode = copy.Sprite.Mixed ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add;
             material.BillboardMode = copy.Flat ? BaseMaterial3D.BillboardModeEnum.Disabled : BaseMaterial3D.BillboardModeEnum.Enabled;
+            material.RenderPriority = 0;
+            copy.Sprite.Tint = new Color(-1f, -1f, -1f, -1f);
         }
 
         MeshInstance3D sprite = copy.Sprite.Node;
-        sprite.Visible = true;
+        copy.Sprite.Show(true);
         // Pictures laid over by their alpha are lit things (stone, dust, smoke) and darken at
         // night; added ones are glows and fire, which keep their brightness.
-        Color shade = copy.Sprite.Material.BlendMode == BaseMaterial3D.BlendModeEnum.Mix ? _pictureShade : Colors.White;
-        copy.Sprite.Material.AlbedoColor = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
+        Color shade = copy.Sprite.Mixed ? _pictureShade : Colors.White;
+        var tint = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
+        if (tint != copy.Sprite.Tint)
+        {
+            copy.Sprite.Tint = tint;
+            copy.Sprite.Material.AlbedoColor = tint;
+        }
         if (copy.Flat)
         {
             // On the ground, turned as the effect is, tilted to the slope it lies on (a crater on
@@ -691,7 +722,6 @@ public partial class TerrainView
             float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
             var lifted = new Vector3(at.X, Math.Max(at.Y, ground + (size * 0.35f)), at.Z);
             sprite.Transform = new Transform3D(Basis.FromScale(new Vector3(size, size, 1f)), lifted);
-            copy.Sprite.Material.RenderPriority = 0;
         }
     }
 
@@ -717,13 +747,10 @@ public partial class TerrainView
 
     private EffectSprite? TakeSprite()
     {
-        foreach (EffectSprite free in _effectSprites)
+        if (_freeSprites.TryPop(out EffectSprite? free))
         {
-            if (!free.InUse)
-            {
-                free.InUse = true;
-                return free;
-            }
+            free.InUse = true;
+            return free;
         }
 
         if (_effectSprites.Count >= MaxEffectSprites)
@@ -760,13 +787,10 @@ public partial class TerrainView
     private EffectModel? TakeEffectModel(string modelName, string textureName)
     {
         string key = modelName + "|" + textureName;
-        foreach (EffectModel free in _effectModels)
+        if (_freeModels.TryGetValue(key, out Stack<EffectModel>? spare) && spare.TryPop(out EffectModel? free))
         {
-            if (!free.InUse && free.Key == key)
-            {
-                free.InUse = true;
-                return free;
-            }
+            free.InUse = true;
+            return free;
         }
 
         if (_effectModels.Count >= MaxEffectModels)
@@ -819,12 +843,13 @@ public partial class TerrainView
         }
     }
 
-    private static void Release(EffectCopy copy)
+    private void Release(EffectCopy copy)
     {
         if (copy.Sprite is not null)
         {
-            copy.Sprite.Node.Visible = false;
+            copy.Sprite.Show(false);
             copy.Sprite.InUse = false;
+            _freeSprites.Push(copy.Sprite);
             copy.Sprite = null;
         }
 
@@ -832,6 +857,13 @@ public partial class TerrainView
         {
             copy.Model.Node.Visible = false;
             copy.Model.InUse = false;
+            if (!_freeModels.TryGetValue(copy.Model.Key, out Stack<EffectModel>? spare))
+            {
+                spare = new Stack<EffectModel>();
+                _freeModels[copy.Model.Key] = spare;
+            }
+
+            spare.Push(copy.Model);
             copy.Model = null;
         }
     }

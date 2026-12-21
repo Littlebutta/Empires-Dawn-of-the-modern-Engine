@@ -205,16 +205,21 @@ public partial class TerrainView
     /// <summary>Lets every computer player take its turn; called once after each simulation tick.</summary>
     private void RunComputerPlayers()
     {
-        if (_world is null || _world.Tick % ComputerThinkTicks != 0 || !RunsComputers)
+        if (_world is null || !RunsComputers)
         {
             return;
         }
 
-        var players = new SortedSet<int>();
+        // Each player thinks on its own tick of the round, not all on one: eight players thinking
+        // together made one frame a second several times longer than the rest.
+        int every = ComputerThinkTicks;
+        SortedSet<int> players = _computerThinkers;
+        players.Clear();
         for (int id = 0; id < _playUnits.Count; id++)
         {
             int owner = _world.GetOwner(id);
-            if (_world.IsAlive(id) && owner != SimWorld.NeutralPlayer && owner != _humanPlayer && !RemotePlayers.Contains(owner))
+            if (owner != SimWorld.NeutralPlayer && owner != _humanPlayer && (_world.Tick + ThinkOffset(owner, every)) % every == 0
+                && _world.IsAlive(id) && !RemotePlayers.Contains(owner))
             {
                 players.Add(owner);
             }
@@ -225,6 +230,11 @@ public partial class TerrainView
             RunComputerPlayer(player);
         }
     }
+
+    private readonly SortedSet<int> _computerThinkers = new();
+
+    /// <summary>Ticks a player's thinking is moved by within the round (players a few ticks apart).</summary>
+    private static int ThinkOffset(int player, int every) => (player * 5) % every;
 
     private void RunComputerPlayer(int player)
     {

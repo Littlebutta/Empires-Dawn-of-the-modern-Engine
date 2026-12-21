@@ -1107,11 +1107,14 @@ public partial class TerrainView
     /// <summary>Takes used-up trees and mines off the map.</summary>
     private void HideEmptyNodes()
     {
-        if (_world is null)
+        // Nodes only change when the world steps: a scan of every tree each frame cost 2% of a busy frame.
+        if (_world is null || (ReferenceEquals(_world, _emptyNodesWorld) && _world.Tick == _emptyNodesTick))
         {
             return;
         }
 
+        _emptyNodesWorld = _world;
+        _emptyNodesTick = _world.Tick;
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
         for (int node = 0; node < _nodeObjects.Count; node++)
         {
@@ -1142,6 +1145,9 @@ public partial class TerrainView
             }
         }
     }
+
+    private SimWorld? _emptyNodesWorld;
+    private int _emptyNodesTick = -1;
 
     /// <summary>Worked-out gold mines already drawn darkened.</summary>
     private readonly HashSet<int> _spentMinesShown = new();
