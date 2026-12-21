@@ -139,9 +139,10 @@ public partial class TerrainView
     private static string Short(TrainCost cost) => $"{cost.Wood}w {cost.Stone}s {cost.Food}f {cost.Gold}g";
 
     /// <summary>How many technologies (not advances) the player has finished.</summary>
-    private int TechsResearched(int player)
+    private string TechsResearched(int player)
     {
         var done = new HashSet<int>();
+        var upgrades = new HashSet<int>();
         foreach (List<Research> list in _researchAt.Values)
         {
             foreach (Research item in list)
@@ -149,10 +150,24 @@ public partial class TerrainView
                 if (item.Effect is not null && _world!.HasResearched(player, item.Id))
                 {
                     done.Add(item.Id);
+                    if (item.Effect.Kind == ResearchEffectKind.Upgrade)
+                    {
+                        upgrades.Add(item.Id);
+                    }
                 }
             }
         }
 
-        return done.Count;
+        // Kinds of the player's units given an innovation.
+        var innovated = new HashSet<int>();
+        for (int id = 0; id < _playUnits.Count && id < _world!.UnitCount; id++)
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) == player && _world.GetInnovation(player, _world.GetTypeId(id)) is not null)
+            {
+                innovated.Add(_world.GetTypeId(id));
+            }
+        }
+
+        return $"{done.Count} (upgrades {upgrades.Count}, innovated kinds {innovated.Count})";
     }
 }

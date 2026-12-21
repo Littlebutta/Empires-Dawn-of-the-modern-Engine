@@ -407,6 +407,7 @@ public partial class TerrainView
         ComputerFleet(player);
         ComputerBell(player);
         ComputerProjects(player, threatened, reserve);
+        ComputerInnovations(player);
         ComputerPowers(player, threatened, reserve);
         ComputerAbilities(player);
 
@@ -440,11 +441,29 @@ public partial class TerrainView
 
             if (_researchAt.TryGetValue(type, out List<Research>? technologies))
             {
-                // Economy technologies and those that better a class of units, when there is enough to spare for twice their price.
-                Research? tech = technologies.Find(item => item.FromEpoch == _world.GetEpoch(player)
-                    && item.Effect is { Kind: ResearchEffectKind.GatherRate or ResearchEffectKind.IncomeRate or ResearchEffectKind.Boosts }
+                // A unit line moving up (Regular, Grenadier, Sherman Tank, Spitfire...) as soon as it
+                // can be paid for beside the saving: it is cheap, on offer only in its own age, and
+                // the line's soldiers become the better ones. Before, no computer player ever bought
+                // one, so its armies kept each age's first units all match.
+                int epoch = _world.GetEpoch(player);
+                Research? tech = technologies.Find(item => item.FromEpoch == epoch && item.Effect is { Kind: ResearchEffectKind.Upgrade }
+                    && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
+                    && CanPayKeeping(player, PriceNow(player, item), reserve));
+
+                // Economy technologies, those that better a class of units and the other lasting ones
+                // (stronger buildings, more room, shots that lead their target, cheaper buildings),
+                // when there is enough to spare for twice their price.
+                tech ??= technologies.Find(item => item.FromEpoch == epoch
+                    && item.Effect is
+                    {
+                        Kind: ResearchEffectKind.GatherRate or ResearchEffectKind.IncomeRate or ResearchEffectKind.Boosts or ResearchEffectKind.BuildingStrength
+                            or ResearchEffectKind.PopulationRoom or ResearchEffectKind.Ballistics or ResearchEffectKind.BuildingPrice,
+                    }
                     && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
                     && CanPayKeeping(player, item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve));
+
+                // At the armoury: an innovation for the kind of soldier the player has most of.
+                tech ??= InnovationToBuy(player, technologies, epoch, reserve);
                 if (tech is not null)
                 {
                     Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, tech.Id));
