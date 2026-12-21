@@ -36,11 +36,21 @@ public partial class TerrainView
     /// <summary>Longest a building waits for the better soldier, in seconds; then it trains what it can pay for.</summary>
     private const int CounterWaitSeconds = 45;
 
+    /// <summary>
+    /// How many times over an enemy kind counts when none of the player's own soldiers can hurt it
+    /// (aircraft with no anti-aircraft at home): otherwise a few bombers among many foot soldiers
+    /// were never answered, as every building chose against the foot soldiers.
+    /// </summary>
+    private const int UnansweredWeight = 3;
+
     /// <summary>For each computer player, the enemy soldiers it has seen: unit, its type and the tick it was last seen.</summary>
     private readonly Dictionary<int, Dictionary<int, (int Type, int Tick)>> _enemiesSeen = new();
 
     private readonly List<int> _enemiesForgotten = new();
     private readonly Dictionary<int, int> _counterArmy = new();
+
+    /// <summary>For each computer player, the kinds of soldier it has now (noted with the enemy's).</summary>
+    private readonly Dictionary<int, HashSet<int>> _ownSoldierKinds = new();
 
     /// <summary>Buildings waiting for a better soldier than they can pay for, and the tick they began to wait.</summary>
     private readonly Dictionary<int, int> _counterWaitSince = new();
@@ -59,17 +69,33 @@ public partial class TerrainView
             _enemiesSeen[player] = seen;
         }
 
+        if (!_ownSoldierKinds.TryGetValue(player, out HashSet<int>? own))
+        {
+            own = new HashSet<int>();
+            _ownSoldierKinds[player] = own;
+        }
+
+        own.Clear();
         int now = _world.Tick;
         for (int id = 0; id < _playUnits.Count && id < _world.UnitCount; id++)
         {
             PlayUnit unit = _playUnits[id];
-            if (unit.Building || unit.Gone || !_world.IsAlive(id) || _world.IsGatherer(id) || _world.IsShip(id)
-                || _world.GetAttackDamage(id) <= 0 || !IsKnownEnemy(player, id))
+            if (unit.Building || unit.Gone || !_world.IsAlive(id) || _world.IsGatherer(id) || _world.GetAttackDamage(id) <= 0)
             {
                 continue;
             }
 
-            seen[id] = (_world.GetTypeId(id), now);
+            if (_world.GetOwner(id) == player)
+            {
+                if (!_world.IsShip(id))
+                {
+                    own.Add(_world.GetTypeId(id));
+                }
+            }
+            else if (!_world.IsShip(id) && IsKnownEnemy(player, id))
+            {
+                seen[id] = (_world.GetTypeId(id), now);
+            }
         }
 
         int forget = now - (EnemySeenMemorySeconds * SimWorld.TicksPerSecond);
@@ -108,6 +134,24 @@ public partial class TerrainView
         foreach ((int _, (int type, int _)) in seen)
         {
             _counterArmy[type] = _counterArmy.GetValueOrDefault(type) + 1;
+        }
+
+        // Kinds none of its own soldiers can hurt count several times over.
+        if (_ownSoldierKinds.TryGetValue(player, out HashSet<int>? own) && own.Count > 0)
+        {
+            _counterAnswered.Clear();
+            foreach ((int enemyType, int count) in _counterArmy)
+            {
+                if (!Answered(own, enemyType))
+                {
+                    _counterAnswered.Add(enemyType);
+                }
+            }
+
+            foreach (int enemyType in _counterAnswered)
+            {
+                _counterArmy[enemyType] *= UnansweredWeight;
+            }
         }
 
         Production? best = null;
@@ -203,6 +247,22 @@ public partial class TerrainView
         double stands = Math.Min(CounterLongestStand, model.HitPoints / Math.Max(hurt, 1e-6));
         double reach = 1.0 + (Math.Clamp(model.AttackRange, 0f, 8f) / 16.0);
         return downs * stands * reach;
+    }
+
+    private readonly List<int> _counterAnswered = new();
+
+    /// <summary>True when one of the kinds of soldier can hurt the enemy kind at all.</summary>
+    private bool Answered(HashSet<int> kinds, int enemyType)
+    {
+        foreach (int kind in kinds)
+        {
+            if (_resolveScenery?.Invoke(kind) is { Attack: > 0 } model && TypeBlow(kind, enemyType, model.Attack) > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>One blow of a soldier of one type on one of another: its attack, the family table's share, less armour.</summary>
