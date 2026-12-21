@@ -312,9 +312,23 @@ public partial class TerrainView
     {
         if (Profiling)
         {
-            _profileTotals[name] = _profileTotals.GetValueOrDefault(name) + _profileWatch.Elapsed.TotalMilliseconds;
+            double ms = _profileWatch.Elapsed.TotalMilliseconds;
+            _profileTotals[name] = _profileTotals.GetValueOrDefault(name) + ms;
+            _profileFrameMs += ms;
+            if (ms > _profileTopMs)
+            {
+                _profileTopMs = ms;
+                _profileTopPart = name;
+            }
         }
     }
+
+    // The slowest frame of each two-second line (a hitch shows there, not in the averages).
+    private double _profileFrameMs;
+    private double _profileTopMs;
+    private string _profileTopPart = "";
+    private double _profileWorstMs;
+    private string _profileWorstPart = "";
 
     private long _profileAllocated;
     private int[] _profileCollections = new int[3];
@@ -329,6 +343,14 @@ public partial class TerrainView
 
         _profileFrames++;
         _profileSeconds += delta;
+        if (_profileFrameMs > _profileWorstMs)
+        {
+            _profileWorstMs = _profileFrameMs;
+            _profileWorstPart = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{_profileTopPart} {_profileTopMs:0.0}");
+        }
+
+        _profileFrameMs = 0.0;
+        _profileTopMs = 0.0;
         if (_profileSeconds < 2.0)
         {
             return;
@@ -352,6 +374,8 @@ public partial class TerrainView
                 $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]}");
         }
 
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $" | worst frame {_profileWorstMs:0.0} ms ({_profileWorstPart})");
+        _profileWorstMs = 0.0;
         _profileAllocated = allocated;
         _profileCollections = collections;
         GD.Print(text.ToString());

@@ -64,6 +64,15 @@ void fragment() {
     private bool _roadsDirty;
     private int _roadCheckTick = -1;
 
+    /// <summary>
+    /// The strips of the lines before <see cref="_roadLinesBuilt"/>: four corners a quad, each
+    /// with its place across the road. A new line only adds its own strips (the whole network
+    /// was laid again, a vertex at a time, for every new road: 8-13 ms late in a match).
+    /// </summary>
+    private readonly List<Vector3> _roadCorners = new();
+    private readonly List<float> _roadAcross = new();
+    private int _roadLinesBuilt;
+
     /// <summary>Cells under farm plots: roads keep off them (Devin: a road under a field looks wrong).</summary>
     private readonly HashSet<(int X, int Y)> _farmCells = new();
     private int _farmCellsPlots = -1;
@@ -78,6 +87,7 @@ void fragment() {
         _roadCheckTick = -1;
         _farmCells.Clear();
         _farmCellsPlots = -1;
+        ForgetRoadStrips();
         if (_roadNode is not null && IsInstanceValid(_roadNode))
         {
             _roadNode.QueueFree();
@@ -105,6 +115,7 @@ void fragment() {
         {
             // New fields: roads already laid under them are cut back there.
             MarkFarmCells();
+            ForgetRoadStrips();
             _roadsDirty = _roadLines.Count > 0;
         }
 
@@ -431,12 +442,10 @@ void fragment() {
             _roadMaterial.SetShaderParameter("road_texture", texture);
         }
 
-        var surface = new SurfaceTool();
-        surface.Begin(Mesh.PrimitiveType.Triangles);
-        bool any = false;
-        foreach (List<Vector2> line in _roadLines)
+        for (; _roadLinesBuilt < _roadLines.Count; _roadLinesBuilt++)
         {
             // Evenly spaced points along the line, so the strip follows the ground closely.
+            List<Vector2> line = _roadLines[_roadLinesBuilt];
             var points = new List<Vector2>();
             for (int i = 0; i < line.Count - 1; i++)
             {
@@ -452,7 +461,7 @@ void fragment() {
             points.Add(line[^1]);
             foreach (List<Vector2> run in OffTheFields(points))
             {
-                any |= AddRoadStrip(surface, run);
+                AddRoadStrip(run);
             }
         }
 
@@ -467,7 +476,52 @@ void fragment() {
             _runtimeNodes.Add(_roadNode);
         }
 
-        _roadNode.Mesh = any ? surface.Commit() : null;
+        _roadNode.Mesh = _roadCorners.Count > 0 ? RoadMesh() : null;
+    }
+
+    /// <summary>Drops the worked-out strips, so the next build lays every line again.</summary>
+    private void ForgetRoadStrips()
+    {
+        _roadCorners.Clear();
+        _roadAcross.Clear();
+        _roadLinesBuilt = 0;
+    }
+
+    /// <summary>One mesh of every strip, handed to the engine in a single call.</summary>
+    private ArrayMesh RoadMesh()
+    {
+        int corners = _roadCorners.Count;
+        var vertices = new Vector3[corners];
+        var normals = new Vector3[corners];
+        var across = new Vector2[corners];
+        for (int i = 0; i < corners; i++)
+        {
+            vertices[i] = _roadCorners[i];
+            normals[i] = Vector3.Up;
+            across[i] = new Vector2(_roadAcross[i], 0f);
+        }
+
+        // Each quad a, b, c, d is the triangles a-b-c and a-c-d.
+        var indices = new int[corners / 4 * 6];
+        for (int quad = 0, i = 0; quad + 3 < corners; quad += 4)
+        {
+            indices[i++] = quad;
+            indices[i++] = quad + 1;
+            indices[i++] = quad + 2;
+            indices[i++] = quad;
+            indices[i++] = quad + 2;
+            indices[i++] = quad + 3;
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.TexUV2] = across;
+        arrays[(int)Mesh.ArrayType.Index] = indices;
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
     }
 
     /// <summary>The pieces of a road that lie off the farm fields.</summary>
@@ -495,13 +549,12 @@ void fragment() {
         return runs;
     }
 
-    /// <summary>Adds one strip of road along evenly spaced points; false when it is too short to draw.</summary>
-    private bool AddRoadStrip(SurfaceTool surface, List<Vector2> points)
+    /// <summary>Adds one strip of road along evenly spaced points (none when it is too short to draw).</summary>
+    private void AddRoadStrip(List<Vector2> points)
     {
-        bool any = false;
         if (points.Count < 2)
         {
-            return false;
+            return;
         }
 
         // Three rows across (edge, middle, edge) so a road bends with the ground under it too.
@@ -524,31 +577,23 @@ void fragment() {
         {
             (Vector3 l0, Vector3 m0, Vector3 r0) = rows[i];
             (Vector3 l1, Vector3 m1, Vector3 r1) = rows[i + 1];
-            AddRoadQuad(surface, l0, m0, m1, l1, -1f, 0f);
-            AddRoadQuad(surface, m0, r0, r1, m1, 0f, 1f);
-            any = true;
+            AddRoadQuad(l0, m0, m1, l1, -1f, 0f);
+            AddRoadQuad(m0, r0, r1, m1, 0f, 1f);
         }
-
-        return any;
     }
 
     private Vector3 RoadPoint(Vector2 at) => ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.04f);
 
-    /// <summary>Two triangles from a to b to c to d; <paramref name="acrossA"/> and <paramref name="acrossB"/> are the across values at the a/d and b/c sides.</summary>
-    private static void AddRoadQuad(SurfaceTool surface, Vector3 a, Vector3 b, Vector3 c, Vector3 d, float acrossA, float acrossB)
+    /// <summary>A quad a, b, c, d; <paramref name="acrossA"/> and <paramref name="acrossB"/> are the across values at the a/d and b/c sides.</summary>
+    private void AddRoadQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float acrossA, float acrossB)
     {
-        void Point(Vector3 at, float across)
-        {
-            surface.SetNormal(Vector3.Up);
-            surface.SetUV2(new Vector2(across, 0f));
-            surface.AddVertex(at);
-        }
-
-        Point(a, acrossA);
-        Point(b, acrossB);
-        Point(c, acrossB);
-        Point(a, acrossA);
-        Point(c, acrossB);
-        Point(d, acrossA);
+        _roadCorners.Add(a);
+        _roadCorners.Add(b);
+        _roadCorners.Add(c);
+        _roadCorners.Add(d);
+        _roadAcross.Add(acrossA);
+        _roadAcross.Add(acrossB);
+        _roadAcross.Add(acrossB);
+        _roadAcross.Add(acrossA);
     }
 }
