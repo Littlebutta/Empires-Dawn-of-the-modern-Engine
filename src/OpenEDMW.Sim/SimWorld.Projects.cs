@@ -518,13 +518,30 @@ public sealed partial class SimWorld
         var found = new List<int>();
         for (int unit = 0; unit < _alive.Count; unit++)
         {
-            if (_alive[unit] && new FixVector2(DeltaX(at.X, _x[unit]), DeltaY(at.Y, _y[unit])).Length <= radius + _radius[unit])
+            if (_alive[unit] && IsWithin(at, radius, unit))
             {
                 found.Add(unit);
             }
         }
 
         return found;
+    }
+
+    /// <summary>True when a unit's edge is within a distance of a place.</summary>
+    private bool IsWithin(FixVector2 at, Fix64 radius, int unit)
+    {
+        // A unit more than a tile past the reach on either axis is out of it whatever the root
+        // gives (the root is never short by more than a hair), so most are passed over unrooted.
+        Fix64 reach = radius + _radius[unit];
+        Fix64 offX = DeltaX(at.X, _x[unit]);
+        Fix64 offY = DeltaY(at.Y, _y[unit]);
+        Fix64 box = reach + Fix64.One;
+        if (Fix64.Abs(offX) > box || Fix64.Abs(offY) > box)
+        {
+            return false;
+        }
+
+        return new FixVector2(offX, offY).Length <= reach;
     }
 
     /// <summary>Puts a passing state on the enemy units (not buildings) around a place; returns them.</summary>

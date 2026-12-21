@@ -417,14 +417,17 @@ public partial class TerrainView : IHudSource
             int version = _world.FogVersion + (_world.Tick / 100 * 100000);
             // The fog moves with every step of every unit: redrawn at most four times a second
             // (rebuilt and sent to the graphics card every frame, it took 15% of a busy frame).
+            // On a slow computer (a few frames a second) also only every fourth frame.
             ulong now = Time.GetTicksMsec();
-            if (_hudFogPicture is not null && (_hudFogVersion == version || now - _hudFogDrawnAt < HudFogEveryMs))
+            ulong frame = Engine.GetProcessFrames();
+            if (_hudFogPicture is not null && (_hudFogVersion == version || now - _hudFogDrawnAt < HudFogEveryMs || frame - _hudFogFrame < 4))
             {
                 return _hudFogPicture;
             }
 
             _hudFogVersion = version;
             _hudFogDrawnAt = now;
+            _hudFogFrame = frame;
             int side = Math.Max(1, _terrain.GridSize - 1);
             int width = _world.Grid.Width;
             if (_hudFogPixels is null || _hudFogPixels.Length != side * side * 4)
@@ -516,21 +519,15 @@ public partial class TerrainView : IHudSource
                 }
             }
 
-            if (_hudFogImage is null || _hudFogImage.GetWidth() != side)
+            if (_hudFogImage is null || _hudFogPicture is null || _hudFogSide != side)
             {
                 _hudFogImage = Image.CreateFromData(side, side, false, Image.Format.Rgba8, pixels);
+                _hudFogPicture = ImageTexture.CreateFromImage(_hudFogImage);
+                _hudFogSide = side;
             }
             else
             {
                 _hudFogImage.SetData(side, side, false, Image.Format.Rgba8, pixels);
-            }
-
-            if (_hudFogPicture is null || _hudFogPicture.GetWidth() != side)
-            {
-                _hudFogPicture = ImageTexture.CreateFromImage(_hudFogImage);
-            }
-            else
-            {
                 _hudFogPicture.Update(_hudFogImage);
             }
 
@@ -542,6 +539,8 @@ public partial class TerrainView : IHudSource
     private const ulong HudFogEveryMs = 250;
 
     private ulong _hudFogDrawnAt;
+    private ulong _hudFogFrame;
+    private int _hudFogSide;
     private byte[]? _hudFogPixels;
     private Image? _hudFogImage;
     private ImageTexture? _hudFogPicture;

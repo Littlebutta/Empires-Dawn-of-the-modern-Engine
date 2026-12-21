@@ -26,6 +26,10 @@ public sealed partial class SimWorld
     private readonly SortedSet<int> _fogRevealed = new();
     private int _fogTick = -1;
 
+    // Scratch rows for UpdateFog, kept between updates (not game state).
+    private int[] _fogColumns = Array.Empty<int>();
+    private Fix64[] _fogAcross = Array.Empty<Fix64>();
+
     /// <summary>Whether the fog is used at all; when false every tile counts as seen.</summary>
     public bool FogEnabled { get; set; } = true;
 
@@ -180,6 +184,26 @@ public sealed partial class SimWorld
             Fix64 sightSquared = sight * sight;
             int centreX = _x[unit].FloorToInt();
             int centreY = _y[unit].FloorToInt();
+
+            // Each column's place and squared distance across, worked out once for all the rows
+            // (the same sums as before, done once a column instead of once a tile).
+            int span = (2 * reach) + 1;
+            if (_fogColumns.Length < span)
+            {
+                _fogColumns = new int[span * 2];
+                _fogAcross = new Fix64[span * 2];
+            }
+
+            for (int dx = -reach; dx <= reach; dx++)
+            {
+                int x = Grid.WrapX(centreX + dx);
+                _fogColumns[dx + reach] = (uint)x < (uint)width ? x : -1;
+
+                // Distance from the unit to the centre of the tile (the short way round on a globe).
+                Fix64 offsetX = Fix64.FromInt(centreX + dx) + half - _x[unit];
+                _fogAcross[dx + reach] = offsetX * offsetX;
+            }
+
             for (int dy = -reach; dy <= reach; dy++)
             {
                 int y = Grid.WrapY(centreY + dy);
@@ -188,20 +212,20 @@ public sealed partial class SimWorld
                     continue;
                 }
 
-                for (int dx = -reach; dx <= reach; dx++)
+                Fix64 offsetY = Fix64.FromInt(centreY + dy) + half - _y[unit];
+                Fix64 down = offsetY * offsetY;
+                if (down > sightSquared)
                 {
-                    int x = Grid.WrapX(centreX + dx);
-                    if ((uint)x >= (uint)width)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    // Distance from the unit to the centre of the tile (the short way round on a globe).
-                    Fix64 offsetX = Fix64.FromInt(centreX + dx) + half - _x[unit];
-                    Fix64 offsetY = Fix64.FromInt(centreY + dy) + half - _y[unit];
-                    if ((offsetX * offsetX) + (offsetY * offsetY) <= sightSquared)
+                int row = y * width;
+                for (int column = 0; column < span; column++)
+                {
+                    int x = _fogColumns[column];
+                    if (x >= 0 && _fogAcross[column] + down <= sightSquared)
                     {
-                        map[(y * width) + x] = FogVisible;
+                        map[row + x] = FogVisible;
                     }
                 }
             }

@@ -231,9 +231,14 @@ public sealed partial class SimWorld
 
     private void RestorePowerAround(int source, AreaHeal power)
     {
-        foreach (int other in UnitsNear(new FixVector2(_x[source], _y[source]), power.Radius))
+        // Only units that have spent power can take it back: those few are looked at, in unit
+        // order, instead of every unit on the map.
+        var at = new FixVector2(_x[source], _y[source]);
+        _powerScratch.Clear();
+        _powerScratch.AddRange(_powerSpent.Keys);
+        foreach (int other in _powerScratch)
         {
-            if (other != source && _alive[other] && _powerSpent.TryGetValue(other, out Fix64 spent)
+            if (other != source && other < _alive.Count && _alive[other] && IsWithin(at, power.Radius, other) && _powerSpent.TryGetValue(other, out Fix64 spent)
                 && AreAllies(_owner[other], _owner[source]) && power.Targets.Contains(_typeId[other]))
             {
                 Fix64 left = spent - Fix64.FromInt(power.Amount);
@@ -248,6 +253,8 @@ public sealed partial class SimWorld
             }
         }
     }
+
+    private readonly List<int> _powerScratch = new();
 
     private void HealAround(int source, AreaHeal heal)
     {

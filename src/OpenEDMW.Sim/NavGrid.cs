@@ -21,6 +21,7 @@ public sealed class NavGrid
     private readonly bool[] _walkable;
     private readonly int[]? _speed;
     private int[] _region;
+    private readonly Stack<int> _labelStack = new();
 
     // Gates: a gate cell is closed in _walkable like any building, and opens only for the
     // players whose bit is in the pass mask a search is given. -1 where there is no gate.
@@ -101,7 +102,7 @@ public sealed class NavGrid
 
         if (closed.Count > 0)
         {
-            _region = LabelRegions();
+            _regionStale = true;
             _maskRegions.Clear();
         }
 
@@ -125,7 +126,7 @@ public sealed class NavGrid
 
         if (changed)
         {
-            _region = LabelRegions();
+            _regionStale = true;
             _maskRegions.Clear();
         }
     }
@@ -291,8 +292,24 @@ public sealed class NavGrid
     {
         x = WrapX(x);
         y = WrapY(y);
-        return (uint)x < (uint)Width && (uint)y < (uint)Height ? _region[(y * Width) + x] : -1;
+        if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
+        {
+            return -1;
+        }
+
+        if (_regionStale)
+        {
+            // Numbered again only when asked: a wall of many sections, or several buildings in
+            // one tick, used to number the whole map once for each.
+            _region = LabelRegions(0, _region);
+            _regionStale = false;
+        }
+
+        return _region[(y * Width) + x];
     }
+
+    /// <summary>True when cells were closed or opened since the regions were last numbered.</summary>
+    private bool _regionStale;
 
     /// <summary>
     /// Walking speed on a cell in thousandths of a unit's normal speed; <see cref="FullSpeed"/> on
@@ -515,11 +532,18 @@ public sealed class NavGrid
     /// Numbers the connected pieces of walkable ground. Sideways steps are enough: a diagonal
     /// step needs both cells beside it open, so it never joins two pieces on its own.
     /// </summary>
-    private int[] LabelRegions(int passMask = 0)
+    private int[] LabelRegions(int passMask = 0, int[]? reuse = null)
     {
-        var region = new int[_walkable.Length];
+        int[] region = reuse is not null && reuse.Length == _walkable.Length ? reuse : new int[_walkable.Length];
         Array.Fill(region, -1);
-        var stack = new Stack<int>();
+        Stack<int> stack = _labelStack;
+        stack.Clear();
+        if (passMask == 0)
+        {
+            LabelWalkable(region, stack);
+            return region;
+        }
+
         int next = 0;
         for (int seed = 0; seed < region.Length; seed++)
         {
@@ -552,6 +576,56 @@ public sealed class NavGrid
         }
 
         return region;
+    }
+
+    /// <summary>
+    /// <see cref="LabelRegions"/> for walkable ground alone, read straight from the cells: the
+    /// same numbers (each piece is numbered by its first cell in row order, whatever order it is
+    /// filled in), several times faster, as it runs whenever a building goes up.
+    /// </summary>
+    private void LabelWalkable(int[] region, Stack<int> stack)
+    {
+        int width = Width;
+        int height = Height;
+        bool[] walkable = _walkable;
+        int next = 0;
+        for (int seed = 0; seed < region.Length; seed++)
+        {
+            if (!walkable[seed] || region[seed] >= 0)
+            {
+                continue;
+            }
+
+            region[seed] = next;
+            stack.Push(seed);
+            while (stack.Count > 0)
+            {
+                int cell = stack.Pop();
+                int y = cell / width;
+                int x = cell - (y * width);
+
+                // The four sideways neighbours, round the edges on a wrapping map.
+                int left = x > 0 ? cell - 1 : Wraps ? cell + width - 1 : -1;
+                int right = x < width - 1 ? cell + 1 : Wraps ? cell - width + 1 : -1;
+                int up = y > 0 ? cell - width : Wraps ? cell + ((height - 1) * width) : -1;
+                int down = y < height - 1 ? cell + width : Wraps ? x : -1;
+                Visit(right);
+                Visit(down);
+                Visit(left);
+                Visit(up);
+            }
+
+            next++;
+        }
+
+        void Visit(int cell)
+        {
+            if (cell >= 0 && walkable[cell] && region[cell] < 0)
+            {
+                region[cell] = next;
+                stack.Push(cell);
+            }
+        }
     }
 
     private int Heuristic(int x, int y, int goalX, int goalY)

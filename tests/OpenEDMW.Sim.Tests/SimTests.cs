@@ -25,6 +25,160 @@ public class SimTests
     }
 
     [Fact]
+    public void Fix64_square_root_matches_the_bit_by_bit_root_everywhere()
+    {
+        // The root is found from a double and then put right; it must give exactly what the
+        // old bit-by-bit loop gave for every input, or saved games and network matches drift.
+        var random = new Random(1234);
+        var raws = new List<long> { 1, 2, 3, 4, 5, long.MaxValue, long.MaxValue - 1, 1L << 32, (1L << 32) - 1, (1L << 32) + 1 };
+        for (int shift = 0; shift < 63; shift++)
+        {
+            raws.Add(1L << shift);
+            raws.Add((1L << shift) + 1);
+            raws.Add(Math.Max(1L, (1L << shift) - 1));
+        }
+
+        for (long whole = 1; whole < 3000; whole += 7)
+        {
+            // Exact squares of whole and fixed-point numbers, and their neighbours.
+            long raw = Fix64.FromInt((int)whole).Raw;
+            long square = (Fix64.FromRaw(raw) * Fix64.FromRaw(raw)).Raw;
+            raws.Add(square);
+            raws.Add(square - 1);
+            raws.Add(square + 1);
+            long small = whole * whole;
+            raws.Add(small);
+            raws.Add(small - 1);
+            raws.Add(small + 1);
+        }
+
+        for (int i = 0; i < 200_000; i++)
+        {
+            long raw = random.NextInt64(1, long.MaxValue);
+            raws.Add(raw >> random.Next(0, 62));
+        }
+
+        foreach (long raw in raws)
+        {
+            Fix64 value = Fix64.FromRaw(raw);
+            Assert.Equal(SqrtBitByBit(value), Fix64.Sqrt(value));
+        }
+    }
+
+    /// <summary>The square root as the simulation first worked it out, one bit at a time.</summary>
+    private static Fix64 SqrtBitByBit(Fix64 value)
+    {
+        if (value.Raw <= 0)
+        {
+            return Fix64.Zero;
+        }
+
+        UInt128 number = (UInt128)(ulong)value.Raw << 32;
+        UInt128 result = 0;
+        UInt128 bit = (UInt128)1 << 94;
+        while (bit > number)
+        {
+            bit >>= 2;
+        }
+
+        while (bit != 0)
+        {
+            if (number >= result + bit)
+            {
+                number -= result + bit;
+                result = (result >> 1) + bit;
+            }
+            else
+            {
+                result >>= 1;
+            }
+
+            bit >>= 2;
+        }
+
+        return Fix64.FromRaw((long)(ulong)result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NavGrid_regions_are_numbered_as_the_plain_flood_fill_numbers_them(bool wraps)
+    {
+        // Region numbers must stay exactly as they were (first cell in row order gives the
+        // number), also after buildings close cells and moving ones open them again.
+        var random = new Random(wraps ? 7 : 3);
+        foreach ((int width, int height) in new[] { (1, 1), (1, 9), (9, 1), (2, 2), (17, 13), (64, 48) })
+        {
+            var cells = new bool[width * height];
+            for (int i = 0; i < cells.Length; i++)
+            {
+                cells[i] = random.Next(100) < 58;
+            }
+
+            var grid = new NavGrid(width, height, cells, wraps: wraps);
+            for (int round = 0; round < 12; round++)
+            {
+                AssertRegions(grid);
+                var change = new List<(int X, int Y)>();
+                for (int n = random.Next(1, 8); n > 0; n--)
+                {
+                    change.Add((random.Next(-1, width + 1), random.Next(-1, height + 1)));
+                }
+
+                if (round % 3 == 2)
+                {
+                    grid.OpenCells(change);
+                }
+                else
+                {
+                    grid.BlockCells(change);
+                }
+            }
+        }
+
+        static void AssertRegions(NavGrid grid)
+        {
+            var expected = new int[grid.Width * grid.Height];
+            Array.Fill(expected, -1);
+            int next = 0;
+            for (int seed = 0; seed < expected.Length; seed++)
+            {
+                if (!grid.IsWalkable(seed % grid.Width, seed / grid.Width) || expected[seed] >= 0)
+                {
+                    continue;
+                }
+
+                expected[seed] = next;
+                var stack = new Stack<int>();
+                stack.Push(seed);
+                while (stack.Count > 0)
+                {
+                    int cell = stack.Pop();
+                    int x = cell % grid.Width;
+                    int y = cell / grid.Width;
+                    foreach ((int dx, int dy) in new[] { (1, 0), (0, 1), (-1, 0), (0, -1) })
+                    {
+                        int nx = grid.WrapX(x + dx);
+                        int ny = grid.WrapY(y + dy);
+                        if (grid.IsWalkable(nx, ny) && expected[(ny * grid.Width) + nx] < 0)
+                        {
+                            expected[(ny * grid.Width) + nx] = next;
+                            stack.Push((ny * grid.Width) + nx);
+                        }
+                    }
+                }
+
+                next++;
+            }
+
+            for (int cell = 0; cell < expected.Length; cell++)
+            {
+                Assert.Equal(expected[cell], grid.GetRegion(cell % grid.Width, cell / grid.Width));
+            }
+        }
+    }
+
+    [Fact]
     public void NavGrid_paths_go_around_walls_without_cutting_corners()
     {
         NavGrid grid = Grid(
