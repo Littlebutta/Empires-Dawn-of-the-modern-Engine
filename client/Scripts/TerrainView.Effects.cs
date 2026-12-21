@@ -27,6 +27,13 @@ public partial class TerrainView
     /// <summary>How far from the view centre, in tiles, repeating effects still start (one-off effects always do).</summary>
     private const float EffectReach = 70f;
 
+    /// <summary>
+    /// Out of view, a puff that sends out nothing is stepped once in this many frames, with the time
+    /// it waited (a power of two). A late match with eight players had 2,000 puffs alive, three in
+    /// four out of view, and stepping each of them every frame was its largest cost.
+    /// </summary>
+    private const int UnseenStepEvery = 4;
+
     /// <summary>Reads an effect by its name (no folder or extension); null when the install has none. Set by the host.</summary>
     public Func<string, EffectDefinition?>? EffectFileLookup { get; set; }
 
@@ -80,6 +87,18 @@ public partial class TerrainView
 
         /// <summary>The loop that started it (0 for none); a copy that lives for ever dies with its loop.</summary>
         public int Loop { get; init; }
+
+        /// <summary>
+        /// True when its last step found it out of the camera's view and it sends out nothing of its
+        /// own (a puff of smoke, a spark): it is then stepped only every <see cref="UnseenStepEvery"/> frames.
+        /// </summary>
+        public bool Unseen { get; set; }
+
+        /// <summary>Time it has not been stepped for while it waited its turn out of view.</summary>
+        public float Owed { get; set; }
+
+        /// <summary>Which of the <see cref="UnseenStepEvery"/> frames it is stepped on while unseen.</summary>
+        public int Slot { get; init; }
     }
 
     private sealed class EffectSprite
@@ -179,6 +198,8 @@ public partial class TerrainView
     private Node3D? _effectRoot;
     private int _nextEffectLoop = 1;
     private float _effectClock;
+    private int _effectFrame;
+    private int _nextEffectSlot;
 
     /// <summary>Effects started since the match began, by name; for the automated checks.</summary>
     private readonly Dictionary<string, int> _effectsPlayed = new(StringComparer.OrdinalIgnoreCase);
@@ -371,6 +392,7 @@ public partial class TerrainView
             Still = still,
             Towering = towering,
             Loop = loop,
+            Slot = _nextEffectSlot++ & (UnseenStepEvery - 1),
             Seed = (float)_effectRandom.NextDouble(),
             // The ground pictures under buildings are "Grass Tuft Base" nodes; the USA wonder's picture
             // is spelt "Gounding", so it is known by its node as well as by its name.
@@ -465,10 +487,25 @@ public partial class TerrainView
         }
 
         Vector3 camera = _camera?.GlobalPosition ?? Vector3.Zero;
+        _effectFrame++;
         for (int i = 0; i < _effectCopies.Count; i++)
         {
             EffectCopy copy = _effectCopies[i];
-            if (!StepCopy(copy, delta, camera))
+            float step = delta;
+            if (copy.Unseen)
+            {
+                // Hidden, it only has to be in the right place by the time it comes into view again.
+                copy.Owed += delta;
+                if (((_effectFrame + copy.Slot) & (UnseenStepEvery - 1)) != 0)
+                {
+                    continue;
+                }
+
+                step = copy.Owed;
+                copy.Owed = 0f;
+            }
+
+            if (!StepCopy(copy, step, camera))
             {
                 Release(copy);
                 _effectCopies[i] = _effectCopies[^1];
@@ -655,16 +692,6 @@ public partial class TerrainView
         EffectNode node = copy.Node;
         float size = node.SizeCurve > 0 ? Mathf.Lerp(node.SizeStart, node.SizeEnd, Curve(node.SizeCurve, share)) : node.SizeStart;
         size *= copy.Scale * TowerReach(copy.Towering, node);
-        float opacity = node.OpacityCurve switch
-        {
-            0 => node.OpacityStart,
-            // Fades in to the end value, then out again.
-            4 => share < 0.5f ? Mathf.Lerp(node.OpacityStart, node.OpacityEnd, share * 2f) : Mathf.Lerp(node.OpacityEnd, 0f, (share - 0.5f) * 2f),
-            _ => Mathf.Lerp(node.OpacityStart, node.OpacityEnd, Curve(node.OpacityCurve, share)),
-        };
-        var start = new Color(node.ColorStart.R, node.ColorStart.G, node.ColorStart.B);
-        var end = new Color(node.ColorEnd.R, node.ColorEnd.G, node.ColorEnd.B);
-        Color color = start.Lerp(end, share);
         Vector3 at = copy.Position;
 
         // Out of the camera's view (past its own size and a margin): hidden, and nothing is sent
@@ -677,15 +704,24 @@ public partial class TerrainView
         {
             copy.Sprite?.Show(false);
             copy.Model?.Show(false);
+            copy.Unseen = node.Children.Count == 0;
             return;
         }
 
+        copy.Unseen = false;
         if (model)
         {
             DrawEffectModel(copy, at, size, share);
             return;
         }
 
+        float opacity = node.OpacityCurve switch
+        {
+            0 => node.OpacityStart,
+            // Fades in to the end value, then out again.
+            4 => share < 0.5f ? Mathf.Lerp(node.OpacityStart, node.OpacityEnd, share * 2f) : Mathf.Lerp(node.OpacityEnd, 0f, (share - 0.5f) * 2f),
+            _ => Mathf.Lerp(node.OpacityStart, node.OpacityEnd, Curve(node.OpacityCurve, share)),
+        };
         if (size <= 0.001f || opacity <= 0.002f)
         {
             copy.Sprite?.Show(false);
@@ -725,6 +761,9 @@ public partial class TerrainView
         // Pictures laid over by their alpha are lit things (stone, dust, smoke) and darken at
         // night; added ones are glows and fire, which keep their brightness.
         Color shade = copy.Sprite.Mixed ? _pictureShade : Colors.White;
+        var start = new Color(node.ColorStart.R, node.ColorStart.G, node.ColorStart.B);
+        var end = new Color(node.ColorEnd.R, node.ColorEnd.G, node.ColorEnd.B);
+        Color color = start.Lerp(end, share);
         var tint = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
         if (tint != copy.Sprite.Tint)
         {
