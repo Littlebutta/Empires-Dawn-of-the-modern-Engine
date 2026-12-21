@@ -487,30 +487,28 @@ void fragment() {
         _roadLinesBuilt = 0;
     }
 
-    /// <summary>One mesh of every strip, handed to the engine in a single call.</summary>
+    /// <summary>
+    /// One mesh of every strip, handed to the engine in a single call. The triangles are listed
+    /// out (no index array) so that a Globe map can still cut the mesh into wrapped pieces.
+    /// </summary>
     private ArrayMesh RoadMesh()
     {
-        int corners = _roadCorners.Count;
-        var vertices = new Vector3[corners];
-        var normals = new Vector3[corners];
-        var across = new Vector2[corners];
-        for (int i = 0; i < corners; i++)
-        {
-            vertices[i] = _roadCorners[i];
-            normals[i] = Vector3.Up;
-            across[i] = new Vector2(_roadAcross[i], 0f);
-        }
+        int quads = _roadCorners.Count / 4;
+        var vertices = new Vector3[quads * 6];
+        var normals = new Vector3[quads * 6];
+        var across = new Vector2[quads * 6];
+        Array.Fill(normals, Vector3.Up);
 
         // Each quad a, b, c, d is the triangles a-b-c and a-c-d.
-        var indices = new int[corners / 4 * 6];
-        for (int quad = 0, i = 0; quad + 3 < corners; quad += 4)
+        for (int quad = 0, i = 0; quad < quads; quad++)
         {
-            indices[i++] = quad;
-            indices[i++] = quad + 1;
-            indices[i++] = quad + 2;
-            indices[i++] = quad;
-            indices[i++] = quad + 2;
-            indices[i++] = quad + 3;
+            int first = quad * 4;
+            foreach (int corner in QuadCorners)
+            {
+                vertices[i] = _roadCorners[first + corner];
+                across[i] = new Vector2(_roadAcross[first + corner], 0f);
+                i++;
+            }
         }
 
         var arrays = new Godot.Collections.Array();
@@ -518,11 +516,13 @@ void fragment() {
         arrays[(int)Mesh.ArrayType.Vertex] = vertices;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
         arrays[(int)Mesh.ArrayType.TexUV2] = across;
-        arrays[(int)Mesh.ArrayType.Index] = indices;
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         return mesh;
     }
+
+    /// <summary>The corners of a quad in the order its two triangles use them.</summary>
+    private static readonly int[] QuadCorners = { 0, 1, 2, 0, 2, 3 };
 
     /// <summary>The pieces of a road that lie off the farm fields.</summary>
     private List<List<Vector2>> OffTheFields(List<Vector2> points)

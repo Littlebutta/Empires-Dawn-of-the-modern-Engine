@@ -27,6 +27,9 @@ public partial class TerrainView
     }
 
     private readonly Dictionary<MeshInstance3D, GlobePieceSet> _globePieces = new();
+
+    /// <summary>Map-sized meshes the cutter could not cut, by the node showing them (the last mesh only).</summary>
+    private readonly Dictionary<MeshInstance3D, Mesh> _wholeMeshes = new();
     private readonly HashSet<Node> _globePieceNodes = new();
     private readonly Dictionary<MultiMeshInstance3D, (MultiMesh Source, int Count, Vector3 Target, ulong Frame)> _wrappedInstances = new();
 
@@ -160,6 +163,17 @@ public partial class TerrainView
             }
         }
 
+        if (_wholeMeshes.Count > 0)
+        {
+            foreach (MeshInstance3D original in new List<MeshInstance3D>(_wholeMeshes.Keys))
+            {
+                if (!seen.Contains(original))
+                {
+                    _wholeMeshes.Remove(original);
+                }
+            }
+        }
+
         List<MultiMeshInstance3D>? goneInstances = null;
         foreach (MultiMeshInstance3D instances in _wrappedInstances.Keys)
         {
@@ -243,6 +257,13 @@ public partial class TerrainView
             return;
         }
 
+        if (_wholeMeshes.TryGetValue(original, out Mesh? whole) && whole == source)
+        {
+            // Already found uncuttable: moved whole again, without cutting it every frame.
+            original.Position = NearCamera(original.Position);
+            return;
+        }
+
         if (!_globePieces.TryGetValue(original, out GlobePieceSet? set) || set.Source != source)
         {
             FreeGlobePieces(original);
@@ -250,9 +271,12 @@ public partial class TerrainView
             if (cut is null)
             {
                 GD.PushWarning($"Globe: {original.Name} could not be cut into pieces; it is moved whole");
+                _wholeMeshes[original] = source;
                 original.Position = NearCamera(original.Position);
                 return;
             }
+
+            _wholeMeshes.Remove(original);
 
             set = new GlobePieceSet { Source = source, Pieces = new List<(MeshInstance3D, Vector3)>() };
             foreach ((ArrayMesh mesh, Vector3 centre) in cut)
@@ -507,6 +531,7 @@ public partial class TerrainView
 
     private void ClearGlobePieces()
     {
+        _wholeMeshes.Clear();
         foreach (MeshInstance3D original in new List<MeshInstance3D>(_globePieces.Keys))
         {
             FreeGlobePieces(original);
