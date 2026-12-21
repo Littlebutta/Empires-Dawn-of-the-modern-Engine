@@ -461,7 +461,7 @@ public partial class TerrainView
             // Empire Builder map a town's second gold mine can lie 55 tiles out.
             float fromHome = at.DistanceTo(home);
             if (fromHome < NearestTown || fromHome > (only == ResourceKind.Gold ? FarthestOreTown : FarthestTown) || !_world.IsTileExplored(player, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y))
-                || buildings.Exists(own => own.DistanceTo(at) < TownGap) || others.Exists(theirs => theirs.DistanceTo(at) < TownGap * 1.5f))
+                || AnyCloser(buildings, at, TownGap) || AnyCloser(others, at, TownGap * 1.5f))
             {
                 continue;
             }
@@ -478,6 +478,34 @@ public partial class TerrainView
         return best;
     }
 
+    /// <summary>True when a point lies nearer than a distance to any of some places (a loop: a lambda here was made once for each node of the map).</summary>
+    private static bool AnyCloser(List<Vector2> places, Vector2 at, float distance)
+    {
+        foreach (Vector2 place in places)
+        {
+            if (place.DistanceTo(at) < distance)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when a point lies within a distance of any of some places.</summary>
+    private static bool AnyWithin(List<Vector2> places, Vector2 at, float distance)
+    {
+        foreach (Vector2 place in places)
+        {
+            if (place.DistanceTo(at) <= distance)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>How many of a player's citizens the mines of one kind near its towns take at a time.</summary>
     private int NearMineRoom(int player, ResourceKind kind, List<Vector2> drops)
     {
@@ -491,7 +519,7 @@ public partial class TerrainView
 
             FixVector2 spot = _world.GetNodePosition(node);
             var at = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
-            if (drops.Exists(town => town.DistanceTo(at) <= NearMine))
+            if (AnyWithin(drops, at, NearMine))
             {
                 room += _world.GatherersAllowedAt(node, player);
             }

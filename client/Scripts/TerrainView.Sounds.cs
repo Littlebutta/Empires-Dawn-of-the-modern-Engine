@@ -256,7 +256,16 @@ public partial class TerrainView
         }
 
         float loudness = Loudness(unit.Current) * MoveSoundGain * gain;
-        int voice = Array.FindIndex(_moveVoiceEnds, end => end <= now);
+        int voice = -1;
+        for (int i = 0; i < _moveVoiceEnds.Length; i++)
+        {
+            if (_moveVoiceEnds[i] <= now)
+            {
+                voice = i;
+                break;
+            }
+        }
+
         if (loudness < 0.05f || voice < 0)
         {
             // Out of earshot or all voices busy: try again in a moment.

@@ -22,6 +22,7 @@ public sealed class NavGrid
     private readonly int[]? _speed;
     private int[] _region;
     private readonly Stack<int> _labelStack = new();
+    private readonly PriorityQueue<int, (int Estimate, int Order)> _open = new();
 
     // Gates: a gate cell is closed in _walkable like any building, and opens only for the
     // players whose bit is in the pass mask a search is given. -1 where there is no gate.
@@ -456,7 +457,10 @@ public sealed class NavGrid
         int[] cost = _cost;
         int[] cameFrom = _cameFrom;
         bool[] closed = _closed;
-        var open = new PriorityQueue<int, (int Estimate, int Order)>();
+        // Kept from search to search (each one made a new queue): every entry's order number makes
+        // its priority unique, so a reused queue gives cells back in exactly the same order.
+        PriorityQueue<int, (int Estimate, int Order)> open = _open;
+        open.Clear();
         int order = 0;
         Touch(start);
         cost[start] = 0;

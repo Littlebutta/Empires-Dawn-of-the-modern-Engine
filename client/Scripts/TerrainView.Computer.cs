@@ -210,15 +210,17 @@ public partial class TerrainView
             return;
         }
 
-        // Each player thinks on its own tick of the round, not all on one: eight players thinking
-        // together made one frame a second several times longer than the rest.
+        // The players think spread over four ticks of the round, not all on one: eight players
+        // thinking together made one frame a second several times longer than the rest. Four, as
+        // the fog is worked out every four ticks: spread wider, each player's look at the fog
+        // made it be worked out again (twice the thinking time with eight players).
         int every = ComputerThinkTicks;
         SortedSet<int> players = _computerThinkers;
         players.Clear();
         for (int id = 0; id < _playUnits.Count; id++)
         {
             int owner = _world.GetOwner(id);
-            if (owner != SimWorld.NeutralPlayer && owner != _humanPlayer && (_world.Tick + ThinkOffset(owner, every)) % every == 0
+            if (owner != SimWorld.NeutralPlayer && owner != _humanPlayer && (_world.Tick - ThinkOffset(owner, every)) % every == 0
                 && _world.IsAlive(id) && !RemotePlayers.Contains(owner))
             {
                 players.Add(owner);
@@ -233,8 +235,8 @@ public partial class TerrainView
 
     private readonly SortedSet<int> _computerThinkers = new();
 
-    /// <summary>Ticks a player's thinking is moved by within the round (players a few ticks apart).</summary>
-    private static int ThinkOffset(int player, int every) => (player * 5) % every;
+    /// <summary>Ticks a player's thinking comes after the start of the round: 0 to 3, all in one fog update.</summary>
+    private static int ThinkOffset(int player, int every) => player % Math.Min(4, every);
 
     private void RunComputerPlayer(int player)
     {

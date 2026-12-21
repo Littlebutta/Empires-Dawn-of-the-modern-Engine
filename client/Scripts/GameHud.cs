@@ -1263,6 +1263,9 @@ public sealed partial class GameHud : Control
     private readonly List<Vector2> _dotPoints = new();
     private readonly List<Color> _dotColors = new();
     private readonly List<int> _dotIndices = new();
+    private int[] _dotIndexArray = Array.Empty<int>();
+    private Vector2[] _dotPointArray = Array.Empty<Vector2>();
+    private Color[] _dotColorArray = Array.Empty<Color>();
 
     private void DrawMap(IHudSource source)
     {
@@ -1340,7 +1343,21 @@ public sealed partial class GameHud : Control
 
         if (_dotIndices.Count > 0)
         {
-            RenderingServer.CanvasItemAddTriangleArray(GetCanvasItem(), _dotIndices.ToArray(), _dotPoints.ToArray(), _dotColors.ToArray());
+            // Arrays kept from frame to frame (new ones each frame were a twelfth of all garbage):
+            // grown when needed, with the unused end drawn as empty triangles.
+            if (_dotIndexArray.Length < _dotIndices.Count)
+            {
+                int size = Math.Max(_dotIndices.Count, _dotIndexArray.Length * 2);
+                _dotIndexArray = new int[size];
+                _dotPointArray = new Vector2[size / 6 * 4];
+                _dotColorArray = new Color[size / 6 * 4];
+            }
+
+            _dotIndices.CopyTo(_dotIndexArray);
+            Array.Clear(_dotIndexArray, _dotIndices.Count, _dotIndexArray.Length - _dotIndices.Count);
+            _dotPoints.CopyTo(_dotPointArray);
+            _dotColors.CopyTo(_dotColorArray);
+            RenderingServer.CanvasItemAddTriangleArray(GetCanvasItem(), _dotIndexArray, _dotPointArray, _dotColorArray);
         }
 
         Vector2 camera = MapPoint(source, source.HudCameraTile);

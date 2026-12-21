@@ -898,7 +898,7 @@ public partial class TerrainView
             ClearLeftoversUnder(at, (Math.Max(ground.Wide, ground.Deep) * 0.5f) + 0.5f);
         }
 
-        if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+        if (!_runtimeGroups.Contains(group) && !HasItemCount(group))
         {
             _itemCounts.Add((group, group.Items.Count));
         }
@@ -2422,6 +2422,8 @@ public partial class TerrainView
     /// another nation) the look of the new type. What has no model in the install keeps its
     /// old look.
     /// </summary>
+    private readonly HashSet<PlacedGroup> _convertResized = new();
+
     private void ShowConvertedUnits()
     {
         if (_world is null)
@@ -2429,7 +2431,8 @@ public partial class TerrainView
             return;
         }
 
-        var resized = new HashSet<PlacedGroup>();
+        HashSet<PlacedGroup> resized = _convertResized;
+        resized.Clear();
         for (int id = 0; id < _playUnits.Count && id < _world.UnitCount; id++)
         {
             PlayUnit old = _playUnits[id];
@@ -2454,7 +2457,7 @@ public partial class TerrainView
                 continue;
             }
 
-            if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+            if (!_runtimeGroups.Contains(group) && !HasItemCount(group))
             {
                 _itemCounts.Add((group, group.Items.Count));
             }

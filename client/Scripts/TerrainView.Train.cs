@@ -27,6 +27,20 @@ public partial class TerrainView
     private static readonly TrainCost FallbackCost = new(0, 0, 50, 0, 20000);
 
     private readonly List<(PlacedGroup Group, int Count)> _itemCounts = new();
+
+    /// <summary>True when a group's count of items before the match is noted (a loop, not a lambda: one per unit per frame made a quarter of all garbage).</summary>
+    private bool HasItemCount(PlacedGroup group)
+    {
+        foreach ((PlacedGroup noted, _) in _itemCounts)
+        {
+            if (ReferenceEquals(noted, group))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
     private PanelContainer? _trainPanel;
     private Label? _trainLabel;
     private Button? _trainButton;
@@ -193,7 +207,7 @@ public partial class TerrainView
                 continue;
             }
 
-            if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+            if (!_runtimeGroups.Contains(group) && !HasItemCount(group))
             {
                 _itemCounts.Add((group, group.Items.Count));
             }

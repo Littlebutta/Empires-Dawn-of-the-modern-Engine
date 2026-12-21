@@ -3255,7 +3255,7 @@ public sealed partial class SimWorld
 
         int startX = _x[unit].FloorToInt();
         int startY = _y[unit].FloorToInt();
-        var waypoints = new List<FixVector2>();
+        bool offGround = false;
         NavGrid grid = GridOf(unit);
         int passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
         if (!grid.CanEnter(startX, startY, passMask))
@@ -3265,7 +3265,7 @@ public sealed partial class SimWorld
                 return false;
             }
 
-            waypoints.Add(NavGrid.CellCenter(startX, startY));
+            offGround = true;
         }
 
         if (!grid.TryFindNearestInRegion(cellX, cellY, grid.GetRegion(startX, startY, passMask), passMask, out int goalX, out int goalY, TargetSearchRadius))
@@ -3277,6 +3277,13 @@ public sealed partial class SimWorld
         if (path is null)
         {
             return false;
+        }
+
+        // Made at its full size (grown a step at a time, it was a sixteenth of all garbage).
+        var waypoints = new List<FixVector2>(path.Count + 1);
+        if (offGround)
+        {
+            waypoints.Add(NavGrid.CellCenter(startX, startY));
         }
 
         foreach ((int x, int y) in path)

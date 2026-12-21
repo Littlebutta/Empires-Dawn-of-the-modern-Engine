@@ -301,6 +301,9 @@ public partial class TerrainView
         }
     }
 
+    private long _profileAllocated;
+    private int[] _profileCollections = new int[3];
+
     /// <summary>Every two seconds of play, prints the frame rate and the parts that took longest per frame.</summary>
     private void ProfileFrame(double delta)
     {
@@ -325,6 +328,17 @@ public partial class TerrainView
             text.Append(System.Globalization.CultureInfo.InvariantCulture, $" {parts[i].Key} {parts[i].Value / _profileFrames:0.00}");
         }
 
+        // Garbage made and collections run since the last line: a busy collector shows as stutter.
+        long allocated = GC.GetTotalAllocatedBytes();
+        int[] collections = { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
+        if (_profileAllocated > 0)
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture,
+                $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]}");
+        }
+
+        _profileAllocated = allocated;
+        _profileCollections = collections;
         GD.Print(text.ToString());
         _profileTotals.Clear();
         _profileFrames = 0;
