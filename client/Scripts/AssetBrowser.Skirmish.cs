@@ -232,6 +232,11 @@ public partial class AssetBrowser
             return;
         }
 
+        if (OnMultiplayerScreenPressed(control))
+        {
+            return;
+        }
+
         if (OnNetSavePickerPressed(control))
         {
             return;
@@ -319,7 +324,7 @@ public partial class AssetBrowser
                 ShowLobby();
                 break;
             case var multi when _netLobby is null && _originalMenu.Form?.Name == "Main Menu Screen" && multi.Contains("Multi", StringComparison.OrdinalIgnoreCase):
-                HostMultiplayer();
+                ShowMultiplayerScreen();
                 break;
             case NetworkLobby.InviteButton:
                 OpenInviteWindow(control.FontId);
@@ -394,8 +399,8 @@ public partial class AssetBrowser
             case "M-SS Cancel Button":
                 if (_netLobby is not null)
                 {
-                    LeaveMultiplayer();
-                    _originalMenu.ShowForm("Main Menu Screen");
+                    // Back to the Multiplayer screen, where the network game was made.
+                    ShowMultiplayerScreen();
                 }
                 else
                 {

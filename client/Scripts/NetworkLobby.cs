@@ -472,13 +472,8 @@ public sealed class NetworkLobby : IMenuFormHost
     private LineEdit MakeChatEntry(Font font)
     {
         // Enter sends and the line stays ready for the next one, as in the original.
-        var entry = new LineEdit { Text = _typed, MaxLength = ChatLength, CaretBlink = true, KeepEditingOnTextSubmit = true };
-        entry.AddThemeFontOverride("font", font);
-        var style = new StyleBoxFlat { BgColor = new Color(0f, 0f, 0f, 0.6f), BorderColor = new Color(0.78f, 0.62f, 0.22f), ContentMarginLeft = 8, ContentMarginRight = 8 };
-        style.SetBorderWidthAll(1);
-        entry.AddThemeStyleboxOverride("normal", style);
-        entry.AddThemeStyleboxOverride("focus", style);
-        entry.AddThemeColorOverride("font_color", Colors.White);
+        LineEdit entry = MenuEntry.Make(font, _typed, ChatLength);
+        entry.KeepEditingOnTextSubmit = true;
         entry.TextChanged += text => _typed = text;
         entry.TextSubmitted += text =>
         {

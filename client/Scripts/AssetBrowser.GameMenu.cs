@@ -28,6 +28,15 @@ public partial class AssetBrowser
     /// <summary>Escape opens the in-game menu during a match and closes it again.</summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
     {
+        // Escape leaves the Multiplayer screen for the main menu, as its Main Menu button does.
+        if (inputEvent is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _mpMenu is not null && _menu.Visible
+            && _originalMenu?.Form?.Name == MultiplayerMenu.FormName)
+        {
+            CloseMultiplayerScreen();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (inputEvent is InputEventKey { Pressed: true, Echo: false } other && other.Keycode != Key.Escape)
         {
             if (_gameMenu is not null && !_gameMenu.Visible && !_menu.Visible && _terrainView.MatchRunning && UseMatchKey(other))

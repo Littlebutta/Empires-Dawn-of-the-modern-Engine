@@ -310,6 +310,9 @@ public sealed class SettingsMenu : IMenuFormHost
     public bool KeepsTestControl(UiControl control) => control.Name == TestSoundButton;
 
     /// <inheritdoc/>
+    public bool IsHeld(UiControl control) => control.Name == _tab;
+
+    /// <inheritdoc/>
     public bool Shows(UiControl control) => Always.Contains(control.Name) || Array.IndexOf(Shown[_tab], control.Name) >= 0;
 
     /// <inheritdoc/>

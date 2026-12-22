@@ -188,7 +188,10 @@ public partial class OriginalMenu : Control
 
         _form = form;
         _designHeight = form.DesignHeight > 0 ? form.DesignHeight : 768f;
+        // A window over a form leaves that form's help box on show beneath it.
+        _coveredHelp = overlay ? _help ?? _coveredHelp : null;
         _help = null;
+        _helpArea = Vector2.Zero;
         _hostedTexts.Clear();
         _sliders.Clear();
         _combos.Clear();
@@ -299,22 +302,41 @@ public partial class OriginalMenu : Control
     /// <summary>The size the help box's text was laid out at; it shrinks from there to fit long help.</summary>
     private int _helpFontSize;
 
+    /// <summary>The help box's place in pixels, as the form draws it: a label that wraps grows to hold its words, so its own size is no guide.</summary>
+    private Vector2 _helpArea;
+
+    /// <summary>The help box of the form under a window shown over it (<see cref="ShowFormOver"/>), which stays on show.</summary>
+    private Label? _coveredHelp;
+
     /// <summary>Shrinks the help box's text until it fits the box, and grows it back for short notes.</summary>
     private void FitHelp()
     {
-        if (_help is null || _help.Size.X <= 1f || _help.Size.Y <= 1f)
+        if (_help is not null)
+        {
+            FitHelpText(_help, _helpArea.X > 1f && _helpArea.Y > 1f ? _helpArea : _help.Size, _helpFontSize > 0 ? _helpFontSize : _help.GetThemeFontSize("font_size"));
+        }
+    }
+
+    /// <summary>Shrinks a help box's words from <paramref name="size"/> until they fit <paramref name="area"/>.</summary>
+    private static void FitHelpText(Label help, Vector2 area, int size)
+    {
+        if (area.X <= 1f || area.Y <= 1f)
         {
             return;
         }
 
-        Font font = _help.GetThemeFont("font");
-        int size = _helpFontSize > 0 ? _helpFontSize : _help.GetThemeFontSize("font_size");
-        while (size > 8 && font.GetMultilineStringSize(_help.Text, HorizontalAlignment.Left, _help.Size.X, size).Y > _help.Size.Y)
+        // The words fit inside the dark fill's margins, a line at a time as the label wraps them.
+        Font font = help.GetThemeFont("font");
+        Vector2 margins = help.GetThemeStylebox("normal")?.GetMinimumSize() ?? Vector2.Zero;
+        float width = area.X - margins.X - 2f;
+        float height = area.Y - margins.Y;
+        while (size > 8 && font.GetMultilineStringSize(help.Text, HorizontalAlignment.Left, width, size).Y > height)
         {
             size--;
         }
 
-        _help.AddThemeFontSizeOverride("font_size", size);
+        help.AddThemeFontSizeOverride("font_size", size);
+        help.Size = area;
     }
 
     /// <summary>
@@ -490,6 +512,7 @@ public partial class OriginalMenu : Control
                     HoverColor = highlight,
                     Shadow = font?.Shadow ?? true,
                     Alignment = control.Alignment,
+                    Held = _host?.IsHeld(control) == true,
                 };
                 button.TakesRight = _host?.TakesRightClick(control) == true;
                 button.Pressed += () =>
@@ -497,7 +520,8 @@ public partial class OriginalMenu : Control
                     ControlPressed?.Invoke(control);
                     LastClickWasRight = false;
                 };
-                string tip = control.TooltipId > 0 ? _strings.Text(control.TooltipId) : string.Empty;
+                string tip = _host?.TooltipOf(control) is { Length: > 0 } hostTip ? hostTip
+                    : control.TooltipId > 0 ? _strings.Text(control.TooltipId) : string.Empty;
                 button.MouseEntered += () => SetNote(tip);
                 button.MouseExited += () => SetNote(string.Empty);
                 Place(button, control.Rect, font);
@@ -664,7 +688,7 @@ public partial class OriginalMenu : Control
             return;
         }
 
-        _placed.Add(new Placed(control, rect, font?.Size ?? 12));
+        _placed.Add(new Placed(control, rect, font?.Size ?? 12, _designHeight));
     }
 
     private float AreaHeight() => Mathf.Min(Size.Y, Size.X / DesignAspect);
@@ -677,12 +701,13 @@ public partial class OriginalMenu : Control
         _area.Position = new Vector2((Size.X - width) / 2f, (Size.Y - height) / 2f);
         _area.Size = new Vector2(width, height);
         ArrangeBars(width, height);
-        float scale = height / _designHeight;
         foreach (Placed placed in _placed)
         {
             placed.Control.Position = new Vector2(placed.Rect.Left * width, placed.Rect.Top * height);
             placed.Control.Size = new Vector2((placed.Rect.Right - placed.Rect.Left) * width, (placed.Rect.Bottom - placed.Rect.Top) * height);
-            int fontSize = Math.Max(8, Mathf.RoundToInt(placed.FontPoints * PointsToPixels * scale));
+            // Each form's lettering scales with its own design height: a window drawn for 768 lines
+            // over a screen drawn for 1200 leaves the screen's words as they were.
+            int fontSize = Math.Max(8, Mathf.RoundToInt(placed.FontPoints * PointsToPixels * height / placed.DesignHeight));
             switch (placed.Control)
             {
                 case TextButton button:
@@ -694,7 +719,12 @@ public partial class OriginalMenu : Control
                     if (placed.Control == _help)
                     {
                         _helpFontSize = fontSize;
+                        _helpArea = placed.Control.Size with { Y = (placed.Rect.Bottom - placed.Rect.Top) * height };
                         FitHelp();
+                    }
+                    else if (placed.Control == _coveredHelp)
+                    {
+                        FitHelpText(_coveredHelp, placed.Control.Size with { Y = (placed.Rect.Bottom - placed.Rect.Top) * height }, fontSize);
                     }
                     else if (placed.Control is Label fitted && _fitted.Contains(fitted))
                     {
@@ -747,7 +777,7 @@ public partial class OriginalMenu : Control
         }
     }
 
-    private sealed record Placed(Control Control, UiRect Rect, int FontPoints);
+    private sealed record Placed(Control Control, UiRect Rect, int FontPoints, float DesignHeight);
 
     /// <summary>A caption that lights up under the pointer and can be clicked, as on the original menus.</summary>
     private sealed partial class TextButton : Control
@@ -789,6 +819,12 @@ public partial class OriginalMenu : Control
 
         /// <summary>True for words in a frame that cannot be clicked: no hover light, clicks pass through.</summary>
         public bool Passive { get; init; }
+
+        /// <summary>Drawn lit, as while pressed, with gold words: the open tab.</summary>
+        public bool Held { get; init; }
+
+        /// <summary>The gold of a held button's words.</summary>
+        private static readonly Color HeldColor = new(0.93f, 0.79f, 0.03f);
 
         public override void _Ready()
         {
@@ -853,7 +889,7 @@ public partial class OriginalMenu : Control
                 DrawString(TextFont, origin + new Vector2(offset, offset), Text, alignment, Size.X, FontSize, new Color(0f, 0f, 0f, 0.85f));
             }
 
-            DrawString(TextFont, origin, Text, alignment, Size.X, FontSize, _hover ? HoverColor : Color);
+            DrawString(TextFont, origin, Text, alignment, Size.X, FontSize, Held ? HeldColor : _hover ? HoverColor : Color);
         }
     }
 
@@ -935,7 +971,7 @@ public partial class OriginalMenu : Control
         private void DrawArt(Texture2D art)
         {
             (Rect2 rest, Rect2 lit, float rim) = LayoutOf(art);
-            Rect2 source = _hover || _down ? lit : rest;
+            Rect2 source = _hover || _down || Held ? lit : rest;
             float border = Mathf.Min(Mathf.Max(3f, Size.Y / 5f), Mathf.Min(Size.X, Size.Y) / 2f);
             float[] sourceX = { source.Position.X, source.Position.X + rim, source.End.X - rim, source.End.X };
             float[] sourceY = { source.Position.Y, source.Position.Y + rim, source.End.Y - rim, source.End.Y };

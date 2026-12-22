@@ -2201,8 +2201,22 @@ public partial class AssetBrowser : Control
                     }
                     else if (keys.StartsWith("Press:", StringComparison.Ordinal))
                     {
-                        // A button of the in-game window on show, by its control's name.
-                        _gameMenu?.PressForCheck(keys["Press:".Length..]);
+                        // A button of the in-game window on show or, in the menus, of the form on show, by its control's name.
+                        string pressed = keys["Press:".Length..];
+                        if (_gameMenu?.Visible == true)
+                        {
+                            _gameMenu.PressForCheck(pressed);
+                        }
+                        else if (_menu.Visible)
+                        {
+                            _originalMenu?.PressForCheck(pressed);
+                        }
+                    }
+                    else if (keys == "MultiplayerScreen")
+                    {
+                        // What the Multiplayer screen shows and where the keyboard is.
+                        GD.Print($"Multiplayer screen check: frame {i}, {MultiplayerScreenStateForCheck()}");
+                        continue;
                     }
                     else if (keys == "LobbyChat")
                     {

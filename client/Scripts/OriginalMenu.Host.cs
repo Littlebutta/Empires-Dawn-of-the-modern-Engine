@@ -102,8 +102,14 @@ public interface IMenuFormHost
     /// <summary>False leaves one of the form's background pictures out (a victory or a defeat picture).</summary>
     bool ShowsBackground(UiBackground background) => true;
 
-    /// <summary>The words that show while the mouse rests on a picture button; null or empty for none.</summary>
+    /// <summary>
+    /// The words that show while the mouse rests on a picture button, or in the help box while
+    /// it rests on a text button (instead of the button's own tip); null or empty for none.
+    /// </summary>
     string? TooltipOf(UiControl control) => null;
+
+    /// <summary>True for a button drawn held down, lit like a pressed one: the open tab of a form whose tabs are buttons.</summary>
+    bool IsHeld(UiControl control) => false;
 
     /// <summary>
     /// True for a control with "Test" in its name that the form really uses (the Game Settings

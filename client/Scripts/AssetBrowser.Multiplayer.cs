@@ -101,6 +101,7 @@ public partial class AssetBrowser
     {
         SteamService.RunCallbacks();
         _net?.Poll();
+        PollLanGames();
         UpdateChat();
 
         // Automated check: --invite-window opens the window once a Steam lobby is up.
@@ -134,8 +135,12 @@ public partial class AssetBrowser
         }
     }
 
-    /// <summary>Opens a game for others to join and shows its lobby with the host in seat 1.</summary>
-    private async void HostMultiplayer(bool direct = false, int port = TcpTransport.DefaultPort)
+    /// <summary>
+    /// Opens a game for others to join and shows its lobby with the host in seat 1: a Steam lobby,
+    /// or a direct game (<paramref name="direct"/>, or without Steam) that computers on the local
+    /// network see as <paramref name="gameName"/>.
+    /// </summary>
+    private async void HostMultiplayer(bool direct = false, int port = TcpTransport.DefaultPort, string? gameName = null)
     {
         LeaveMultiplayer();
         INetTransport transport;
@@ -166,11 +171,13 @@ public partial class AssetBrowser
                 return;
             }
 
-            status = $"Hosting a direct game on port {port}{(SteamService.Error is null ? string.Empty : " (Steam is not running)")}. Others start OpenEDMW with --join=<this computer's address>.";
+            gameName ??= GameSettings.HostGameName.Trim() is { Length: > 0 } kept ? kept : MultiplayerMenu.DefaultGameName(PlayerNameHere);
+            StartLanBeacon(port, gameName);
+            status = $"Hosting \"{gameName}\" on port {port}. Computers on your network find it under Join Network Game; others join by your address.";
         }
 
         var setup = new MatchSetup();
-        setup.Seats[0] = new SeatInfo(SeatKind.Human, transport.LocalId, SteamService.PlayerName, 0, 0, 0);
+        setup.Seats[0] = new SeatInfo(SeatKind.Human, transport.LocalId, PlayerNameHere, 0, 0, 0);
         setup.Seats[1] = setup.Seats[1] with { Kind = SeatKind.Open };
 
         // Automated checks: --net-computers=N seats N computer players after the open seat.
@@ -180,7 +187,7 @@ public partial class AssetBrowser
             setup.Seats[seat] = setup.Seats[seat] with { Kind = SeatKind.Computer, Name = "Computer" };
         }
 
-        OpenSession(new MultiplayerSession(transport, SteamService.PlayerName, NetworkBuild, setup), steam, status);
+        OpenSession(new MultiplayerSession(transport, PlayerNameHere, NetworkBuild, setup), steam, status);
     }
 
     /// <summary>Joins the Steam lobby a friend invited this player to.</summary>
@@ -202,23 +209,25 @@ public partial class AssetBrowser
         }
 
         var transport = new SteamTransport(entered);
-        OpenSession(new MultiplayerSession(transport, SteamService.PlayerName, NetworkBuild), true, $"Joined {entered.Owner.Name}'s game. Waiting for the host to start.");
+        OpenSession(new MultiplayerSession(transport, PlayerNameHere, NetworkBuild), true, $"Joined {entered.Owner.Name}'s game. Waiting for the host to start.");
     }
 
-    /// <summary>Joins a direct game by address, "host" or "host:port".</summary>
-    private void JoinDirect(string address)
+    /// <summary>
+    /// Joins a direct game by address, "host", "host:port" or "[host]:port"; from the Multiplayer
+    /// screen (<paramref name="fromScreen"/>) the Waiting for Host window shows until the host answers.
+    /// </summary>
+    private void JoinDirect(string address, bool fromScreen = false)
     {
         LeaveMultiplayer();
         ShowMenuForLobby();
-        int port = TcpTransport.DefaultPort;
-        int colon = address.LastIndexOf(':');
-        if (colon > 0 && int.TryParse(address[(colon + 1)..], out int given))
+        if (!MultiplayerMenu.TryReadAddress(address, out string host, out int port))
         {
-            port = given;
-            address = address[..colon];
+            host = address.Trim();
+            port = TcpTransport.DefaultPort;
         }
 
-        OpenSession(new MultiplayerSession(TcpTransport.Join(address, port), SteamService.PlayerName, NetworkBuild), false, $"Connected to {address}:{port}. Waiting for the host to start.");
+        _connectingTo = fromScreen ? address.Trim() : null;
+        OpenSession(new MultiplayerSession(TcpTransport.Join(host, port), PlayerNameHere, NetworkBuild), false, $"Connected to {host}:{port}. Waiting for the host to start.");
     }
 
     private void OpenSession(MultiplayerSession session, bool steam, string status)
@@ -226,7 +235,14 @@ public partial class AssetBrowser
         _net = session;
         _netOverSteam = steam;
         _netLobby = new NetworkLobby(session, steam, id => _originalMenu?.TextOfString(id)) { Status = status };
-        session.SetupChanged += () => _netLobbyDirty = true;
+        _netReached = session.IsHost;
+        session.SetupChanged += () =>
+        {
+            // The host's first lobby: the Waiting for Host window gives way to the lobby.
+            _netReached = true;
+            _connectingTo = null;
+            _netLobbyDirty = true;
+        };
         session.ChatReceived += OnNetworkChat;
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--lobby-chat-log"))
         {
@@ -235,20 +251,23 @@ public partial class AssetBrowser
         session.MatchStarted += StartNetworkMatch;
         session.SaveRequested += OnHostSavedGame;
         _netLobby.SavedGameWanted += () => Callable.From(ShowNetSavePicker).CallDeferred();
-        session.Refused += reason =>
-        {
-            LeaveMultiplayer();
-            ShowMenuForLobby();
-            _originalMenu?.ShowForm("Main Menu Screen");
-            _originalMenu?.SetNote(reason);
-        };
+        session.Refused += reason => ShowMultiplayerScreen(reason);
         session.HostLeft += () =>
         {
-            LeaveMultiplayer();
-            _originalMenu?.ShowForm("Main Menu Screen");
-            _originalMenu?.SetNote("The host closed the game.");
+            // A connection lost before the host's lobby came is no game at that address.
+            string? address = _connectingTo;
+            ShowMultiplayerScreen(_netReached
+                ? "The host closed the game."
+                : $"No game answered at {address ?? "that address"}. Check the address, and that the host is waiting in its lobby.");
         };
-        ShowLobby();
+        if (_connectingTo is not null && _originalMenu is not null)
+        {
+            _originalMenu.ShowFormOver(ConnectionForm, null);
+        }
+        else
+        {
+            ShowLobby();
+        }
     }
 
     /// <summary>The main menu, without throwing away a match that is not running anyway.</summary>
@@ -367,6 +386,10 @@ public partial class AssetBrowser
     private void LeaveMultiplayer()
     {
         _originalMenu?.CloseFriendsWindow();
+        _lanBeacon?.Dispose();
+        _lanBeacon = null;
+        _connectingTo = null;
+        _netReached = false;
         _net?.Dispose();
         _net = null;
         _netLobby = null;

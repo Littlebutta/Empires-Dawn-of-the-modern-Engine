@@ -753,3 +753,51 @@ public class BandwidthTests
         Assert.Equal(big, got);
     }
 }
+
+public class LanDiscoveryTests
+{
+    /// <summary>A scanner asking this computer finds a host's beacon, with the game's description, and loses it when the match starts.</summary>
+    [Fact]
+    public void A_scanner_finds_a_game_on_this_computer_and_forgets_it_when_it_stops_answering()
+    {
+        // A free UDP port for this test, so a real game on the machine does not answer.
+        int port;
+        using (var probe = new System.Net.Sockets.UdpClient(0))
+        {
+            port = ((System.Net.IPEndPoint)probe.Client.LocalEndPoint!).Port;
+        }
+
+        bool inLobby = true;
+        using var beacon = new LanBeacon("build-a", () => inLobby ? new LanGameInfo(27999, "Friday game", "Hôst", 2, 3, false) : null, port);
+        Assert.True(beacon.Listening);
+        using var scanner = new LanScanner("build-a", port, new[] { System.Net.IPAddress.Loopback });
+        using var stranger = new LanScanner("build-b", port, new[] { System.Net.IPAddress.Loopback });
+
+        double now = 0;
+        for (int step = 0; step < 50 && (scanner.Games.Count == 0 || stranger.Games.Count == 0); step++)
+        {
+            scanner.Poll(now);
+            stranger.Poll(now);
+            Thread.Sleep(20);
+            beacon.Poll();
+            Thread.Sleep(20);
+            now += 0.1;
+        }
+
+        LanGame game = Assert.Single(scanner.Games);
+        Assert.Equal(("Friday game", "Hôst", 2, 3, false, 27999, true), (game.Name, game.HostName, game.People, game.Open, game.SavedGame, game.Port, game.Joinable));
+        Assert.Equal($"127.0.0.1:27999", game.Endpoint);
+        Assert.False(Assert.Single(stranger.Games).Joinable);
+
+        // Once the match runs the beacon stays quiet, and the game drops off the list.
+        inLobby = false;
+        for (int step = 0; step < 100 && scanner.Games.Count > 0; step++)
+        {
+            beacon.Poll();
+            scanner.Poll(now);
+            now += 0.25;
+        }
+
+        Assert.Empty(scanner.Games);
+    }
+}

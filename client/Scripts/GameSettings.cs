@@ -84,6 +84,16 @@ public static class GameSettings
     /// </summary>
     public static bool ShowBlood { get; set; } = true;
 
+    /// <summary>
+    /// The name typed on the Multiplayer screen ("Player Name"), which the other players see in
+    /// network games; empty uses the Steam name, or the computer's user name without Steam. The
+    /// original keeps it between sessions (written when the screen closes, Empires_DMW.exe 0x75b950).
+    /// </summary>
+    public static string PlayerName { get; set; } = string.Empty;
+
+    /// <summary>The name typed for a hosted network game ("Host Network Game Name"), kept like <see cref="PlayerName"/>; empty for "Name's game".</summary>
+    public static string HostGameName { get; set; } = string.Empty;
+
     /// <summary>The behaviours the Default Unit Behavior list offers, in its order.</summary>
     public static bool IsDefaultStanceChoice(int stance) =>
         (OpenEDMW.Sim.UnitStance)stance is OpenEDMW.Sim.UnitStance.Aggressive or OpenEDMW.Sim.UnitStance.StandGround
@@ -161,6 +171,8 @@ public static class GameSettings
         UseGroupSpeed = (bool)file.GetValue("interface", "use_group_speed", UseGroupSpeed);
         AdvancedHelp = (bool)file.GetValue("interface", "advanced_help", AdvancedHelp);
         ShowBlood = (bool)file.GetValue("video", "show_blood", ShowBlood);
+        PlayerName = (string)file.GetValue("multiplayer", "player_name", PlayerName);
+        HostGameName = (string)file.GetValue("multiplayer", "game_name", HostGameName);
     }
 
     /// <summary>The ends of the two autosave sliders (dbuicontrols +864).</summary>
@@ -205,6 +217,8 @@ public static class GameSettings
         file.SetValue("interface", "advanced_help", AdvancedHelp);
         file.SetValue("video", "hd", Hd);
         file.SetValue("video", "show_blood", ShowBlood);
+        file.SetValue("multiplayer", "player_name", PlayerName);
+        file.SetValue("multiplayer", "game_name", HostGameName);
         HdChoices.Write(file);
         var keys = new string[CustomKeys.Count];
         for (int i = 0; i < keys.Length; i++)
