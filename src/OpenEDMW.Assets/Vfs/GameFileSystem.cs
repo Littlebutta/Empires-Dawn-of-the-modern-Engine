@@ -52,9 +52,18 @@ public sealed class GameFileSystem : IDisposable
     public IReadOnlyCollection<GameFile> Files => _files.Values;
 
     /// <summary>
-    /// Mounts the archives of an installation. Campaign archives are skipped unless
-    /// <paramref name="includeCampaigns"/> is set, because skirmish play does not need them.
+    /// Mounts the archives of an installation, then the loose files in its <c>Data</c> folder on
+    /// top of them. Campaign archives are skipped unless <paramref name="includeCampaigns"/> is
+    /// set, because skirmish play does not need them.
     /// </summary>
+    /// <remarks>
+    /// Loose files win because the patched game reads them that way: the patches shipped their
+    /// tables as loose <c>Data/db/*.dat</c> files and left <c>data.ssa</c> as it was on the disc.
+    /// Only the loose tables hold what the 1.01 patch notes list (the 2 v 2 automatch and ignore
+    /// list screens) and the patch's new balance (for example a 275 hit point Longbowman where
+    /// the archive still has 215, and powers a fifth cheaper), and the shipped
+    /// <c>Empires_DMW.exe</c> (built 2004-09-27) is the patched one that shows those screens.
+    /// </remarks>
     public static GameFileSystem Mount(GameInstall install, bool includeCampaigns = false)
     {
         ArgumentNullException.ThrowIfNull(install);
@@ -67,6 +76,7 @@ public sealed class GameFileSystem : IDisposable
                 fileSystem.MountArchive(path);
             }
 
+            fileSystem.MountDirectory(install.DataPath);
             return fileSystem;
         }
         catch
