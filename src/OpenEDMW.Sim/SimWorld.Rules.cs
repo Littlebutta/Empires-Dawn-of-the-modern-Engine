@@ -434,10 +434,13 @@ public sealed partial class SimWorld
     public const int EmpireBuilderSitePercent = 286;
 
     /// <summary>
-    /// Citizens that may gather at one resource site at a time: 6 in Empire Builder, 16 in
-    /// Action, as the lobby says. Farm plots keep their one farmer.
+    /// Citizens that may gather at one resource site at a time: 6 in Empire Builder, 20 in
+    /// Action. The game's program copies the variant table's +304 (6 Scenario, 20 Action, 6
+    /// Empire Builder) to each player (+0xe84, 0x5cd8dc) and turns gatherers away from a site
+    /// that holds that many (0x6e74be); the lobby's help still says "up to 16" for Action. Farm
+    /// plots keep their one farmer.
     /// </summary>
-    public int GatherersPerSite => Rules.Variant == GameVariant.Action ? 16 : 6;
+    public int GatherersPerSite => Rules.Variant == GameVariant.Action ? 20 : 6;
 
     private bool _sitesScaled;
     private int[] _siteCounts = Array.Empty<int>();
@@ -491,7 +494,8 @@ public sealed partial class SimWorld
     /// <summary>
     /// Miners the Mining Guild lets work one gold or stone mine: "The French can assign more
     /// miners to a single mine than other civilizations." The nation power table's row for it
-    /// ("Advanced Mining") holds an 8, read here as that number against everyone's six.
+    /// ("Advanced Mining", row 48) holds an 8; the game's program gives the player the larger of
+    /// it and the variant's number (0x797295), so it counts in Empire Builder only.
     /// </summary>
     public const int MiningGuildMiners = 8;
 

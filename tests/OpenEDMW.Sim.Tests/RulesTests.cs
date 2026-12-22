@@ -256,10 +256,10 @@ public class RulesTests
         world.Step();
         Assert.Equal(6, world.GetGatherersAt(mine));
 
-        // Action lets sixteen work one site.
+        // Action lets twenty work one site (the variant table's number; the lobby says 16).
         SimWorld action = World(out _);
         action.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
-        Assert.Equal(16, action.GatherersPerSite);
+        Assert.Equal(20, action.GatherersPerSite);
     }
 
     [Fact]
@@ -297,12 +297,12 @@ public class RulesTests
         Assert.Equal(8, atFirst);
         Assert.Equal(2, atSecond);
 
-        // In an Action game sixteen work a site whoever they are.
+        // In an Action game twenty work a site whoever they are.
         SimWorld action = World(out _);
         action.SetCivPowers(1, CivPowers.MiningGuild);
         int gold = action.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), 1000);
         action.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
-        Assert.Equal(16, action.GatherersAllowedAt(gold, 1));
+        Assert.Equal(20, action.GatherersAllowedAt(gold, 1));
     }
 
     [Fact]
