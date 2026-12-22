@@ -50,6 +50,25 @@ public static class GameSettings
     public static int KeyScrollSpeed { get; set; } = 5;
 
     /// <summary>
+    /// Minutes of play between autosaves, 0 (off) to 20: the original's "Autosave Frequency"
+    /// slider (its row in dbuicontrols holds 0 to 20, 10 at first; the game keeps it in
+    /// milliseconds as "AutoSave In Milliseconds").
+    /// </summary>
+    public static int AutosaveMinutes { get; set; } = 10;
+
+    /// <summary>Most autosaves kept, 1 to 100 ("Autosaves to Keep", 10 at first); the oldest file goes first.</summary>
+    public static int AutosavesToKeep { get; set; } = 10;
+
+    /// <summary>
+    /// The file of the last quick save (F9), which Shift+F9 loads, kept between sessions as the
+    /// original keeps "Last Quick Save" in the registry.
+    /// </summary>
+    public static string LastQuickSave { get; set; } = string.Empty;
+
+    /// <summary>The file of the last autosave, which Ctrl+F9 loads ("Last Auto Save").</summary>
+    public static string LastAutoSave { get; set; } = string.Empty;
+
+    /// <summary>
     /// The player's changes to the keys from the Customize Hotkeys screen, as the hot key profile
     /// keeps them (<see cref="OpenEDMW.Assets.Ui.HotkeyProfile.Changes"/>): nation, set, command
     /// and value. Empty keeps the tables' keys.
@@ -99,7 +118,17 @@ public static class GameSettings
         Hd = (bool)file.GetValue("video", "hd", Hd);
         HdChoices = HdOptions.Read(file, HdChoices);
         CustomKeys = ReadKeys(file.GetValue("hotkeys", "custom", Array.Empty<string>()).AsStringArray());
+        AutosaveMinutes = Math.Clamp((int)file.GetValue("saves", "autosave_minutes", AutosaveMinutes), 0, MostAutosaveMinutes);
+        AutosavesToKeep = Math.Clamp((int)file.GetValue("saves", "autosaves_kept", AutosavesToKeep), 1, MostAutosavesKept);
+        LastQuickSave = (string)file.GetValue("saves", "last_quick_save", LastQuickSave);
+        LastAutoSave = (string)file.GetValue("saves", "last_autosave", LastAutoSave);
     }
+
+    /// <summary>The ends of the two autosave sliders (dbuicontrols +864).</summary>
+    public const int MostAutosaveMinutes = 20;
+
+    /// <inheritdoc cref="MostAutosaveMinutes"/>
+    public const int MostAutosavesKept = 100;
 
     /// <summary>The kept key changes, one "nation|set|value|command" line each; lines that do not read are left out.</summary>
     private static IReadOnlyList<(int Nation, int Group, string Name, int Value)> ReadKeys(string[] lines)
@@ -121,7 +150,10 @@ public static class GameSettings
     /// <summary>Writes the settings.</summary>
     public static void Save()
     {
+        // The same file keeps the game folder the player picked ([game] path): read it first so
+        // that writing the settings does not lose it.
         var file = new ConfigFile();
+        file.Load(FilePath);
         file.SetValue("video", "window", (int)Window);
         file.SetValue("video", "vsync", VSync);
         file.SetValue("audio", "music", MusicVolume);
@@ -139,6 +171,10 @@ public static class GameSettings
         }
 
         file.SetValue("hotkeys", "custom", keys);
+        file.SetValue("saves", "autosave_minutes", AutosaveMinutes);
+        file.SetValue("saves", "autosaves_kept", AutosavesToKeep);
+        file.SetValue("saves", "last_quick_save", LastQuickSave);
+        file.SetValue("saves", "last_autosave", LastAutoSave);
         file.Save(FilePath);
     }
 

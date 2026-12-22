@@ -56,6 +56,21 @@ public partial class OriginalMenu
         return false;
     }
 
+    /// <summary>
+    /// Moves a slider of the form on show, by its control's name, to a value, as a drag does
+    /// (automated checks); false when no such slider is on show.
+    /// </summary>
+    public bool SlideForCheck(string name, int value)
+    {
+        if (!_sliders.TryGetValue(name, out HSlider? slider) || !IsInstanceValid(slider))
+        {
+            return false;
+        }
+
+        slider.Value = value;
+        return true;
+    }
+
     /// <summary>Answers the question on show with its answer at <paramref name="index"/>, as a click does (automated checks).</summary>
     public bool AnswerQuestion(int index) => Asking && _question!.Choose(index);
 

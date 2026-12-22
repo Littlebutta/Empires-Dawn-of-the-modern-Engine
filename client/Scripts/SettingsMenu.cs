@@ -8,8 +8,8 @@ namespace OpenEDMW.Client;
 /// <summary>
 /// The game's "Game Settings Screen" with its Video, Audio and Interface tabs, showing the
 /// settings OpenEDMW has: the window (full screen keeps the mouse in, so the edges scroll the
-/// map), vertical sync, music and sound volume, nature sounds, the scrolling speeds, and the
-/// button to the Customize Hotkeys screen.
+/// map), vertical sync, music and sound volume, nature sounds, the scrolling speeds, the
+/// button to the Customize Hotkeys screen, and the autosave choices (how often, how many kept).
 /// </summary>
 public sealed class SettingsMenu : IMenuFormHost
 {
@@ -39,6 +39,13 @@ public sealed class SettingsMenu : IMenuFormHost
     private const string EdgeSlider = "GS Side Scroll Speed Slider";
     private const string KeySlider = "GS Grab Scroll Speed Slider";
     private const string ScreenLabel = "GS Screen Res Label";
+    private const string AutosaveSlider = "GS Autosave Freq. Slider";
+    private const string AutosaveNumber = "GS Autosave Freq. Number Label";
+    private const string KeepSlider = "GS Autosaves to Keep Slider";
+    private const string KeepNumber = "GS Autosaves to Keep Number Label";
+
+    /// <summary>"%d (min)", the minutes beside the autosave slider.</summary>
+    private const int MinutesText = 6997;
 
     /// <summary>The rows of graphics choices on the Video tab: the HD switch (also F2) and the finer HD choices.</summary>
     private static readonly string[] GraphicsRows =
@@ -62,6 +69,8 @@ public sealed class SettingsMenu : IMenuFormHost
         {
             "GS Interface SettingsTitle", "GS Side Scroll Speed Label", EdgeSlider, "GS Slow Speed Label", "GS Fast Speed Label",
             "GS Grab Scroll Speed Label", KeySlider, "GS Slow Speed Label 2", "GS Fast Speed Label 2", HotkeysButton,
+            "GS Autosave Settings Title", "GS Autosave Freq. Label", AutosaveSlider, AutosaveNumber,
+            "GS Autosaves to Keep Label", KeepSlider, KeepNumber,
         },
     };
 
@@ -92,6 +101,16 @@ public sealed class SettingsMenu : IMenuFormHost
     private bool _ambience = GameSettings.Ambience;
     private int _edge = GameSettings.EdgeScrollSpeed;
     private int _keys = GameSettings.KeyScrollSpeed;
+    private int _autosaveMinutes = GameSettings.AutosaveMinutes;
+    private int _autosavesKept = GameSettings.AutosavesToKeep;
+    private readonly Func<int, string>? _text;
+
+    /// <summary>Starts the screen from the settings in use.</summary>
+    /// <param name="text">The game's strings by number, for the minutes beside the autosave slider.</param>
+    public SettingsMenu(Func<int, string>? text = null)
+    {
+        _text = text;
+    }
 
     /// <summary>A tab or the defaults button was pressed; true when the form should be shown again.</summary>
     public bool Pressed(UiControl control)
@@ -113,6 +132,8 @@ public sealed class SettingsMenu : IMenuFormHost
             _keys = 5;
             _hd = false;
             _hdChoices = HdOptions.Default;
+            _autosaveMinutes = 10;
+            _autosavesKept = 10;
             return true;
         }
 
@@ -131,6 +152,8 @@ public sealed class SettingsMenu : IMenuFormHost
         GameSettings.KeyScrollSpeed = _keys;
         GameSettings.Hd = _hd;
         GameSettings.HdChoices = _hdChoices;
+        GameSettings.AutosaveMinutes = _autosaveMinutes;
+        GameSettings.AutosavesToKeep = _autosavesKept;
         GameSettings.Save();
         GameSettings.Apply();
     }
@@ -231,7 +254,19 @@ public sealed class SettingsMenu : IMenuFormHost
     public bool Shows(UiControl control) => Always.Contains(control.Name) || Array.IndexOf(Shown[_tab], control.Name) >= 0;
 
     /// <inheritdoc/>
-    public string? TextOf(UiControl control) => RowOf(control, false) is >= 0 and var row ? GraphicsRows[row] : null;
+    public string? TextOf(UiControl control) => control.Name switch
+    {
+        AutosaveNumber => MinutesLabel(_autosaveMinutes),
+        KeepNumber => _autosavesKept.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        _ => RowOf(control, false) is >= 0 and var row ? GraphicsRows[row] : null,
+    };
+
+    /// <summary>The autosave minutes as the game words them ("10 (min)").</summary>
+    private string MinutesLabel(int minutes)
+    {
+        string format = _text?.Invoke(MinutesText) is { Length: > 0 } text ? text : "%d (min)";
+        return format.Replace("%d", minutes.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
 
     /// <inheritdoc/>
     public IReadOnlyList<string>? ItemsOf(UiControl control, out int selected)
@@ -252,9 +287,17 @@ public sealed class SettingsMenu : IMenuFormHost
     /// <inheritdoc/>
     public int? SliderOf(UiControl control, out int steps)
     {
-        steps = 10;
+        steps = control.Name switch
+        {
+            AutosaveSlider => GameSettings.MostAutosaveMinutes,
+            KeepSlider => GameSettings.MostAutosavesKept - 1,
+            _ => 10,
+        };
         return control.Name switch
         {
+            AutosaveSlider => _autosaveMinutes,
+            // The table's slider starts at 1 (at least the newest autosave is kept): its left end is 1.
+            KeepSlider => _autosavesKept - 1,
             MusicSlider => _music,
             SoundSlider => _sound,
             EdgeSlider => _edge,
@@ -279,6 +322,12 @@ public sealed class SettingsMenu : IMenuFormHost
                 break;
             case KeySlider:
                 _keys = Math.Max(1, value);
+                break;
+            case AutosaveSlider:
+                _autosaveMinutes = Math.Clamp(value, 0, GameSettings.MostAutosaveMinutes);
+                break;
+            case KeepSlider:
+                _autosavesKept = Math.Clamp(value + 1, 1, GameSettings.MostAutosavesKept);
                 break;
         }
     }

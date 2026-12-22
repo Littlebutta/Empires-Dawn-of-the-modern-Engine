@@ -383,6 +383,7 @@ public partial class OriginalMenu
                 slider.MouseEntered += () => SetNote(tip);
                 slider.MouseExited += () => SetNote(string.Empty);
                 Place(slider, control.Rect, font);
+                _sliders[control.Name] = slider;
                 return true;
             }
 

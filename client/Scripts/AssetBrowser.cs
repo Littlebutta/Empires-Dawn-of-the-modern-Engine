@@ -98,6 +98,12 @@ public partial class AssetBrowser : Control
 
         // Automated checks go straight to what they test; "--menu" keeps the menu up for them.
         bool automated = GetArgument("--select=") is not null || GetArgument("--screenshot=") is not null || GetArgument("--skirmish=") is not null;
+        _automated = automated;
+        if (double.TryParse(GetArgument("--autosave-seconds="), NumberStyles.Float, CultureInfo.InvariantCulture, out double autosaveSeconds))
+        {
+            _autosaveSecondsForCheck = autosaveSeconds;
+        }
+
         _menu.Visible = !automated || GetArgument("--menu-form=") is not null || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
         if (!automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--startup-logo"))
         {
@@ -129,7 +135,7 @@ public partial class AssetBrowser : Control
             }
             else if (form == SettingsMenu.FormName)
             {
-                _menuSettings = new SettingsMenu();
+                _menuSettings = new SettingsMenu(_originalMenu.TextOfString);
                 _originalMenu.ShowForm(form, _menuSettings);
             }
             else if (form == RecordingList.FormName)
@@ -174,6 +180,7 @@ public partial class AssetBrowser : Control
         UpdateMenuMusic();
         PollNetwork();
         StepSaveTest();
+        StepAutosave(delta);
         HdTextures.Poll();
         HdModels.Poll();
         if (_fileSystem is not null)
@@ -1767,7 +1774,14 @@ public partial class AssetBrowser : Control
             OpenGameMenu();
             foreach (string press in (GetArgument("--game-menu-press=") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
-                // Buttons of the in-game windows by name, one after another.
+                // Buttons of the in-game windows by name, one after another; "Name=N" moves a slider.
+                if (press.Split('=') is [string sliderName, string sliderValue] && int.TryParse(sliderValue, out int value))
+                {
+                    bool slid = _gameMenu?.SlideForCheck(sliderName, value) == true;
+                    GD.Print($"Game menu check: {sliderName} {(slid ? $"moved to {value}" : "not on show")}");
+                    continue;
+                }
+
                 bool pressed = _gameMenu?.PressForCheck(press) == true;
                 GD.Print($"Game menu check: {press} {(pressed ? "pressed" : "not on show")}, now {_gameMenu?.Form?.Name ?? "no window"}{(_gameMenu?.Visible == true ? string.Empty : " (closed)")}");
             }

@@ -24,6 +24,12 @@ public partial class OriginalMenu : Control
     private readonly Dictionary<string, Font> _fonts = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Placed> _placed = new();
 
+    /// <summary>Captions whose words come from the form's host, so they can follow its changes in place.</summary>
+    private readonly List<(UiControl Control, Control Node)> _hostedTexts = new();
+
+    /// <summary>The host's sliders on show by control name (automated checks move them).</summary>
+    private readonly Dictionary<string, HSlider> _sliders = new(StringComparer.Ordinal);
+
     private GameFileSystem _fileSystem = null!;
     private string _dataPath = string.Empty;
     private UiTables _tables = null!;
@@ -106,6 +112,30 @@ public partial class OriginalMenu : Control
     public bool ShowForm(string name, IMenuFormHost? host = null) => ShowForm(name, host, overlay: false);
 
     /// <summary>
+    /// Asks the host again for the words of its captions and puts them in place without building
+    /// the form again, so a number beside a slider follows the slider while it is dragged.
+    /// </summary>
+    public void RefreshHostedTexts()
+    {
+        foreach ((UiControl control, Control node) in _hostedTexts)
+        {
+            if (_host?.TextOf(control) is not { } text || !IsInstanceValid(node))
+            {
+                continue;
+            }
+
+            if (node is TextButton framed)
+            {
+                framed.Text = text;
+            }
+            else if (node is Label plain)
+            {
+                plain.Text = text;
+            }
+        }
+    }
+
+    /// <summary>
     /// Shows a form as a window over the form already on show, which is dimmed and cannot be
     /// clicked until another form is shown. The game does this for its pickers.
     /// </summary>
@@ -132,6 +162,8 @@ public partial class OriginalMenu : Control
         _form = form;
         _designHeight = form.DesignHeight > 0 ? form.DesignHeight : 768f;
         _help = null;
+        _hostedTexts.Clear();
+        _sliders.Clear();
         bool hasScene = overlay;
         if (overlay)
         {
@@ -354,7 +386,8 @@ public partial class OriginalMenu : Control
         }
 
         string text = control.TextId > 0 ? _strings.Text(control.TextId) : string.Empty;
-        text = _host?.TextOf(control) ?? text;
+        string? hostText = _host?.TextOf(control);
+        text = hostText ?? text;
         if (_host is not null && AddHostedControl(control, font, text))
         {
             return;
@@ -415,7 +448,7 @@ public partial class OriginalMenu : Control
                 {
                     // Words on a window sit in the game's gold-rimmed button frame, like the buttons
                     // beside them (Devin: plain text was hard to read on the parchment).
-                    Place(new TextButton
+                    var framed = new TextButton
                     {
                         Art = _loadTexture("eegenericbutton"),
                         Text = text,
@@ -425,11 +458,23 @@ public partial class OriginalMenu : Control
                         Shadow = font?.Shadow ?? true,
                         Alignment = 2,
                         Passive = true,
-                    }, control.Rect, font);
+                    };
+                    Place(framed, control.Rect, font);
+                    if (hostText is not null)
+                    {
+                        _hostedTexts.Add((control, framed));
+                    }
+
                     break;
                 }
 
-                Place(MakeLabel(text, font, color, control.Alignment, wrap: false), control.Rect, font);
+                Label plain = MakeLabel(text, font, color, control.Alignment, wrap: false);
+                Place(plain, control.Rect, font);
+                if (hostText is not null)
+                {
+                    _hostedTexts.Add((control, plain));
+                }
+
                 break;
 
             case UiControlKind.TextBox:

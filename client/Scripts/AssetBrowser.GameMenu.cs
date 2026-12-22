@@ -83,6 +83,13 @@ public partial class AssetBrowser
         menu.ControlPressed += OnGameMenuPressed;
         menu.HostedChange += () =>
         {
+            if (_settings is not null)
+            {
+                // The numbers beside the settings sliders follow them.
+                _gameMenu?.RefreshHostedTexts();
+                return;
+            }
+
             // A saved game picked from the list: show its name or its details.
             if (_gameSaves is { } saves)
             {
@@ -137,10 +144,13 @@ public partial class AssetBrowser
 
         switch (key.Keycode)
         {
+            case Key.F9 when key.CtrlPressed && !key.ShiftPressed:
+                LoadLastSave(GameSettings.LastAutoSave, "Autosave load");
+                return true;
             case Key.F9 when !key.CtrlPressed:
                 if (key.ShiftPressed)
                 {
-                    QuickLoad();
+                    LoadLastSave(GameSettings.LastQuickSave, "Quick load");
                 }
                 else
                 {
@@ -163,38 +173,157 @@ public partial class AssetBrowser
         }
     }
 
-    /// <summary>The last quick save of this session, which Shift+F9 loads (the original keeps it at 0x99e8c8).</summary>
-    private static string? _lastQuickSave;
-
     /// <summary>
     /// F9: the match is saved at once as "Quick Save" with the date and time, in the original's
-    /// form ("Quick Save 2026.12.22 - 06h.30m.15s"; 0x759ad1 with string 30680).
+    /// form ("Quick Save 2026.12.22 - 06h.30m.15s"; 0x759ad1 with string 30680). The file is
+    /// kept as the last quick save, also for later sessions (the original's "Last Quick Save").
     /// </summary>
     private void QuickSave()
     {
-        string title = _gameMenu?.TextOfString(QuickSaveText) is { Length: > 0 } text ? text : "Quick Save";
-        string name = $"{title} {DateTime.Now.ToString("yyyy.MM.dd - HH'h'.mm'm'.ss's'", System.Globalization.CultureInfo.InvariantCulture)}";
-        string? path = _terrainView.SaveGame(name, out string problem);
+        string? path = _terrainView.SaveGame(StampedSaveName(QuickSaveText, "Quick Save"), out string problem);
         if (path is not null)
         {
-            _lastQuickSave = path;
+            GameSettings.LastQuickSave = path;
+            GameSettings.Save();
+        }
+        else
+        {
+            _terrainView.ShowSavedNote(problem);
         }
 
         GD.Print(path is not null ? $"Quick save: {path}" : $"Quick save: {problem}");
     }
 
-    /// <summary>Shift+F9: the last quick save of this session is loaded, if there is one.</summary>
-    private void QuickLoad()
+    /// <summary>
+    /// Shift+F9 and Ctrl+F9: the last quick save or autosave is loaded, if it is still there.
+    /// The original allows it in single player only (string 30664).
+    /// </summary>
+    private void LoadLastSave(string path, string what)
     {
-        if (_lastQuickSave is { } path && System.IO.File.Exists(path) && _net?.Match is null)
+        if (_net?.Match is not null)
         {
-            GD.Print($"Quick load: {path}");
-            LoadSavedGame(path);
+            _terrainView.ShowSavedNote(_gameMenu?.TextOfString(SinglePlayerLoadText) is { Length: > 0 } text ? text : "Quick load is for single player games only.");
+            return;
         }
+
+        if (path.Length == 0 || !System.IO.File.Exists(path))
+        {
+            GD.Print($"{what}: no saved game");
+            return;
+        }
+
+        GD.Print($"{what}: {path}");
+        LoadSavedGame(path);
+    }
+
+    /// <summary>A save name of a word from the game's strings and the date and time, as the original writes it ("%s %4d.%02d.%02d - %02dh.%02dm.%02ds").</summary>
+    private string StampedSaveName(int stringId, string fallback)
+    {
+        string title = _gameMenu?.TextOfString(stringId) is { Length: > 0 } text ? text : fallback;
+        return $"{title} {DateTime.Now.ToString("yyyy.MM.dd - HH'h'.mm'm'.ss's'", System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>"Quick Save" in the game's strings.</summary>
     private const int QuickSaveText = 30680;
+
+    /// <summary>"AutoSave" in the game's strings, the first word of every autosave's name.</summary>
+    private const int AutoSaveText = 30679;
+
+    /// <summary>"Quick load is for single player games only."</summary>
+    private const int SinglePlayerLoadText = 30664;
+
+    /// <summary>True for automated checks (a match or file named on the command line), which never autosave unless asked.</summary>
+    private bool _automated;
+
+    /// <summary>Seconds of unpaused play since the last autosave, or since the match began.</summary>
+    private double _autosaveSeconds;
+
+    /// <summary>The match the autosave clock counts for; a new match starts it again.</summary>
+    private object? _autosaveMatch;
+
+    /// <summary>Seconds between autosaves given by <c>--autosave-seconds=N</c> for checks; automated runs otherwise never autosave.</summary>
+    private double? _autosaveSecondsForCheck;
+
+    /// <summary>
+    /// The original's autosave (main loop 0x5b1fb2): while a match is played and not paused, the
+    /// time adds up, and past the chosen minutes the match is saved as "AutoSave" with the date
+    /// and time (0x5b0aa4). Before it is written, the oldest "AutoSave" files go until one fewer
+    /// than "Autosaves to Keep" are left (0x5a9abf), so the new one makes the number. Matches
+    /// that cannot be saved (network matches, recorded games) are not autosaved.
+    /// </summary>
+    private void StepAutosave(double delta)
+    {
+        object? match = _terrainView.CurrentMatch;
+        if (!ReferenceEquals(match, _autosaveMatch))
+        {
+            _autosaveMatch = match;
+            _autosaveSeconds = 0;
+        }
+
+        double every = _autosaveSecondsForCheck ?? (_automated ? 0 : GameSettings.AutosaveMinutes * 60.0);
+        if (match is null || every <= 0 || !_terrainView.CanSave || _terrainView.Paused || _terrainView.CatchingUp || _terrainView.MatchEndedHere)
+        {
+            return;
+        }
+
+        _autosaveSeconds += delta;
+        if (_autosaveSeconds < every)
+        {
+            return;
+        }
+
+        _autosaveSeconds = 0;
+        Autosave();
+    }
+
+    /// <summary>Writes an autosave now, after clearing out the oldest ones.</summary>
+    private void Autosave()
+    {
+        string title = _gameMenu?.TextOfString(AutoSaveText) is { Length: > 0 } text ? text : "AutoSave";
+        int removed = RemoveOldAutosaves(title, GameSettings.AutosavesToKeep - 1);
+        string? path = _terrainView.SaveGame(StampedSaveName(AutoSaveText, "AutoSave"), out string problem);
+        if (path is not null)
+        {
+            GameSettings.LastAutoSave = path;
+            GameSettings.Save();
+        }
+
+        GD.Print(path is not null ? $"Autosave: {path} (older ones removed: {removed})" : $"Autosave: {problem}");
+    }
+
+    /// <summary>Deletes the oldest autosaves (files named "AutoSave ...") until at most <paramref name="keep"/> are left; returns how many went.</summary>
+    private static int RemoveOldAutosaves(string title, int keep)
+    {
+        var files = new List<System.IO.FileInfo>();
+        try
+        {
+            foreach (string file in System.IO.Directory.GetFiles(TerrainView.SaveFolder(), title + " *" + TerrainView.SaveExtension))
+            {
+                files.Add(new System.IO.FileInfo(file));
+            }
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+
+        files.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+        int removed = 0;
+        for (int i = 0; i < files.Count - Math.Max(0, keep); i++)
+        {
+            try
+            {
+                files[i].Delete();
+                removed++;
+            }
+            catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+            {
+                GD.PrintErr($"Autosave: could not remove {files[i].Name}: {error.Message}");
+            }
+        }
+
+        return removed;
+    }
 
     /// <summary>The chat log while it is open over the match.</summary>
     private ChatLogMenu? _chatLog;
@@ -351,7 +480,7 @@ public partial class AssetBrowser
         switch (control.Name)
         {
             case "IGO Game Settings Button" when _gameMenu is not null:
-                _settings = new SettingsMenu();
+                _settings = new SettingsMenu(_gameMenu.TextOfString);
                 if (!_gameMenu.ShowFormOverGame(SettingsMenu.FormName, _settings))
                 {
                     _settings = null;

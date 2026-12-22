@@ -95,7 +95,9 @@ public partial class AssetBrowser
             }
             else if (_menuSettings is not null || _menuHotkeys is not null)
             {
-                // Sliders, boxes and the key lists keep their own state; nothing to show again.
+                // Sliders, boxes and the key lists keep their own state; only the numbers beside
+                // the sliders follow them.
+                _originalMenu?.RefreshHostedTexts();
             }
             else
             {
@@ -286,7 +288,7 @@ public partial class AssetBrowser
         switch (control.Name)
         {
             case "Game Settings Button":
-                _menuSettings = new SettingsMenu();
+                _menuSettings = new SettingsMenu(_originalMenu.TextOfString);
                 if (!_originalMenu.ShowForm(SettingsMenu.FormName, _menuSettings))
                 {
                     _menuSettings = null;

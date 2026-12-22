@@ -168,6 +168,16 @@ public partial class TerrainView
         _savedNoteSeconds = 3;
     }
 
+    /// <summary>Shows a short note at the top of the map, as saving does ("Game saved as ...").</summary>
+    public void ShowSavedNote(string text, double seconds = 3)
+    {
+        _savedNote = text;
+        _savedNoteSeconds = seconds;
+    }
+
+    /// <summary>The running match's world, to tell one match from the next; null between matches.</summary>
+    public object? CurrentMatch => _world;
+
     /// <summary>The note to show at the top of the map for saving and loading; null for none.</summary>
     private string? SavedGameNote(double delta)
     {
