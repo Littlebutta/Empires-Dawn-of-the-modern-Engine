@@ -17,7 +17,12 @@ public partial class AssetBrowser
 {
     private OriginalMenu? _gameMenu;
     private GameMenu? _gameMenuHost;
-    private bool _pausedByPlayer;
+    /// <summary>True while the player here has paused the match with the menu's Pause button; the match shows "GAME PAUSED".</summary>
+    private bool PausedHere
+    {
+        get => _terrainView.PausedByPlayer;
+        set => _terrainView.PausedByPlayer = value;
+    }
     private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors, IReadOnlyList<int>? Nations, bool Globe)? _lastSkirmish;
 
     /// <summary>Escape opens the in-game menu during a match and closes it again.</summary>
@@ -93,7 +98,7 @@ public partial class AssetBrowser
             return;
         }
 
-        _gameMenuHost = new GameMenu(_pausedByPlayer, _lastSkirmish?.Type, _lastSkirmish?.Tiles ?? 0);
+        _gameMenuHost = new GameMenu(PausedHere, _lastSkirmish?.Type, _lastSkirmish?.Tiles ?? 0);
         if (!_gameMenu.ShowFormOverGame(GameMenu.FormName, _gameMenuHost))
         {
             return;
@@ -102,7 +107,7 @@ public partial class AssetBrowser
         _gameMenu.Visible = true;
 
         // A network match goes on behind the menu; only the host's pause stops everyone.
-        _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
+        _terrainView.Paused = _net?.Match is null || PausedHere;
     }
 
     private DiplomacyMenu? _diplomacy;
@@ -121,7 +126,7 @@ public partial class AssetBrowser
             // See-through while the mouse is away from it, so the match shows behind the long player list.
             _gameMenu.FadeWhenMouseAway = true;
             _gameMenu.Visible = true;
-            _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
+            _terrainView.Paused = _net?.Match is null || PausedHere;
         }
         else
         {
@@ -141,7 +146,7 @@ public partial class AssetBrowser
             _gameMenu.Visible = false;
         }
 
-        _terrainView.Paused = _pausedByPlayer;
+        _terrainView.Paused = PausedHere;
     }
 
     private void OnGameMenuPressed(UiControl control)
@@ -229,21 +234,21 @@ public partial class AssetBrowser
                 _gameMenu?.SetNote("A network game cannot be restarted; leave it and host a new one.");
                 break;
             case "IGO Pause-unpause Button":
-                _pausedByPlayer = !_pausedByPlayer;
+                PausedHere = !PausedHere;
                 CloseGameMenu();
                 break;
             case "IGO Restart Game Button" when _confirming != control.Name:
                 _confirming = control.Name;
                 _gameMenu?.SetNote("Restart this game? Everything in it so far is lost. Press Restart Game again to restart.");
                 break;
-            case "IGO Quit this Game Button" when _confirming != control.Name:
-            case "IGO Resign Button" when _confirming != control.Name:
+            case "IGO Quit this Game Button" when _confirming != control.Name && !_terrainView.MatchEndedHere:
+            case "IGO Resign Button" when _confirming != control.Name && !_terrainView.MatchEndedHere:
                 _confirming = control.Name;
                 _gameMenu?.SetNote("Leave this game for its statistics? Press the button again to leave.");
                 break;
             case "IGO Restart Game Button":
                 _confirming = null;
-                _pausedByPlayer = false;
+                PausedHere = false;
                 CloseGameMenu();
                 if (_lastSkirmish is { } last)
                 {
@@ -256,7 +261,7 @@ public partial class AssetBrowser
                 _confirming = null;
                 // Resigning ends the match as a loss; either way the Post Game Statistics come
                 // next, as in the original, and "Exit Summary" leads on to the main menu.
-                _pausedByPlayer = false;
+                PausedHere = false;
                 CloseGameMenu();
                 LeaveForPostGame();
                 break;

@@ -1829,6 +1829,9 @@ public partial class AssetBrowser : Control
         string[] postGame = (GetArgument("--post-game=") ?? string.Empty).Split(',');
         int postGameAt = postGame.Length >= 1 && int.TryParse(postGame[0], out int leaveAt) ? leaveAt : -1;
         bool postGameCycle = postGame.Length > 1 && postGame[1] == "cycle";
+
+        // "--pause-at=frame" pauses the match there as the menu's Pause button does ("GAME PAUSED").
+        int pauseAt = int.TryParse(GetArgument("--pause-at="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pausing) ? pausing : -1;
         var frameWatch = new System.Diagnostics.Stopwatch();
         double longest = 0;
         double usual = 0;
@@ -1872,6 +1875,12 @@ public partial class AssetBrowser : Control
             {
                 float effectDistance = effectTest.Length > 5 && float.TryParse(effectTest[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float d) ? d : 30f;
                 GD.Print(_terrainView.TestEffect(effectTest[0], effectColumn, effectRow, effectScale, effectDistance));
+            }
+
+            if (i == pauseAt)
+            {
+                PausedHere = true;
+                _terrainView.Paused = true;
             }
 
             if (i == postGameAt)

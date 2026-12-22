@@ -247,7 +247,7 @@ public partial class AssetBrowser
 
         _gameSaves = null;
         _menuSaves = null;
-        _pausedByPlayer = false;
+        PausedHere = false;
         if (_gameMenu is not null)
         {
             CloseGameMenu();

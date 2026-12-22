@@ -214,7 +214,9 @@ public partial class TerrainView
             _netLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
             _netLabel.AddThemeConstantOverride("outline_size", 6);
             _netLabel.AddThemeFontSizeOverride("font_size", 22);
-            AddChild(_netLabel);
+
+            // Over the map: a child of the view itself would be stacked under the map like a row.
+            _container.AddChild(_netLabel);
         }
 
         _netLabel.Visible = true;

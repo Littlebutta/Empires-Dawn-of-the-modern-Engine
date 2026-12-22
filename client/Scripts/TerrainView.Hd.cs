@@ -441,7 +441,9 @@ void fog() {
         _graphicsNotice.AddThemeColorOverride("font_shadow_color", Colors.Black);
         _graphicsNotice.AddThemeConstantOverride("shadow_offset_x", 2);
         _graphicsNotice.AddThemeConstantOverride("shadow_offset_y", 2);
-        AddChild(_graphicsNotice);
+
+        // Over the map: a child of the view itself would be stacked under the map like a row.
+        _container.AddChild(_graphicsNotice);
         ApplyGraphics();
     }
 

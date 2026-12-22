@@ -222,6 +222,16 @@ public partial class OriginalMenu : Control
         return text.Trim();
     }
 
+    /// <summary>
+    /// The across part of a control's alignment. The tables hold flags: 1 left, 2 centred, 4 right,
+    /// and 8 top or 16 middle for up and down (18 is centred both ways, 20 right and middle). No
+    /// control has two of the first three.
+    /// </summary>
+    public static HorizontalAlignment Across(int alignment) =>
+        (alignment & 4) != 0 ? HorizontalAlignment.Right
+        : (alignment & 2) != 0 ? HorizontalAlignment.Center
+        : HorizontalAlignment.Left;
+
     /// <summary>The size the help box's text was laid out at; it shrinks from there to fit long help.</summary>
     private int _helpFontSize;
 
@@ -492,12 +502,7 @@ public partial class OriginalMenu : Control
             ClipText = !wrap,
             AutowrapMode = wrap ? TextServer.AutowrapMode.WordSmart : TextServer.AutowrapMode.Off,
             VerticalAlignment = wrap ? VerticalAlignment.Top : VerticalAlignment.Center,
-            HorizontalAlignment = (alignment & 3) switch
-            {
-                2 => HorizontalAlignment.Center,
-                3 => HorizontalAlignment.Right,
-                _ => HorizontalAlignment.Left,
-            },
+            HorizontalAlignment = Across(alignment),
             MouseFilter = MouseFilterEnum.Ignore,
         };
         label.AddThemeFontOverride("font", FontFor(font));
@@ -714,12 +719,7 @@ public partial class OriginalMenu : Control
 
         public override void _Draw()
         {
-            HorizontalAlignment alignment = (Alignment & 3) switch
-            {
-                2 => HorizontalAlignment.Center,
-                3 => HorizontalAlignment.Right,
-                _ => HorizontalAlignment.Left,
-            };
+            HorizontalAlignment alignment = Across(Alignment);
             if (Art is not null)
             {
                 DrawArt(Art);

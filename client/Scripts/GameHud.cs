@@ -854,12 +854,7 @@ public sealed partial class GameHud : Control
             size = Math.Max(7, Mathf.FloorToInt(size * area.Size.X / width));
         }
 
-        HorizontalAlignment align = (alignment ?? control.Alignment) switch
-        {
-            2 => HorizontalAlignment.Center,
-            3 => HorizontalAlignment.Right,
-            _ => HorizontalAlignment.Left,
-        };
+        HorizontalAlignment align = OriginalMenu.Across(alignment ?? control.Alignment);
         Color ink = color ?? new Color(control.TextColor.Red / 255f, control.TextColor.Green / 255f, control.TextColor.Blue / 255f);
         if (ink.R + ink.G + ink.B < 0.2f)
         {
