@@ -2124,7 +2124,7 @@ public partial class TerrainView
                 {
                     // A vehicle turns at a steady rate instead of snapping.
                     float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
-                    float most = VehicleTurnRate * (float)delta;
+                    float most = HullTurnRate(unit.Group.Model) * (float)delta;
                     unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(turn, -most, most), -Mathf.Pi, Mathf.Pi);
                 }
                 else if (fighting)

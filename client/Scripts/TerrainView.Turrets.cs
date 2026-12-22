@@ -128,6 +128,14 @@ public partial class TerrainView
     /// <summary>How fast a vehicle's hull turns, in radians per second.</summary>
     private const float VehicleTurnRate = 3f;
 
+    /// <summary>
+    /// How fast a vehicle's hull is drawn turning: at least <see cref="VehicleTurnRate"/>, and as
+    /// fast as the simulation swings it round (an Action game turns 8 times faster), so the drawn
+    /// hull does not lag behind a tank that has already turned and driven off.
+    /// </summary>
+    private float HullTurnRate(SceneryModel model) =>
+        MathF.Max(VehicleTurnRate, model.TurnRate * (Rules.Variant == GameVariant.Action ? SimWorld.ActionTurnFactor : 1));
+
     /// <summary>Tanks, guns and other wheeled or turreted units.</summary>
     private static bool IsHeavyVehicle(PlacedGroup group) =>
         group.HasTurret || (group.PartKinds is { } kinds && Array.IndexOf(kinds, MovingPart.Wheel) >= 0);
