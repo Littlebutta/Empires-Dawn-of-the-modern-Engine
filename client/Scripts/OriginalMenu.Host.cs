@@ -112,6 +112,12 @@ public interface IMenuFormHost
     bool IsHeld(UiControl control) => false;
 
     /// <summary>
+    /// The colour of a caption's words instead of the form's, as the original's colour codes
+    /// ("/r0/g255/b0") give them; null keeps the form's. The lobby's ping column uses it.
+    /// </summary>
+    Color? TextColorOf(UiControl control) => null;
+
+    /// <summary>
     /// True for a control with "Test" in its name that the form really uses (the Game Settings
     /// screen's Test Sound Volume button); other such controls are the designers' left-overs and
     /// stay out.

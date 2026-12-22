@@ -34,6 +34,18 @@ public sealed class NetworkLobby : IMenuFormHost
     /// <summary>The line to type a chat message in (tip 8657: "Type a message in this box and press Enter...").</summary>
     public const string ChatEntry = "M-SS Chat Text Edit Box";
 
+    /// <summary>The ping column's heading (string 7096 "Ping").</summary>
+    public const string PingHeading = "M-SS Ping Label";
+
+    /// <summary>The ping column's rows, "M-SS Ping Status Player 01" to 16.</summary>
+    private const string PingRow = "M-SS Ping Status Player ";
+
+    /// <summary>The rating column's heading: online ratings, which this lobby has no use for.</summary>
+    private const string RatingHeading = "M-SS Rating Label";
+
+    /// <summary>The rating column's rows, "M-SS Rating Text 01" to 16.</summary>
+    private const string RatingRow = "M-SS Rating Text ";
+
     /// <summary>The "Saved Game" game type (string 31260), the host's third choice after Normal and Globe.</summary>
     private const int SavedGameTypeIndex = 2;
 
@@ -88,6 +100,8 @@ public sealed class NetworkLobby : IMenuFormHost
             session.SetOptions(_layout.SaveOptions());
         }
 
+        session.PingsChanged += () => PingsChanged = true;
+
         session.ChatReceived += line =>
         {
             if (session.Match is not null)
@@ -111,6 +125,47 @@ public sealed class NetworkLobby : IMenuFormHost
 
     /// <summary>What the connection is doing, shown in the help box.</summary>
     public string Status { get; set; } = string.Empty;
+
+    /// <summary>Set when a ping changed: the screen puts the new pings in place (and clears it).</summary>
+    public bool PingsChanged { get; set; }
+
+    /// <summary>For automated checks: the ping column as shown, one entry per person's seat but the host's.</summary>
+    public string PingsForCheck()
+    {
+        var shown = new List<string>();
+        for (int seat = 0; seat < _session.Setup.Seats.Count; seat++)
+        {
+            if (HasPing(_session.Setup.Seats[seat]))
+            {
+                int ping = _session.PingOf(seat);
+                shown.Add($"seat {seat + 1} {_session.Setup.Seats[seat].Name}: {PingText(ping)}{(ping < 0 ? string.Empty : $" ms ({PingShade(ping)})")}");
+            }
+        }
+
+        return shown.Count == 0 ? "none" : string.Join(", ", shown);
+    }
+
+    /// <summary>
+    /// A ping as the original's lobby shows it: rounded down to 25 milliseconds; "..." until the
+    /// host has measured it.
+    /// </summary>
+    private static string PingText(int ping) => ping < 0 ? "..." : (ping - (ping % 25)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The original's colours for a ping (as rounded): green up to 500 ms, yellow up to 1000 ms,
+    /// red above ("/r0/g255/b0", "/r255/g255/b0", "/r255/g0/b0").
+    /// </summary>
+    private static string PingShade(int ping)
+    {
+        int shown = ping - (ping % 25);
+        return shown <= 500 ? "green" : shown <= 1000 ? "yellow" : "red";
+    }
+
+    /// <summary>
+    /// True for a seat with a ping: a person's, but not the host's own, as in the original (the
+    /// host's row has none, the time is to the host and back).
+    /// </summary>
+    private bool HasPing(SeatInfo seat) => seat.Kind == SeatKind.Human && seat.PeerId != 0 && seat.PeerId != _session.Setup.HostId;
 
     /// <summary>Raised on the host when it chose "Saved Game" as the game type: the saved games should be listed.</summary>
     public event Action? SavedGameWanted;
@@ -270,6 +325,7 @@ public sealed class NetworkLobby : IMenuFormHost
     public IReadOnlyList<UiControl> Arrange(IReadOnlyList<UiControl> controls)
     {
         var arranged = new List<UiControl>(FitSavedGameInfo(_layout.Arrange(controls)));
+        PlacePingColumn(arranged);
         UiControl? addBot = arranged.Find(control => control.Name == SkirmishLobby.AddBotButton);
         bool buttonRow = IsHost && (!SavedGame || _steam);
         if (addBot is null || !buttonRow)
@@ -299,6 +355,36 @@ public sealed class NetworkLobby : IMenuFormHost
         }
 
         return arranged;
+    }
+
+    /// <summary>
+    /// The original's ping column is right of the team column, where this lobby has the scroll
+    /// bar for its 20 seats; it moves into the rating column's place between the names and the
+    /// nations (online ratings are not used here), each row on its own seat's line.
+    /// </summary>
+    private static void PlacePingColumn(List<UiControl> arranged)
+    {
+        UiControl? heading = arranged.Find(control => control.Name == RatingHeading);
+        UiControl? row = arranged.Find(control => control.Name.StartsWith(RatingRow, StringComparison.Ordinal));
+        if (heading is null || row is null)
+        {
+            return;
+        }
+
+        float left = row.Rect.Left;
+        float right = row.Rect.Right;
+        for (int i = 0; i < arranged.Count; i++)
+        {
+            UiControl control = arranged[i];
+            if (control.Name == PingHeading)
+            {
+                arranged[i] = control with { Rect = new UiRect(left, heading.Rect.Top, right, heading.Rect.Bottom) };
+            }
+            else if (control.Name.StartsWith(PingRow, StringComparison.Ordinal))
+            {
+                arranged[i] = control with { Rect = new UiRect(left, control.Rect.Top, right, control.Rect.Bottom) };
+            }
+        }
     }
 
     /// <summary>
@@ -363,12 +449,17 @@ public sealed class NetworkLobby : IMenuFormHost
             return IsHost;
         }
 
-        if (Fixed.Contains(control.Name))
+        if (Fixed.Contains(control.Name) || control.Name == PingHeading)
         {
             return true;
         }
 
         int seat = SkirmishLobby.SeatOf(control.Name);
+        if (control.Name.StartsWith(PingRow, StringComparison.Ordinal))
+        {
+            return seat >= 1 && seat <= _session.Setup.Seats.Count && HasPing(_session.Setup.Seats[seat - 1]);
+        }
+
         if (seat < 1)
         {
             // The game options belong to the single player lobby's own code; a saved game has its own.
@@ -554,7 +645,34 @@ public sealed class NetworkLobby : IMenuFormHost
             return Nation.ChoiceNames()[Nation.ClampChoice(info.Nation)];
         }
 
+        if (control.Name.StartsWith(PingRow, StringComparison.Ordinal))
+        {
+            return PingText(_session.PingOf(seat - 1));
+        }
+
         return null;
+    }
+
+    /// <inheritdoc/>
+    public Color? TextColorOf(UiControl control)
+    {
+        if (!control.Name.StartsWith(PingRow, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        int ping = _session.PingOf(SkirmishLobby.SeatOf(control.Name) - 1);
+        if (ping < 0)
+        {
+            return null;
+        }
+
+        return PingShade(ping) switch
+        {
+            "green" => new Color(0f, 1f, 0f),
+            "yellow" => new Color(1f, 1f, 0f),
+            _ => new Color(1f, 0f, 0f),
+        };
     }
 
     /// <inheritdoc/>

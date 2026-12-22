@@ -9,13 +9,24 @@ namespace OpenEDMW.Net;
 public sealed class MultiplayerSession : IDisposable
 {
     /// <summary>Changes whenever the messages change; host and joiners must match.</summary>
-    public const int ProtocolVersion = 4;
+    public const int ProtocolVersion = 5;
+
+    /// <summary>
+    /// How often the host checks each joiner's connection in the lobby, in milliseconds. The
+    /// original's check (NEMPlayerConnectionCheck) runs inside its network library, whose pace is
+    /// not known; two seconds keeps the column fresh at almost no cost.
+    /// </summary>
+    public const int DefaultPingMilliseconds = 2000;
 
     private readonly INetTransport _transport;
     private readonly string _localName;
     private readonly string _build;
     private readonly PacketWriter _writer = new();
     private readonly string[] _reservedNames = Enumerable.Repeat(string.Empty, MatchSetup.SeatCount).ToArray();
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly Dictionary<ulong, int> _peerPings = new();
+    private readonly int[] _seatPings = Enumerable.Repeat(-1, MatchSetup.SeatCount).ToArray();
+    private long _nextPing;
     private bool _helloSent;
 
     /// <summary>Starts a session; on the host the given setup is the lobby (the host's own seat must be in it).</summary>
@@ -56,8 +67,20 @@ public sealed class MultiplayerSession : IDisposable
     /// </summary>
     public event Action<string, int>? SaveRequested;
 
+    /// <summary>Raised when a seat's ping changed (on joiners: when the host's new pings arrived).</summary>
+    public event Action? PingsChanged;
+
     /// <summary>The transport underneath.</summary>
     public INetTransport Transport => _transport;
+
+    /// <summary>Host: milliseconds between connection checks in the lobby (tests use 0: every poll).</summary>
+    public int PingMilliseconds { get; set; } = DefaultPingMilliseconds;
+
+    /// <summary>
+    /// How long a message takes to the host and back for the person in a seat, in milliseconds;
+    /// -1 for the host's own seat, a seat that holds no person, or one not measured yet.
+    /// </summary>
+    public int PingOf(int seat) => (uint)seat < (uint)_seatPings.Length ? _seatPings[seat] : -1;
 
     /// <summary>True on the host.</summary>
     public bool IsHost => _transport.IsHost;
@@ -101,6 +124,10 @@ public sealed class MultiplayerSession : IDisposable
         }
 
         Match?.Flush();
+        if (IsHost && Match is null)
+        {
+            CheckConnections();
+        }
     }
 
     /// <summary>Host: sets what sits in a seat that no person holds (open, closed or computer).</summary>
@@ -509,6 +536,15 @@ public sealed class MultiplayerSession : IDisposable
                 }
 
                 break;
+            case MessageType.Pong:
+                uint taken = (uint)_clock.ElapsedMilliseconds - reader.ReadVarUInt();
+                if (taken < 60_000 && Setup.SeatOf(peer) >= 0)
+                {
+                    _peerPings[peer] = (int)taken;
+                    SeatPings();
+                }
+
+                break;
             case MessageType.Chat:
                 int from = Setup.SeatOf(peer);
                 reader.ReadString();
@@ -538,6 +574,30 @@ public sealed class MultiplayerSession : IDisposable
             case MessageType.LobbyState:
                 Setup = MatchSetup.Read(ref reader);
                 SetupChanged?.Invoke();
+                break;
+            case MessageType.Ping:
+                // Straight back to the host, as the original answers its connection check.
+                uint clock = reader.ReadVarUInt();
+                _writer.Clear();
+                _writer.WriteByte((byte)MessageType.Pong);
+                _writer.WriteVarUInt(clock);
+                _transport.Send(_transport.HostId, _writer.Written);
+                break;
+            case MessageType.Pings:
+                int count = Math.Min((int)reader.ReadByte(), _seatPings.Length);
+                bool changed = false;
+                for (int seat = 0; seat < count; seat++)
+                {
+                    int ping = (int)Math.Min(reader.ReadVarUInt(), 60_001u) - 1;
+                    changed |= _seatPings[seat] != ping;
+                    _seatPings[seat] = ping;
+                }
+
+                if (changed)
+                {
+                    PingsChanged?.Invoke();
+                }
+
                 break;
             case MessageType.Chat:
                 string speaker = reader.ReadString();
@@ -667,6 +727,7 @@ public sealed class MultiplayerSession : IDisposable
     {
         if (IsHost)
         {
+            _peerPings.Remove(peer);
             int seat = Setup.SeatOf(peer);
             if (seat >= 0 && Match is null)
             {
@@ -729,6 +790,71 @@ public sealed class MultiplayerSession : IDisposable
         foreach (ulong peer in Joiners())
         {
             _transport.Send(peer, _writer.Written);
+        }
+    }
+
+    /// <summary>
+    /// Host, in the lobby: every <see cref="PingMilliseconds"/> tells everyone the pings measured
+    /// so far and sends each joiner the clock to send back.
+    /// </summary>
+    private void CheckConnections()
+    {
+        long now = _clock.ElapsedMilliseconds;
+        if (now < _nextPing)
+        {
+            return;
+        }
+
+        _nextPing = now + PingMilliseconds;
+        List<ulong> joiners = Joiners();
+        if (joiners.Count == 0)
+        {
+            return;
+        }
+
+        SeatPings();
+        _writer.Clear();
+        _writer.WriteByte((byte)MessageType.Pings);
+        _writer.WriteByte((byte)_seatPings.Length);
+        foreach (int ping in _seatPings)
+        {
+            _writer.WriteVarUInt((uint)(ping + 1));
+        }
+
+        foreach (ulong peer in joiners)
+        {
+            _transport.Send(peer, _writer.Written);
+        }
+
+        _writer.Clear();
+        _writer.WriteByte((byte)MessageType.Ping);
+        _writer.WriteVarUInt((uint)now);
+        foreach (ulong peer in joiners)
+        {
+            _transport.Send(peer, _writer.Written);
+        }
+    }
+
+    /// <summary>Host: each seat's ping from the pings of the people in them; raises <see cref="PingsChanged"/> when one changed.</summary>
+    private void SeatPings()
+    {
+        bool changed = false;
+        for (int seat = 0; seat < _seatPings.Length; seat++)
+        {
+            int ping = -1;
+            if (seat < Setup.Seats.Count && Setup.Seats[seat] is { Kind: SeatKind.Human } held && held.PeerId != _transport.LocalId
+                && _peerPings.TryGetValue(held.PeerId, out int measured))
+            {
+                ping = measured;
+            }
+
+            changed |= _seatPings[seat] != ping;
+            _seatPings[seat] = ping;
+        }
+
+        if (changed)
+        {
+            PingsChanged?.Invoke();
         }
     }
 

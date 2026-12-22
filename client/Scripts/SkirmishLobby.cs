@@ -104,6 +104,9 @@ public sealed class SkirmishLobby : IMenuFormHost
     private const float ColorColumnShift = 0.012f;
     private const float TeamColumnShift = 0.026f;
 
+    /// <summary>Where the form's player rows end on the right, as the last <see cref="Arrange"/> found them.</summary>
+    private float _rowsRight;
+
     /// <summary>The game type drop-down; a single player match is always a random map.</summary>
     public const string GameTypeCombo = "M-SS Game Type Combo";
 
@@ -511,7 +514,9 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
         }
 
-        // Kept left of the map options, which begin where the rows' last column ends.
+        // Kept left of the map options, which begin where the rows' last column ends; a column the
+        // network lobby moved elsewhere (its pings) still marks where the rows end.
+        right = Math.Max(right, _rowsRight);
         area = new UiRect(right - 0.018f, top, right - 0.002f, bottom);
         position = _scroll;
         visible = VisibleRows;
@@ -544,9 +549,15 @@ public sealed class SkirmishLobby : IMenuFormHost
             }
         }
         var arranged = new List<UiControl>(controls.Count + 32);
+        _rowsRight = 0f;
         foreach (UiControl control in controls)
         {
             int seat = SeatOf(control.Name);
+            if (seat >= 1)
+            {
+                _rowsRight = Math.Max(_rowsRight, control.Rect.Right);
+            }
+
             if (control.Name == "M-SS Start Game Button" && difficultyTitle is { } nextTo)
             {
                 // Add Bot and Remove Bot: buttons in the form's own style, left of the difficulty row.

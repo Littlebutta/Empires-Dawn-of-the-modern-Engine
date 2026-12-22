@@ -263,6 +263,38 @@ public class LobbyTests
         Assert.Equal(3, host.Setup.Seats[1].Nation);
     }
 
+    [Fact]
+    public void The_host_measures_each_persons_ping_and_everyone_sees_the_column()
+    {
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "test", NewLobby(1)) { PingMilliseconds = 0 };
+        var alice = new MultiplayerSession(hub.Join(2, 1), "Alice", "test");
+        var bob = new MultiplayerSession(hub.Join(3, 1), "Bob", "test");
+        int changes = 0;
+        bob.PingsChanged += () => changes++;
+        host.SetSeatKind(3, SeatKind.Computer, "Computer");
+        Run(hub, host, alice, bob);
+
+        // Every person's seat but the host's has a ping, on the host and on everyone else.
+        int bobSeat = host.Setup.SeatOf(3);
+        Assert.Equal(2, bobSeat);
+        Assert.Equal(-1, host.PingOf(0));
+        Assert.InRange(host.PingOf(1), 0, 1000);
+        Assert.InRange(host.PingOf(bobSeat), 0, 1000);
+        Assert.Equal(-1, host.PingOf(3));
+        Assert.Equal(-1, bob.PingOf(0));
+        Assert.InRange(bob.PingOf(1), 0, 1000);
+        Assert.InRange(alice.PingOf(bobSeat), 0, 1000);
+        Assert.True(changes > 0);
+
+        // Alice leaves: her seat has no ping any more, anywhere.
+        hub.Drop(2);
+        Run(hub, host, bob);
+        Assert.Equal(-1, host.PingOf(1));
+        Assert.Equal(-1, bob.PingOf(1));
+        Assert.InRange(bob.PingOf(bobSeat), 0, 1000);
+    }
+
     internal static MatchSetup NewLobby(ulong hostId)
     {
         var setup = new MatchSetup();

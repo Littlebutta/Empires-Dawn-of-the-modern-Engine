@@ -157,6 +157,21 @@ public partial class AssetBrowser
         }
 
         StepNetworkSaveChecks();
+        if (_netLobby is { PingsChanged: true } && _net?.Match is null)
+        {
+            // New pings go into the column in place; the rest of the form stays as it is.
+            _netLobby.PingsChanged = false;
+            if (!_netLobbyDirty && _menu.Visible)
+            {
+                _originalMenu?.RefreshHostedTexts();
+            }
+
+            if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--lobby-ping-log"))
+            {
+                GD.Print($"Lobby pings: {_netLobby.PingsForCheck()}");
+            }
+        }
+
         if (_netLobbyDirty && _netLobby is not null && _net?.Match is null && _menu.Visible && _netSavePicker is null)
         {
             _netLobbyDirty = false;

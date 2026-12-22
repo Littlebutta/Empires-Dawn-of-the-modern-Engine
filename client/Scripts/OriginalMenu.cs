@@ -150,13 +150,23 @@ public partial class OriginalMenu : Control
                 continue;
             }
 
+            Color? tint = _host.TextColorOf(control);
             if (node is TextButton framed)
             {
                 framed.Text = text;
+                if (tint is { } words)
+                {
+                    framed.Color = words;
+                    framed.HoverColor = words;
+                }
             }
             else if (node is Label plain)
             {
                 plain.Text = text;
+                if (tint is { } words)
+                {
+                    plain.AddThemeColorOverride("font_color", words);
+                }
             }
         }
     }
@@ -487,6 +497,7 @@ public partial class OriginalMenu : Control
             color = Colors.White;
         }
 
+        color = _host?.TextColorOf(control) ?? color;
         switch (control.Kind)
         {
             case UiControlKind.Button:
@@ -803,9 +814,28 @@ public partial class OriginalMenu : Control
 
         public int FontSize { get; set; } = 16;
 
-        public Color Color { get; init; } = Colors.White;
+        private Color _color = Colors.White;
+        private Color _hoverColor = Colors.Yellow;
 
-        public Color HoverColor { get; init; } = Colors.Yellow;
+        public Color Color
+        {
+            get => _color;
+            set
+            {
+                _color = value;
+                QueueRedraw();
+            }
+        }
+
+        public Color HoverColor
+        {
+            get => _hoverColor;
+            set
+            {
+                _hoverColor = value;
+                QueueRedraw();
+            }
+        }
 
         public bool Shadow { get; init; }
 

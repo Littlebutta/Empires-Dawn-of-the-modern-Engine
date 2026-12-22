@@ -65,4 +65,16 @@ public enum MessageType : byte
 
     /// <summary>Host to everyone: the match goes on after a pause.</summary>
     Resume = 20,
+
+    /// <summary>
+    /// Host to a joiner in the lobby: the host's clock, to be sent straight back, as the
+    /// original's connection check (NEMPlayerConnectionCheck) is.
+    /// </summary>
+    Ping = 21,
+
+    /// <summary>Joiner to host: the clock of a <see cref="Ping"/>, sent back as it came (NEMPlayerConnectionCheckResponse).</summary>
+    Pong = 22,
+
+    /// <summary>Host to everyone in the lobby: each seat's ping in milliseconds, as the original's EEMUpdatePingStat.</summary>
+    Pings = 23,
 }
