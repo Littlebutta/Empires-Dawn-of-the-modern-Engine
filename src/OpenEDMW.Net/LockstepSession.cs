@@ -378,7 +378,15 @@ public sealed class LockstepSession
             if (_acked.Remove(peer))
             {
                 _transport.Disconnect(peer);
-                PlayerLeft?.Invoke(PlayerOfPeer(peer));
+                int player = PlayerOfPeer(peer);
+                if (player > 0)
+                {
+                    // As the original does with a player who drops out: they are defeated, on
+                    // every computer at the same tick, through the next turn's orders.
+                    _pending.Add(new PlayerCommand(0, player, CommandType.Resign, Array.Empty<int>(), FixVector2.Zero));
+                }
+
+                PlayerLeft?.Invoke(player);
             }
         }
         else if (peer == _transport.HostId && !HostGone)

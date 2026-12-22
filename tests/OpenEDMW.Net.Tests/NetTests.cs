@@ -238,6 +238,11 @@ public class LockstepTests
         Play(hub, sessions[..1], worlds[..1], 100);
         Assert.Equal(2, left);
         Assert.True(worlds[0].Tick > frozenAt + 50);
+
+        // As in the original, a player who drops out is defeated: the host has them resign.
+        Assert.True(worlds[0].HasResigned(2));
+        Assert.True(worlds[0].IsDefeated(2));
+        Assert.False(worlds[0].IsDefeated(1));
     }
 
     [Fact]

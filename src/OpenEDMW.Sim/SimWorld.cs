@@ -1177,6 +1177,13 @@ public sealed partial class SimWorld
 
         foreach ((PlayerCommand given, _) in due)
         {
+            if (_defeated.Contains(given.PlayerId))
+            {
+                // A player who is out (beaten or resigned) gives no more orders; what is left of
+                // theirs only stands up for itself.
+                continue;
+            }
+
             // Missiles in flight take no orders.
             PlayerCommand command = _missileTargets.Count > 0 && given.Type != CommandType.LaunchMissile
                 ? given with { UnitIds = given.UnitIds.Where(unit => !_missileTargets.ContainsKey(unit)).ToArray() }
@@ -1231,6 +1238,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.SetDiplomacy:
                     SetDiplomacy(command);
+                    break;
+                case CommandType.Resign:
+                    Resign(command.PlayerId);
                     break;
                 case CommandType.Tribute:
                     SendTribute(command);

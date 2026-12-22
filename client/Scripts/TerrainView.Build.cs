@@ -811,6 +811,12 @@ public partial class TerrainView
 
                 // Room for people from the game's table (houses 10); a wonder can win the match.
                 world.DefineHousing(item.TypeId, model.Housing);
+                if (model.KeepsOwnerIn)
+                {
+                    // While a player has one of these finished, they are not defeated (dbobjects +594).
+                    world.DefineKeepsOwnerIn(item.TypeId);
+                }
+
                 if (model.Name.Contains("Wonder", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineWonder(item.TypeId);

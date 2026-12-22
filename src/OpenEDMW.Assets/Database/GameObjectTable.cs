@@ -67,6 +67,16 @@ public sealed record GameObject(
     public int Housing { get; init; }
 
     /// <summary>
+    /// +594: a building that keeps its owner in the game. Empires_DMW.exe copies it to the class
+    /// (+0x332, constructor 0x6fdcdd) and counts each player's finished ones (0x5c95a8); a player
+    /// with none left is defeated (0x59654e). Town centres, settlements, the Capitol, barracks,
+    /// stables, docks, workshops and factories, airports, temples, fortresses, armories,
+    /// universities, wonders, England's food warehouse, France's pillbox and Germany's missile
+    /// base have it; houses, walls, towers, farms and markets do not.
+    /// </summary>
+    public bool KeepsOwnerIn { get; init; }
+
+    /// <summary>
     /// +428: on gatherers, how much they carry back at once (30 for every nation's citizen and
     /// fishing boat, 10 for the base citizen); on trees (2) and animals or fish (5) the field holds
     /// another small number, probably how many may gather at once.
@@ -254,6 +264,7 @@ public static class GameObjectTable
     private const int FootprintXOffset = 520;
     private const int FootprintYOffset = 524;
     private const int HousingOffset = 644;
+    private const int KeepsOwnerInOffset = 594;
     private const int ResourceRoleOffset = 408;
     private const int CarryOffset = 428;
     private const int WorkTimesOffset = 308;
@@ -307,6 +318,7 @@ public static class GameObjectTable
                 FootprintX = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintXOffset..]),
                 FootprintY = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintYOffset..]),
                 Housing = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[HousingOffset..])),
+                KeepsOwnerIn = bytes[KeepsOwnerInOffset] != 0,
                 ResourceRole = BinaryPrimitives.ReadInt32LittleEndian(bytes[ResourceRoleOffset..]),
                 CarryCapacity = FloatOrInt(bytes[CarryOffset..]),
                 WorkMilliseconds = ReadWorkTimes(bytes),

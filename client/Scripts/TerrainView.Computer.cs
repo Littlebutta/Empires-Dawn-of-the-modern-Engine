@@ -263,6 +263,12 @@ public partial class TerrainView
             return;
         }
 
+        if (_world.IsDefeated(player))
+        {
+            // Out of the match: its orders would not be carried out.
+            return;
+        }
+
         if (_world.IsHerdPlayer(player))
         {
             RunHerdComputer(player);

@@ -131,7 +131,9 @@ public sealed partial class SimWorld
     private readonly SortedSet<int> _wonderTypes = new();
     private readonly SortedDictionary<int, int> _wonderSince = new();
     private readonly SortedSet<int> _defeated = new();
+    private readonly SortedSet<int> _resigned = new();
     private readonly SortedSet<int> _everProduced = new();
+    private readonly HashSet<int> _keepsOwnerIn = new();
     private readonly SortedSet<int> _victors = new();
     private int _playerCount;
 
@@ -147,8 +149,32 @@ public sealed partial class SimWorld
     /// <summary>Players in the match, numbered from 1 (as the lobby set it up).</summary>
     public int PlayerCount => _playerCount;
 
-    /// <summary>True once a player has no units and no buildings left.</summary>
+    /// <summary>True once a player is out: they lost what kept them in, gave up, or their side lost.</summary>
     public bool IsDefeated(int player) => _defeated.Contains(player);
+
+    /// <summary>True for a player who gave up (<see cref="CommandType.Resign"/>); they count as defeated too.</summary>
+    public bool HasResigned(int player) => _resigned.Contains(player);
+
+    /// <summary>
+    /// A building type keeps its owner in the match (the object table's +594 mark: town centres,
+    /// barracks, docks, temples, universities, wonders...): a player with none of the marked
+    /// kinds finished is defeated, as in the original. Until some type is marked, any building
+    /// that makes units does.
+    /// </summary>
+    public void DefineKeepsOwnerIn(int typeId) => _keepsOwnerIn.Add(typeId);
+
+    /// <summary>Carries out <see cref="CommandType.Resign"/>: the player is out at once.</summary>
+    private void Resign(int player)
+    {
+        if (player <= NeutralPlayer || (_playerCount > 0 && player > _playerCount) || IsOver)
+        {
+            return;
+        }
+
+        _resigned.Add(player);
+        _defeated.Add(player);
+        _wonderSince.Remove(player);
+    }
 
     /// <summary>A building type is a wonder: with Wonders For Victory on, holding one finished long enough wins.</summary>
     public void DefineWonder(int typeId) => _wonderTypes.Add(typeId);
@@ -181,11 +207,13 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
-    /// Once a second: players with nothing left are defeated, and so, as the game's manual has it,
-    /// are players who have lost every building that makes units (town centres, settlements,
-    /// barracks, docks, airports; not walls, houses or farms). A side that never had such a
-    /// building, like a herd of animals, lasts as long as any of it lives. The last side
-    /// standing, or the holder of a wonder that stood long enough, wins with its allies.
+    /// Once a second: players with nothing left are defeated, and so are players who have lost
+    /// every finished building of the kinds that keep a player in (Empires_DMW.exe 0x5c95a8 and
+    /// 0x59654e: the object table's +594 mark; without marks, every building that makes units).
+    /// Soldiers and citizens alone do not keep a player in. A side that never had such a
+    /// building, like a herd of animals, lasts as long as any of it lives. Once out, a player
+    /// stays out, and what is left of theirs no longer holds the match up: the last side of
+    /// players still in, or the holder of a wonder that stood long enough, wins with its allies.
     /// </summary>
     private void JudgeMatch()
     {
@@ -194,12 +222,16 @@ public sealed partial class SimWorld
             return;
         }
 
+        bool marked = _keepsOwnerIn.Count > 0;
         var makers = new SortedSet<int>();
-        foreach (UnitType type in _unitTypes.Values)
+        if (!marked)
         {
-            if (_buildingTypes.ContainsKey(type.TrainedAtTypeId))
+            foreach (UnitType type in _unitTypes.Values)
             {
-                makers.Add(type.TrainedAtTypeId);
+                if (_buildingTypes.ContainsKey(type.TrainedAtTypeId))
+                {
+                    makers.Add(type.TrainedAtTypeId);
+                }
             }
         }
 
@@ -214,7 +246,7 @@ public sealed partial class SimWorld
             }
 
             standing.Add(_owner[unit]);
-            if (makers.Contains(_typeId[unit]))
+            if (marked ? _keepsOwnerIn.Contains(_typeId[unit]) && _buildLeft[unit] == 0 : makers.Contains(_typeId[unit]))
             {
                 producing.Add(_owner[unit]);
                 _everProduced.Add(_owner[unit]);
@@ -233,7 +265,7 @@ public sealed partial class SimWorld
                 _defeated.Add(player);
             }
 
-            if (!holding.Contains(player))
+            if (!holding.Contains(player) || _defeated.Contains(player))
             {
                 _wonderSince.Remove(player);
             }
@@ -255,10 +287,15 @@ public sealed partial class SimWorld
 
         if (winner < 0)
         {
-            // The last side standing: everyone left is allied with the first of them.
+            // The last side standing: everyone still in is allied with the first of them.
             int first = -1;
             foreach (int player in standing)
             {
+                if (_defeated.Contains(player))
+                {
+                    continue;
+                }
+
                 if (first < 0)
                 {
                     first = player;
@@ -613,6 +650,7 @@ public sealed partial class SimWorld
         }
 
         mix(_defeated.Count);
+        mix(_resigned.Count);
         mix(_everProduced.Count);
         mix(_victors.Count);
         foreach ((int player, int since) in _wonderSince)

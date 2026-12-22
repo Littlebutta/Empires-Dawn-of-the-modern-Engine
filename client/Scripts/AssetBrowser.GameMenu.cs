@@ -241,8 +241,14 @@ public partial class AssetBrowser
                 _confirming = control.Name;
                 _gameMenu?.SetNote("Restart this game? Everything in it so far is lost. Press Restart Game again to restart.");
                 break;
+            case "IGO Resign Button" when _terrainView.MatchEndedHere:
+                _gameMenu?.SetNote("This game is already over for you. Quit to see its statistics.");
+                break;
+            case "IGO Resign Button" when _confirming != control.Name:
+                _confirming = control.Name;
+                _gameMenu?.SetNote("Give up this game? You are defeated and can watch the rest. Press Resign again to resign.");
+                break;
             case "IGO Quit this Game Button" when _confirming != control.Name && !_terrainView.MatchEndedHere:
-            case "IGO Resign Button" when _confirming != control.Name && !_terrainView.MatchEndedHere:
                 _confirming = control.Name;
                 _gameMenu?.SetNote("Leave this game for its statistics? Press the button again to leave.");
                 break;
@@ -256,11 +262,18 @@ public partial class AssetBrowser
                 }
 
                 break;
-            case "IGO Quit this Game Button":
             case "IGO Resign Button":
+                // As in the original, resigning defeats the player on every computer and the match
+                // goes on: the defeat picture shows, and Quit then leads to the statistics.
                 _confirming = null;
-                // Resigning ends the match as a loss; either way the Post Game Statistics come
-                // next, as in the original, and "Exit Summary" leads on to the main menu.
+                PausedHere = false;
+                CloseGameMenu();
+                _terrainView.Resign();
+                break;
+            case "IGO Quit this Game Button":
+                _confirming = null;
+                // The Post Game Statistics come next, as in the original, and "Exit Summary" leads
+                // on to the main menu.
                 PausedHere = false;
                 CloseGameMenu();
                 LeaveForPostGame();

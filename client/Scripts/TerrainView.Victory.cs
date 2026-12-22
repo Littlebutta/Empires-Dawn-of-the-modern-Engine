@@ -66,10 +66,16 @@ public partial class TerrainView
 
         foreach (int player in _world.DefeatedPlayers)
         {
-            if (_toldDefeated.Add(player))
+            if (_toldDefeated.Add(player) && player != _humanPlayer)
             {
-                // "Player '%s' has been defeated!" (string 31814).
+                // To the others only, as the original (0x5d4382): "Player '%s' has been defeated!"
+                // (string 31814), and for one who gave up "Player %s has resigned from the game"
+                // (31808, 0x506d54). The player here sees the defeat picture instead.
                 Announced?.Invoke(GameText(31814, "Player '%s' has been defeated!").Replace("%s", NameOfPlayer(player), StringComparison.Ordinal));
+                if (_world.HasResigned(player))
+                {
+                    Announced?.Invoke(GameText(31808, "Player %s has resigned from the game").Replace("%s", NameOfPlayer(player), StringComparison.Ordinal));
+                }
             }
         }
 
@@ -79,7 +85,10 @@ public partial class TerrainView
             GD.Print($"Match over at {ClockText()}: {string.Join(", ", System.Linq.Enumerable.Select(_world.Victors, NameOfPlayer))} won.");
             foreach (int player in _world.Victors)
             {
-                Announced?.Invoke(GameText(31815, "Player '%s' is victorious!").Replace("%s", NameOfPlayer(player), StringComparison.Ordinal));
+                if (player != _humanPlayer)
+                {
+                    Announced?.Invoke(GameText(31815, "Player '%s' is victorious!").Replace("%s", NameOfPlayer(player), StringComparison.Ordinal));
+                }
             }
 
             if (Spectating)

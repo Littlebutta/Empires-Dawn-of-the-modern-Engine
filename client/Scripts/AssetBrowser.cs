@@ -791,6 +791,7 @@ public partial class AssetBrowser : Control
                         FootprintX = item.FootprintX,
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
+                        KeepsOwnerIn = item.KeepsOwnerIn,
                         PopulationCost = item.PopulationCost,
                         Capacity = item.Capacity,
                         HealRate = item.HealRate,
@@ -1830,8 +1831,10 @@ public partial class AssetBrowser : Control
         int postGameAt = postGame.Length >= 1 && int.TryParse(postGame[0], out int leaveAt) ? leaveAt : -1;
         bool postGameCycle = postGame.Length > 1 && postGame[1] == "cycle";
 
-        // "--pause-at=frame" pauses the match there as the menu's Pause button does ("GAME PAUSED").
+        // "--pause-at=frame" pauses the match there as the menu's Pause button does ("GAME PAUSED");
+        // "--resign-at=frame" resigns there as the menu's Resign button does.
         int pauseAt = int.TryParse(GetArgument("--pause-at="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pausing) ? pausing : -1;
+        int resignAt = int.TryParse(GetArgument("--resign-at="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int resigning) ? resigning : -1;
         var frameWatch = new System.Diagnostics.Stopwatch();
         double longest = 0;
         double usual = 0;
@@ -1881,6 +1884,11 @@ public partial class AssetBrowser : Control
             {
                 PausedHere = true;
                 _terrainView.Paused = true;
+            }
+
+            if (i == resignAt)
+            {
+                _terrainView.Resign();
             }
 
             if (i == postGameAt)

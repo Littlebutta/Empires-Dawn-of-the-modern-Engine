@@ -82,6 +82,18 @@ public partial class TerrainView
         }
     }
 
+    /// <summary>
+    /// The menu's Resign: this computer's player gives up. They are defeated on the next tick on
+    /// every computer, and the match goes on for the others; this player can watch, then leave.
+    /// </summary>
+    public void Resign()
+    {
+        if (_world is not null && _humanPlayer > SimWorld.NeutralPlayer && !_world.IsDefeated(_humanPlayer) && !_world.IsOver)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Resign, Array.Empty<int>(), FixVector2.Zero));
+        }
+    }
+
     /// <summary>Switches a cheat on or off for this computer's player, on the next tick.</summary>
     public void UseCheat(CheatCode code)
     {
@@ -271,7 +283,8 @@ public partial class TerrainView
 
     private void OnPlayerLeft(int player)
     {
-        _netNote = $"Player {player} left the game.";
+        // "Player '%s' has dropped out of the game!" (string 30612); the host has them resign.
+        _netNote = GameText(30612, "Player '%s' has dropped out of the game!").Replace("%s", NameOfPlayer(player), StringComparison.Ordinal);
         _netNoteSeconds = 8;
         GD.Print($"Network match: player {player} left.");
     }

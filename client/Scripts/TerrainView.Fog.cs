@@ -86,8 +86,18 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     private int _fogVersionShown = -1;
     private int _edgeShown;
 
-    /// <summary>Whether the human player's fog is drawn; false shows the whole map (scenario viewing, tests).</summary>
-    public bool ShowFog { get; set; } = true;
+    private bool _showFog = true;
+
+    /// <summary>
+    /// Whether the human player's fog is drawn; false shows the whole map (scenario viewing,
+    /// tests). Once the match has ended for the player here, won or lost, the whole map shows,
+    /// as the original reveals it then (Empires_DMW.exe 0x591f42 sets the player's reveal flag).
+    /// </summary>
+    public bool ShowFog
+    {
+        get => _showFog && !MatchEndedHere;
+        set => _showFog = value;
+    }
 
     /// <summary>A shader that may use the fog's shared values; makes sure those values exist first.</summary>
     private static Shader FoggedShader(string code)

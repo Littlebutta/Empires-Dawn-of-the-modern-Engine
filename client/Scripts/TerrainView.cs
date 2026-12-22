@@ -85,6 +85,9 @@ public sealed record SceneryModel(
     /// <summary>dbobjects +644: room for people it gives (10 for town centres and houses).</summary>
     public int Housing { get; init; }
 
+    /// <summary>dbobjects +594: while its owner has one of these finished, they are not defeated (see <see cref="OpenEDMW.Assets.Database.GameObject.KeepsOwnerIn"/>).</summary>
+    public bool KeepsOwnerIn { get; init; }
+
     /// <summary>Put before every texture name of the model: empty, or one of <see cref="SnowArt"/>'s prefixes for a winter look.</summary>
     public string TexturePrefix { get; init; } = string.Empty;
 

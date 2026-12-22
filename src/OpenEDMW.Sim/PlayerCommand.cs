@@ -201,6 +201,13 @@ public enum CommandType
     MoveFacing = 42,
 
     /// <summary>
+    /// The player gives up: the menu's Resign, and what the host sends for a person whose
+    /// computer has dropped out of a network match. As in the original (Empires_DMW.exe
+    /// 0x506d54), they are defeated at once and the match goes on without them; they can watch.
+    /// </summary>
+    Resign = 43,
+
+    /// <summary>
     /// Herd animals breed by themselves, or stop: <c>TargetUnitId</c> 1 turns it on for the units,
     /// 0 off. Auto-breeding grazers, birds and sea animals go to a mate of their kind close by;
     /// wolves and bears hunt small animals to feed their young.
