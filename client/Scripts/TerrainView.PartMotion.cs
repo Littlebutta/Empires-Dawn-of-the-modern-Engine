@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Godot;
+using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
 
@@ -170,6 +171,84 @@ public partial class TerrainView
         }
 
         unit.TreadRoll += covered * (delta / TickSeconds) / Math.Max(0.01f, unit.Group.Scale);
+    }
+
+    /// <summary>Below this share of its top speed (or of its fastest turn) a vehicle's wheels stand still (0x7f6c38 in the game's program).</summary>
+    private const float WheelRollFloor = 0.1f;
+
+    /// <summary>
+    /// A wheel's radius in model units, measured the way the game's program does it (RTSWheel,
+    /// 0x72299a): its first frame's box, carried through its own and its parents' placements into
+    /// the model's root, and half of that box's length along the model's forward axis (Y). The
+    /// Panzer IV's road wheels come to 0.133, a Korean field cannon's 0.25 to 0.27.
+    /// </summary>
+    private static float WheelRadius(OpenEDMW.Assets.Models.CemModel model, System.Numerics.Matrix4x4 chain)
+    {
+        if (model.Frames.Count == 0)
+        {
+            return 0f;
+        }
+
+        System.Numerics.Vector3 low = model.Frames[0].BoundsMin;
+        System.Numerics.Vector3 high = model.Frames[0].BoundsMax;
+        float least = float.MaxValue;
+        float most = float.MinValue;
+        for (int corner = 0; corner < 8; corner++)
+        {
+            var point = new System.Numerics.Vector3(
+                (corner & 1) != 0 ? high.X : low.X,
+                (corner & 2) != 0 ? high.Y : low.Y,
+                (corner & 4) != 0 ? high.Z : low.Z);
+            float along = System.Numerics.Vector3.Transform(point, chain).Y;
+            least = MathF.Min(least, along);
+            most = MathF.Max(most, along);
+        }
+
+        return 0.5f * (most - least);
+    }
+
+    /// <summary>
+    /// Rolls a vehicle's wheels on, as the game's program does (0x6bfbda): by the ground covered,
+    /// or, while it swings round on the spot, as if it drove at its top speed times the share of
+    /// its fastest turn it is turning at; not at all below a tenth of both. Each wheel then turns
+    /// by that roll over its own radius (see <see cref="WheelTurn"/>).
+    /// </summary>
+    private void RollWheels(PlayUnit unit, float covered, float turned, double delta)
+    {
+        if (unit.Group.WheelRadii is null || delta <= 0)
+        {
+            return;
+        }
+
+        SceneryModel model = unit.Group.Model;
+        float top = model.Speed;
+        if (top <= 0f)
+        {
+            return;
+        }
+
+        double ground = covered * (delta / TickSeconds);
+        float pace = (float)(ground / delta) / top;
+        float fastestTurn = model.TurnRate * (Rules.Variant == GameVariant.Action ? SimWorld.ActionTurnFactor : 1);
+        float swing = fastestTurn > 0.05f ? MathF.Min(1f, MathF.Abs(turned) / (float)delta / fastestTurn) : 0f;
+        if (MathF.Max(pace, swing) < WheelRollFloor)
+        {
+            return;
+        }
+
+        unit.WheelRoll += Math.Max(ground, top * swing * delta) / Math.Max(0.01f, unit.Group.Scale);
+    }
+
+    /// <summary>How far one wheel part of a unit has turned, in radians: its roll over its radius.</summary>
+    private static float WheelTurn(PlayUnit unit, int part)
+    {
+        float[]? radii = unit.Group.WheelRadii;
+        if (radii is null || part >= radii.Length || radii[part] < 1e-4f)
+        {
+            return 0f;
+        }
+
+        return (float)Math.IEEERemainder(unit.WheelRoll / radii[part], Math.Tau);
     }
 
     /// <summary>Shows each tread part of a unit at the step of its slide, when that changed.</summary>

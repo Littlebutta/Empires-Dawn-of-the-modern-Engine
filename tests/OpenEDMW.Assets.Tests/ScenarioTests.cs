@@ -196,6 +196,25 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void GameObjectTable_reads_the_fastest_turn_not_how_quickly_it_is_reached()
+    {
+        // A tank's row: +156 "Ang Accel" 200 degrees a second squared, +160 "Max Ang Vel" 100
+        // degrees a second, +164 the turret's traverse 50 degrees a second.
+        var data = new byte[4 + (GameObjectTable.RecordSize * 2)];
+        BitConverter.TryWriteBytes(data, 2);
+        Span<byte> record = data.AsSpan(4 + GameObjectTable.RecordSize, GameObjectTable.RecordSize);
+        Encoding.Latin1.GetBytes("Test Tank", record);
+        BitConverter.TryWriteBytes(record[116..], 1);
+        BitConverter.TryWriteBytes(record[156..], 3.491f);
+        BitConverter.TryWriteBytes(record[160..], 1.745f);
+        BitConverter.TryWriteBytes(record[164..], 0.873f);
+
+        GameObject tank = Assert.Single(GameObjectTable.Read(data));
+        Assert.Equal(1.745f, tank.TurnRate);
+        Assert.Equal(0.873f, tank.GunTraverse);
+    }
+
+    [Fact]
     public void GameObjectTable_reads_who_survives_a_unit_and_the_shares_of_its_special_blows()
     {
         var data = new byte[4 + (GameObjectTable.RecordSize * 2)];

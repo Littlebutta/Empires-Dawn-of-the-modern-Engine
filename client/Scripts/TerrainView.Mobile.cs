@@ -104,8 +104,8 @@ public partial class TerrainView
             if (rolled > 1e-4f)
             {
                 unit.AnimationTime += delta;
-                // Wheels (parts named "wheel") turn with the ground covered; a wheel is about 0.3 tiles across.
-                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (rolled / 0.15f * (delta / (float)TickSeconds)), -Mathf.Pi, Mathf.Pi);
+                // Wheels (parts named "wheel") turn with the ground covered, each by its own size.
+                unit.WheelRoll += rolled * (delta / TickSeconds) / Math.Max(0.01f, unit.Group.Scale);
                 PlayMoveSound(unit, model.MoveSounds.Count > 0 ? model.MoveSounds : RollingWheelSounds, 0.6f);
             }
             else

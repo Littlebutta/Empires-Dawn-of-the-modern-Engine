@@ -165,7 +165,7 @@ public sealed record SceneryModel(
     /// <summary>From the table: acceleration, turning and gun traverse (radians a second); 0 where it gives none.</summary>
     public float Acceleration { get; init; }
 
-    /// <inheritdoc cref="Acceleration"/>
+    /// <summary>The fastest the unit turns, in radians a second (the table's "Max Ang Vel", +160); 0 where it gives none.</summary>
     public float TurnRate { get; init; }
 
     /// <inheritdoc cref="Acceleration"/>
@@ -656,9 +656,18 @@ void fragment() {
         List<(ArrayMesh Mesh, Transform3D Local)> parts,
         int nextFrame = -1,
         List<string>? partNames = null,
-        bool? floating = null)
+        bool? floating = null,
+        List<float>? wheelRadii = null,
+        System.Numerics.Matrix4x4? above = null)
     {
         floating ??= IsFloatingModel(model.Name, fallbackTextureName);
+        // Where the part sits in the model's root in the first frame (the game measures wheels so).
+        System.Numerics.Matrix4x4 chain = above ?? System.Numerics.Matrix4x4.Identity;
+        if (model.Frames.Count > 0)
+        {
+            chain = System.Numerics.Matrix4x4.Transpose(model.Frames[0].Transform) * chain;
+        }
+
         Texture2D? shared = null;
         foreach (CemMaterial material in model.Materials)
         {
@@ -711,12 +720,13 @@ void fragment() {
             {
                 parts.Add((mesh, GodotAssetConverter.ToGodot(model.Frames[partFrame].Transform)));
                 partNames?.Add(model.Name);
+                wheelRadii?.Add(PartKindOf(model.Name) == MovingPart.Wheel ? WheelRadius(model, chain) : 0f);
             }
         }
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames, floating);
+            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames, floating, wheelRadii, chain);
         }
     }
 

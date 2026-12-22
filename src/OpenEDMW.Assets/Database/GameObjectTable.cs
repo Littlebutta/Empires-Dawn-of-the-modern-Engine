@@ -197,7 +197,12 @@ public sealed record GameObject(
     /// <summary>+152: acceleration (infantry 2, cavalry 4, tanks 0.8, ships 0.3), in the units of the speed field per second.</summary>
     public float Acceleration { get; init; }
 
-    /// <summary>+156: how fast the unit turns, in radians a second.</summary>
+    /// <summary>
+    /// +160: the fastest the unit turns, in radians a second ("Max Ang Vel" in the original's
+    /// out-of-sync dump, unit attributes +0xf8 = class +0x10c = this field, 0x7130e2). Tanks 1.75,
+    /// a trebuchet 0.35, infantry 14. The field before it (+156) is "Ang Accel", how quickly the
+    /// unit gets up to that turning pace.
+    /// </summary>
     public float TurnRate { get; init; }
 
     /// <summary>+164: how fast its gun turns, in radians a second (tanks 0.87, anti-aircraft guns 5.2).</summary>
@@ -334,7 +339,7 @@ public static class GameObjectTable
                 PowerRecharge = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[168..])), 0f, 1000f),
                 Acceleration = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[152..])), 0f, 1000f),
                 ObjectKind = BinaryPrimitives.ReadInt32LittleEndian(bytes[292..]),
-                TurnRate = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[156..])), 0f, 1000f),
+                TurnRate = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[160..])), 0f, 1000f),
                 GunTraverse = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[164..])), 0f, 1000f),
                 DamageType = BinaryPrimitives.ReadInt32LittleEndian(bytes[DamageTypeOffset..]),
                 Armour = new[]

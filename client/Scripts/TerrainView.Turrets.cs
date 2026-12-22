@@ -312,10 +312,11 @@ public partial class TerrainView
         else if (IsCannon(model))
         {
             // A turret turns at the table's traverse (tanks 0.87 rad/s, a battleship's 3.5); a gun
-            // without one is swung round whole, at half the pace its carriage turns on the move.
+            // without one is swung round whole, so it turns no faster than the piece itself can
+            // (the table's "Max Ang Vel": a field cannon 1.75 rad/s, a trebuchet 0.35).
             bool turret = HasTurretPart(model.Model);
             float rate = turret && model.GunTraverse > 0.05f ? model.GunTraverse
-                : !turret && model.TurnRate > 0.05f ? model.TurnRate / 2f
+                : !turret && model.TurnRate > 0.05f ? model.TurnRate
                 : turret ? TurretAimRate : GunAimRate;
             world.DefineAimingGun(typeId, rate, AimTolerance);
         }

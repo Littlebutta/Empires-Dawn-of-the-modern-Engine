@@ -87,6 +87,9 @@ public partial class TerrainView
         /// <summary>For each drawn part, how far a tread's texture slides per model unit driven ("tread_0.90"); 0 for the rest; null when the model has no treads.</summary>
         public float[]? TreadSpeeds { get; set; }
 
+        /// <summary>For each drawn part, a wheel's radius in model units (see <see cref="WheelRadius"/>); 0 for the rest; null when the model has no wheels.</summary>
+        public float[]? WheelRadii { get; set; }
+
         /// <summary>True when the model has a turret that aims on its own.</summary>
         public bool HasTurret { get; set; }
     }
@@ -109,8 +112,8 @@ public partial class TerrainView
         /// <summary>Where the turret is turning to, from straight ahead.</summary>
         public float TurretWanted { get; set; }
 
-        /// <summary>Roll of the wheels, in radians.</summary>
-        public float WheelSpin { get; set; }
+        /// <summary>Ground the wheels have rolled, in model units (each turns by this over its own radius).</summary>
+        public double WheelRoll { get; set; }
 
         /// <summary>Where a building that moves was last drawn (between two ticks), for what rides on it.</summary>
         public Vector2? DrawnSpot { get; set; }
@@ -1687,12 +1690,14 @@ public partial class TerrainView
             if (_textureLoader is not null)
             {
                 var names = new List<string>();
-                CollectParts(group.Model.Model, frame, group.Model.TextureName, LoaderFor(group.Model, _textureLoader), null, group.TeamColor, parts, next, names);
+                List<float>? radii = group.PartKinds is null ? new List<float>() : null;
+                CollectParts(group.Model.Model, frame, group.Model.TextureName, LoaderFor(group.Model, _textureLoader), null, group.TeamColor, parts, next, names, wheelRadii: radii);
                 if (group.PartKinds is null)
                 {
                     group.PartKinds = names.ConvertAll(PartKindOf).ToArray();
                     float[] treads = names.ConvertAll(TreadSpeed).ToArray();
                     group.TreadSpeeds = Array.Exists(treads, speed => speed != 0f) ? treads : null;
+                    group.WheelRadii = radii is not null && radii.Exists(radius => radius > 0f) ? radii.ToArray() : null;
                     group.HasTurret = Array.IndexOf(group.PartKinds, MovingPart.Turret) >= 0;
                 }
             }
@@ -2100,6 +2105,7 @@ public partial class TerrainView
                 position = unit.Smoothed;
             }
 
+            float yawBefore = unit.Yaw;
             if (step.LengthSquared() > 1e-8f)
             {
                 // Unit models face along their own +Y axis (measured from the walk cycles: feet on
@@ -2140,12 +2146,12 @@ public partial class TerrainView
             }
 
             TurnTurret(unit, id, moving, (float)delta);
+            // Wheels roll with the ground covered (not with "step", which a tank on the move turns
+            // into its heading) and while the vehicle swings round on the spot.
+            RollWheels(unit, moving ? covered : 0f, Mathf.Wrap(unit.Yaw - yawBefore, -Mathf.Pi, Mathf.Pi), delta);
             if (moving)
             {
                 PlayMoveSound(unit);
-                // Wheels roll with the ground covered (their radius in the models is about 0.11).
-                // (Not with "step", which a tank on the move turns into its heading.)
-                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (covered / Math.Max(0.01f, unit.Group.Scale) / 0.11f * (float)(delta / TickSeconds)), -Mathf.Pi, Mathf.Pi);
                 RollTreads(unit, covered, delta);
             }
 
@@ -2612,7 +2618,7 @@ public partial class TerrainView
                 // Turrets turn about their own base; wheels roll about their axle (the model's X).
                 MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
                 // Models face the game's +Y, which is -Z here, so a wheel rolling forward turns backwards about +X.
-                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, -unit.WheelSpin), Vector3.Zero),
+                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, -WheelTurn(unit, i)), Vector3.Zero),
                 // (Propellers and other "orbital" parts turn in the object shader; see PartMotionMaterial.)
                 _ => parts[i].Local,
             };
