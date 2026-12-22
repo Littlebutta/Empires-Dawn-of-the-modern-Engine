@@ -79,19 +79,65 @@ public sealed class TcpTransport : INetTransport
             return true;
         }
 
+        if (TryListen())
+        {
+            _ = Task.Run(AcceptLoop);
+            return true;
+        }
+
+        // The old host's program may hold the port a little longer (both on one computer): keep
+        // trying while the others keep looking for this one.
+        _ = Task.Run(ListenSoon);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public void StopListening()
+    {
+        try
+        {
+            _listener?.Stop();
+        }
+        catch (SocketException)
+        {
+        }
+    }
+
+    private bool TryListen()
+    {
         try
         {
             var listener = new TcpListener(IPAddress.Any, _port);
             listener.Start();
             _listener = listener;
+            return true;
         }
         catch (SocketException)
         {
             return false;
         }
+    }
 
-        _ = Task.Run(AcceptLoop);
-        return true;
+    private async Task ListenSoon()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!_stop.IsCancellationRequested && clock.ElapsedMilliseconds < FollowMilliseconds)
+        {
+            try
+            {
+                await Task.Delay(400, _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (TryListen())
+            {
+                await AcceptLoop().ConfigureAwait(false);
+                return;
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -332,6 +378,13 @@ public sealed class TcpTransport : INetTransport
             foreach (byte[] frame in peer.Outbox.GetConsumingEnumerable(_stop.Token))
             {
                 stream.Write(frame);
+            }
+
+            if (!_peers.ContainsKey(id))
+            {
+                // Dropped after its last messages (see Peer.CloseAfterSending): everything is
+                // sent, so the other side may hear at once that the line is closing.
+                peer.Client.Client.Shutdown(SocketShutdown.Send);
             }
         }
         catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)

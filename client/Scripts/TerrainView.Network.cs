@@ -38,6 +38,7 @@ public partial class TerrainView
         {
             Lockstep.DesyncDetected -= OnDesync;
             Lockstep.PlayerLeft -= OnPlayerLeft;
+            Lockstep.PlayerOutOfSync -= OnPlayerOutOfSync;
             Lockstep.HostLost -= OnHostLost;
             Lockstep.HostChanging -= OnHostChanging;
             Lockstep.HostChanged -= OnHostChanged;
@@ -49,11 +50,13 @@ public partial class TerrainView
         Lockstep = lockstep;
         RemotePlayers = remotePlayers ?? new HashSet<int>();
         _netNote = null;
+        _hostRemovedNote = null;
         _waitingSeconds = 0;
         if (lockstep is not null)
         {
             lockstep.DesyncDetected += OnDesync;
             lockstep.PlayerLeft += OnPlayerLeft;
+            lockstep.PlayerOutOfSync += OnPlayerOutOfSync;
             lockstep.HostLost += OnHostLost;
             lockstep.HostChanging += OnHostChanging;
             lockstep.HostChanged += OnHostChanged;
@@ -219,7 +222,12 @@ public partial class TerrainView
         _waitingSeconds = stalled ? _waitingSeconds + delta : 0;
         _netNoteSeconds = Math.Max(0, _netNoteSeconds - delta);
         string? text = null;
-        if (Lockstep.HostGone)
+        if (Lockstep.OutOfSync)
+        {
+            // This computer was dropped: the question over the match says so, and nothing else shows.
+            text = null;
+        }
+        else if (Lockstep.HostGone)
         {
             // Nobody could take over (string 10088).
             text = GameText(10088, "The host of this game has gone away!  (Chat is no longer available)");
@@ -275,9 +283,14 @@ public partial class TerrainView
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
+
+                // The original's network messages are long ("... has been removed from the game.  Game will continue."): they wrap.
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
             };
             _netLabel.SetAnchorsPreset(Control.LayoutPreset.TopWide);
             _netLabel.OffsetTop = 48;
+            _netLabel.OffsetLeft = 24;
+            _netLabel.OffsetRight = -24;
             _netLabel.AddThemeColorOverride("font_color", new Color(1f, 0.85f, 0.35f));
             _netLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
             _netLabel.AddThemeConstantOverride("outline_size", 6);
@@ -298,6 +311,13 @@ public partial class TerrainView
     public int CheckOrderTick { get; set; }
 
     /// <summary>
+    /// For automated checks (<c>--net-drift-at=TICK</c>): on this tick this computer's game gives
+    /// its own person one gold that no other computer gives, so that it drifts from the others'.
+    /// 0 for never.
+    /// </summary>
+    public int CheckDriftTick { get; set; }
+
+    /// <summary>
     /// After each tick of a network match: prints the checksum every 200 ticks so the logs of
     /// two computers can be compared, and gives the automated check's order.
     /// </summary>
@@ -311,6 +331,12 @@ public partial class TerrainView
         if (_world.Tick % 200 == 0)
         {
             GD.Print($"Net check: tick {_world.Tick} checksum {_world.ComputeChecksum():X16}");
+        }
+
+        if (CheckDriftTick > 0 && _world.Tick == CheckDriftTick && _humanPlayer > 0)
+        {
+            _world.AddToStockpile(_humanPlayer, ResourceKind.Gold, 1);
+            GD.Print($"Net check: this computer's game drifts on purpose at tick {_world.Tick}.");
         }
 
         if (CheckOrderTick > 0 && _world.Tick == CheckOrderTick && _humanPlayer > 0)
@@ -345,6 +371,15 @@ public partial class TerrainView
         GD.Print($"Network match: player {player} left.");
     }
 
+    private void OnPlayerOutOfSync(int player)
+    {
+        // The original: "Player '%s' is out-of-synch and has been removed from the game.  Game will continue." (31708).
+        _netNote = GameText(31708, "Player '%s' is out-of-synch and has been removed from the game.  Game will continue.")
+            .Replace("%s", NameOfPlayer(player), StringComparison.Ordinal);
+        _netNoteSeconds = 10;
+        GD.Print($"Network match: player {player} was out of step with the others and was removed; tick {_world?.Tick ?? 0}.");
+    }
+
     private void OnHostLost()
     {
         GD.Print("Network match: the host left and nobody could take over.");
@@ -353,16 +388,25 @@ public partial class TerrainView
     /// <summary>What the original says while a new host takes over (two lines, as in its message box).</summary>
     private string? _hostChangeNote;
 
+    /// <summary>Why the old host left when the others removed it for being out of step, shown until the new host has taken over and a while after.</summary>
+    private string? _hostRemovedNote;
+
     private void OnHostChanging(string oldHost, string newHost, bool here)
     {
-        // "The host '%s' is gone!" (30608), then "You are being promoted to host.  Waiting for
-        // connections..." (30610) or "Attempting to connect to the new host '%s'..." (30611).
-        string gone = GameText(30608, "The host '%s' is gone!").Replace("%s", oldHost, StringComparison.Ordinal);
+        // "The host '%s' is gone!" (30608), or "Host '%s' is out-of-synch and has been removed from
+        // the game.  Game will continue after host migration." (31709) when the others dropped it,
+        // then "You are being promoted to host.  Waiting for connections..." (30610) or
+        // "Attempting to connect to the new host '%s'..." (30611).
+        string gone = (Lockstep?.HostOutOfSync == true
+            ? GameText(31709, "Host '%s' is out-of-synch and has been removed from the game.  Game will continue after host migration.")
+            : GameText(30608, "The host '%s' is gone!")).Replace("%s", oldHost, StringComparison.Ordinal);
+        _hostRemovedNote = Lockstep?.HostOutOfSync == true ? gone : null;
         string next = here
             ? GameText(30610, "You are being promoted to host.  Waiting for connections...")
             : GameText(30611, "Attempting to connect to the new host '%s'...").Replace("%s", newHost, StringComparison.Ordinal);
         _hostChangeNote = gone + "\n" + next;
-        GD.Print($"Network match: the host {oldHost} left; {newHost} takes over{(here ? " (this computer)" : string.Empty)}; frame {Engine.GetProcessFrames()}.");
+        string how = Lockstep?.HostOutOfSync == true ? "was out of step with the others and was removed" : "left";
+        GD.Print($"Network match: the host {oldHost} {how}; {newHost} takes over{(here ? " (this computer)" : string.Empty)}; frame {Engine.GetProcessFrames()}.");
     }
 
     /// <summary>
@@ -402,9 +446,16 @@ public partial class TerrainView
 
     private void OnHostChanged(string newHost)
     {
-        // "New host established.  Continuing the game in progress..." (30634)
+        // "New host established.  Continuing the game in progress..." (30634), under why the old
+        // host was removed when it was out of step (the hand-over itself takes only a moment).
         _hostChangeNote = null;
         _netNote = GameText(30634, "New host established.  Continuing the game in progress...");
+        if (_hostRemovedNote is not null)
+        {
+            _netNote = _hostRemovedNote + "\n" + _netNote;
+            _hostRemovedNote = null;
+        }
+
         _netNoteSeconds = 8;
         GD.Print($"Network match: {newHost} is the host now; tick {_world?.Tick ?? 0}, frame {Engine.GetProcessFrames()}.");
     }

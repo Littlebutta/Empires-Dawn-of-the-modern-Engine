@@ -24,6 +24,9 @@ public sealed partial class GameHud
     /// <summary>True while a question waits for its answer.</summary>
     public bool Asking => _question is not null;
 
+    /// <summary>The question asked, or null.</summary>
+    public string? QuestionText => _question;
+
     /// <summary>Asks a question over the match; each answer's action runs once it is clicked, and the question goes.</summary>
     public void Ask(string text, params (string Label, Action Chosen)[] answers)
     {

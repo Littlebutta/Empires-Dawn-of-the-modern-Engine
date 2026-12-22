@@ -2208,7 +2208,14 @@ public partial class AssetBrowser : Control
                     }
                     else if (keys.StartsWith("Answer:", StringComparison.Ordinal) && int.TryParse(keys["Answer:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int answer))
                     {
-                        // An answer of the question over the menus, by its place in the row (0 first).
+                        // An answer of the question over the menus or over the match, by its place in the row (0 first).
+                        if (_originalMenu?.Asking != true && _hud?.Asking == true)
+                        {
+                            string overMatch = _hud.QuestionText?.Replace('\n', ' ') ?? "no question";
+                            GD.Print($"Answer check: frame {i}, '{overMatch}', answer {answer}: {_hud.Answer(answer)}");
+                            continue;
+                        }
+
                         string asked = _originalMenu?.QuestionText?.Replace('\n', ' ') ?? "no question";
                         GD.Print($"Answer check: frame {i}, '{asked}', answer {answer}: {_originalMenu?.AnswerQuestion(answer) == true}");
                         continue;

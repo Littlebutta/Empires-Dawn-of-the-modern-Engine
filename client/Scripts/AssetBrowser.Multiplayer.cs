@@ -438,6 +438,25 @@ public partial class AssetBrowser
     }
 
     /// <summary>Every computer builds the same map from the host's setup and plays its own seat.</summary>
+    /// <summary>
+    /// This computer's game drifted from the others' and they dropped it: the original's message
+    /// box "You are out-of-synch with the game and have been dropped.  Game will exit when you
+    /// click OK." (31710), and OK ends the match here.
+    /// </summary>
+    private void OnDroppedOutOfSync()
+    {
+        GD.Print($"Network match: this computer was out of step with the others and was dropped; frame {Engine.GetProcessFrames()}.");
+        if (_hud is null)
+        {
+            Callable.From(LeaveForPostGame).CallDeferred();
+            return;
+        }
+
+        _hud.Ask(
+            MenuText(31710, "You are out-of-synch with the game and have been dropped.  Game will exit when you click OK."),
+            (MenuText(30228, "OK"), () => Callable.From(LeaveForPostGame).CallDeferred()));
+    }
+
     private void StartNetworkMatch(MatchSetup setup)
     {
         if (_net?.Match is not LockstepSession match)
@@ -451,6 +470,9 @@ public partial class AssetBrowser
         }
 
         _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int checkTick) ? checkTick : 0;
+        _terrainView.CheckDriftTick = int.TryParse(GetArgument("--net-drift-at="), out int driftTick) ? driftTick : 0;
+        match.DroppedOutOfSync -= OnDroppedOutOfSync;
+        match.DroppedOutOfSync += OnDroppedOutOfSync;
         if (setup.SavedGame.Length > 0)
         {
             // A saved game continued: its own map and players, from where it was saved.

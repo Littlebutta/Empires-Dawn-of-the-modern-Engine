@@ -64,7 +64,9 @@ public sealed class LockstepSession
     private readonly List<PlayerCommand> _pending = new();
     private readonly Dictionary<ulong, int> _acked = new();
     private readonly Dictionary<int, ulong> _checksums = new();
-    private readonly Dictionary<(ulong Peer, int Turn), ulong> _peerChecksums = new();
+
+    /// <summary>Host: the checksums of a checked turn so far, by computer (its own too), until everyone's are in.</summary>
+    private readonly Dictionary<int, Dictionary<ulong, ulong>> _verdicts = new();
     private readonly PacketWriter _writer = new();
     private readonly int _firstTurn;
     private int _highestBundle = -1;
@@ -154,11 +156,28 @@ public sealed class LockstepSession
     /// </summary>
     public int ResumeTick { get; }
 
-    /// <summary>Raised when the games drifted apart: the turn, and the player whose game differs from the host's.</summary>
+    /// <summary>
+    /// Raised when the games drifted apart and nobody can tell whose is wrong (two computers, or
+    /// as many on each side): the turn, and a player whose game differs from the host's. The
+    /// match goes on.
+    /// </summary>
     public event Action<int, int>? DesyncDetected;
 
     /// <summary>Raised when a person's computer left the match: their player number.</summary>
     public event Action<int>? PlayerLeft;
+
+    /// <summary>
+    /// Raised when a person's computer was out of step with most of the others and was removed
+    /// from the match (the original's "Player '%s' is out-of-synch and has been removed from the
+    /// game.  Game will continue."): their player number.
+    /// </summary>
+    public event Action<int>? PlayerOutOfSync;
+
+    /// <summary>
+    /// Raised on a computer whose game was out of step with most of the others: it is out of the
+    /// match ("You are out-of-synch with the game and have been dropped").
+    /// </summary>
+    public event Action? DroppedOutOfSync;
 
     /// <summary>Raised on a joiner when the host can no longer be reached and nobody can take over; the match cannot go on.</summary>
     public event Action? HostLost;
@@ -194,6 +213,12 @@ public sealed class LockstepSession
     /// <summary>True on a joiner once the host is gone and nobody could take over.</summary>
     public bool HostGone { get; private set; }
 
+    /// <summary>True on a computer removed from the match for being out of step with the others.</summary>
+    public bool OutOfSync { get; private set; }
+
+    /// <summary>True on a joiner whose host left for being out of step with the others (until the new host has taken over).</summary>
+    public bool HostOutOfSync { get; private set; }
+
     /// <summary>Whether a new host is taking over just now.</summary>
     public HostChange Change { get; private set; }
 
@@ -222,7 +247,7 @@ public sealed class LockstepSession
     /// </summary>
     public void RequestPause()
     {
-        if (HostGone || LocalPlayer <= 0)
+        if (HostGone || OutOfSync || LocalPlayer <= 0)
         {
             return;
         }
@@ -254,7 +279,7 @@ public sealed class LockstepSession
     public bool Submit(PlayerCommand command)
     {
         // While a new host takes over, orders wait here and go to it.
-        if (HostGone || !_rights.TryGetValue(_transport.LocalId, out HashSet<int>? mine) || !mine.Contains(command.PlayerId))
+        if (HostGone || OutOfSync || !_rights.TryGetValue(_transport.LocalId, out HashSet<int>? mine) || !mine.Contains(command.PlayerId))
         {
             return false;
         }
@@ -293,7 +318,7 @@ public sealed class LockstepSession
         }
 
         // Orders go to a new host only after this computer's turns, which it must see first.
-        if (IsHost || _pending.Count == 0 || HostGone || _transport.HostId == 0 || (Change == HostChange.Following && !_rejoinSent))
+        if (IsHost || _pending.Count == 0 || HostGone || OutOfSync || _transport.HostId == 0 || (Change == HostChange.Following && !_rejoinSent))
         {
             return;
         }
@@ -308,6 +333,12 @@ public sealed class LockstepSession
     /// <summary>Takes one event from the transport; false when it is not a match message.</summary>
     public bool Handle(in NetEvent netEvent)
     {
+        if (OutOfSync)
+        {
+            // Out of the match: nothing more of it matters here.
+            return netEvent.Kind != NetEventKind.Connected;
+        }
+
         if (netEvent.Kind == NetEventKind.Disconnected)
         {
             PeerGone(netEvent.Peer);
@@ -347,7 +378,16 @@ public sealed class LockstepSession
                     ReadAddresses(ref reader);
                     return true;
                 case MessageType.PeerGone when !IsHost && netEvent.Peer == _transport.HostId:
-                    _departed.Add(reader.ReadUInt64());
+                    ulong left = reader.ReadUInt64();
+                    if (_departed.Add(left) && PlayerOfPeer(left) is > 0 and int leftPlayer)
+                    {
+                        // "Player '%s' has dropped out of the game!" on every computer, as in the original.
+                        PlayerLeft?.Invoke(leftPlayer);
+                    }
+
+                    return true;
+                case MessageType.OutOfSync when !IsHost && netEvent.Peer == _transport.HostId:
+                    ReceiveOutOfSync(ref reader);
                     return true;
                 case MessageType.Rejoin when IsHost:
                     ReceiveRejoin(netEvent.Peer, ref reader);
@@ -371,7 +411,7 @@ public sealed class LockstepSession
                 default:
                     return type is MessageType.Commands or MessageType.TurnAck or MessageType.TurnBundle or MessageType.Desync
                         or MessageType.Addresses or MessageType.PeerGone or MessageType.Rejoin or MessageType.HostMoved
-                        or MessageType.PauseRequest or MessageType.PauseRefused or MessageType.Resume;
+                        or MessageType.PauseRequest or MessageType.PauseRefused or MessageType.Resume or MessageType.OutOfSync;
             }
         }
         catch (InvalidDataException)
@@ -387,6 +427,12 @@ public sealed class LockstepSession
     /// </summary>
     public bool TryStep(SimWorld world)
     {
+        if (OutOfSync)
+        {
+            WaitingFor = null;
+            return false;
+        }
+
         if (HostGone)
         {
             WaitingFor = "the host";
@@ -465,13 +511,7 @@ public sealed class LockstepSession
         {
             if (check)
             {
-                foreach (ulong peer in _acked.Keys)
-                {
-                    if (_peerChecksums.Remove((peer, turn), out ulong theirs))
-                    {
-                        Compare(peer, turn, theirs);
-                    }
-                }
+                Collect(turn, _transport.LocalId, checksum);
             }
         }
         else
@@ -638,39 +678,199 @@ public sealed class LockstepSession
         }
 
         _acked[peer] = Math.Max(acked, turn);
-        if (!hasChecksum)
+        if (hasChecksum)
         {
-            return;
-        }
-
-        if (_checksums.TryGetValue(turn, out _))
-        {
-            Compare(peer, turn, checksum);
-        }
-        else
-        {
-            _peerChecksums[(peer, turn)] = checksum;
+            Collect(turn, peer, checksum);
         }
     }
 
-    private void Compare(ulong peer, int turn, ulong theirs)
+    /// <summary>Host: one computer's checksum of a checked turn; judged once every computer still in the match has sent its own.</summary>
+    private void Collect(int turn, ulong peer, ulong checksum)
     {
-        if (!_checksums.TryGetValue(turn, out ulong ours) || ours == theirs || Desynced)
+        if (Desynced || OutOfSync)
         {
             return;
         }
 
-        int player = PlayerOfPeer(peer);
-        _writer.Clear();
-        _writer.WriteByte((byte)MessageType.Desync);
-        _writer.WriteInt32(turn);
-        _writer.WriteInt32(player);
-        foreach (ulong other in _acked.Keys)
+        if (!_verdicts.TryGetValue(turn, out Dictionary<ulong, ulong>? sums))
         {
-            _transport.Send(other, _writer.Written);
+            sums = new Dictionary<ulong, ulong>();
+            _verdicts[turn] = sums;
         }
 
-        MarkDesync(turn, player);
+        sums[peer] = checksum;
+        JudgeReadyTurns();
+    }
+
+    /// <summary>Host: judges, oldest first, every checked turn for which each computer still in the match has sent its checksum.</summary>
+    private void JudgeReadyTurns()
+    {
+        while (!Desynced && !OutOfSync && _verdicts.Count > 0)
+        {
+            int turn = _verdicts.Keys.Min();
+            Dictionary<ulong, ulong> sums = _verdicts[turn];
+            if (!sums.ContainsKey(_transport.LocalId))
+            {
+                if (_checksums.TryGetValue(turn, out ulong own))
+                {
+                    // A turn this computer started before it took over as host: it kept its checksum.
+                    sums[_transport.LocalId] = own;
+                }
+                else if (_lastStarted >= turn)
+                {
+                    // Too long ago to tell.
+                    _verdicts.Remove(turn);
+                    continue;
+                }
+                else
+                {
+                    return;
+                }
+            }
+
+            // Each computer sends a checked turn's checksum with its word that it started that
+            // turn; one that started it under the old host sent it there, and it will not come.
+            if (_acked.Any(pair => pair.Value < turn && !sums.ContainsKey(pair.Key)))
+            {
+                return;
+            }
+
+            _verdicts.Remove(turn);
+            foreach (ulong gone in sums.Keys.Where(peer => peer != _transport.LocalId && !_acked.ContainsKey(peer)).ToList())
+            {
+                sums.Remove(gone);
+            }
+
+            Judge(turn, sums);
+        }
+    }
+
+    /// <summary>
+    /// Host: the checksums every computer had at a turn. When most computers agree, those that
+    /// differ are out of step and leave the match, this host too if it is one of them (the
+    /// original: "Player '%s' is out-of-synch and has been removed from the game.  Game will
+    /// continue.", or for its host "... Game will continue after host migration."). With two
+    /// computers, or as many on each side, nobody can tell whose game is wrong: everyone is told
+    /// and the match goes on.
+    /// </summary>
+    private void Judge(int turn, Dictionary<ulong, ulong> sums)
+    {
+        var counts = new Dictionary<ulong, int>();
+        foreach (ulong sum in sums.Values)
+        {
+            counts[sum] = counts.GetValueOrDefault(sum) + 1;
+        }
+
+        if (counts.Count <= 1)
+        {
+            return;
+        }
+
+        ulong agreed = 0;
+        int most = 0;
+        foreach ((ulong sum, int count) in counts)
+        {
+            if (count > most)
+            {
+                most = count;
+                agreed = sum;
+            }
+        }
+
+        ulong ours = sums[_transport.LocalId];
+        if (most * 2 <= sums.Count)
+        {
+            ulong differing = sums.First(pair => pair.Key != _transport.LocalId && pair.Value != ours).Key;
+            int player = PlayerOfPeer(differing);
+            _writer.Clear();
+            _writer.WriteByte((byte)MessageType.Desync);
+            _writer.WriteInt32(turn);
+            _writer.WriteInt32(player);
+            foreach (ulong other in _acked.Keys)
+            {
+                _transport.Send(other, _writer.Written);
+            }
+
+            MarkDesync(turn, player);
+            return;
+        }
+
+        var drifted = sums.Where(pair => pair.Value != agreed && pair.Key != _transport.LocalId).Select(pair => pair.Key).ToList();
+        bool hostDrifted = ours != agreed;
+        _writer.Clear();
+        _writer.WriteByte((byte)MessageType.OutOfSync);
+        _writer.WriteInt32(turn);
+        _writer.WriteBool(hostDrifted);
+        _writer.WriteVarInt(drifted.Count);
+        foreach (ulong peer in drifted)
+        {
+            _writer.WriteUInt64(peer);
+        }
+
+        foreach (ulong peer in _acked.Keys)
+        {
+            _transport.Send(peer, _writer.Written);
+        }
+
+        if (hostDrifted)
+        {
+            // This computer is the one out of step: it leaves, and the others hand the match to
+            // whoever is next in line, as when a host quits.
+            OutOfSync = true;
+            foreach (ulong peer in _acked.Keys.ToList())
+            {
+                _transport.Disconnect(peer);
+            }
+
+            _transport.StopListening();
+            DroppedOutOfSync?.Invoke();
+            return;
+        }
+
+        foreach (ulong peer in drifted)
+        {
+            RemovePeer(peer, outOfSync: true);
+        }
+    }
+
+    /// <summary>A joiner hears who was out of step: itself (it is out), others (they leave), and whether the host leaves too.</summary>
+    private void ReceiveOutOfSync(ref PacketReader reader)
+    {
+        reader.ReadInt32();
+        bool hostDrifted = reader.ReadBool();
+        int count = reader.ReadVarInt();
+        var drifted = new List<ulong>(count);
+        for (int i = 0; i < count; i++)
+        {
+            drifted.Add(reader.ReadUInt64());
+        }
+
+        if (drifted.Contains(_transport.LocalId))
+        {
+            OutOfSync = true;
+            DroppedOutOfSync?.Invoke();
+            return;
+        }
+
+        foreach (ulong peer in drifted)
+        {
+            if (_departed.Add(peer) && PlayerOfPeer(peer) is > 0 and int player)
+            {
+                if (hostDrifted)
+                {
+                    // The new host drops them out with the old host's player.
+                    _dropping.Add(player);
+                }
+
+                PlayerOutOfSync?.Invoke(player);
+            }
+        }
+
+        if (hostDrifted)
+        {
+            // The host leaves next; the one who takes over goes on without everyone out of step.
+            HostOutOfSync = true;
+        }
     }
 
     private void MarkDesync(int turn, int player)
@@ -684,32 +884,56 @@ public sealed class LockstepSession
         DesyncDetected?.Invoke(turn, player);
     }
 
+    /// <summary>
+    /// Host: a person's computer is out of the match (it left, or was out of step): its player
+    /// is defeated on every computer at the same tick, and the others are told.
+    /// </summary>
+    private void RemovePeer(ulong peer, bool outOfSync)
+    {
+        if (!_acked.Remove(peer))
+        {
+            return;
+        }
+
+        _transport.Disconnect(peer);
+        _departed.Add(peer);
+        int player = PlayerOfPeer(peer);
+        if (player > 0)
+        {
+            // As the original does with a player who drops out: they are defeated, on every
+            // computer at the same tick, through the next turn's orders.
+            _pending.Add(Resignation(player));
+        }
+
+        // The others must not wait for it if this host leaves too.
+        _writer.Clear();
+        _writer.WriteByte((byte)MessageType.PeerGone);
+        _writer.WriteUInt64(peer);
+        foreach (ulong other in _acked.Keys)
+        {
+            _transport.Send(other, _writer.Written);
+        }
+
+        if (outOfSync)
+        {
+            PlayerOutOfSync?.Invoke(player);
+        }
+        else
+        {
+            PlayerLeft?.Invoke(player);
+        }
+
+        // Turns that waited for its checksum can be judged without it.
+        JudgeReadyTurns();
+    }
+
     private void PeerGone(ulong peer)
     {
         if (IsHost)
         {
-            if (_acked.Remove(peer))
+            if (_acked.ContainsKey(peer))
             {
-                _transport.Disconnect(peer);
-                _departed.Add(peer);
-                int player = PlayerOfPeer(peer);
-                if (player > 0)
-                {
-                    // As the original does with a player who drops out: they are defeated, on
-                    // every computer at the same tick, through the next turn's orders.
-                    _pending.Add(Resignation(player));
-                }
-
-                // The others must not wait for it if this host leaves too.
-                _writer.Clear();
-                _writer.WriteByte((byte)MessageType.PeerGone);
-                _writer.WriteUInt64(peer);
-                foreach (ulong other in _acked.Keys)
-                {
-                    _transport.Send(other, _writer.Written);
-                }
-
-                PlayerLeft?.Invoke(player);
+                RemovePeer(peer, outOfSync: false);
             }
             else if (Change == HostChange.TakingOver && _expected.Remove(peer))
             {
@@ -982,6 +1206,7 @@ public sealed class LockstepSession
         _dropping.Clear();
         _rejoined.Clear();
         Change = HostChange.None;
+        HostOutOfSync = false;
         for (int turn = Math.Max(_highestBundle, _lastStarted) + 1; turn <= _lastStarted + InputDelay; turn++)
         {
             Seal(turn);
@@ -1030,6 +1255,7 @@ public sealed class LockstepSession
 
         // The new host drops the old host's player out; a later hand-over must not do it again.
         Change = HostChange.None;
+        HostOutOfSync = false;
         _dropping.Clear();
         HostChanged?.Invoke(NewHostName);
     }

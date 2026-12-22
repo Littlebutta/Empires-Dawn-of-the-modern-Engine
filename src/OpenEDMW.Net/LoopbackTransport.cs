@@ -121,6 +121,8 @@ public sealed class LoopbackTransport : INetTransport
     /// <inheritdoc/>
     public void Disconnect(ulong peer)
     {
+        // As over a real line: what was sent before still arrives, then the other side hears it closed.
+        _hub.Post(peer, new NetEvent(NetEventKind.Disconnected, LocalId, Array.Empty<byte>()));
     }
 
     /// <inheritdoc/>

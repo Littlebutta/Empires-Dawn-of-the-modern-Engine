@@ -534,17 +534,125 @@ public class LockstepTests
     }
 
     [Fact]
-    public void A_drifted_game_is_noticed_by_everyone()
+    public void Two_drifted_games_are_noticed_by_both_and_go_on()
     {
+        // Two computers: nobody can tell whose game is wrong, as in the original's "The game is out-of-synch".
         var hub = new LoopbackHub { Delay = 2 };
-        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
-        worlds[2].AddToStockpile(2, ResourceKind.Gold, 1);
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
+        worlds[1].AddToStockpile(2, ResourceKind.Gold, 1);
         var seen = new List<(int Turn, int Player)>();
         sessions[1].Match!.DesyncDetected += (turn, player) => seen.Add((turn, player));
         Play(hub, sessions, worlds, 200);
         Assert.True(sessions[0].Match!.Desynced);
+        Assert.True(sessions[1].Match!.Desynced);
         Assert.Single(seen);
-        Assert.Equal(3, seen[0].Player);
+        Assert.Equal(2, seen[0].Player);
+        Assert.All(sessions, session => Assert.False(session.Match!.OutOfSync));
+        Assert.True(worlds[1].Tick > 150, "the match goes on");
+    }
+
+    [Fact]
+    public void A_computer_out_of_step_with_the_others_leaves_and_the_match_goes_on()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        Play(hub, sessions, worlds, 30);
+        worlds[2].AddToStockpile(3, ResourceKind.Gold, 1);
+        var removed = new List<string>();
+        bool dropped = false;
+        sessions[0].Match!.PlayerOutOfSync += player => removed.Add($"host: {player}");
+        sessions[1].Match!.PlayerOutOfSync += player => removed.Add($"2: {player}");
+        sessions[2].Match!.DroppedOutOfSync += () => dropped = true;
+        int left = 0;
+        sessions[1].Match!.PlayerLeft += player => left = player;
+        Play(hub, sessions, worlds, 200);
+
+        // Player 3's computer is out; the others drop player 3 out on the same tick and play on.
+        Assert.True(dropped);
+        Assert.True(sessions[2].Match!.OutOfSync);
+        Assert.Equal(new[] { "2: 3", "host: 3" }, removed.OrderBy(line => line, StringComparer.Ordinal).ToArray());
+        Assert.Equal(0, left);
+        Assert.All(sessions[..2], session => Assert.False(session.Match!.Desynced));
+        int goal = Math.Max(worlds[0].Tick, worlds[1].Tick) + 20;
+        MultiplayerSession[] playing = sessions[..2];
+        SimWorld[] playingWorlds = worlds[..2];
+        Assert.Equal(ChecksumAt(playing, playingWorlds, 0, goal, hub), ChecksumAt(playing, playingWorlds, 1, goal, hub));
+        Assert.True(worlds[0].HasResigned(3));
+        Assert.True(worlds[1].HasResigned(3));
+        Assert.True(worlds[0].Tick > 150);
+    }
+
+    [Fact]
+    public void After_a_new_host_takes_over_a_computer_out_of_step_still_leaves()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 4);
+        Play(hub, sessions, worlds, 40);
+
+        // Player 4's computer falls some turns behind: the new host will get its checksums of
+        // turns that the new host started before it took over, and none from player 3 for turns
+        // that player 3 started under the old host.
+        for (int frame = 0; frame < 24; frame++)
+        {
+            hub.Pump();
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                if (i != 3)
+                {
+                    sessions[i].Match!.TryStep(worlds[i]);
+                }
+            }
+        }
+
+        Assert.True(worlds[1].Tick - worlds[3].Tick >= 2 * LockstepSession.ChecksumTurns * LockstepSession.TicksPerTurn, $"{worlds[1].Tick} and {worlds[3].Tick}");
+        hub.Drop(1);
+        Play(hub, sessions[1..], worlds[1..], 120);
+        Assert.True(sessions[1].Match!.IsHost);
+        Assert.All(sessions[1..], session => Assert.Equal(HostChange.None, session.Match!.Change));
+
+        // The new host compares checksums as the old one did: player 4's computer drifts and leaves.
+        worlds[3].AddToStockpile(4, ResourceKind.Gold, 1);
+        bool dropped = false;
+        var removed = new List<int>();
+        sessions[3].Match!.DroppedOutOfSync += () => dropped = true;
+        sessions[2].Match!.PlayerOutOfSync += removed.Add;
+        Play(hub, sessions[1..], worlds[1..], 200);
+        Assert.True(dropped);
+        Assert.Equal(new[] { 4 }, removed);
+        Assert.False(sessions[1].Match!.Desynced);
+        int goal = Math.Max(worlds[1].Tick, worlds[2].Tick) + 20;
+        Assert.Equal(ChecksumAt(sessions[1..3], worlds[1..3], 0, goal, hub), ChecksumAt(sessions[1..3], worlds[1..3], 1, goal, hub));
+        Assert.True(worlds[1].HasResigned(4));
+    }
+
+    [Fact]
+    public void A_host_out_of_step_with_the_others_leaves_and_the_next_person_takes_over()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        Play(hub, sessions, worlds, 30);
+        worlds[0].AddToStockpile(1, ResourceKind.Gold, 1);
+        bool hostDropped = false;
+        var notes = new List<string>();
+        sessions[0].Match!.DroppedOutOfSync += () => hostDropped = true;
+        sessions[1].Match!.HostChanging += (old, next, here) => notes.Add($"2: {old} -> {next}, out of step {sessions[1].Match!.HostOutOfSync}");
+        sessions[2].Match!.HostChanging += (old, next, here) => notes.Add($"3: {old} -> {next}, out of step {sessions[2].Match!.HostOutOfSync}");
+        Play(hub, sessions, worlds, 400);
+
+        Assert.True(hostDropped);
+        Assert.True(sessions[0].Match!.OutOfSync);
+        Assert.Contains("2: Host -> Player 2, out of step True", notes);
+        Assert.Contains("3: Host -> Player 2, out of step True", notes);
+        Assert.True(sessions[1].Match!.IsHost);
+        Assert.All(sessions[1..], session => Assert.Equal(HostChange.None, session.Match!.Change));
+        Assert.All(sessions[1..], session => Assert.False(session.Match!.HostOutOfSync));
+        int goal = Math.Max(worlds[1].Tick, worlds[2].Tick) + 20;
+        MultiplayerSession[] left = sessions[1..];
+        SimWorld[] leftWorlds = worlds[1..];
+        Assert.Equal(ChecksumAt(left, leftWorlds, 0, goal, hub), ChecksumAt(left, leftWorlds, 1, goal, hub));
+        Assert.True(worlds[1].HasResigned(1));
+        Assert.True(worlds[2].HasResigned(1));
     }
 
     [Fact]
@@ -753,6 +861,52 @@ public class LockstepTests
     }
 
     [Fact]
+    public void Direct_connections_hand_over_from_a_host_out_of_step_whose_program_is_still_open()
+    {
+        using TcpTransport hostTransport = TcpTransport.Host(0);
+        using TcpTransport secondTransport = TcpTransport.Join("127.0.0.1", hostTransport.Port);
+        using TcpTransport thirdTransport = TcpTransport.Join("127.0.0.1", hostTransport.Port);
+        MatchSetup lobby = LobbyTests.NewLobby(hostTransport.LocalId);
+        var host = new MultiplayerSession(hostTransport, "Host", "t", lobby);
+        var second = new MultiplayerSession(secondTransport, "Second", "t");
+        var third = new MultiplayerSession(thirdTransport, "Third", "t");
+        Wait(() => second.Seated && third.Seated, host, second, third);
+        Assert.True(host.Start(5, 64));
+        Wait(() => second.Match is not null && third.Match is not null, host, second, third);
+
+        MultiplayerSession[] sessions = { host, second, third };
+        SimWorld[] worlds = { World(), World(), World() };
+        Steps(sessions, worlds, 100);
+        bool dropped = false;
+        host.Match!.DroppedOutOfSync += () => dropped = true;
+        worlds[0].AddToStockpile(1, ResourceKind.Gold, 1);
+
+        // The old host's program stays open (its person has not pressed OK): the others still
+        // meet on its port, and quickly.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while ((worlds[1].Tick < 300 || worlds[2].Tick < 300) && clock.ElapsedMilliseconds < 15000)
+        {
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                if (worlds[i].Tick < 300)
+                {
+                    sessions[i].Match!.TryStep(worlds[i]);
+                }
+            }
+        }
+
+        Assert.True(dropped);
+        Assert.True(host.Match.OutOfSync);
+        Assert.True(clock.ElapsedMilliseconds < 5000, $"took {clock.ElapsedMilliseconds} ms");
+        Assert.Equal(300, worlds[1].Tick);
+        Assert.Equal(300, worlds[2].Tick);
+        Assert.Equal(worlds[1].ComputeChecksum(), worlds[2].ComputeChecksum());
+        Assert.True(worlds[1].HasResigned(1));
+        Assert.True(second.IsHost || third.IsHost);
+    }
+
+    [Fact]
     public void A_person_the_host_boots_hears_why_even_over_a_direct_connection()
     {
         using TcpTransport hostTransport = TcpTransport.Host(0);
@@ -895,7 +1049,12 @@ public class LockstepTests
     {
         MatchSetup lobby = LobbyTests.NewLobby(1);
         lobby.Seats[2] = lobby.Seats[2] with { Kind = people > 2 ? SeatKind.Open : SeatKind.Computer, Name = people > 2 ? string.Empty : "Computer" };
-        lobby.Seats[3] = lobby.Seats[3] with { Kind = people > 2 ? SeatKind.Computer : SeatKind.Closed, Name = "Computer" };
+        lobby.Seats[3] = lobby.Seats[3] with { Kind = people > 3 ? SeatKind.Open : people > 2 ? SeatKind.Computer : SeatKind.Closed, Name = people > 3 ? string.Empty : "Computer" };
+        if (people > 3)
+        {
+            lobby.Seats[4] = lobby.Seats[4] with { Kind = SeatKind.Computer, Name = "Computer" };
+        }
+
         var sessions = new MultiplayerSession[people];
         sessions[0] = new MultiplayerSession(hub.CreateHost(1), "Host", "t", lobby);
         for (int i = 1; i < people; i++)

@@ -77,4 +77,11 @@ public enum MessageType : byte
 
     /// <summary>Host to everyone in the lobby: each seat's ping in milliseconds, as the original's EEMUpdatePingStat.</summary>
     Pings = 23,
+
+    /// <summary>
+    /// Host to everyone in a match: at a turn most computers agreed on the game's checksum and
+    /// these differed; they are out of the match ("Player '%s' is out-of-synch and has been
+    /// removed from the game"), the host too when it was one of them.
+    /// </summary>
+    OutOfSync = 24,
 }

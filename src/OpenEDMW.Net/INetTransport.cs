@@ -67,4 +67,12 @@ public interface INetTransport : IDisposable
     /// <see cref="NetEventKind.Disconnected"/> one if it never does. False when it cannot be tried.
     /// </summary>
     bool FollowHost(ulong host, string? address);
+
+    /// <summary>
+    /// Takes no more new connections: a host that is out of the match stops answering, so that
+    /// whoever takes over can have its port and nobody comes to it by mistake.
+    /// </summary>
+    void StopListening()
+    {
+    }
 }
