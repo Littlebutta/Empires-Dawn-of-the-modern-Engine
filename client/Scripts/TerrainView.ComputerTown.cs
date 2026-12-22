@@ -16,11 +16,21 @@ public partial class TerrainView
     /// <summary>Enemy soldiers near home that make a computer player ring the bell when its own are fewer.</summary>
     private const int BellThreat = 4;
 
-    /// <summary>How many times the raiders' strength (hit points times attack) the town's own near home must be before its citizens fight them instead of ringing the bell.</summary>
-    private const long MilitiaOdds = 3;
-
-    /// <summary>Citizens sent against each raider that is fighting the town.</summary>
+    /// <summary>
+    /// The fewest citizens counted as an even match for one raider: as many as die together with
+    /// it when they fight (their count squared times hit points times blow after armour equals the
+    /// raider's hit points times its blow, as a melee goes).
+    /// </summary>
     private const int MilitiaPerRaider = 3;
+
+    /// <summary>Halves of an even match a town with houses to hide in must have at hand before its citizens fight instead of ringing the bell (twice: two or three of them die).</summary>
+    private const int MilitiaHalvesWithHouses = 4;
+
+    /// <summary>The same for a town with no houses (the Franks): 1.5 times wins, dearly, where standing at work they would only be cut down one by one.</summary>
+    private const int MilitiaHalvesWithoutHouses = 3;
+
+    /// <summary>Times an even match sent at each raider when there are hands to spare.</summary>
+    private const int MilitiaSurplus = 3;
 
     /// <summary>Citizens a computer player has before it founds a first new town, and for each one after.</summary>
     private const int CitizensPerTown = 20;
@@ -177,6 +187,7 @@ public partial class TerrainView
         int workers = 0;
         var raiders = new List<int>();
         var hands = new List<int>();
+        var fighting = new Dictionary<int, int>();
         if (near.Count > 0)
         {
             foreach (int id in near)
@@ -190,8 +201,17 @@ public partial class TerrainView
 
             for (int id = 0; id < _playUnits.Count; id++)
             {
-                if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsStowed(id) || _world.GetOwner(id) != player
-                    || _playUnits[id].Current.DistanceSquaredTo(spot) > reach)
+                if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsStowed(id) || _world.GetOwner(id) != player)
+                {
+                    continue;
+                }
+
+                if (_world.IsGatherer(id) && _world.GetTarget(id) is int foe and >= 0)
+                {
+                    fighting[foe] = fighting.GetValueOrDefault(foe) + 1;
+                }
+
+                if (_playUnits[id].Current.DistanceSquaredTo(spot) > reach)
                 {
                     continue;
                 }
@@ -222,38 +242,45 @@ public partial class TerrainView
         bool cutting = raiders.Exists(raider => AttacksPlayer(raider, player) && _world.IsGatherer(_world.GetTarget(raider)) && !_world.IsShip(_world.GetTarget(raider)));
         if (!rung && raiders.Count > 0 && hands.Count > 0)
         {
-            // Citizens fight raiders they can beat: against each, as many as it takes for their
-            // strength (count squared times hit points times blow after armour, as a melee goes)
-            // to be MilitiaOdds times the raider's. A herd's wolf (90 hit points) takes three of
-            // England's citizens (400 and an axe); a 595 hit point knight that kills a citizen in
-            // seven blows takes eight. Three were sent against anything, and died to knights.
-            // A town with no houses to hide in (the Franks) fights any raid its citizens can win:
-            // standing at work they would only be cut down one by one.
+            // Citizens fight raiders they can beat. An even match is as many citizens as die
+            // together with the raider: five Korean citizens for a 595 hit point English knight
+            // that kills one in eight blows, four French ones for a Chinese cavalryman, three for
+            // an archer. Set against each other in the simulation, citizens walking in from their
+            // work lose even matches outright (they arrive one by one); at 1.5 times they win but
+            // lose about as many as an even match; at twice, two or three; at three times, one or
+            // two. So a town with houses fights at twice an even match and otherwise rings the
+            // bell; one without (the Franks) fights at 1.5 times, since standing at work its
+            // citizens would only be cut down one by one. Up to three times go at each raider.
+            // Those already at a raider count toward it (the routine runs every few seconds, and
+            // sent more each time until a whole French town chased one knight).
             int sample = hands[0];
-            long odds = houses ? MilitiaOdds : 1;
+            int halves = houses ? MilitiaHalvesWithHouses : MilitiaHalvesWithoutHouses;
             var wanted = new List<(int Raider, int Count)>();
             int needed = 0;
+            int engaged = 0;
             foreach (int raider in raiders)
             {
-                long theirs = odds * _world.GetHitPoints(raider) * (long)Math.Max(1, Blow(raider, sample));
+                long theirs = _world.GetHitPoints(raider) * (long)Math.Max(1, Blow(raider, sample));
                 long ours = (long)Math.Max(1, _world.GetHitPoints(sample)) * Math.Max(1, Blow(sample, raider));
-                int count = Math.Max(MilitiaPerRaider, (int)Math.Ceiling(Math.Sqrt(theirs / (double)ours)));
-                needed += count;
-                wanted.Add((raider, count));
+                int even = Math.Max(MilitiaPerRaider, (int)Math.Ceiling(Math.Sqrt(theirs / (double)ours)));
+                int already = fighting.GetValueOrDefault(raider);
+                needed += ((halves * even) + 1) / 2;
+                engaged += already;
+                wanted.Add((raider, Math.Max(0, (MilitiaSurplus * even) - already)));
             }
 
-            if (needed <= hands.Count)
+            if (needed <= hands.Count + engaged)
             {
-                foreach ((int raider, int count) in wanted)
+                foreach ((int raider, int more) in wanted)
                 {
-                    if (!AttacksPlayer(raider, player) || hands.Count == 0)
+                    if (more == 0 || hands.Count == 0 || (!AttacksPlayer(raider, player) && !fighting.ContainsKey(raider)))
                     {
                         continue;
                     }
 
                     Vector2 at = _playUnits[raider].Current;
                     hands.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(at).CompareTo(_playUnits[b].Current.DistanceSquaredTo(at)));
-                    int[] militia = hands.GetRange(0, Math.Min(count, hands.Count)).ToArray();
+                    int[] militia = hands.GetRange(0, Math.Min(more, hands.Count)).ToArray();
                     Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, militia, FixVector2.Zero, raider));
                     hands.RemoveRange(0, militia.Length);
                 }
