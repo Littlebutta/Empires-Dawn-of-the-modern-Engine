@@ -36,7 +36,8 @@ public partial class AssetBrowser
         }
 
         bool overMatch = _terrainView.MatchRunning && !_menu.Visible && _terrainView.IsVisibleInTree();
-        _chat.Visible = overMatch;
+        // The chat log shows the same lines, so the recent ones step aside while it is open.
+        _chat.Visible = overMatch && _chatLog is null;
         _chat.Enabled = overMatch && !(_gameMenu?.Visible ?? false);
 
         // Automated check: --chat=<line> is sent once the match runs; the result prints 100 ticks later.

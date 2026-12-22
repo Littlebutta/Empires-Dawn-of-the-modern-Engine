@@ -15,7 +15,11 @@ public partial class GameChat : Control
     private const double LineSeconds = 12.0;
     private const int MostLines = 8;
 
+    /// <summary>How many lines the chat log keeps.</summary>
+    private const int MostHistory = 500;
+
     private readonly List<(Label Label, double Age)> _lines = new();
+    private readonly List<(string Text, Color Color)> _history = new();
     private VBoxContainer _box = null!;
     private LineEdit _entry = null!;
 
@@ -31,16 +35,26 @@ public partial class GameChat : Control
     /// <summary>True while the player is typing.</summary>
     public bool Typing => _entry.Visible;
 
+    /// <summary>Every line of the match so far, oldest first, as the chat log (Page Up) lists them.</summary>
+    public IReadOnlyList<(string Text, Color Color)> History => _history;
+
     public override void _Ready()
     {
-        SetAnchorsPreset(LayoutPreset.FullRect);
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         MouseFilter = MouseFilterEnum.Ignore;
         _box = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore, Alignment = BoxContainer.AlignmentMode.End };
         _box.AnchorLeft = 0f;
         _box.AnchorRight = 0.45f;
         _box.AnchorTop = 0.35f;
         _box.AnchorBottom = 0.68f;
+
+        // Setting an anchor keeps the control where it was (its offsets move instead), and this
+        // control already has the screen's size here: the offsets are set after the anchors, or
+        // the lines stood at the very top of the screen.
         _box.OffsetLeft = 16;
+        _box.OffsetRight = 0;
+        _box.OffsetTop = 0;
+        _box.OffsetBottom = 0;
 
         // A width of its own: under a parent that has no size yet, wrapped lines broke after every letter.
         _box.CustomMinimumSize = new Vector2(520f, 0f);
@@ -58,6 +72,8 @@ public partial class GameChat : Control
         _entry.AnchorTop = 0.69f;
         _entry.AnchorBottom = 0.69f;
         _entry.OffsetLeft = 16;
+        _entry.OffsetRight = 0;
+        _entry.OffsetTop = 0;
         _entry.OffsetBottom = 32;
         var style = new StyleBoxFlat { BgColor = new Color(0f, 0f, 0f, 0.65f), BorderColor = new Color(0.78f, 0.62f, 0.25f), ContentMarginLeft = 8, ContentMarginRight = 8 };
         style.SetBorderWidthAll(2);
@@ -112,9 +128,16 @@ public partial class GameChat : Control
     /// <summary>Shows a line: who said it (empty for a notice) and what, in the speaker's colour.</summary>
     public void Add(string speaker, string text, Color color)
     {
+        string line = speaker.Length > 0 ? $"{speaker}: {text}" : text;
+        _history.Add((line, color));
+        if (_history.Count > MostHistory)
+        {
+            _history.RemoveRange(0, _history.Count - MostHistory);
+        }
+
         var label = new Label
         {
-            Text = speaker.Length > 0 ? $"{speaker}: {text}" : text,
+            Text = line,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             MouseFilter = MouseFilterEnum.Ignore,
         };
@@ -140,6 +163,7 @@ public partial class GameChat : Control
         }
 
         _lines.Clear();
+        _history.Clear();
         Close();
     }
 

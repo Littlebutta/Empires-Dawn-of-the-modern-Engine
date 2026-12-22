@@ -58,6 +58,13 @@ public sealed partial class GameHud : Control
     private readonly List<(string? Icon, string Name, float Health, float Fuel)> _hangar = new();
     private readonly List<(Rect2 Area, string Tip)> _hangarAreas = new();
     private Rect2 _speedArea;
+
+    /// <summary>
+    /// Whether the clock box (match time and speed) shows; F11 turns it on and off for the rest of
+    /// the session, as the original's game clock key does (EEUIEMGToggleGameClock, 0x759f10). The
+    /// original starts with it off; ours starts on, since the speed is changed there too.
+    /// </summary>
+    public static bool ClockShown { get; set; } = true;
     private Vector2 _pointer = new(-1f, -1f);
     private bool _draggingMap;
 
@@ -1507,6 +1514,12 @@ public sealed partial class GameHud : Control
             }
 
             DrawText(title, epoch, Colors.White, 2);
+        }
+
+        if (!ClockShown)
+        {
+            _speedArea = default;
+            return;
         }
 
         // The clock and the speed under it sit in a small copy of the epoch bar's frame, in the

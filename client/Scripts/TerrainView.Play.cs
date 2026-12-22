@@ -2936,6 +2936,9 @@ void fragment() {
 
     private static Vector2 ToVector(FixVector2 value) => new(value.X.ToFloat(), value.Y.ToFloat());
 
+    /// <summary>How much farther the camera is after holding [ for a second (about five turns of the wheel).</summary>
+    private const float KeyZoomPerSecond = 1.9f;
+
     private void PanWithKeys(float delta)
     {
         if (GetViewport().GuiGetFocusOwner() is LineEdit)
@@ -2962,6 +2965,14 @@ void fragment() {
         if (Input.IsKeyPressed(Key.Left))
         {
             direction.X -= 1f;
+        }
+
+        // [ and ] zoom out and in while held, as the original's zoom keys do (EEUIEHotKeyZoom).
+        float zoom = (Input.IsPhysicalKeyPressed(Key.Bracketleft) ? 1f : 0f) - (Input.IsPhysicalKeyPressed(Key.Bracketright) ? 1f : 0f);
+        if (zoom != 0f)
+        {
+            _distance *= Mathf.Pow(KeyZoomPerSecond, zoom * delta);
+            UpdateCamera();
         }
 
         // Arrow keys at the chosen speed (5 is the old speed). The letters are the original's

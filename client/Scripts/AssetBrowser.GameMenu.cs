@@ -28,6 +28,16 @@ public partial class AssetBrowser
     /// <summary>Escape opens the in-game menu during a match and closes it again.</summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
     {
+        if (inputEvent is InputEventKey { Pressed: true, Echo: false } other && other.Keycode != Key.Escape)
+        {
+            if (_gameMenu is not null && !_gameMenu.Visible && !_menu.Visible && _terrainView.MatchRunning && UseMatchKey(other))
+            {
+                GetViewport().SetInputAsHandled();
+            }
+
+            return;
+        }
+
         if (inputEvent is not InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } || _gameMenu is null)
         {
             return;
@@ -113,6 +123,100 @@ public partial class AssetBrowser
     private DiplomacyMenu? _diplomacy;
 
     /// <summary>Opens the game's "Alliance and Tribute" window over the match.</summary>
+    /// <summary>
+    /// The original's fixed keys of a match that open windows or keep the game (registered at
+    /// Empires_DMW.exe 0x763xxx): F9 Quick Save, Shift+F9 loads the last quick save, F10 the
+    /// options menu, F11 the clock, Page Up the chat log. True when the key was one of them.
+    /// </summary>
+    private bool UseMatchKey(InputEventKey key)
+    {
+        if (key.AltPressed)
+        {
+            return false;
+        }
+
+        switch (key.Keycode)
+        {
+            case Key.F9 when !key.CtrlPressed:
+                if (key.ShiftPressed)
+                {
+                    QuickLoad();
+                }
+                else
+                {
+                    QuickSave();
+                }
+
+                return true;
+            case Key.F10 when !key.CtrlPressed && !key.ShiftPressed:
+                OpenGameMenu();
+                return true;
+            case Key.F11 when !key.CtrlPressed && !key.ShiftPressed:
+                GameHud.ClockShown = !GameHud.ClockShown;
+                _hud?.QueueRedraw();
+                return true;
+            case Key.Pageup when !key.CtrlPressed && !key.ShiftPressed:
+                OpenChatLog();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The last quick save of this session, which Shift+F9 loads (the original keeps it at 0x99e8c8).</summary>
+    private static string? _lastQuickSave;
+
+    /// <summary>
+    /// F9: the match is saved at once as "Quick Save" with the date and time, in the original's
+    /// form ("Quick Save 2026.12.22 - 06h.30m.15s"; 0x759ad1 with string 30680).
+    /// </summary>
+    private void QuickSave()
+    {
+        string title = _gameMenu?.TextOfString(QuickSaveText) is { Length: > 0 } text ? text : "Quick Save";
+        string name = $"{title} {DateTime.Now.ToString("yyyy.MM.dd - HH'h'.mm'm'.ss's'", System.Globalization.CultureInfo.InvariantCulture)}";
+        string? path = _terrainView.SaveGame(name, out string problem);
+        if (path is not null)
+        {
+            _lastQuickSave = path;
+        }
+
+        GD.Print(path is not null ? $"Quick save: {path}" : $"Quick save: {problem}");
+    }
+
+    /// <summary>Shift+F9: the last quick save of this session is loaded, if there is one.</summary>
+    private void QuickLoad()
+    {
+        if (_lastQuickSave is { } path && System.IO.File.Exists(path) && _net?.Match is null)
+        {
+            GD.Print($"Quick load: {path}");
+            LoadSavedGame(path);
+        }
+    }
+
+    /// <summary>"Quick Save" in the game's strings.</summary>
+    private const int QuickSaveText = 30680;
+
+    /// <summary>The chat log while it is open over the match.</summary>
+    private ChatLogMenu? _chatLog;
+
+    /// <summary>Page Up: the chat log window over the match (paused in single player, as the other windows).</summary>
+    private void OpenChatLog()
+    {
+        if (_gameMenu is null || _gameMenu.Visible || !_terrainView.MatchRunning || _chat is null)
+        {
+            return;
+        }
+
+        var log = new ChatLogMenu(_chat.History);
+        if (_gameMenu.ShowFormOverGame(ChatLogMenu.FormName, log))
+        {
+            _chatLog = log;
+            _gameMenu.Visible = true;
+            _terrainView.Paused = _net?.Match is null || PausedHere;
+            GD.Print($"Chat log: {log.LineCount} lines");
+        }
+    }
+
     private void OpenDiplomacy()
     {
         if (_gameMenu is null || _gameMenu.Visible || !_terrainView.MatchRunning || _terrainView.DiplomacyHost() is not { } host)
@@ -145,6 +249,7 @@ public partial class AssetBrowser
         _diplomacy = null;
         _settings = null;
         _gameHotkeys = null;
+        _chatLog = null;
         if (_gameMenu is not null)
         {
             _gameMenu.Visible = false;
@@ -158,6 +263,16 @@ public partial class AssetBrowser
         _sounds.PlayTableSound(control.SoundId);
         if (OnGameSaveScreenPressed(control))
         {
+            return;
+        }
+
+        if (_chatLog is not null)
+        {
+            if (control.Name == ChatLogMenu.CloseButton)
+            {
+                CloseGameMenu();
+            }
+
             return;
         }
 
