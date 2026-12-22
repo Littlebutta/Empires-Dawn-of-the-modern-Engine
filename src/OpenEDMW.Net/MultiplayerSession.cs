@@ -630,9 +630,10 @@ public sealed class MultiplayerSession : IDisposable
 
     private void AdmitJoiner(ulong peer, int protocol, string build, string name)
     {
-        if (protocol != ProtocolVersion || build != _build)
+        string? mismatch = BuildStamp.Mismatch(_build, build);
+        if (protocol != ProtocolVersion || mismatch is not null)
         {
-            Refuse(peer, $"The host runs OpenEDMW {_build}; you run {build}. Both players need the same version.");
+            Refuse(peer, mismatch ?? "The host runs another version of OpenEDMW. Everyone needs the same version: update OpenEDMW with its launcher.");
             return;
         }
 

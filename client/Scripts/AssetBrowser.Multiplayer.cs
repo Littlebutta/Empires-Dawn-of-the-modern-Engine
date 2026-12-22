@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net.Sockets;
 using Godot;
+using OpenEDMW.Assets.Vfs;
 using OpenEDMW.Net;
 using OpenEDMW.Sim;
 
@@ -15,7 +16,36 @@ namespace OpenEDMW.Client;
 public partial class AssetBrowser
 {
     /// <summary>Host and joiners must run the same network build.</summary>
-    private const string NetworkBuild = "openedmw-dev-1";
+    private string? _networkBuild;
+
+    /// <summary>
+    /// What the lobby compares before letting someone in (<see cref="BuildStamp"/>): this
+    /// program's version, a print of its code and a print of the game files a match is played
+    /// from, so that nobody joins a game their computer would drift apart from.
+    /// </summary>
+    private string NetworkBuild => _networkBuild ??= MakeNetworkBuild();
+
+    private string MakeNetworkBuild()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        System.Reflection.Assembly client = typeof(AssetBrowser).Assembly;
+        string version = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(client)?.InformationalVersion is { Length: > 0 } informational
+            ? informational.Split('+')[0]
+            : client.GetName().Version?.ToString(3) ?? "0.0.0";
+        using var code = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (System.Reflection.Assembly part in new[] { client, typeof(SimWorld).Assembly, typeof(LockstepSession).Assembly, typeof(GameFileSystem).Assembly })
+        {
+            code.AppendData(part.ManifestModule.ModuleVersionId.ToByteArray());
+        }
+
+        string codePrint = Convert.ToHexString(code.GetHashAndReset(), 0, 4).ToLowerInvariant();
+        // Automated checks: --net-files=PRINT stands for another copy of the original game.
+        string dataPrint = GetArgument("--net-files=") is { Length: > 0 } pretended ? pretended
+            : _fileSystem is null ? "none" : GameDataPrint.Compute(_fileSystem);
+        var stamp = new BuildStamp(version, codePrint, dataPrint);
+        GD.Print($"Network build: OpenEDMW {stamp.Label}, game files {dataPrint} ({clock.ElapsedMilliseconds} ms).");
+        return stamp.ToString();
+    }
 
     private MultiplayerSession? _net;
     private NetworkLobby? _netLobby;

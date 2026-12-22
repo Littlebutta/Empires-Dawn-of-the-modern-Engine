@@ -7,6 +7,8 @@
     <Nullable>enable</Nullable>
     <LangVersion>12.0</LangVersion>
     <RollForward>LatestMajor</RollForward>
+    <!-- The release build sets OPENEDMW_VERSION from its tag: the version the network lobby shows when it turns someone away. -->
+    <Version Condition="'$(OPENEDMW_VERSION)' != ''">$(OPENEDMW_VERSION)</Version>
   </PropertyGroup>
 
   <ItemGroup>

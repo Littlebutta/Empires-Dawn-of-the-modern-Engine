@@ -149,6 +149,32 @@ public class LobbyTests
     }
 
     [Fact]
+    public void Another_build_or_other_game_files_are_turned_away_with_why()
+    {
+        string host = new BuildStamp("0.1.15", "1a2b3c4d", "5e6f7a8b").ToString();
+        string older = new BuildStamp("0.1.14", "9f8e7d6c", "5e6f7a8b").ToString();
+        string rebuilt = new BuildStamp("0.1.15", "0badc0de", "5e6f7a8b").ToString();
+        string otherFiles = new BuildStamp("0.1.15", "1a2b3c4d", "00000000").ToString();
+        Assert.Null(BuildStamp.Mismatch(host, host));
+        Assert.Equal(
+            "To join this game you need OpenEDMW 0.1.15 (build 1a2b3c4d). You are running OpenEDMW 0.1.14 (build 9f8e7d6c). Everyone needs the same version: update OpenEDMW with its launcher.",
+            BuildStamp.Mismatch(host, older));
+        Assert.StartsWith("To join this game you need OpenEDMW 0.1.15 (build 1a2b3c4d). You are running OpenEDMW 0.1.15 (build 0badc0de).", BuildStamp.Mismatch(host, rebuilt));
+        Assert.StartsWith("Your Empires: Dawn of the Modern World files differ from the host's", BuildStamp.Mismatch(host, otherFiles));
+        Assert.Equal(new BuildStamp("0.1.15", "1a2b3c4d", "5e6f7a8b"), BuildStamp.Parse(host));
+
+        // The lobby says it to the person turned away.
+        var hub = new LoopbackHub();
+        var hosting = new MultiplayerSession(hub.CreateHost(1), "Host", host, NewLobby(1));
+        var files = new MultiplayerSession(hub.Join(2, 1), "Files", otherFiles);
+        var same = new MultiplayerSession(hub.Join(3, 1), "Same", host);
+        Run(hub, hosting, files, same);
+        Assert.False(files.Seated);
+        Assert.Equal(BuildStamp.Mismatch(host, otherFiles), files.RefusedReason);
+        Assert.True(same.Seated);
+    }
+
+    [Fact]
     public void Wrong_versions_and_full_games_are_turned_away()
     {
         var hub = new LoopbackHub();
