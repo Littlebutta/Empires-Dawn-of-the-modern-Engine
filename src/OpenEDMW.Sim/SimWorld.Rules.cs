@@ -144,6 +144,9 @@ public sealed partial class SimWorld
     /// <summary>True once the match has a winner.</summary>
     public bool IsOver => _victors.Count > 0;
 
+    /// <summary>Players in the match, numbered from 1 (as the lobby set it up).</summary>
+    public int PlayerCount => _playerCount;
+
     /// <summary>True once a player has no units and no buildings left.</summary>
     public bool IsDefeated(int player) => _defeated.Contains(player);
 

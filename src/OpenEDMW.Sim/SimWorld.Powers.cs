@@ -506,6 +506,7 @@ public sealed partial class SimWorld
         OnWonderOwnerLost(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];
+        NoteDeath(unit, killer);
         OnHerdKill(killer, unit);
         if (killer >= 0 && killer < _owner.Count && _carryCapacity[unit] > 0 && HasPower(_owner[killer], CivPowers.Bondservants))
         {

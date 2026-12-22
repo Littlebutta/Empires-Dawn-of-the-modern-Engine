@@ -1077,6 +1077,7 @@ public sealed partial class SimWorld
             {
                 _trainQueue[fuse.Target].Clear();
                 ChangeSides(fuse.Target, fuse.Owner);
+                NoteConversion(fuse.Owner);
                 for (int unit = 0; unit < _alive.Count; unit++)
                 {
                     if (_target[unit] == fuse.Target && AreAllies(_owner[unit], fuse.Owner))

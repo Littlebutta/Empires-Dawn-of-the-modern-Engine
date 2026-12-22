@@ -23,7 +23,7 @@ public sealed partial class SimWorld
     private static readonly Fix64 SwingSlack = Fix64.FromRatio(1, 2);
     private const int AcquireIntervalTicks = 4;
 
-    private const int ResourceKindCount = 5;
+    internal const int ResourceKindCount = 5;
     /// <summary>How far, in tiles, a builder looks for another unfinished building when its own is done.</summary>
     private static readonly Fix64 NextSiteRange = Fix64.FromInt(20);
 
@@ -268,6 +268,7 @@ public sealed partial class SimWorld
         }
 
         _epochs[player] = epoch;
+        NoteEpoch(player, epoch);
     }
 
     /// <summary>The research a building is working on (the head of its queue), or 0.</summary>
@@ -948,6 +949,7 @@ public sealed partial class SimWorld
     /// <summary>Advances the game by one tick.</summary>
     public void Step()
     {
+        NoteStartingStock();
         TopUpCheaters();
         StepPrerequisites();
         StepSiteCounts();
@@ -992,6 +994,7 @@ public sealed partial class SimWorld
         StepGates();
         SettleArrivedBuildings();
         JudgeMatch();
+        StepStatistics();
         Tick++;
     }
 
@@ -2782,6 +2785,7 @@ public sealed partial class SimWorld
             {
                 _trainProgress[unit] = 0;
                 queue.RemoveAt(0);
+                NoteResearch(_owner[unit]);
                 if (research.Effect is not null)
                 {
                     FinishTechnology(_owner[unit], research);

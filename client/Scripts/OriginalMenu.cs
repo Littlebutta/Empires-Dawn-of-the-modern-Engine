@@ -168,7 +168,10 @@ public partial class OriginalMenu : Control
 
         foreach (UiBackground background in _tables.BackgroundsOf(form.Id))
         {
-            hasScene |= AddBackground(background);
+            if (host?.ShowsBackground(background) != false)
+            {
+                hasScene |= AddBackground(background);
+            }
         }
 
         if (!hasScene)
@@ -334,6 +337,12 @@ public partial class OriginalMenu : Control
 
         _fontIds[control.Name] = control.FontId;
         UiFont? font = _tables.FindFont(control.FontId);
+        if (_host?.Custom(control, FontFor(font)) is Control custom)
+        {
+            Place(custom, control.Rect, font);
+            return;
+        }
+
         string text = control.TextId > 0 ? _strings.Text(control.TextId) : string.Empty;
         text = _host?.TextOf(control) ?? text;
         if (_host is not null && AddHostedControl(control, font, text))
@@ -571,6 +580,10 @@ public partial class OriginalMenu : Control
                         FitHelp();
                     }
 
+                    break;
+                case IMenuTextSize sized:
+                    sized.FontSize = fontSize;
+                    placed.Control.QueueRedraw();
                     break;
                 default:
                     placed.Control.QueueRedraw();

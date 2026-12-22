@@ -92,6 +92,22 @@ public interface IMenuFormHost
     /// scrolled: the first row on show, the rows on show and the rows there are. False for none.
     /// </summary>
     bool ScrollBar(IReadOnlyList<UiControl> controls, out UiRect area, out int position, out int visible, out int total);
+
+    /// <summary>
+    /// A control the host draws itself in the control's place (a bar of figures, a line graph),
+    /// in the form's font for it; null builds the form's own control.
+    /// </summary>
+    Control? Custom(UiControl control, Font font) => null;
+
+    /// <summary>False leaves one of the form's background pictures out (a victory or a defeat picture).</summary>
+    bool ShowsBackground(UiBackground background) => true;
+}
+
+/// <summary>A control drawn by a host that writes text: the menu sets its font size to the window's size.</summary>
+public interface IMenuTextSize
+{
+    /// <summary>The size of its text in pixels.</summary>
+    int FontSize { get; set; }
 }
 
 /// <summary>The controls of a hosted form: drop-downs, check boxes, colour buttons and sliders.</summary>

@@ -447,6 +447,7 @@ public sealed partial class SimWorld
         {
             _convertProgress.Remove(monk);
             ChangeSides(target, owner);
+            NoteConversion(owner);
             _target[monk] = -1;
             for (int unit = 0; unit < _alive.Count; unit++)
             {

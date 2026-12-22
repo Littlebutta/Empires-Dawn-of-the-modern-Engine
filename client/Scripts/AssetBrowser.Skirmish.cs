@@ -85,6 +85,11 @@ public partial class AssetBrowser
             {
                 _originalMenu?.ShowForm(saves.FormName, saves);
             }
+            else if (_postGame is { } summary && _originalMenu?.Form?.Name == PostGameStatistics.FormName)
+            {
+                // A player's box ticked or cleared, or the rows scrolled.
+                _originalMenu?.ShowForm(PostGameStatistics.FormName, summary);
+            }
             else if (_menuSettings is not null)
             {
                 // Sliders and boxes keep their own state; nothing to show again.
@@ -222,6 +227,11 @@ public partial class AssetBrowser
         }
 
         if (OnMenuLoadScreenPressed(control))
+        {
+            return;
+        }
+
+        if (OnPostGamePressed(control))
         {
             return;
         }

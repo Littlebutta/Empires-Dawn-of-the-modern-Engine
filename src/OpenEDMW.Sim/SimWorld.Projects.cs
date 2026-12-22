@@ -739,6 +739,7 @@ public sealed partial class SimWorld
             _waypointIndex[unit] = 0;
             _gatherPhase[unit] = GatherIdle;
             _carryAmount[unit] = 0;
+            NoteConversion(player);
         }
 
         // Nobody keeps fighting the units that just changed sides by mistake of old orders.

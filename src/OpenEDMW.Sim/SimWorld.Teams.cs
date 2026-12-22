@@ -95,6 +95,7 @@ public sealed partial class SimWorld
 
         _stockpiles[command.PlayerId][kind] -= amount;
         AddToStockpile(other, (ResourceKind)kind, amount * TributeKeptPercent / 100);
+        NoteTribute(command.PlayerId, other, amount, amount * TributeKeptPercent / 100);
     }
 
     /// <summary>True when a player could hand a unit to an ally: its own, alive, finished, on the map, and neither a building nor a herd's animal.</summary>

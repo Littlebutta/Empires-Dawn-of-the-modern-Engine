@@ -1822,6 +1822,13 @@ public partial class AssetBrowser : Control
             }
         }
 
+        // "--post-game=frame[,page[,graph]]" leaves the match for the Post Game Statistics at that
+        // frame, on a page (1 Summary ... 7 Miscellaneous) and a timeline graph (0 the population);
+        // "--post-game=frame,cycle" then shows each page in turn, ten frames apart (5 frames after
+        // each tenth, for "--burst-every=10" pictures), then the timeline's next graphs.
+        string[] postGame = (GetArgument("--post-game=") ?? string.Empty).Split(',');
+        int postGameAt = postGame.Length >= 1 && int.TryParse(postGame[0], out int leaveAt) ? leaveAt : -1;
+        bool postGameCycle = postGame.Length > 1 && postGame[1] == "cycle";
         var frameWatch = new System.Diagnostics.Stopwatch();
         double longest = 0;
         double usual = 0;
@@ -1867,10 +1874,54 @@ public partial class AssetBrowser : Control
                 GD.Print(_terrainView.TestEffect(effectTest[0], effectColumn, effectRow, effectScale, effectDistance));
             }
 
+            if (i == postGameAt)
+            {
+                LeaveForPostGame();
+                if (_postGame is { } summary && _originalMenu is not null)
+                {
+                    if (!postGameCycle && postGame.Length > 1 && int.TryParse(postGame[1], out int page))
+                    {
+                        summary.ShowPage((PostGameStatistics.Page)page);
+                    }
+
+                    int graphs = postGame.Length > 2 && int.TryParse(postGame[2], out int graph) ? graph : 0;
+                    for (int g = 0; g < graphs; g++)
+                    {
+                        summary.Pressed(new OpenEDMW.Assets.Ui.UiControl(0, 0, PostGameStatistics.NextGraphButton, 25, 1, default, 0, 0, 0, default, 0, default, 0, -1, -1));
+                    }
+
+                    _originalMenu.ShowForm(PostGameStatistics.FormName, summary);
+                    GD.Print($"Post game: page {summary.CurrentPage}, graph {summary.Graph}");
+                }
+            }
+            else if (postGameCycle && i > postGameAt && (i - postGameAt) % 10 == 5 && _postGame is { } cycled && _originalMenu is not null)
+            {
+                int step = (i - postGameAt) / 10;
+                if (step < 7)
+                {
+                    cycled.ShowPage((PostGameStatistics.Page)(step + 1));
+                }
+                else
+                {
+                    cycled.ShowPage(PostGameStatistics.Page.Timeline);
+                    cycled.Pressed(new OpenEDMW.Assets.Ui.UiControl(0, 0, PostGameStatistics.NextGraphButton, 25, 1, default, 0, 0, 0, default, 0, default, 0, -1, -1));
+                }
+
+                _originalMenu.ShowForm(PostGameStatistics.FormName, cycled);
+                GD.Print($"Post game frame {i}: page {cycled.CurrentPage}, graph {cycled.Graph}");
+            }
+
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (statsEvery > 0 && i > 0 && i % statsEvery == 0)
             {
                 GD.Print(RenderStats(i));
+            }
+
+            if (screenshot is not null && postGameCycle && i > postGameAt && (i - postGameAt) % 10 == 9)
+            {
+                // A picture of each page the post-game cycle showed.
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                GetViewport().GetTexture().GetImage().SavePng(screenshot.Replace(".png", $"_page{(i - postGameAt) / 10}.png", StringComparison.OrdinalIgnoreCase));
             }
 
             if (screenshot is not null && burstEvery > 0 && i > 0 && i % burstEvery == 0)

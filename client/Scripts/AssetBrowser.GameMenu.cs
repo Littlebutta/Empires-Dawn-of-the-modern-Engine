@@ -239,7 +239,7 @@ public partial class AssetBrowser
             case "IGO Quit this Game Button" when _confirming != control.Name:
             case "IGO Resign Button" when _confirming != control.Name:
                 _confirming = control.Name;
-                _gameMenu?.SetNote("Leave this game for the main menu? Press the button again to leave.");
+                _gameMenu?.SetNote("Leave this game for its statistics? Press the button again to leave.");
                 break;
             case "IGO Restart Game Button":
                 _confirming = null;
@@ -254,12 +254,11 @@ public partial class AssetBrowser
             case "IGO Quit this Game Button":
             case "IGO Resign Button":
                 _confirming = null;
-                // Resigning ends the match as a loss; until there is a score screen both lead to the main menu.
+                // Resigning ends the match as a loss; either way the Post Game Statistics come
+                // next, as in the original, and "Exit Summary" leads on to the main menu.
                 _pausedByPlayer = false;
                 CloseGameMenu();
-                LeaveMultiplayer();
-                ShowMenu();
-                _originalMenu?.ShowForm("Main Menu Screen");
+                LeaveForPostGame();
                 break;
             default:
                 _gameMenu?.SetNote("This part of the game is not available in OpenEDMW yet.");
@@ -269,6 +268,56 @@ public partial class AssetBrowser
 
     /// <summary>The in-game menu button pressed once and waiting for a second press to confirm, if any.</summary>
     private string? _confirming;
+
+    /// <summary>The Post Game Statistics screen on show, if it is.</summary>
+    private PostGameStatistics? _postGame;
+
+    /// <summary>
+    /// Leaves the match for the Post Game Statistics screen, its figures taken before the match
+    /// goes; the main menu when there is no match to show.
+    /// </summary>
+    private void LeaveForPostGame()
+    {
+        PostGameStatistics? summary = _terrainView.PostGameHost(LoadTextureByName);
+        LeaveMultiplayer();
+        ShowMenu();
+        if (summary is not null && _originalMenu?.ShowForm(PostGameStatistics.FormName, summary) == true)
+        {
+            _postGame = summary;
+            return;
+        }
+
+        _postGame = null;
+        _originalMenu?.ShowForm("Main Menu Screen");
+    }
+
+    /// <summary>A button of the Post Game Statistics screen was pressed; false when the screen is not on show.</summary>
+    private bool OnPostGamePressed(OpenEDMW.Assets.Ui.UiControl control)
+    {
+        if (_postGame is not { } summary || _originalMenu is null)
+        {
+            return false;
+        }
+
+        if (_originalMenu.Form?.Name != PostGameStatistics.FormName)
+        {
+            // Another screen took its place without "Exit Summary".
+            _postGame = null;
+            return false;
+        }
+
+        if (control.Name == PostGameStatistics.ExitButton)
+        {
+            _postGame = null;
+            _originalMenu.ShowForm("Main Menu Screen");
+        }
+        else if (summary.Pressed(control))
+        {
+            _originalMenu.ShowForm(PostGameStatistics.FormName, summary);
+        }
+
+        return true;
+    }
 
     private GameHud? _hud;
     private Control _margin = null!;

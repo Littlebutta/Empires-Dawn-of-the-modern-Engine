@@ -31,6 +31,7 @@ public partial class TerrainView
     {
         _toldDefeated.Clear();
         _toldOver = false;
+        ResetPlayerCounts();
         if (_endBanner is not null)
         {
             _endBanner.Visible = false;
