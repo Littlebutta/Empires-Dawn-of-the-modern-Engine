@@ -272,6 +272,7 @@ public partial class AssetBrowser
                     _originalMenu.ShowForm("Main Menu Screen");
                     return;
                 case SettingsMenu.CancelButton:
+                    settings.Cancel();
                     _menuSettings = null;
                     _originalMenu.ShowForm("Main Menu Screen");
                     return;
@@ -288,7 +289,7 @@ public partial class AssetBrowser
         switch (control.Name)
         {
             case "Game Settings Button":
-                _menuSettings = new SettingsMenu(_originalMenu.TextOfString);
+                _menuSettings = new SettingsMenu(_originalMenu.TextOfString, number => _sounds.PlayTableSound(number));
                 if (!_originalMenu.ShowForm(SettingsMenu.FormName, _menuSettings))
                 {
                     _menuSettings = null;

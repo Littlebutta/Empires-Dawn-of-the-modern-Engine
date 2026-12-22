@@ -432,7 +432,7 @@ public partial class OriginalMenu : Control
     private void AddControl(UiControl control)
     {
         if (control.Rect.IsEmpty || control.Rect.Right > 1.0005f || control.Rect.Bottom > 1.0005f
-            || control.Name.Contains("Test", StringComparison.OrdinalIgnoreCase))
+            || (control.Name.Contains("Test", StringComparison.OrdinalIgnoreCase) && _host?.KeepsTestControl(control) != true))
         {
             // Left-overs of the designers: test buttons and controls parked off the screen.
             return;

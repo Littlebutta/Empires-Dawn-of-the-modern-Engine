@@ -38,6 +38,14 @@ public sealed class SettingsMenu : IMenuFormHost
     private const string MusicSlider = "GS Music Volume Slider";
     private const string SoundSlider = "GS Sound Volume Slider";
     private const string AmbientBox = "GS Ambient Sounds CheckBox";
+    private const string TestSoundButton = "GS Sound Volume Test Button";
+
+    /// <summary>
+    /// The sounds the Test Sound Volume button picks from at random (dbsounds numbers: a large
+    /// explosion, the ribauldequin's volley, near thunder and a rock blast), as the original's
+    /// EEUIEGSETestSoundVolume (Empires_DMW.exe 0x67dbbb) does.
+    /// </summary>
+    private static readonly int[] TestSounds = { 1180, 600, 1126, 1178 };
     private const string EdgeSlider = "GS Side Scroll Speed Slider";
     private const string KeySlider = "GS Grab Scroll Speed Slider";
     private const string ScreenLabel = "GS Screen Res Label";
@@ -74,7 +82,7 @@ public sealed class SettingsMenu : IMenuFormHost
         [AudioTab] = new[]
         {
             "GS Audio SettingsTitle", "GS Music Volume Label", MusicSlider, "GS Music Vol Min Label", "GS Music Vol Max Label",
-            "GS Sound Volume Label", SoundSlider, "GS Sound Vol Min Label", "GS Sound Vol Max Label", AmbientBox,
+            "GS Sound Volume Label", SoundSlider, "GS Sound Vol Min Label", "GS Sound Vol Max Label", AmbientBox, TestSoundButton,
         },
         [InterfaceTab] = new[]
         {
@@ -120,13 +128,22 @@ public sealed class SettingsMenu : IMenuFormHost
     private bool _advancedHelp = GameSettings.AdvancedHelp;
     private bool _groupSpeed = GameSettings.UseGroupSpeed;
     private readonly Func<int, string>? _text;
+    private readonly Func<int, bool>? _playSound;
 
     /// <summary>Starts the screen from the settings in use.</summary>
     /// <param name="text">The game's strings by number, for the minutes beside the autosave slider.</param>
-    public SettingsMenu(Func<int, string>? text = null)
+    /// <param name="playSound">Plays a sound by its number in the game's sound table, for the Test Sound Volume button.</param>
+    public SettingsMenu(Func<int, string>? text = null, Func<int, bool>? playSound = null)
     {
         _text = text;
+        _playSound = playSound;
     }
+
+    /// <summary>The sound the Test Sound Volume button played last (its number in the sound table), for the checks; -1 before.</summary>
+    public int LastTestSound { get; private set; } = -1;
+
+    /// <summary>The screen was closed without OK: the volumes the sliders tried go back to the kept ones.</summary>
+    public void Cancel() => GameSettings.ApplyVolumes();
 
     /// <summary>A tab or the defaults button was pressed; true when the form should be shown again.</summary>
     public bool Pressed(UiControl control)
@@ -135,6 +152,14 @@ public sealed class SettingsMenu : IMenuFormHost
         {
             _tab = control.Name;
             return true;
+        }
+
+        if (control.Name == TestSoundButton)
+        {
+            // Played at the volume the slider shows now: the sliders already set it while dragged.
+            LastTestSound = TestSounds[Random.Shared.Next(TestSounds.Length)];
+            _playSound?.Invoke(LastTestSound);
+            return false;
         }
 
         if (control.Name == DefaultsButton)
@@ -154,6 +179,7 @@ public sealed class SettingsMenu : IMenuFormHost
             _stance = OpenEDMW.Sim.UnitStance.Aggressive;
             _advancedHelp = true;
             _groupSpeed = false;
+            GameSettings.PreviewVolumes(_music, _sound, _ambience);
             return true;
         }
 
@@ -281,6 +307,9 @@ public sealed class SettingsMenu : IMenuFormHost
     }
 
     /// <inheritdoc/>
+    public bool KeepsTestControl(UiControl control) => control.Name == TestSoundButton;
+
+    /// <inheritdoc/>
     public bool Shows(UiControl control) => Always.Contains(control.Name) || Array.IndexOf(Shown[_tab], control.Name) >= 0;
 
     /// <inheritdoc/>
@@ -343,9 +372,11 @@ public sealed class SettingsMenu : IMenuFormHost
         {
             case MusicSlider:
                 _music = value;
+                GameSettings.PreviewVolumes(_music, _sound, _ambience);
                 break;
             case SoundSlider:
                 _sound = value;
+                GameSettings.PreviewVolumes(_music, _sound, _ambience);
                 break;
             case EdgeSlider:
                 _edge = value;
@@ -387,6 +418,7 @@ public sealed class SettingsMenu : IMenuFormHost
         else if (control.Name == AmbientBox)
         {
             _ambience = ticked;
+            GameSettings.PreviewVolumes(_music, _sound, _ambience);
         }
         else if (control.Name == AdvancedHelpBox)
         {

@@ -232,12 +232,25 @@ public static class GameSettings
             Input.MouseMode = Window == WindowKind.Window ? Input.MouseModeEnum.Visible : Input.MouseModeEnum.Confined;
         }
 
-        SetBus(MusicBus, MusicVolume);
-        SetBus(SoundBus, SoundVolume);
-        SetBus(AmbientBus, Ambience ? SoundVolume : 0);
+        ApplyVolumes();
         Changed?.Invoke();
         GraphicsChanged?.Invoke();
     }
+
+    /// <summary>
+    /// Sets the music and sound volumes for the moment without keeping them: the settings screen's
+    /// sliders change them as they are dragged, as the original's do (its slider events set the
+    /// sound manager's master volume at once, and its Cancel puts the kept volumes back).
+    /// </summary>
+    public static void PreviewVolumes(int music, int sound, bool ambience)
+    {
+        SetBus(MusicBus, music);
+        SetBus(SoundBus, sound);
+        SetBus(AmbientBus, ambience ? sound : 0);
+    }
+
+    /// <summary>Puts the kept volumes in place (after a preview, or when the settings are applied).</summary>
+    public static void ApplyVolumes() => PreviewVolumes(MusicVolume, SoundVolume, Ambience);
 
     /// <summary>The audio bus of the music.</summary>
     public const string MusicBus = "Music";

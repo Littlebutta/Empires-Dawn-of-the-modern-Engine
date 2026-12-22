@@ -154,7 +154,7 @@ public partial class AssetBrowser : Control
             }
             else if (form == SettingsMenu.FormName)
             {
-                _menuSettings = new SettingsMenu(_originalMenu.TextOfString);
+                _menuSettings = new SettingsMenu(_originalMenu.TextOfString, number => _sounds.PlayTableSound(number));
                 _originalMenu.ShowForm(form, _menuSettings);
             }
             else if (form == RecordingList.FormName)
@@ -1528,6 +1528,19 @@ public partial class AssetBrowser : Control
         }).CallDeferred();
     }
 
+    /// <summary>For the settings checks: the sound bus's level now and the Test Sound Volume button's last sound, while the settings screen is or was open.</summary>
+    private static string VolumeForCheck(SettingsMenu? settings)
+    {
+        if (settings is null)
+        {
+            return string.Empty;
+        }
+
+        int bus = AudioServer.GetBusIndex(GameSettings.SoundBus);
+        string level = bus < 0 ? "no sound bus" : AudioServer.IsBusMute(bus) ? "sounds muted" : $"sounds at {Mathf.DbToLinear(AudioServer.GetBusVolumeDb(bus)) * 10f:0.#} of 10";
+        return $" ({level}{(settings.LastTestSound >= 0 ? $", test sound {settings.LastTestSound}" : string.Empty)})";
+    }
+
     private static string? GetArgument(string prefix)
     {
         foreach (string argument in OS.GetCmdlineUserArgs())
@@ -1845,12 +1858,13 @@ public partial class AssetBrowser : Control
                 if (press.Split('=') is [string sliderName, string sliderValue] && int.TryParse(sliderValue, out int value))
                 {
                     bool slid = _gameMenu?.SlideForCheck(sliderName, value) == true;
-                    GD.Print($"Game menu check: {sliderName} {(slid ? $"moved to {value}" : "not on show")}");
+                    GD.Print($"Game menu check: {sliderName} {(slid ? $"moved to {value}" : "not on show")}{VolumeForCheck(_settings)}");
                     continue;
                 }
 
+                SettingsMenu? settingsBefore = _settings;
                 bool pressed = _gameMenu?.PressForCheck(press) == true;
-                GD.Print($"Game menu check: {press} {(pressed ? "pressed" : "not on show")}, now {_gameMenu?.Form?.Name ?? "no window"}{(_gameMenu?.Visible == true ? string.Empty : " (closed)")}");
+                GD.Print($"Game menu check: {press} {(pressed ? "pressed" : "not on show")}, now {_gameMenu?.Form?.Name ?? "no window"}{(_gameMenu?.Visible == true ? string.Empty : " (closed)")}{VolumeForCheck(settingsBefore)}");
             }
         }
 

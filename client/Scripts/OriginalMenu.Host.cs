@@ -104,6 +104,13 @@ public interface IMenuFormHost
 
     /// <summary>The words that show while the mouse rests on a picture button; null or empty for none.</summary>
     string? TooltipOf(UiControl control) => null;
+
+    /// <summary>
+    /// True for a control with "Test" in its name that the form really uses (the Game Settings
+    /// screen's Test Sound Volume button); other such controls are the designers' left-overs and
+    /// stay out.
+    /// </summary>
+    bool KeepsTestControl(UiControl control) => false;
 }
 
 /// <summary>A control drawn by a host that writes text: the menu sets its font size to the window's size.</summary>

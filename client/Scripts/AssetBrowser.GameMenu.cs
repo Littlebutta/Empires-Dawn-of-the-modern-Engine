@@ -488,6 +488,7 @@ public partial class AssetBrowser
     {
         _gameSaves = null;
         _diplomacy = null;
+        _settings?.Cancel();
         _settings = null;
         _gameHotkeys = null;
         _chatLog = null;
@@ -561,6 +562,7 @@ public partial class AssetBrowser
                     OpenGameMenu();
                     break;
                 case SettingsMenu.CancelButton:
+                    settings.Cancel();
                     _settings = null;
                     OpenGameMenu();
                     break;
@@ -607,7 +609,7 @@ public partial class AssetBrowser
         switch (control.Name)
         {
             case "IGO Game Settings Button" when _gameMenu is not null:
-                _settings = new SettingsMenu(_gameMenu.TextOfString);
+                _settings = new SettingsMenu(_gameMenu.TextOfString, number => _sounds.PlayTableSound(number));
                 if (!_gameMenu.ShowFormOverGame(SettingsMenu.FormName, _settings))
                 {
                     _settings = null;
