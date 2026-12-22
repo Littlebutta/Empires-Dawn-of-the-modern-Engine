@@ -544,7 +544,13 @@ public partial class TerrainView
         Vector2 camera = HudCameraTile;
         string modes = (_flareMode ? ", flare on" : string.Empty) + (_orderMode is { } order ? $", order {order}" : string.Empty)
             + (_placingType >= 0 ? $", placing {_typeNames.GetValueOrDefault(_placingType, _placingType.ToString(System.Globalization.CultureInfo.InvariantCulture))}" : string.Empty);
-        return $"{selection}, camera at {camera.X:0},{camera.Y:0} distance {_distance:0}{modes}, keys used {_hotkeysUsed}, training {TrainingCount()}";
+        int own = 0;
+        for (int id = 0; id < _world.UnitCount; id++)
+        {
+            own += _world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer ? 1 : 0;
+        }
+
+        return $"{selection}, camera at {camera.X:0},{camera.Y:0} distance {_distance:0}{modes}, keys used {_hotkeysUsed}, training {TrainingCount()}, own units {own}";
     }
 
     /// <summary>How many units the player has waiting in training queues, for the key checks.</summary>

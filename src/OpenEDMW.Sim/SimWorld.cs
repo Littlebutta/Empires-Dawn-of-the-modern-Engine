@@ -1242,6 +1242,9 @@ public sealed partial class SimWorld
                 case CommandType.Resign:
                     Resign(command.PlayerId);
                     break;
+                case CommandType.DeleteUnits:
+                    DeleteUnits(command);
+                    break;
                 case CommandType.Tribute:
                     SendTribute(command);
                     break;
@@ -2128,13 +2131,19 @@ public sealed partial class SimWorld
 
         if (_hitPoints[unit] == 0)
         {
-            _alive[unit] = false;
-            _target[unit] = -1;
-            _trainQueue[unit].Clear();
-            _waypoints[unit].Clear();
-            _waypointIndex[unit] = 0;
-            OnKilled(unit);
+            Die(unit);
         }
+    }
+
+    /// <summary>The unit is gone: it stops what it was doing, and what follows a death happens.</summary>
+    private void Die(int unit)
+    {
+        _alive[unit] = false;
+        _target[unit] = -1;
+        _trainQueue[unit].Clear();
+        _waypoints[unit].Clear();
+        _waypointIndex[unit] = 0;
+        OnKilled(unit);
     }
 
     private bool TryPay(int player, UnitType type)

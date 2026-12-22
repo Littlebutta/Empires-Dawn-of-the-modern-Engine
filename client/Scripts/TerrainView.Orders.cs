@@ -90,6 +90,15 @@ public partial class TerrainView
             return;
         }
 
+        if (key.Keycode == Key.Delete && !key.CtrlPressed && !key.AltPressed)
+        {
+            // The original's Delete key (EEUIEMGKillUnits): the selected unit in the bar goes,
+            // with Shift every selected one; the player's last citizen stays.
+            DeleteSelected(key.ShiftPressed);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (UseHotkey(key))
         {
             // The original's keys, from its tables: the bar's buttons, then the keys that work everywhere.
@@ -152,6 +161,33 @@ public partial class TerrainView
     /// The one of the selection the bottom bar is about: the one Tab stepped to while it stays
     /// selected, else the first. Its buttons are shown, and its kind does the work.
     /// </summary>
+    /// <summary>
+    /// Delete and Shift+Delete: the player's own unit in focus, or all of the player's own
+    /// selected units, die (<see cref="CommandType.DeleteUnits"/>). The original sends the first
+    /// unit of the selection; here that is the one the bar shows.
+    /// </summary>
+    private void DeleteSelected(bool all)
+    {
+        if (_world is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        var own = new List<int>();
+        foreach (int id in all ? _selected : new List<int> { HudSubject })
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer)
+            {
+                own.Add(id);
+            }
+        }
+
+        if (own.Count > 0)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.DeleteUnits, own.ToArray(), FixVector2.Zero));
+        }
+    }
+
     private int HudSubject => _selected.Count == 0 ? -1 : _selected.Contains(_hudFocusId) ? _hudFocusId : _selected[0];
 
     /// <summary>True when something is selected and all of it is buildings.</summary>

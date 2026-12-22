@@ -208,6 +208,14 @@ public enum CommandType
     Resign = 43,
 
     /// <summary>
+    /// The Delete key: the chosen units and buildings of the player's own die where they stand
+    /// (the client sends the first chosen unit for Delete, all of them for Shift+Delete). As in
+    /// the original (Empires_DMW.exe EEMKillUnit, 0x502892 with the check 0x6b5d66), a
+    /// player's last citizen is kept.
+    /// </summary>
+    DeleteUnits = 44,
+
+    /// <summary>
     /// Herd animals breed by themselves, or stop: <c>TargetUnitId</c> 1 turns it on for the units,
     /// 0 off. Auto-breeding grazers, birds and sea animals go to a mate of their kind close by;
     /// wolves and bears hunt small animals to feed their young.

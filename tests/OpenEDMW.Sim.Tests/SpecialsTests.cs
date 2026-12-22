@@ -333,4 +333,41 @@ public class SpecialsTests
         Assert.Equal(9700, world.GetHitPoints(enemy));
         Assert.NotEqual(before, world.ComputeChecksum());
     }
+
+    [Fact]
+    public void Delete_removes_the_players_own_units_and_buildings_but_keeps_the_last_citizen()
+    {
+        SimWorld world = Land();
+        int citizen = world.SpawnUnit(1, Foot, NavGrid.CellCenter(10, 10), Fix64.One, Dummy);
+        int other = world.SpawnUnit(1, Foot, NavGrid.CellCenter(11, 10), Fix64.One, Dummy);
+        world.MakeGatherer(citizen, 10, Second);
+        world.MakeGatherer(other, 10, Second);
+        int soldier = world.SpawnUnit(1, Horse, NavGrid.CellCenter(12, 10), Fix64.One, Dummy);
+        int hall = world.SpawnUnit(1, Barracks, NavGrid.CellCenter(20, 20), Fix64.Zero, new UnitStats(1500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        int enemy = world.SpawnUnit(2, Foot, NavGrid.CellCenter(30, 30), Fix64.One, Dummy);
+        Run(world, 2);
+
+        // Another player's units are not theirs to delete.
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.DeleteUnits, new[] { soldier, hall }, FixVector2.Zero));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.DeleteUnits, new[] { enemy }, FixVector2.Zero));
+        Run(world, 2);
+        Assert.True(world.IsAlive(soldier));
+        Assert.True(world.IsAlive(hall));
+        Assert.True(world.IsAlive(enemy));
+
+        // Shift+Delete on everything: the soldier, the building and one citizen go; the last citizen stays.
+        ulong before = world.ComputeChecksum();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.DeleteUnits, new[] { citizen, other, soldier, hall }, FixVector2.Zero));
+        Run(world, 2);
+        Assert.False(world.IsAlive(soldier));
+        Assert.False(world.IsAlive(hall));
+        Assert.False(world.IsAlive(citizen));
+        Assert.True(world.IsAlive(other));
+        Assert.NotEqual(before, world.ComputeChecksum());
+
+        // Alone, the last citizen cannot be deleted either.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.DeleteUnits, new[] { other }, FixVector2.Zero));
+        Run(world, 2);
+        Assert.True(world.IsAlive(other));
+    }
 }
