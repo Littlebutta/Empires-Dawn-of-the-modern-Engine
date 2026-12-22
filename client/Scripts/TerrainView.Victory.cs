@@ -53,6 +53,7 @@ public partial class TerrainView
         _endShownAt = 0;
         _endText = string.Empty;
         ResetPlayerCounts();
+        ResetPowerNotices();
         _endOverlay?.Clear();
     }
 
@@ -148,6 +149,7 @@ public partial class TerrainView
             }
         }
 
+        UpdatePowerNotices(overlay);
         overlay.RedrawIfChanged();
     }
 
@@ -222,6 +224,17 @@ public partial class TerrainView
         private const float RowStep = 0.026666667f;
         private const float RowHeight = 0.023333333f;
 
+        // "SRM Persistent Tech UI - Countdown Timers": x 0 to 0.313, y 0.125 to 0.317, "Tahoma 30"
+        // bold with a shadow, left and top; "... - Notification Msg": x 0.063 to 0.938, y 0.117
+        // to 0.363, "Times New Roman 48" bold with a shadow, centred, top.
+        private const float CountdownRight = 0.3125f;
+        private const float CountdownTop = 0.125f;
+        private const float CountdownBottom = 0.316667f;
+        private const float NoticeLeft = 0.0625f;
+        private const float NoticeRight = 0.9375f;
+        private const float NoticeTop = 0.116667f;
+        private const float NoticeBottom = 0.3625f;
+
         private static readonly Font LineFont = new SystemFont { FontNames = new[] { "Times New Roman", "Liberation Serif", "DejaVu Serif", "serif" }, FontWeight = 700 };
         private static readonly Font RowFont = new SystemFont { FontNames = new[] { "Tahoma", "Verdana", "DejaVu Sans", "sans-serif" }, FontWeight = 700 };
 
@@ -242,6 +255,12 @@ public partial class TerrainView
         /// <summary>The countdown rows, nearest first, each in its player's colour.</summary>
         public List<(string Text, Color Colour)> Rows { get; } = new();
 
+        /// <summary>"[%s] has employed %s" lines, oldest first, each in its user's colour.</summary>
+        public List<(string Text, Color Colour)> Notices { get; } = new();
+
+        /// <summary>The powers' countdowns at the top left, oldest first, each in its user's colour.</summary>
+        public List<(string Text, Color Colour)> Countdowns { get; } = new();
+
         public bool HasPicture => _picture is not null;
 
         public void SetPicture(Texture2D? picture, Rect2 region, string words)
@@ -259,6 +278,8 @@ public partial class TerrainView
             _pictureShown = false;
             Line = string.Empty;
             Rows.Clear();
+            Notices.Clear();
+            Countdowns.Clear();
             RedrawIfChanged();
         }
 
@@ -270,6 +291,16 @@ public partial class TerrainView
             foreach ((string text, Color colour) in Rows)
             {
                 key.Append('|').Append(text).Append(colour.ToRgba32());
+            }
+
+            foreach ((string text, Color colour) in Notices)
+            {
+                key.Append("|n").Append(text).Append(colour.ToRgba32());
+            }
+
+            foreach ((string text, Color colour) in Countdowns)
+            {
+                key.Append("|c").Append(text).Append(colour.ToRgba32());
             }
 
             string now = key.ToString();
@@ -307,6 +338,40 @@ public partial class TerrainView
             {
                 var place = new Rect2(0f, LineTop * size.Y, size.X, (LineBottom - LineTop) * size.Y);
                 Shadowed(LineFont, place, Line, HorizontalAlignment.Center, Pixels(48f), Colors.White, true);
+            }
+
+            // The form is laid out on a 4:3 screen: on a wider one the countdowns keep to the left
+            // edge and the notices to the middle.
+            float unit = Math.Min(size.Y, size.X * 0.75f);
+            float formWidth = unit * 4f / 3f;
+            if (Countdowns.Count > 0)
+            {
+                var place = new Rect2(0f, CountdownTop * unit, CountdownRight * formWidth, (CountdownBottom - CountdownTop) * unit);
+                Lines(RowFont, place, Countdowns, HorizontalAlignment.Left, Pixels(30f));
+            }
+
+            if (Notices.Count > 0)
+            {
+                float left = ((size.X - formWidth) / 2f) + (NoticeLeft * formWidth);
+                var place = new Rect2(left, NoticeTop * unit, (NoticeRight - NoticeLeft) * formWidth, (NoticeBottom - NoticeTop) * unit);
+                Lines(LineFont, place, Notices, HorizontalAlignment.Center, Pixels(48f));
+            }
+        }
+
+        /// <summary>Lines from the top of their place down, as many as fit, with the fonts' drop shadow.</summary>
+        private void Lines(Font font, Rect2 place, List<(string Text, Color Colour)> lines, HorizontalAlignment across, int fontSize)
+        {
+            float height = font.GetHeight(fontSize);
+            for (int line = 0; line < lines.Count; line++)
+            {
+                float top = place.Position.Y + (line * height);
+                if (line > 0 && top + height > place.End.Y)
+                {
+                    break;
+                }
+
+                var row = new Rect2(place.Position.X, top, place.Size.X, height);
+                Shadowed(font, row, lines[line].Text, across, fontSize, lines[line].Colour, true);
             }
         }
 

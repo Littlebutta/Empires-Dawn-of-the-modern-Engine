@@ -133,11 +133,27 @@ public class ScenarioTests
         Assert.Equal(new[] { 828, 831 }, upgrade.UpgradeSources);
     }
 
+    [Fact]
+    public void TechTreeTable_reads_which_powers_are_announced_to_every_player()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(1);
+        WriteTechEntry(writer, "Epoch Middle", 8, 2, -1, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>());
+        WriteTechEntry(writer, "1Shot-Nightfall - Mid - FRA", 3015, 8, 0, 300, 0, 0, 160, 43200, Array.Empty<int>(), Array.Empty<int>(), announced: true);
+
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(stream.ToArray());
+
+        Assert.False(entries[0].Announced);
+        Assert.True(entries[1].Announced);
+    }
+
     private static void WriteTechEntry(
         BinaryWriter writer, string name, int id, int kind, int objectId, int wood, int stone, int food, int gold, int time, int[] builtBy, int[] extra,
-        int prerequisite = 0, int[]? sources = null)
+        int prerequisite = 0, int[]? sources = null, bool announced = false)
     {
         var record = new byte[436];
+        record[266] = announced ? (byte)1 : (byte)0;
         BitConverter.TryWriteBytes(record.AsSpan(148), prerequisite);
         for (int i = 0; sources is not null && i < sources.Length; i++)
         {
@@ -334,6 +350,9 @@ public class ScenarioTests
 
         Calamity row = Assert.Single(rows).Value;
         Assert.Equal(new Calamity(1, "Test Barrage", 32, 0.5f, 0f, 2f, 9f, 7500, 6f, 366, 20, 300, 0, 1000, 100, 1569), row);
+        Assert.False(row.ShowsCountdown);
+        record[208] = 1;
+        Assert.True(Assert.Single(CalamityTable.Read(data)).Value.ShowsCountdown);
         Assert.Throws<InvalidDataException>(() => CalamityTable.Read(new byte[4 + 200]));
     }
 

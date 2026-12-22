@@ -85,6 +85,11 @@ public class ProjectTests
         Assert.True(world.IsAlive(far));
         Assert.Equal(0, world.GetInnovationsHeld(1, Lightning));
 
+        // The view learns who used what, where, when, and the research it was bought as (its
+        // name for the "has employed" notice every player sees).
+        SimWorld.ProjectUse use = Assert.Single(world.ProjectsUsed);
+        Assert.Equal((1, ProjectKind.Lightning, NavGrid.CellCenter(30, 30), Lightning), (use.Player, use.Kind, use.At, use.Research));
+
         // Used up: a second strike does nothing.
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 30), Lightning));
         world.Step();

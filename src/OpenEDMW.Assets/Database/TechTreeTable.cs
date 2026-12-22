@@ -122,6 +122,13 @@ public sealed record TechEntry(
     /// long it lasts, how far it reaches, what Power it costs); 0 for none.
     /// </summary>
     public int CalamityId { get; init; }
+
+    /// <summary>
+    /// +266: when someone employs it, every player is told ("[%s] has employed %s", string 7498):
+    /// the Classified Projects and most civilization powers. Empires_DMW.exe reads the byte into
+    /// bit 7 of the entry's flags (0x671d68) and tests it where a power is used (0x49f78f).
+    /// </summary>
+    public bool Announced { get; init; }
 }
 
 /// <summary>
@@ -155,6 +162,7 @@ public static class TechTreeTable
     private const int UsesOffset = 212;
     private const int PrerequisiteOffset = 148;
     private const int CalamityOffset = 196;
+    private const int AnnouncedOffset = 266;
     private const int UpgradeSourceCount = 6;
     private const int MaxListLength = 4096;
 
@@ -210,6 +218,7 @@ public static class TechTreeTable
                     PrerequisiteKey = BinaryPrimitives.ReadInt32LittleEndian(record[PrerequisiteOffset..]),
                     UpgradeSources = ReadSources(record),
                     CalamityId = BinaryPrimitives.ReadInt32LittleEndian(record[CalamityOffset..]),
+                    Announced = record[AnnouncedOffset] == 1,
                 });
             }
 

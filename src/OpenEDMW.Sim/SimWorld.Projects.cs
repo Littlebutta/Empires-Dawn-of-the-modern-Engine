@@ -75,7 +75,8 @@ public sealed partial class SimWorld
     /// <param name="Kind">What it did.</param>
     /// <param name="At">Where it was aimed (zero when it needs no place).</param>
     /// <param name="Tick">When.</param>
-    public readonly record struct ProjectUse(int Player, ProjectKind Kind, FixVector2 At, int Tick);
+    /// <param name="Research">The research the player bought it as (its button and name); -1 when not known.</param>
+    public readonly record struct ProjectUse(int Player, ProjectKind Kind, FixVector2 At, int Tick, int Research = -1);
 
     private readonly List<ProjectUse> _projectsUsed = new();
 
@@ -200,7 +201,7 @@ public sealed partial class SimWorld
         }
 
         _innovationsHeld[(player, researchId)]--;
-        _projectsUsed.Add(new ProjectUse(player, (ProjectKind)effect.Group, command.Target, Tick));
+        _projectsUsed.Add(new ProjectUse(player, (ProjectKind)effect.Group, command.Target, Tick, researchId));
     }
 
     /// <summary>Carries out a project. False when it had nothing to work on, so that it stays stored.</summary>

@@ -16,6 +16,7 @@ public partial class AssetBrowser
 {
     private IReadOnlyList<AbilityInfo>? _abilityInfos;
     private IReadOnlyDictionary<int, Calamity>? _calamityRows;
+    private Dictionary<int, TechEntry>? _techById;
 
     /// <summary>
     /// What an object leaves where it comes down, from the object the table names at +820: a
@@ -51,8 +52,8 @@ public partial class AssetBrowser
             ? left.Id
             : 0;
 
-    /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>
-    private Calamity? FindCalamity(string namePrefix)
+    /// <summary>The rows of the game's ability table, read once.</summary>
+    private IReadOnlyDictionary<int, Calamity> CalamityRows()
     {
         if (_calamityRows is null)
         {
@@ -71,7 +72,34 @@ public partial class AssetBrowser
             }
         }
 
-        foreach (Calamity row in _calamityRows.Values.OrderBy(row => row.Index))
+        return _calamityRows;
+    }
+
+    /// <summary>
+    /// A power every player is told of when someone employs it, by its technology entry (a
+    /// Classified Project's research, an ability): the name people see and how many milliseconds
+    /// its countdown runs (0 for none). Null for a power the original keeps quiet about (the
+    /// entry's +266, the ability row's +208).
+    /// </summary>
+    private (string Name, int CountdownMilliseconds)? FindAnnouncedPower(int techId)
+    {
+        _techById ??= TechEntries().GroupBy(entry => entry.Id).ToDictionary(group => group.Key, group => group.First());
+        if (!_techById.TryGetValue(techId, out TechEntry? entry) || !entry.Announced)
+        {
+            return null;
+        }
+
+        string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : TechDisplayName(entry.Name);
+        int countdown = entry.CalamityId > 0 && CalamityRows().TryGetValue(entry.CalamityId, out Calamity? row) && row.ShowsCountdown
+            ? row.DurationMilliseconds
+            : 0;
+        return (name, countdown);
+    }
+
+    /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>
+    private Calamity? FindCalamity(string namePrefix)
+    {
+        foreach (Calamity row in CalamityRows().Values.OrderBy(row => row.Index))
         {
             if (row.Name.StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
             {
