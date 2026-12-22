@@ -114,6 +114,26 @@ public class AirAndCrowdTests
     }
 
     [Fact]
+    public void A_stretched_tank_lasts_half_as_long_again()
+    {
+        // An Action game fills a flying unit's tank for 1.5 times the table's seconds (0x7123e0).
+        const int Stretched = 7;
+        SimWorld world = OpenWorld();
+        world.DefineAircraft(Plane, 20);
+        world.DefineAircraft(Stretched, 20, 150);
+        int plain = world.SpawnUnit(1, Plane, NavGrid.CellCenter(20, 20), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        int longer = world.SpawnUnit(1, Stretched, NavGrid.CellCenter(30, 30), Fix64.FromInt(3), new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(6), 1));
+        for (int tick = 0; tick < 10 * SimWorld.TicksPerSecond; tick++)
+        {
+            world.Step();
+        }
+
+        // Ten seconds of a 20 s tank leave half; of a 30 s tank, two thirds.
+        Assert.InRange(world.GetFuelPermille(plain), 495, 505);
+        Assert.InRange(world.GetFuelPermille(longer), 662, 672);
+    }
+
+    [Fact]
     public void Aircraft_circle_when_idle_fly_home_for_fuel_and_crash_with_no_airport()
     {
         SimWorld world = OpenWorld();

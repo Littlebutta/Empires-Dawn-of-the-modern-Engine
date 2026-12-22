@@ -64,6 +64,9 @@ public sealed partial class SimWorld
     private static readonly Fix64 StrafeCos = Fix64.FromRatio(1, 2);
 
     private readonly SortedDictionary<int, int> _aircraftFuel = new();
+
+    /// <summary>Tank size in percent of the table's, for the flying types whose game type stretches it.</summary>
+    private readonly SortedDictionary<int, int> _aircraftFuelPercent = new();
     private readonly SortedDictionary<int, Runway> _airbaseTypes = new();
     private readonly SortedDictionary<int, int> _fuelLeft = new();
     private readonly SortedDictionary<int, int> _landedAt = new();
@@ -85,8 +88,24 @@ public sealed partial class SimWorld
     /// <summary>A plane on the runway: landing at, or taking off from, an airport, with ticks to go.</summary>
     private readonly record struct RunwayRoll(int Airbase, int Left, bool Landing, FixVector2 From);
 
-    /// <summary>A unit type flies; <paramref name="fuelSeconds"/> is how long it stays up (0 for as long as it likes: kites, balloons, airships).</summary>
-    public void DefineAircraft(int typeId, int fuelSeconds) => _aircraftFuel[typeId] = Math.Max(0, fuelSeconds);
+    /// <summary>
+    /// A unit type flies; <paramref name="fuelSeconds"/> is how long it stays up (0 for as long as it
+    /// likes: kites, balloons, airships). <paramref name="fuelPercent"/> stretches the tank: an Action
+    /// game fills every flying unit's tank for half as long again as the table says (the variant
+    /// table's +284 for the units of its set +288, 0x7123e0).
+    /// </summary>
+    public void DefineAircraft(int typeId, int fuelSeconds, int fuelPercent = 100)
+    {
+        _aircraftFuel[typeId] = Math.Max(0, fuelSeconds);
+        if (fuelPercent == 100)
+        {
+            _aircraftFuelPercent.Remove(typeId);
+        }
+        else
+        {
+            _aircraftFuelPercent[typeId] = Math.Max(1, fuelPercent);
+        }
+    }
 
     /// <summary>
     /// A flying type that moves like a plane (always forward, banked turns, circling wide when
@@ -202,8 +221,12 @@ public sealed partial class SimWorld
         return full <= 0 ? 1000 : (int)(_fuelLeft.GetValueOrDefault(unitId, full) * 1000L / full);
     }
 
-    private int FullTank(int unit) =>
-        _aircraftFuel[_typeId[unit]] * TicksPerSecond * (HasInnovation(_owner[unit], _typeId[unit], InnovationKind.FlightTime) ? 3 : 2) / 2;
+    private int FullTank(int unit)
+    {
+        int type = _typeId[unit];
+        long ticks = (long)_aircraftFuel[type] * TicksPerSecond * _aircraftFuelPercent.GetValueOrDefault(type, 100) / 100;
+        return (int)(ticks * (HasInnovation(_owner[unit], type, InnovationKind.FlightTime) ? 3 : 2) / 2);
+    }
 
     /// <summary>A new aircraft from an airport is stored in its hangar (or takes off when the hangar is full); from anywhere else it starts in the air.</summary>
     private void OnAircraftMade(int unit, int maker)

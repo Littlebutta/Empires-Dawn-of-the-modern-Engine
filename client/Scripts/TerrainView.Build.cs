@@ -509,7 +509,7 @@ public partial class TerrainView
             }
             else if (model.Flies)
             {
-                world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
+                world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0, FuelPercentForVariant(item.TypeId, model.FamilyId));
                 if (IsFalconModel(model))
                 {
                     // The Korean Falcon flies like a plane but never tires or lands.
@@ -701,7 +701,7 @@ public partial class TerrainView
                     || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
                 world.DefineBuildingType(new BuildingType(
                     item.TypeId,
-                    model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints,
+                    HitPointsForVariant(model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints, item.TypeId, model.FamilyId),
                     Fix64.FromFloatData(Math.Max(wide, deep) / 2f),
                     Fix64.FromFloatData(model.LineOfSight),
                     maker,
@@ -717,7 +717,9 @@ public partial class TerrainView
                     Width = wide,
                     Depth = deep,
                     // A pillbox has a reach and a rate of fire but no weapon: those inside are its weapon.
-                    Weapon = (armed.Attack > 0 || FiresWithGarrison(armed)) && armed.AttackRange > 0f ? StatsFor(armed) : null,
+                    Weapon = (armed.Attack > 0 || FiresWithGarrison(armed)) && armed.AttackRange > 0f
+                        ? StatsFor(armed) with { AttackDamage = AttackForVariant(armed.Attack, item.TypeId, model.FamilyId) }
+                        : null,
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
@@ -2212,6 +2214,75 @@ public partial class TerrainView
         };
     }
 
+    /// <summary>
+    /// The game type's hit point rule: the variant table keeps ten pairs of a factor and a unit set
+    /// from +108, and a type takes the factor of the first set that holds it (0x51d114). At the
+    /// start the game gives every player's types their base hit points plus base x factor
+    /// (0x593b6d -> 0x73b01e), and an upgrade to hit points counts from that same sum (0x66aaf6).
+    /// Action: towers (set 141 "Tournament - Towers Only") +100%, walls (144 "Tournament - Walls
+    /// Only") -40%. Empire Builder: walls and towers (42 "Q Walls &amp; Towers 1") and every other
+    /// building but the wonders (335 "Q Buildings Only w/o Wonders") +150%, which the lobby sums up
+    /// as "Walls &amp; Towers are stronger".
+    /// </summary>
+    private static readonly (int Set, int Percent)[] ActionHitPointSets = [(141, 100), (144, -40), (335, 0)];
+
+    private static readonly (int Set, int Percent)[] EmpireBuilderHitPointSets = [(42, 150), (144, 0), (335, 150)];
+
+    /// <summary>The towers whose attack the game type multiplies: the variant table's +280, set 402 "Q Towers w/o Mines &amp; AA Towers".</summary>
+    private const int VariantTowerSet = 402;
+
+    /// <summary>The units whose fuel tank an Action game stretches: the variant table's +288, set 7 "Q All Flying Units".</summary>
+    private const int ActionFlyingSet = 7;
+
+    /// <summary>An Action game's tank for those units, in percent of the table's (the variant table's +284: 1.5).</summary>
+    private const int ActionFuelPercent = 150;
+
+    /// <summary>A type's hit points in this match's game type (see <see cref="ActionHitPointSets"/>).</summary>
+    private int HitPointsForVariant(int hitPoints, int typeId, int familyId)
+    {
+        if (hitPoints <= 0 || _unitSetTable is null)
+        {
+            return hitPoints;
+        }
+
+        foreach ((int set, int percent) in Rules.Variant == GameVariant.Action ? ActionHitPointSets : EmpireBuilderHitPointSets)
+        {
+            if (_unitSetTable.Has(set) && _unitSetTable.Contains(set, familyId, typeId))
+            {
+                // base + base x factor, rounded, at least 1 (0x73b01e).
+                return Math.Max(1, (int)(((long)hitPoints * (100 + percent) + 50) / 100));
+            }
+        }
+
+        return hitPoints;
+    }
+
+    /// <summary>
+    /// A tower's attack in this match's game type: setting up a type's attributes, the game
+    /// multiplies the table's attack by the variant's +276 when the type is in its set +280
+    /// (0x71239b via 0x51d066): an Action game's towers hit half as hard again, an Empire
+    /// Builder's three times as hard ("Towers ... have a stronger attack"). The game keeps the
+    /// product as a fraction; our whole-number attack takes it rounded.
+    /// </summary>
+    private int AttackForVariant(int attack, int typeId, int familyId)
+    {
+        if (attack <= 0 || _unitSetTable is null || !_unitSetTable.Has(VariantTowerSet)
+            || !_unitSetTable.Contains(VariantTowerSet, familyId, typeId))
+        {
+            return attack;
+        }
+
+        int percent = Rules.Variant == GameVariant.Action ? 150 : 300;
+        return (int)(((long)attack * percent + 50) / 100);
+    }
+
+    /// <summary>How full, in percent of the table's, this match's game type fills a flying type's tank (0x7123e0 via 0x51d0bd).</summary>
+    private int FuelPercentForVariant(int typeId, int familyId) =>
+        Rules.Variant == GameVariant.Action && _unitSetTable is { } sets && sets.Has(ActionFlyingSet)
+            && sets.Contains(ActionFlyingSet, familyId, typeId)
+            ? ActionFuelPercent
+            : 100;
+
     private void DefineWonderPower(SimWorld world, int typeId, SceneryModel model)
     {
         WonderKind kind = model.Name switch
@@ -2244,7 +2315,7 @@ public partial class TerrainView
 
         if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
         {
-            world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);
+            world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0, FuelPercentForVariant(WonderPlaneType, plane.FamilyId));
             world.DefineParatroopers(WonderPlaneType, SimWorld.WonderDropTroopsEach, ParatrooperOf(plane));
             world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
         }
