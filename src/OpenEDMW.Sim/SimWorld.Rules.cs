@@ -455,6 +455,15 @@ public sealed partial class SimWorld
     /// </summary>
     public int GatherersPerSite => Rules.Variant == GameVariant.Action ? 20 : 6;
 
+    /// <summary>
+    /// How many an innovation or classified project purchase gives, times its own count: 2 in
+    /// Empire Builder, 1 in Action. When such a research finishes, the game's program stores it
+    /// (its count, or 1) times the variant table's +308 (1 Scenario, 1 Action, 2 Empire Builder)
+    /// (0x67371c via 0x672e8c), which the lobby calls "All Technologies are researched 2 for the
+    /// price of 1".
+    /// </summary>
+    public int ResearchUsesFactor => Rules.Variant == GameVariant.EmpireBuilder ? 2 : 1;
+
     private bool _sitesScaled;
     private int[] _siteCounts = Array.Empty<int>();
 

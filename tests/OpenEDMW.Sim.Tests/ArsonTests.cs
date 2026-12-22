@@ -18,6 +18,9 @@ public class ArsonTests
         var world = new SimWorld(new NavGrid(60, 60, walkable));
         world.SetEpoch(1, 5);
         world.SetEpoch(2, 5);
+
+        // Action stores one use a purchase; Empire Builder two.
+        world.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
         world.AddToStockpile(1, ResourceKind.Gold, 5000);
         world.DefineBuildingType(new BuildingType(House, 400, Fix64.FromInt(1), Fix64.FromInt(4), Citizen, 25, 0, 0, 0, 40, 1, 1, false));
         world.DefineResearch(new ResearchType(Arson, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Arson, 0) });

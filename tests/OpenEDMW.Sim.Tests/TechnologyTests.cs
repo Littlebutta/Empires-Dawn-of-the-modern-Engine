@@ -71,9 +71,23 @@ public class TechnologyTests
     }
 
     [Fact]
+    public void Empire_builder_gives_two_innovations_for_one_purchase()
+    {
+        // "All Technologies are researched 2 for the price of 1" (the variant table's +308).
+        SimWorld world = World(out _, out int armory);
+        world.ApplyRules(new MatchRules(Variant: GameVariant.EmpireBuilder), 1);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { armory }, default, HitPointsInnovation));
+        Run(world, 12);
+        Assert.Equal(2, world.GetInnovationsHeld(1, HitPointsInnovation));
+    }
+
+    [Fact]
     public void AnInnovationGoesToOneUnitTypeAndItsLaterRecruits()
     {
         SimWorld world = World(out int townCenter, out int armory);
+
+        // One innovation a purchase, as in Action (Empire Builder gives two).
+        world.ApplyRules(new MatchRules(Variant: GameVariant.Action), 1);
         int first = world.SpawnUnit(1, Knight, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), new UnitStats(100, 10, Fix64.One, Fix64.FromInt(5), 20));
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { armory }, default, HitPointsInnovation));
         Run(world, 12);

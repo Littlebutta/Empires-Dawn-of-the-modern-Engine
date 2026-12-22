@@ -27,6 +27,9 @@ public class ProjectTests
         var world = new SimWorld(new NavGrid(40, 40, walkable));
         world.SetEpoch(1, 5);
         world.SetEpoch(2, 5);
+
+        // Action stores one use a purchase; Empire Builder two.
+        world.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
         world.AddToStockpile(1, ResourceKind.Food, 5000);
         world.AddToStockpile(1, ResourceKind.Gold, 5000);
         world.AddToStockpile(2, ResourceKind.Food, 5000);
@@ -96,6 +99,20 @@ public class ProjectTests
         world.DefineResearch(new ResearchType(Panic, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Lightning, 3) });
         Research(world, university, Panic);
         Assert.Equal(3, world.GetInnovationsHeld(1, Panic));
+    }
+
+    [Fact]
+    public void Empire_builder_gives_two_for_the_price_of_one()
+    {
+        // The variant table's +308 doubles what a purchase stores (0x67371c via 0x672e8c).
+        SimWorld world = World(out int university);
+        world.ApplyRules(new MatchRules(Variant: GameVariant.EmpireBuilder), 2);
+        const int Panic = 9100;
+        world.DefineResearch(new ResearchType(Panic, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Lightning, 3) });
+        Research(world, university, Lightning);
+        Research(world, university, Panic);
+        Assert.Equal(2, world.GetInnovationsHeld(1, Lightning));
+        Assert.Equal(6, world.GetInnovationsHeld(1, Panic));
     }
 
     [Fact]
