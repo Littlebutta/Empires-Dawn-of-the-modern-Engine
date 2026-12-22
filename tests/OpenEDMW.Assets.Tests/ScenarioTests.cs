@@ -215,6 +215,38 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void UnitDefinition_lands_the_blow_on_the_first_weapon_sound_inside_the_attack()
+    {
+        // A spearman's file: the attack runs over frames 20 to 30 and its sword sounds are set on
+        // frames 26 and 28; a footstep on frame 12 belongs to the walk.
+        var slots = new AnimationRange[UnitDefinition.AnimationSlotCount];
+        slots[0] = new AnimationRange(20, 30, 182);
+        var spearman = new UnitDefinition("Spearman", "men_xcspearman_06", string.Empty, string.Empty)
+        {
+            Animations = slots,
+            Sounds = new[]
+            {
+                new UnitSound("sword 2", 0, 28),
+                new UnitSound("sword 1", 0, 26),
+                new UnitSound("footstep", 0, 12),
+                new UnitSound("vc_infantryman1_c1", 2, 0),
+            },
+        };
+        Assert.Equal(26, spearman.AttackBlowFrame);
+
+        // A longbowman's firing sounds play on the firing itself (kind 1), not on a frame, and its
+        // kind 0 sound sits in its second attack: the arrow leaves as the swing begins.
+        var longbow = spearman with
+        {
+            Sounds = new[] { new UnitSound("Gun-Arrow 1", 1, 20), new UnitSound("gun-arrow 1", 0, 31) },
+        };
+        Assert.Equal(-1, longbow.AttackBlowFrame);
+
+        // No attack at all.
+        Assert.Equal(-1, (spearman with { Animations = Array.Empty<AnimationRange>() }).AttackBlowFrame);
+    }
+
+    [Fact]
     public void GameObjectTable_reads_who_survives_a_unit_and_the_shares_of_its_special_blows()
     {
         var data = new byte[4 + (GameObjectTable.RecordSize * 2)];

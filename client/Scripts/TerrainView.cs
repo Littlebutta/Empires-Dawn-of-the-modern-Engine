@@ -48,6 +48,13 @@ public sealed record SceneryModel(
     /// <summary>Sounds of the unit's weapon from its unit definition (sword blows, bow and gun shots).</summary>
     public IReadOnlyList<string> AttackSounds { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// The frame of <see cref="AttackAnimation"/> on which the blow lands or the shot leaves, from the
+    /// unit file's sounds (see <see cref="OpenEDMW.Assets.Units.UnitDefinition.AttackBlowFrame"/>);
+    /// -1 when it lands as the swing begins.
+    /// </summary>
+    public int AttackBlowFrame { get; init; } = -1;
+
     /// <summary>Sounds of the unit on the move (engine, hooves), from its unit file.</summary>
     public IReadOnlyList<string> MoveSounds { get; init; } = Array.Empty<string>();
 

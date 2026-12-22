@@ -66,9 +66,6 @@ public partial class TerrainView
         }
     }
 
-    /// <summary>Share of the attack animation that passes before the blow lands or the shot leaves (my guess).</summary>
-    private const float WindupShare = 0.6f;
-
     /// <summary>How high a shot arcs, as a share of the distance it flies.</summary>
     private const float ShotArc = 0.12f;
 
@@ -128,20 +125,28 @@ public partial class TerrainView
 
     /// <summary>
     /// The fighting values of a unit type for the simulation. One attack takes the table's reload time,
-    /// but never less than the attack animation, so every swing is seen whole.
+    /// counted from the start of one swing to the start of the next: the game starts the reload as the
+    /// swing begins and swings again once it is over (the Reloaded condition, 0x6fc953, waits on
+    /// nothing else), cutting a longer swing short (the Cho-ku-nu's 0.35 s swing every 0.2 s). The
+    /// blow lands, or the shot leaves, when the swing reaches the frame of the unit's weapon sound
+    /// (<see cref="SceneryModel.AttackBlowFrame"/>); with no such frame, as the swing begins.
     /// </summary>
     private UnitStats StatsFor(SceneryModel model)
     {
         int animationTicks = 0;
-        if (model.AttackAnimation.IsValid)
+        int windup = 0;
+        AnimationRange swing = model.AttackAnimation;
+        if (swing.IsValid)
         {
-            animationTicks = (int)Math.Ceiling(model.AttackAnimation.FrameCount * model.AttackAnimation.MillisecondsPerFrame * SimWorld.TicksPerSecond / 1000.0);
+            animationTicks = (int)Math.Ceiling(swing.FrameCount * swing.MillisecondsPerFrame * SimWorld.TicksPerSecond / 1000.0);
+            if (model.AttackBlowFrame > swing.FirstFrame && model.AttackBlowFrame <= swing.LastFrame)
+            {
+                windup = (int)Math.Round((model.AttackBlowFrame - swing.FirstFrame) * swing.MillisecondsPerFrame * SimWorld.TicksPerSecond / 1000.0);
+            }
         }
 
-        int reloadTicks = model.ReloadSeconds > 0f ? (int)Math.Round(model.ReloadSeconds * SimWorld.TicksPerSecond) : AttackCooldownTicks;
-        int cycle = Math.Max(Math.Max(1, reloadTicks), animationTicks);
-        int windup = animationTicks > 0 ? Math.Max(1, (int)Math.Round(animationTicks * WindupShare)) : 0;
-        int cooldown = Math.Max(1, cycle - windup);
+        int reloadTicks = model.ReloadSeconds > 0f ? (int)Math.Round(model.ReloadSeconds * SimWorld.TicksPerSecond) : Math.Max(AttackCooldownTicks, animationTicks);
+        int cooldown = Math.Max(1, reloadTicks - windup);
 
         Fix64 shotSpeed = Fix64.Zero;
         int shotType = 0;
@@ -174,8 +179,10 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// The attack animation plays once from the start of each swing, then the unit stands until the next one.
-    /// Returns false when the unit is between swings.
+    /// The attack animation plays once from the start of each swing, and between swings the unit holds
+    /// its last frame: the game pauses an attack animation on its end until the next swing (an attack
+    /// record's pause is 50 seconds, cut short by the reload: 0x70d441) rather than letting the unit
+    /// stand idle. Returns false when the unit has no swing to show.
     /// </summary>
     private bool ShowSwing(PlayUnit unit, int id, float blend)
     {
@@ -192,13 +199,21 @@ public partial class TerrainView
         }
 
         double seconds = (_world.Tick - started + blend) * TickSeconds;
-        double length = attack.FrameCount * attack.MillisecondsPerFrame / 1000.0;
-        if (seconds < 0 || seconds >= length)
+        if (seconds < 0)
         {
             return false;
         }
 
-        ShowAnimation(unit, attack, seconds);
+        if (seconds * 1000.0 / attack.MillisecondsPerFrame >= attack.FrameCount - 1)
+        {
+            // The end of the swing, held without easing back toward its first frame.
+            ShowFrame(unit, attack.LastFrame);
+        }
+        else
+        {
+            ShowAnimation(unit, attack, seconds);
+        }
+
         return true;
     }
 

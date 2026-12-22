@@ -171,7 +171,7 @@ public partial class TerrainView
             return;
         }
 
-        int windup = StatsFor(unit.Group.Model).AttackWindupTicks;
+        int windup = GunfireOf(unit.Group.Model).Windup;
         if (_world.Tick < started + windup)
         {
             return;

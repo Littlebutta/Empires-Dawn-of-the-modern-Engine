@@ -731,6 +731,7 @@ public partial class AssetBrowser : Control
                 AnimationRange farm = default;
                 AnimationRange swim = default;
                 IReadOnlyList<string> attackSounds = Array.Empty<string>();
+                int blowFrame = -1;
                 IReadOnlyList<string> moveSounds = Array.Empty<string>();
                 IReadOnlyList<UnitEffect> effects = Array.Empty<UnitEffect>();
                 if (graphic.UnitFileName.Length > 0
@@ -746,6 +747,7 @@ public partial class AssetBrowser : Control
                     attack = unit.Attack;
                     death = unit.Death;
                     attackSounds = unit.AttackSounds.ToArray();
+                    blowFrame = unit.AttackBlowFrame;
                     moveSounds = unit.MoveSounds.ToArray();
                     effects = unit.Effects;
                     if (item.FamilyId == CitizenFamilyId)
@@ -775,6 +777,7 @@ public partial class AssetBrowser : Control
                         item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
                     {
                         AttackSounds = attackSounds,
+                        AttackBlowFrame = blowFrame,
                         MoveSounds = moveSounds,
                         Effects = effects,
                         ReloadSeconds = item.ReloadSeconds,

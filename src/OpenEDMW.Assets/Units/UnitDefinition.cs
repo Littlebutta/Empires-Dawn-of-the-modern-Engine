@@ -38,8 +38,9 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
 
     /// <summary>
     /// The unit's sounds: a counted list of entries (u32 length, name ending in two zero bytes,
-    /// u32 kind, u32 animation event, u32 1). Kind 0 sounds go with an animation (weapon blows,
-    /// work tools), 1 firing; 2 order voices, 7 death, 16 selection, 122 being made, 14 moving.
+    /// u32 kind, u32 frame, u32 1). Kind 0 sounds play when the unit's animation reaches their frame
+    /// (weapon blows, work tools; one of those sharing a frame at random, 0x706ec3), 1 firing;
+    /// 2 order voices, 7 death, 16 selection, 122 being made, 14 moving.
     /// Empty when the list is not found.
     /// </summary>
     public IReadOnlyList<UnitSound> Sounds { get; init; } = Array.Empty<UnitSound>();
@@ -59,6 +60,37 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
 
     /// <summary>Frames of the attack.</summary>
     public AnimationRange Attack => Slot(AttackSlot);
+
+    /// <summary>
+    /// The frame of the attack on which the blow lands or the shot leaves, or -1 when it is the
+    /// attack's first frame. The game lists, for each animation, the frames inside it that a kind 0
+    /// sound plays on (0x715660, from the per-frame sound lists that 0x715a60 and 0x715d80 read),
+    /// and an attack fires when the unit's drawn frame reaches the first of them (0x6e4839 with
+    /// 0x6d165d, then 0x70cd5b as the frames go by); with none listed it fires as the swing begins.
+    /// For a spearman that is the sword's clang six frames in; most guns and bows fire at once.
+    /// </summary>
+    public int AttackBlowFrame => FirstSoundFrame(Attack);
+
+    /// <summary>The first frame inside an animation that a kind 0 sound plays on; -1 for none.</summary>
+    public int FirstSoundFrame(AnimationRange range)
+    {
+        if (!range.IsValid)
+        {
+            return -1;
+        }
+
+        int first = -1;
+        foreach (UnitSound sound in Sounds)
+        {
+            if (sound.Kind == 0 && sound.Animation >= range.FirstFrame && sound.Animation <= range.LastFrame
+                && (first < 0 || sound.Animation < first))
+            {
+                first = sound.Animation;
+            }
+        }
+
+        return first;
+    }
 
     /// <summary>Frames of the walk cycle.</summary>
     public AnimationRange Walk => Slot(WalkSlot);
@@ -351,7 +383,7 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
 /// <summary>A sound named in a unit definition.</summary>
 /// <param name="Name">The sound's name in <c>sounds/</c> (an .sdf), any case.</param>
 /// <param name="Kind">When it plays: 0 with an animation, 1 when firing, 2 order voice, 7 death, 16 selection, 122 when made, 14 while moving.</param>
-/// <param name="Animation">For kind 0, the animation event it goes with (not mapped to slots yet).</param>
+/// <param name="Animation">The frame (counted over the whole model) a kind 0 sound plays on; other kinds play on their event and leave it unused.</param>
 public readonly record struct UnitSound(string Name, int Kind, int Animation);
 
 /// <summary>
