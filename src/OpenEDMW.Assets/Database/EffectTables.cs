@@ -130,6 +130,9 @@ public sealed class UnitSetTable
     /// <summary>How many rows were read.</summary>
     public int Count => _rows.Count;
 
+    /// <summary>True when the table has a row for the set.</summary>
+    public bool Has(int set) => _rows.ContainsKey(set);
+
     /// <summary>Reads the table.</summary>
     /// <exception cref="InvalidDataException">The records are too short.</exception>
     public static UnitSetTable Read(byte[] data)

@@ -616,6 +616,7 @@ public partial class TerrainView
                     continue;
                 }
 
+                item = PricedForVariant(item, model);
                 bool moves = model.Speed > 0.01f && float.IsFinite(model.Speed) && model.FamilyId != BuildingFamily;
                 if (!makerMoves && !moves && _wallSets.ContainsKey(maker))
                 {
@@ -2177,6 +2178,39 @@ public partial class TerrainView
     /// program picks them out by type, 1558 and 1559 (0x6dd816), to make food on their own.
     /// </summary>
     private static bool IsFoodWarehouse(int typeId) => typeId is 1558 or 1559;
+
+    /// <summary>The unit set an Action game charges more for: the variant table's +236, set 312 "Q Mobile Town Centers (All civs)" (China's Town Center).</summary>
+    private const int ActionDearSet = 312;
+
+    /// <summary>How many times the table's price an Action game charges for that set: the variant table's +232.</summary>
+    private const int ActionDearFactor = 2;
+
+    /// <summary>
+    /// What the game charges for an object in this match's variant. Pricing an object, the
+    /// game's program multiplies the price by the variant's factor when the object is in the
+    /// variant's unit set (0x67160e..0x671670): in an Action game China's Town Center costs twice
+    /// the table's 250 wood. Empire Builder names no set.
+    /// </summary>
+    private Production PricedForVariant(Production item, SceneryModel model)
+    {
+        if (Rules.Variant != GameVariant.Action || _unitSetTable is null || !_unitSetTable.Has(ActionDearSet)
+            || !_unitSetTable.Contains(ActionDearSet, model.FamilyId, item.TypeId))
+        {
+            return item;
+        }
+
+        TrainCost cost = item.Cost;
+        return item with
+        {
+            Cost = cost with
+            {
+                Wood = cost.Wood * ActionDearFactor,
+                Stone = cost.Stone * ActionDearFactor,
+                Food = cost.Food * ActionDearFactor,
+                Gold = cost.Gold * ActionDearFactor,
+            },
+        };
+    }
 
     private void DefineWonderPower(SimWorld world, int typeId, SceneryModel model)
     {
