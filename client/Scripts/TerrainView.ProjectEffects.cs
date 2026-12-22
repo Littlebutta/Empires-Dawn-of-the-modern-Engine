@@ -56,7 +56,6 @@ public partial class TerrainView
     // rain falls, over the whole area, and the ground under it is shaded by the terrain itself.
     private const string StormRainEffect = "sfx_xrain_highaltitude";
     private const string StormBoltEffect = "sfx_xlightning_large";
-    private const float StormSpreadTiles = 4f;
 
     /// <summary>The rain alone in the game's high rain effect, and its splashes left out.</summary>
     private const string StormRainPart = "Rain emitter";
@@ -288,7 +287,7 @@ public partial class TerrainView
                 Vector3 middle = ToWorld(centre.X, centre.Y, GroundHeight(centre.X, centre.Y));
                 int loop = storm.Naval
                     ? StartEffectLoop("sfx_xhurricane", middle, Basis.Identity, 1f)
-                    : StartStormLook(key, middle, storm.Rain ? SimWorld.MonsoonRadius.ToFloat() : StormSpreadTiles);
+                    : StartStormLook(key, middle, storm.Radius.ToFloat());
                 look = (loop, _effectClock);
             }
 
@@ -297,7 +296,7 @@ public partial class TerrainView
             {
                 // A bolt somewhere in the storm, and its thunder, every second or so.
                 float angle = (float)(_projectRandom.NextDouble() * Math.Tau);
-                float reach = (float)Math.Sqrt(_projectRandom.NextDouble()) * StormSpreadTiles;
+                float reach = (float)Math.Sqrt(_projectRandom.NextDouble()) * storm.Radius.ToFloat();
                 Vector2 spot = centre + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * reach;
                 bool seen = _humanPlayer < 0 || storm.Owner == _humanPlayer || _world.IsTileExplored(_humanPlayer, (int)spot.X, (int)spot.Y);
                 if (seen)

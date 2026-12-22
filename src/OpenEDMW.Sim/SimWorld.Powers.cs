@@ -149,7 +149,7 @@ public sealed partial class SimWorld
             {
                 Fix64 dx = DeltaX(storm.Centre.X, _x[unitId]);
                 Fix64 dy = DeltaY(storm.Centre.Y, _y[unitId]);
-                if ((dx * dx) + (dy * dy) <= MonsoonRadius * MonsoonRadius)
+                if ((dx * dx) + (dy * dy) <= storm.Radius * storm.Radius)
                 {
                     return true;
                 }

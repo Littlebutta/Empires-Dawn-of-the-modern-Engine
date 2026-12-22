@@ -844,6 +844,21 @@ public partial class AssetBrowser
     };
 
     /// <summary>
+    /// Projects whose effect lasts as long as their ability table row says (+140). Collapse Mine
+    /// (a powder keg there), War Drums and Slash and Burn are left out: what their rows hold
+    /// does not match what the simulation does for them yet.
+    /// </summary>
+    private static readonly HashSet<ProjectKind> TableTimedProjects = new()
+    {
+        ProjectKind.Embargo, ProjectKind.NightOperations, ProjectKind.KiHap, ProjectKind.Fireworks, ProjectKind.Rage,
+        ProjectKind.Typhoon, ProjectKind.ChannelStorm, ProjectKind.UnitEspionage, ProjectKind.BuildingEspionage,
+        ProjectKind.Heroism, ProjectKind.Buddhism,
+    };
+
+    /// <summary>Of those, the ones aimed at a place that reach as far as the row says (+172); the rows of the others hold 0.</summary>
+    private static readonly HashSet<ProjectKind> TableReachedProjects = new() { ProjectKind.KiHap, ProjectKind.Fireworks, ProjectKind.Typhoon, ProjectKind.ChannelStorm };
+
+    /// <summary>
     /// The economy technologies ("Tech-Gold Gather Rate +20% - Mid - ENG") and armoury
     /// innovations ("IMP-+50% Attack - Mid - CHI") a building type offers. Their effect is read
     /// from the entry's name; entries whose effect is not modelled yet are left out.
@@ -895,8 +910,18 @@ public partial class AssetBrowser
             else if (entry.Kind == TechKind.Project && ProjectName.Match(entry.Name) is { Success: true } project
                 && ProjectKinds.TryGetValue(project.Groups["what"].Value.Trim(), out ProjectKind projectKind))
             {
-                // The third value is the uses one purchase gives.
+                // The third value is the uses one purchase gives. How long the effect lasts and
+                // how far it reaches come from the project's row of the ability table, for the
+                // effects whose meaning there is clear (storms, Ki Hap, Fireworks, the timed ones).
                 effect = new ResearchEffect(ResearchEffectKind.Project, (int)projectKind, Math.Clamp(entry.UsesPerPurchase, 1, 9));
+                if (entry.CalamityId > 0 && CalamityRows().TryGetValue(entry.CalamityId, out Calamity? ability) && TableTimedProjects.Contains(projectKind))
+                {
+                    effect = effect with
+                    {
+                        Ticks = Math.Max(0, (int)Math.Min(int.MaxValue / 2, (long)ability.DurationMilliseconds * SimWorld.TicksPerSecond / 1000)),
+                        Radius = TableReachedProjects.Contains(projectKind) && ability.Radius > 0f ? Fix64.FromFloatData(ability.Radius) : Fix64.Zero,
+                    };
+                }
             }
             else if (entry.Name.StartsWith("IMP-Ballistics", StringComparison.Ordinal))
             {

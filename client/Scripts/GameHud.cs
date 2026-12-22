@@ -555,8 +555,10 @@ public sealed partial class GameHud : Control
     }
 
     /// <summary>
-    /// Researched innovations waiting to be given out, as the game's manual places them: icons at
-    /// the top left of the screen, with how many there are. The size and spacing are mine.
+    /// Researched innovations and projects waiting to be used, where the game form puts them: the
+    /// "SRMOneTimeUse Button 001" to "032" places, eight along the top left, then eight along the
+    /// top right, then a second row of each, with how many there are. Past 32 the rows go on
+    /// down. (The power countdowns start just under the second row.)
     /// </summary>
     private void DrawStored(IHudSource source)
     {
@@ -565,7 +567,7 @@ public sealed partial class GameHud : Control
         for (int i = 0; i < stored.Count; i++)
         {
             HudButton item = stored[i];
-            var area = new Rect2(8f, 8f + (i * (size + 6f)), size, size);
+            Rect2 area = StoredArea(i) ?? new Rect2(8f, 8f + (i * (size + 6f)), size, size);
             bool chosen = item.Progress >= 0f;
             bool hover = area.HasPoint(_pointer);
             DrawRect(area, new Color(0.08f, 0.07f, 0.06f, 0.85f));
@@ -593,6 +595,22 @@ public sealed partial class GameHud : Control
             _storedAreas.Add((area, item.Tip));
             _solid.Add(area);
         }
+    }
+
+    /// <summary>The place of the stored item at <paramref name="index"/>, from the game form; null without the form.</summary>
+    private Rect2? StoredArea(int index)
+    {
+        int row = index / 16;
+        int column = index % 16;
+        if (Find($"SRMOneTimeUse Button {((row % 2) * 16) + column + 1:000}") is not { } slot)
+        {
+            return null;
+        }
+
+        // The first eight of a row hang from the left edge, the other eight from the right.
+        Rect2 area = Place(slot.Rect, column < 8 ? Side.Left : Side.Right);
+        float rows = (row / 2) * 2 * (slot.Rect.Bottom - slot.Rect.Top) * Unit;
+        return new Rect2(area.Position + new Vector2(0f, rows), area.Size);
     }
 
     /// <summary>The height in pixels that one whole form height takes: the window's, or less on a screen narrower than 4:3.</summary>

@@ -144,6 +144,47 @@ public class ProjectTests
     }
 
     [Fact]
+    public void Projects_last_and_reach_as_far_as_their_row_of_the_ability_table_says()
+    {
+        SimWorld world = World(out int university);
+        const int Hurricane = 9101;
+        const int LongKiHap = 9102;
+
+        // The Hurricane's row: 45 seconds over 10 tiles (the simulation's own storm is 30 s and 4 tiles).
+        world.DefineResearch(new ResearchType(Hurricane, new[] { University }, 5, 5, 0, 0, 0, 100, 10)
+        {
+            Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Typhoon, 1) { Ticks = 45 * SimWorld.TicksPerSecond, Radius = Fix64.FromInt(10) },
+        });
+        world.DefineResearch(new ResearchType(LongKiHap, new[] { University }, 5, 5, 0, 0, 0, 100, 10)
+        {
+            Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.KiHap, 1) { Ticks = 50 * SimWorld.TicksPerSecond, Radius = Fix64.FromInt(9) },
+        });
+        var sturdy = new UnitStats(1000, 10, Fix64.One, Fix64.FromInt(5), 20);
+        int reached = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(28, 20), Fix64.FromInt(2), sturdy);
+        int beyond = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(32, 20), Fix64.FromInt(2), sturdy);
+        Research(world, university, Hurricane);
+        Research(world, university, LongKiHap);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 20), Hurricane));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 20), LongKiHap));
+        world.Step();
+        SimWorld.Storm storm = Assert.Single(world.Storms);
+        Assert.Equal(Fix64.FromInt(10), storm.Radius);
+        Assert.True(world.IsVulnerable(reached));
+        Assert.False(world.IsVulnerable(beyond));
+
+        int health = world.GetHitPoints(reached);
+        Run(world, 40 * SimWorld.TicksPerSecond);
+        Assert.Single(world.Storms);
+        Assert.True(world.GetHitPoints(reached) < health);
+        Assert.Equal(world.GetMaxHitPoints(beyond), world.GetHitPoints(beyond));
+        Assert.True(world.IsVulnerable(reached));
+        Run(world, 6 * SimWorld.TicksPerSecond);
+        Assert.Empty(world.Storms);
+        Run(world, 5 * SimWorld.TicksPerSecond);
+        Assert.False(world.IsVulnerable(reached));
+    }
+
+    [Fact]
     public void OneOffTechnologiesHalveResearchAndStrengthenBuildings()
     {
         SimWorld world = World(out int university);

@@ -558,7 +558,21 @@ public enum InnovationKind
 /// <param name="Kind">What sort of effect.</param>
 /// <param name="Group">For gather rates the <see cref="GatherGroup"/>; for innovations the <see cref="InnovationKind"/>.</param>
 /// <param name="Percent">The size of a rate increase in percent.</param>
-public sealed record ResearchEffect(ResearchEffectKind Kind, int Group, int Percent);
+public sealed record ResearchEffect(ResearchEffectKind Kind, int Group, int Percent)
+{
+    /// <summary>
+    /// For a classified project, how long its effect lasts, in ticks: the game's ability table
+    /// row of the project (+140, milliseconds). 0 leaves the simulation's own number.
+    /// </summary>
+    public int Ticks { get; init; }
+
+    /// <summary>
+    /// For a classified project aimed at a place, how far its effect reaches, in tiles: the
+    /// same row's +172 (the radius Empires_DMW.exe 0x4cf5e3 keeps at +0x20 and marks the ground
+    /// with, 0x4cf48c). 0 leaves the simulation's own number.
+    /// </summary>
+    public Fix64 Radius { get; init; }
+}
 
 /// <summary>
 /// The farm plots that a granary plants around itself once it is finished. Plots are resource

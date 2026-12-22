@@ -68,7 +68,12 @@ public sealed partial class SimWorld
     /// <param name="Until">The tick it ends.</param>
     /// <param name="Naval">True when it hurts only units on water.</param>
     /// <param name="Rain">True for China's Monsoon: it slows what is under it and hurts only aircraft.</param>
-    public readonly record struct Storm(int Owner, FixVector2 Centre, int Until, bool Naval, bool Rain = false);
+    /// <param name="Reach">How far it reaches; 0 for the usual (<see cref="MonsoonRadius"/> for rain).</param>
+    public readonly record struct Storm(int Owner, FixVector2 Centre, int Until, bool Naval, bool Rain = false, Fix64 Reach = default)
+    {
+        /// <summary>How far from its centre the storm reaches.</summary>
+        public Fix64 Radius => Reach > Fix64.Zero ? Reach : Rain ? MonsoonRadius : StormRadius;
+    }
 
     /// <summary>A project that was carried out, for the view to show and sound.</summary>
     /// <param name="Player">Who used it.</param>
@@ -195,7 +200,7 @@ public sealed partial class SimWorld
         }
 
         int target = command.UnitIds.Count > 0 ? command.UnitIds[0] : -1;
-        if (!RunProject(player, (ProjectKind)effect.Group, command.Target, target))
+        if (!RunProject(player, (ProjectKind)effect.Group, command.Target, target, effect))
         {
             return;
         }
@@ -204,9 +209,16 @@ public sealed partial class SimWorld
         _projectsUsed.Add(new ProjectUse(player, (ProjectKind)effect.Group, command.Target, Tick, researchId));
     }
 
-    /// <summary>Carries out a project. False when it had nothing to work on, so that it stays stored.</summary>
-    private bool RunProject(int player, ProjectKind kind, FixVector2 at, int target)
+    /// <summary>
+    /// Carries out a project. False when it had nothing to work on, so that it stays stored.
+    /// How long it lasts and how far it reaches come from the game's ability table where the
+    /// project's entry has a row there (<paramref name="effect"/>), else from the numbers above.
+    /// </summary>
+    private bool RunProject(int player, ProjectKind kind, FixVector2 at, int target, ResearchEffect? effect = null)
     {
+        int Lasting(int ours) => effect is { Ticks: > 0 } ? effect.Ticks : ours;
+        Fix64 Reach(Fix64 ours) => effect is not null && effect.Radius > Fix64.Zero ? effect.Radius : ours;
+
         switch (kind)
         {
             case ProjectKind.HealAll:
@@ -227,14 +239,14 @@ public sealed partial class SimWorld
             case ProjectKind.Embargo:
                 foreach (int enemy in Enemies(player))
                 {
-                    _embargoUntil[enemy] = Tick + LongEffectTicks;
+                    _embargoUntil[enemy] = Tick + Lasting(LongEffectTicks);
                 }
 
                 return true;
             case ProjectKind.NightOperations:
                 foreach (int enemy in Enemies(player))
                 {
-                    _nightUntil[enemy] = Tick + LongEffectTicks;
+                    _nightUntil[enemy] = Tick + Lasting(LongEffectTicks);
                 }
 
                 return true;
@@ -315,10 +327,10 @@ public sealed partial class SimWorld
 
                 return true;
             case ProjectKind.KiHap:
-                Mark(_vulnerableUntil, at, enemyOf: player, EffectTicks, KiHapRadius);
+                Mark(_vulnerableUntil, at, enemyOf: player, Lasting(EffectTicks), Reach(KiHapRadius));
                 return true;
             case ProjectKind.Fireworks:
-                foreach (int other in Mark(_confusedUntil, at, enemyOf: player, ShortEffectTicks * 2, FireworksRadius))
+                foreach (int other in Mark(_confusedUntil, at, enemyOf: player, Lasting(ShortEffectTicks * 2), Reach(FireworksRadius)))
                 {
                     _target[other] = -1;
                 }
@@ -337,14 +349,14 @@ public sealed partial class SimWorld
                 {
                     if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
                     {
-                        _rageUntil[other] = Tick + LongEffectTicks;
+                        _rageUntil[other] = Tick + Lasting(LongEffectTicks);
                     }
                 }
 
                 return true;
             case ProjectKind.Typhoon:
             case ProjectKind.ChannelStorm:
-                _storms.Add(new Storm(player, at, Tick + EffectTicks, kind == ProjectKind.ChannelStorm));
+                _storms.Add(new Storm(player, at, Tick + Lasting(EffectTicks), kind == ProjectKind.ChannelStorm, Reach: Reach(StormRadius)));
                 return true;
             case ProjectKind.Prospecting:
             {
@@ -366,10 +378,10 @@ public sealed partial class SimWorld
                 _fogTick = -1;
                 return true;
             case ProjectKind.UnitEspionage:
-                _unitSpyUntil[player] = Tick + ReconTicks;
+                _unitSpyUntil[player] = Tick + Lasting(ReconTicks);
                 return true;
             case ProjectKind.BuildingEspionage:
-                _buildingSpyUntil[player] = Tick + ReconTicks;
+                _buildingSpyUntil[player] = Tick + Lasting(ReconTicks);
                 return true;
             case ProjectKind.Resupply:
                 for (int unit = 0; unit < _alive.Count; unit++)
@@ -393,7 +405,7 @@ public sealed partial class SimWorld
                 {
                     if (_owner[other] == player && !_buildingTypes.ContainsKey(_typeId[other]))
                     {
-                        _heroUntil[other] = Tick + HeroismTicks;
+                        _heroUntil[other] = Tick + Lasting(HeroismTicks);
                         any = true;
                     }
                 }
@@ -404,7 +416,7 @@ public sealed partial class SimWorld
             case ProjectKind.NewForest:
                 return PlantForest(at);
             case ProjectKind.Buddhism:
-                _buddhismUntil[player] = Tick + EffectTicks;
+                _buddhismUntil[player] = Tick + Lasting(EffectTicks);
                 return true;
             default:
                 return false;
@@ -792,7 +804,7 @@ public sealed partial class SimWorld
         {
             if (storm.Rain)
             {
-                foreach (int unit in UnitsNear(storm.Centre, MonsoonRadius))
+                foreach (int unit in UnitsNear(storm.Centre, storm.Radius))
                 {
                     if (_owner[unit] != storm.Owner && _owner[unit] != NeutralPlayer && IsAircraft(unit) && !_landedAt.ContainsKey(unit))
                     {
@@ -803,7 +815,7 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            foreach (int unit in UnitsNear(storm.Centre, StormRadius))
+            foreach (int unit in UnitsNear(storm.Centre, storm.Radius))
             {
                 bool onWater = !Grid.IsWalkable(_x[unit].FloorToInt(), _y[unit].FloorToInt()) && _speedPerTick[unit] > Fix64.Zero;
                 if (_owner[unit] != storm.Owner && _owner[unit] != NeutralPlayer && !_buildingTypes.ContainsKey(_typeId[unit]) && onWater == storm.Naval)
