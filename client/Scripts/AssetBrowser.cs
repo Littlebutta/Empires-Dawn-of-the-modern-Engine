@@ -2204,6 +2204,12 @@ public partial class AssetBrowser : Control
                         // A button of the in-game window on show, by its control's name.
                         _gameMenu?.PressForCheck(keys["Press:".Length..]);
                     }
+                    else if (keys == "LobbyChat")
+                    {
+                        // What the network lobby's chat box and typing line hold.
+                        GD.Print($"Lobby chat check: frame {i}, {_netLobby?.ChatStateForCheck() ?? "no network lobby"}");
+                        continue;
+                    }
                     else
                     {
                         PressKeysForCheck(keys);

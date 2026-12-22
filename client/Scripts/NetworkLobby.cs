@@ -12,8 +12,9 @@ namespace OpenEDMW.Client;
 /// <see cref="MultiplayerSession"/>: the host opens, closes and fills seats with computer
 /// players and picks the map; everyone picks their own nation and colour; other people's
 /// choices show as the form's read-only labels, as in the original. The help box shows what the
-/// connection is doing and the chat. The host's game type may be a saved game, as in the
-/// original: the seats are then the saved game's, the saved game's name is on the map button
+/// connection is doing; the chat has the form's own box and a line to type in, as in the
+/// original (Enter sends the line to everyone in the lobby). The host's game type may be a
+/// saved game, as in the original: the seats are then the saved game's, the saved game's name is on the map button
 /// and what it holds is in the box where the map's picture was ("M-SS Scenario Info ML Text").
 /// </summary>
 public sealed class NetworkLobby : IMenuFormHost
@@ -26,6 +27,12 @@ public sealed class NetworkLobby : IMenuFormHost
 
     /// <summary>The box over the map's picture that tells what a chosen saved game holds.</summary>
     public const string SavedGameInfoBox = "M-SS Scenario Info ML Text";
+
+    /// <summary>The box that lists the chat lines.</summary>
+    public const string ChatBox = "M-SS Chat Previous Messages";
+
+    /// <summary>The line to type a chat message in (tip 8657: "Type a message in this box and press Enter...").</summary>
+    public const string ChatEntry = "M-SS Chat Text Edit Box";
 
     /// <summary>The "Saved Game" game type (string 31260), the host's third choice after Normal and Globe.</summary>
     private const int SavedGameTypeIndex = 2;
@@ -43,7 +50,11 @@ public sealed class NetworkLobby : IMenuFormHost
         "M-SS Game Variant Title", SkirmishLobby.VariantButton, SkirmishLobby.VariantPicture,
     };
 
-    private const int ChatLines = 4;
+    /// <summary>The chat lines the box keeps.</summary>
+    private const int ChatLines = 100;
+
+    /// <summary>The longest line that can be typed.</summary>
+    private const int ChatLength = 200;
 
     /// <summary>Most teams; one more is the random team ("?"), as in the single player lobby.</summary>
     private const int TeamCount = 10;
@@ -54,13 +65,17 @@ public sealed class NetworkLobby : IMenuFormHost
     {
         "M-SS Player Label", "M-SS Civilization Label", "M-SS Colors Label", "M-SS Map Type Title",
         "M-SS Map Size Title", "M-SS Map Size Combo", SkirmishLobby.MapTypeButton, SkirmishLobby.MapTypePicture,
-        HelpBox, "M-SS Cancel Button",
+        HelpBox, "M-SS Cancel Button", ChatBox, ChatEntry,
     };
 
     private readonly SkirmishLobby _layout;
     private readonly MultiplayerSession _session;
     private readonly bool _steam;
-    private readonly List<string> _chat = new();
+    private readonly List<ChatLine> _chat = new();
+    private LobbyChatBox? _chatBox;
+    private LineEdit? _entry;
+    private string _typed = string.Empty;
+    private bool _refocus;
 
     /// <summary>Shows a session's lobby; <paramref name="steam"/> adds the invite button for the host.</summary>
     public NetworkLobby(MultiplayerSession session, bool steam, Func<int, string?>? strings)
@@ -75,15 +90,26 @@ public sealed class NetworkLobby : IMenuFormHost
 
         session.ChatReceived += line =>
         {
-            _chat.Add(line.Speaker.Length > 0 ? $"{line.Speaker}: {line.Text}" : line.Text);
+            if (session.Match is not null)
+            {
+                // In a match the lines belong to the match's own chat.
+                return;
+            }
+
+            _chat.Add(line);
             if (_chat.Count > ChatLines)
             {
                 _chat.RemoveAt(0);
             }
+
+            if (_chatBox is not null && GodotObject.IsInstanceValid(_chatBox))
+            {
+                _chatBox.Add(line);
+            }
         };
     }
 
-    /// <summary>What the connection is doing, shown above the chat.</summary>
+    /// <summary>What the connection is doing, shown in the help box.</summary>
     public string Status { get; set; } = string.Empty;
 
     /// <summary>Raised on the host when it chose "Saved Game" as the game type: the saved games should be listed.</summary>
@@ -92,8 +118,24 @@ public sealed class NetworkLobby : IMenuFormHost
     /// <summary>True while the host has a saved game to continue rather than a new map.</summary>
     public bool SavedGame => _session.Setup.IsSavedGame;
 
-    /// <summary>What the help box at the foot of the screen shows: the connection's state and the latest chat.</summary>
-    public string HelpText => Status + (_chat.Count > 0 ? "\n" + string.Join("\n", _chat) : string.Empty);
+    /// <summary>What the help box at the foot of the screen shows: the connection's state.</summary>
+    public string HelpText => Status;
+
+    /// <summary>
+    /// Called before the form is built again (a seat or an option changed): when the chat line
+    /// has the keyboard, the new one takes it over with the words typed so far.
+    /// </summary>
+    public void NoteTyping() => _refocus = _entry is not null && GodotObject.IsInstanceValid(_entry) && _entry.HasFocus();
+
+    /// <summary>For automated checks: the lines in the chat box and what the typing line holds.</summary>
+    public string ChatStateForCheck()
+    {
+        bool box = _chatBox is not null && GodotObject.IsInstanceValid(_chatBox) && _chatBox.IsInsideTree();
+        bool line = _entry is not null && GodotObject.IsInstanceValid(_entry) && _entry.IsInsideTree();
+        string last = _chat.Count > 0 ? $"{_chat[^1].Speaker}: {_chat[^1].Text}" : "none";
+        return $"{_chat.Count} lines (last '{last}'), box {(box ? $"shows {_chatBox!.GetParagraphCount()} lines" : "missing")}, "
+            + (line ? $"typing line '{_entry!.Text}' {(_entry.HasFocus() && _entry.IsEditing() ? "takes the keys" : "does not take the keys")}" : "typing line missing");
+    }
 
     /// <summary>The session behind the screen.</summary>
     public MultiplayerSession Session => _session;
@@ -227,41 +269,36 @@ public sealed class NetworkLobby : IMenuFormHost
     /// <inheritdoc/>
     public IReadOnlyList<UiControl> Arrange(IReadOnlyList<UiControl> controls)
     {
-        IReadOnlyList<UiControl> arranged = FitSavedGameInfo(_layout.Arrange(controls));
-        if (!IsHost || !_steam)
+        var arranged = new List<UiControl>(FitSavedGameInfo(_layout.Arrange(controls)));
+        UiControl? addBot = arranged.Find(control => control.Name == SkirmishLobby.AddBotButton);
+        bool buttonRow = IsHost && (!SavedGame || _steam);
+        if (addBot is null || !buttonRow)
         {
             return arranged;
         }
 
-        // The invite button is a copy of Cancel, one button's width to the left of the leftmost
-        // of Cancel and Start, so it wears the form's own button art.
-        UiControl? cancel = null;
-        float left = float.MaxValue;
-        foreach (UiControl control in arranged)
+        // The host's own buttons (Add Bot, Remove Bot, Invite Friends) sit in a row above the
+        // chat; the chat box starts just below them.
+        float below = addBot.Rect.Bottom + 0.008f;
+        int box = arranged.FindIndex(control => control.Name == ChatBox);
+        if (box >= 0 && arranged[box].Rect.Top < below)
         {
-            if (control.Name == "M-SS Cancel Button")
-            {
-                cancel = control;
-            }
-
-            if (control.Name is "M-SS Cancel Button" or "M-SS Start Game Button")
-            {
-                left = Math.Min(left, control.Rect.Left);
-            }
+            UiRect rect = arranged[box].Rect;
+            arranged[box] = arranged[box] with { Rect = new UiRect(rect.Left, below, rect.Right, rect.Bottom) };
         }
 
-        if (cancel is null)
+        if (_steam)
         {
-            return arranged;
+            // Invite Friends wears the same button art as Add Bot, to its left in the row, from
+            // where the original has its online lobby's tab ("M-SS GS Lobby Tab Button", which
+            // this lobby does not show) to the gap before Add Bot.
+            float width = addBot.Rect.Right - addBot.Rect.Left;
+            float right = addBot.Rect.Left - (width * 0.06f);
+            float left = arranged.Find(control => control.Name == "M-SS GS Lobby Tab Button")?.Rect.Left ?? right - (width * 1.3f);
+            arranged.Add(addBot with { Name = InviteButton, Id = addBot.Id + 2, Rect = new UiRect(left, addBot.Rect.Top, right, addBot.Rect.Bottom) });
         }
 
-        float width = cancel.Rect.Right - cancel.Rect.Left;
-        float gap = width * 0.1f;
-        var list = new List<UiControl>(arranged)
-        {
-            cancel with { Name = InviteButton, Rect = new UiRect(left - gap - width, cancel.Rect.Top, left - gap, cancel.Rect.Bottom) },
-        };
-        return list;
+        return arranged;
     }
 
     /// <summary>
@@ -376,6 +413,14 @@ public sealed class NetworkLobby : IMenuFormHost
     /// <inheritdoc/>
     public Control? Custom(UiControl control, Font font)
     {
+        switch (control.Name)
+        {
+            case ChatBox:
+                return MakeChatBox(control, font);
+            case ChatEntry:
+                return MakeChatEntry(font);
+        }
+
         if (control.Name != SavedGameInfoBox || !SavedGame)
         {
             return null;
@@ -400,6 +445,70 @@ public sealed class NetworkLobby : IMenuFormHost
         fill.SetContentMarginAll(6f);
         info.AddThemeStyleboxOverride("normal", fill);
         return info;
+    }
+
+    /// <summary>The chat lines so far, on the dark fill the form's other text boxes have.</summary>
+    private LobbyChatBox MakeChatBox(UiControl control, Font font)
+    {
+        var box = new LobbyChatBox(new Color(control.TextColor.Red / 255f, control.TextColor.Green / 255f, control.TextColor.Blue / 255f));
+        box.AddThemeFontOverride("normal_font", font);
+        var fill = new StyleBoxFlat { BgColor = new Color(0.12f, 0.10f, 0.07f, 0.78f), BorderColor = new Color(0.78f, 0.62f, 0.22f) };
+        fill.SetBorderWidthAll(2);
+        fill.SetContentMarginAll(6f);
+        box.AddThemeStyleboxOverride("normal", fill);
+        foreach (ChatLine line in _chat)
+        {
+            box.Add(line);
+        }
+
+        _chatBox = box;
+        return box;
+    }
+
+    /// <summary>
+    /// The line to type in: Enter sends it to everyone in the lobby (EEUIELEChat), an empty line
+    /// is not sent. What was typed, and the keyboard, carry over when the form is built again.
+    /// </summary>
+    private LineEdit MakeChatEntry(Font font)
+    {
+        // Enter sends and the line stays ready for the next one, as in the original.
+        var entry = new LineEdit { Text = _typed, MaxLength = ChatLength, CaretBlink = true, KeepEditingOnTextSubmit = true };
+        entry.AddThemeFontOverride("font", font);
+        var style = new StyleBoxFlat { BgColor = new Color(0f, 0f, 0f, 0.6f), BorderColor = new Color(0.78f, 0.62f, 0.22f), ContentMarginLeft = 8, ContentMarginRight = 8 };
+        style.SetBorderWidthAll(1);
+        entry.AddThemeStyleboxOverride("normal", style);
+        entry.AddThemeStyleboxOverride("focus", style);
+        entry.AddThemeColorOverride("font_color", Colors.White);
+        entry.TextChanged += text => _typed = text;
+        entry.TextSubmitted += text =>
+        {
+            Send(text);
+            entry.Clear();
+        };
+        entry.GuiInput += inputEvent =>
+        {
+            if (inputEvent is InputEventKey { Pressed: true, Keycode: Key.Escape })
+            {
+                // Escape lets go of the keyboard; the words stay.
+                entry.AcceptEvent();
+                entry.ReleaseFocus();
+            }
+        };
+        if (_refocus)
+        {
+            _refocus = false;
+            entry.CaretColumn = _typed.Length;
+            entry.CallDeferred(LineEdit.MethodName.Edit);
+        }
+
+        _entry = entry;
+        return entry;
+    }
+
+    private void Send(string text)
+    {
+        _typed = string.Empty;
+        _session.Say(text.Trim());
     }
 
     /// <summary>

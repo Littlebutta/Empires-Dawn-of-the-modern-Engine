@@ -198,6 +198,7 @@ public partial class AssetBrowser
 
         _lobby ??= new SkirmishLobby { Strings = id => _originalMenu?.TextOfString(id) };
         _originalMenu.RestingNote = _netLobby?.HelpText ?? string.Empty;
+        _netLobby?.NoteTyping();
         if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _netLobby is not null ? _netLobby : _lobby))
         {
             ShowSetup(true);

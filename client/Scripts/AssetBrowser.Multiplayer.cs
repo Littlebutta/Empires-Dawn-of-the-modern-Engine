@@ -227,8 +227,11 @@ public partial class AssetBrowser
         _netOverSteam = steam;
         _netLobby = new NetworkLobby(session, steam, id => _originalMenu?.TextOfString(id)) { Status = status };
         session.SetupChanged += () => _netLobbyDirty = true;
-        session.ChatReceived += _ => _netLobbyDirty = true;
         session.ChatReceived += OnNetworkChat;
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--lobby-chat-log"))
+        {
+            session.ChatReceived += line => GD.Print($"Lobby chat line: '{line.Speaker}' said '{line.Text}'{(session.Match is null ? string.Empty : " (in the match)")}");
+        }
         session.MatchStarted += StartNetworkMatch;
         session.SaveRequested += OnHostSavedGame;
         _netLobby.SavedGameWanted += () => Callable.From(ShowNetSavePicker).CallDeferred();
