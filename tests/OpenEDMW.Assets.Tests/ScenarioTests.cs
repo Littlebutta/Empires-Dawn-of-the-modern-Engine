@@ -63,6 +63,28 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void Scenario_reads_the_version_from_its_header()
+    {
+        // Some campaign chapters were saved as version 2.21: their blocks carry 2, 21.
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(0);
+        WriteText(writer, "Richard_Ch4A.scn");
+        WriteText(writer, "No game description provided.");
+        writer.Write(2);
+        writer.Write(21);
+        WriteText(writer, "England England unused");
+        WriteChunk(writer, 1, new byte[] { 1, 2, 3 }, minorVersion: 21);
+        WriteChunk(writer, 3, new byte[12], minorVersion: 21);
+
+        ScenarioFile scenario = ScenarioFile.Read(stream.ToArray());
+
+        Assert.Equal(2, scenario.MajorVersion);
+        Assert.Equal(21, scenario.MinorVersion);
+        Assert.Equal(new[] { 1, 3 }, scenario.Chunks.Select(chunk => chunk.Type));
+    }
+
+    [Fact]
     public void Scenario_without_blocks_is_rejected()
     {
         Assert.Throws<InvalidDataException>(() => ScenarioFile.Read(new byte[200]));
@@ -590,10 +612,18 @@ public class ScenarioTests
         writer.Write(angle);
     }
 
-    private static void WriteChunk(BinaryWriter writer, int type, byte[] payload)
+    private static void WriteText(BinaryWriter writer, string text)
+    {
+        // Texts in scenario headers: a length that counts two closing zero bytes, then the bytes.
+        writer.Write(text.Length + 2);
+        writer.Write(Encoding.Latin1.GetBytes(text));
+        writer.Write((short)0);
+    }
+
+    private static void WriteChunk(BinaryWriter writer, int type, byte[] payload, int minorVersion = 22)
     {
         writer.Write(2);
-        writer.Write(22);
+        writer.Write(minorVersion);
         writer.Write(type);
         writer.Write(payload.Length);
         writer.Write(payload);
