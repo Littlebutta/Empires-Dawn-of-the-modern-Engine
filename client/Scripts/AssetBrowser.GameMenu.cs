@@ -352,6 +352,7 @@ public partial class AssetBrowser
         _calamityRows = null;
         _techByKey = null;
         _techById = null;
+        _powerEntries = null;
         _gameButtons = null;
         if (_hud is not null)
         {
@@ -385,6 +386,7 @@ public partial class AssetBrowser
         _terrainView.AbilityLookup = FindAbilities;
         _terrainView.CalamityLookup = FindCalamity;
         _terrainView.AnnouncedPowerLookup = FindAnnouncedPower;
+        _terrainView.PowerEntryLookup = FindPowerEntry;
         _terrainView.AftermathLookup = FindAftermath;
         _terrainView.LeftoverLookup = FindLeftover;
         _terrainView.EpochChanged -= OnEpochChanged;

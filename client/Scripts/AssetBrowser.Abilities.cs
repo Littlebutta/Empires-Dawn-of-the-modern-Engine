@@ -5,6 +5,7 @@ using Godot;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Ui;
 using OpenEDMW.Assets.Vfs;
+using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
 
@@ -17,6 +18,7 @@ public partial class AssetBrowser
     private IReadOnlyList<AbilityInfo>? _abilityInfos;
     private IReadOnlyDictionary<int, Calamity>? _calamityRows;
     private Dictionary<int, TechEntry>? _techById;
+    private Dictionary<string, int>? _powerEntries;
 
     /// <summary>
     /// What an object leaves where it comes down, from the object the table names at +820: a
@@ -94,6 +96,41 @@ public partial class AssetBrowser
             ? row.DurationMilliseconds
             : 0;
         return (name, countdown);
+    }
+
+    /// <summary>
+    /// The technology entry behind a nation power used from a button, for the player's nation,
+    /// by the name the game's table gives it, so that its notice follows the table like any other
+    /// power's: Korea's Martial Arts and Zen Master and England's Bombardment are not announced
+    /// there, the Monsoon, the Secret Service (the United Kingdom's Secret Agents) and the
+    /// Militia are. -1 when the table has none (Colonialism).
+    /// </summary>
+    private int FindPowerEntry(PowerKind power, Nation? nation)
+    {
+        bool modern = nation is not null && Nation.Modern.Contains(nation);
+        string? name = power switch
+        {
+            PowerKind.MartialArts => "Cal-Banzai Calamity (KOR)",
+            PowerKind.ZenMaster => "Cal-Fanaticism Calamity",
+            PowerKind.Monsoon => "CivPow-Meteorology",
+            PowerKind.SecretService => modern ? "CivPow-Field Report (Infiltration) - UK" : "CivPow-Field Report (Infiltration) - ENG",
+            PowerKind.Bombardment => "ACTION - Indirect fire (unpack)",
+            PowerKind.Militia => modern ? "CivPow-Militia (Bundeswere) - French" : "CivPow-Militia (Bundeswere) - Franks",
+            _ => null,
+        };
+        if (name is null)
+        {
+            return -1;
+        }
+
+        _powerEntries ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (!_powerEntries.TryGetValue(name, out int id))
+        {
+            id = TechEntries().FirstOrDefault(entry => entry.Name.Trim().Equals(name, StringComparison.OrdinalIgnoreCase))?.Id ?? -1;
+            _powerEntries[name] = id;
+        }
+
+        return id;
     }
 
     /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>

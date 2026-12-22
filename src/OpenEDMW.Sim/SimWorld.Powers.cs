@@ -174,6 +174,14 @@ public sealed partial class SimWorld
     /// <summary>Whether an ability rests after use (the others are limited by their price or are switched on and off).</summary>
     public static bool PowerRests(PowerKind power) => power is PowerKind.MartialArts or PowerKind.ZenMaster or PowerKind.Monsoon or PowerKind.SecretService;
 
+    /// <summary>A nation power used from a button that did something, for the notice every player gets.</summary>
+    public readonly record struct PowerUse(int Player, PowerKind Kind, int Tick);
+
+    private readonly List<PowerUse> _powerUses = new();
+
+    /// <summary>Every nation power used from a button so far that did something, oldest first.</summary>
+    public IReadOnlyList<PowerUse> PowerUses => _powerUses;
+
     private void UsePower(PlayerCommand command)
     {
         int player = command.PlayerId;
@@ -191,7 +199,8 @@ public sealed partial class SimWorld
 
         // Each caster pays from its own Power; one with none shares the player's rest (rested).
         bool rested = false;
-        if (UseMorePowers(command, power, ref rested))
+        bool used = false;
+        if (UseMorePowers(command, power, ref rested, ref used))
         {
         }
         else
@@ -206,6 +215,7 @@ public sealed partial class SimWorld
                     {
                         _drillUntil[unit] = Tick + DrillTicks;
                         _tiredUntil[unit] = Tick + DrillTicks + TiredTicks;
+                        used = true;
                     }
                 }
 
@@ -227,6 +237,7 @@ public sealed partial class SimWorld
                             _toughUntil[other] = Tick + ZenTicks;
                         }
 
+                        used = true;
                         break;
                     }
                 }
@@ -246,6 +257,7 @@ public sealed partial class SimWorld
                             ? command.Target
                             : new FixVector2(from.X + (gap.X * MonsoonCastRange / length), from.Y + (gap.Y * MonsoonCastRange / length));
                         _storms.Add(new Storm(player, at, Tick + MonsoonTicks, Naval: false, Rain: true));
+                        used = true;
                         break;
                     }
                 }
@@ -257,6 +269,11 @@ public sealed partial class SimWorld
         if (rested && PowerRests(power))
         {
             _powerReadyAt[(player, (int)power)] = Tick + PowerRestTicks;
+        }
+
+        if (used)
+        {
+            _powerUses.Add(new PowerUse(player, power, Tick));
         }
     }
 

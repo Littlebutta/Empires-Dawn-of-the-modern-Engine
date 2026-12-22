@@ -16,7 +16,8 @@ namespace OpenEDMW.Client;
 /// flag bit 7 (the table's +266); a countdown is added when the ability row's +208 is set and
 /// runs for its duration; a notice lasts 10000 ms; both lists count down with the match's time
 /// (0x5d6030) and the oldest is listed first (0x766bd8). A new NightFall ends the countdown of
-/// the one before it (0x4db069).
+/// the one before it (0x4db069). Nation powers used from a button are told by the entry the
+/// game's table has for them.
 /// </summary>
 public partial class TerrainView
 {
@@ -30,12 +31,16 @@ public partial class TerrainView
     private readonly List<PowerCountdown> _powerCountdowns = new();
     private int _noticedProjects;
     private int _noticedAbilities;
+    private int _noticedPowers;
 
     /// <summary>
     /// A power every player is told of when it is employed, by its technology entry: the name
     /// people see and how many milliseconds its countdown runs (0 for none); null for others.
     /// </summary>
     public Func<int, (string Name, int CountdownMilliseconds)?>? AnnouncedPowerLookup { get; set; }
+
+    /// <summary>The technology entry of a nation power used from a button, for a player of the given nation; -1 for none.</summary>
+    public Func<PowerKind, Nation?, int>? PowerEntryLookup { get; set; }
 
     /// <summary>The notices showing now, oldest first, for automated checks.</summary>
     public IEnumerable<string> PowerNoticeLines
@@ -65,6 +70,7 @@ public partial class TerrainView
         _powerCountdowns.Clear();
         _noticedProjects = 0;
         _noticedAbilities = 0;
+        _noticedPowers = 0;
     }
 
     /// <summary>Each frame: notices for the powers employed since the last, and what is still to show.</summary>
@@ -89,6 +95,14 @@ public partial class TerrainView
         {
             SimWorld.AbilityUse use = abilities[_noticedAbilities];
             Announce(use.Player, use.AbilityId, use.Tick, nightFall: false);
+        }
+
+        IReadOnlyList<SimWorld.PowerUse> powers = _world.PowerUses;
+        for (; _noticedPowers < powers.Count; _noticedPowers++)
+        {
+            SimWorld.PowerUse use = powers[_noticedPowers];
+            Nation? nation = PlayerNations is not null && PlayerNations.TryGetValue(use.Player, out Nation? found) ? found : null;
+            Announce(use.Player, PowerEntryLookup?.Invoke(use.Kind, nation) ?? -1, use.Tick, nightFall: false);
         }
 
         int now = _world.Tick;

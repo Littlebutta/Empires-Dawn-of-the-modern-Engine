@@ -147,9 +147,15 @@ public class PowerTests
         Assert.False(world.IsRainedOn(own));
         Assert.False(world.IsRainedOn(far));
         Assert.True(world.GetPowerRest(1, PowerKind.Monsoon) > 0);
+        Assert.Equal(new SimWorld.PowerUse(1, PowerKind.Monsoon, 0), Assert.Single(world.PowerUses));
         Run(world, 31 * SimWorld.TicksPerSecond);
         Assert.Empty(world.Storms);
         Assert.False(world.IsRainedOn(enemy));
+
+        // Called again while resting, nothing happens and nobody is told.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UsePower, new[] { citizen }, NavGrid.CellCenter(12, 10), (int)PowerKind.Monsoon));
+        world.Step();
+        Assert.Single(world.PowerUses);
     }
 
     [Fact]
