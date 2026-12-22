@@ -56,4 +56,13 @@ public enum MessageType : byte
 
     /// <summary>New host to everyone: everybody who came back is in; the match goes on.</summary>
     HostMoved = 17,
+
+    /// <summary>Joiner to host: this computer's person pauses the match, or unpauses it.</summary>
+    PauseRequest = 18,
+
+    /// <summary>Host to a joiner: its person has used up their pauses ("You can't pause the game, you are over the pause limit").</summary>
+    PauseRefused = 19,
+
+    /// <summary>Host to everyone: the match goes on after a pause.</summary>
+    Resume = 20,
 }

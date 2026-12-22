@@ -41,6 +41,8 @@ public partial class TerrainView
             Lockstep.HostLost -= OnHostLost;
             Lockstep.HostChanging -= OnHostChanging;
             Lockstep.HostChanged -= OnHostChanged;
+            Lockstep.PauseChanged -= OnNetworkPause;
+            Lockstep.PauseRefused -= OnPauseRefused;
             Lockstep.OrderApplied -= RecordNetworkOrder;
         }
 
@@ -55,6 +57,8 @@ public partial class TerrainView
             lockstep.HostLost += OnHostLost;
             lockstep.HostChanging += OnHostChanging;
             lockstep.HostChanged += OnHostChanged;
+            lockstep.PauseChanged += OnNetworkPause;
+            lockstep.PauseRefused += OnPauseRefused;
             lockstep.OrderApplied += RecordNetworkOrder;
         }
     }
@@ -224,6 +228,11 @@ public partial class TerrainView
         {
             text = _hostChangeNote;
         }
+        else if (Lockstep.PausedBy > 0)
+        {
+            // "GAME PAUSED" is on the match's own line; this says whose pause it is.
+            text = Lockstep.PausedBy == _humanPlayer ? "You paused the game." : $"{NameOfPlayer(Lockstep.PausedBy)} paused the game.";
+        }
         else if (CatchingUp)
         {
             text = local;
@@ -354,6 +363,41 @@ public partial class TerrainView
             : GameText(30611, "Attempting to connect to the new host '%s'...").Replace("%s", newHost, StringComparison.Ordinal);
         _hostChangeNote = gone + "\n" + next;
         GD.Print($"Network match: the host {oldHost} left; {newHost} takes over{(here ? " (this computer)" : string.Empty)}; frame {Engine.GetProcessFrames()}.");
+    }
+
+    /// <summary>
+    /// The original's Pause button in a network match: anyone may unpause; each person may pause
+    /// four times (<see cref="LockstepSession.PausesPerPlayer"/>); people out of the match may not.
+    /// False, with the original's note, when this computer's person may not pause.
+    /// </summary>
+    public bool PauseNetworkMatch()
+    {
+        if (Lockstep is null || _world is null)
+        {
+            return false;
+        }
+
+        if (!Lockstep.Pausing && (_humanPlayer <= SimWorld.NeutralPlayer || _world.IsDefeated(_humanPlayer)))
+        {
+            OnPauseRefused();
+            return false;
+        }
+
+        Lockstep.RequestPause();
+        return true;
+    }
+
+    private void OnNetworkPause(int player, bool paused)
+    {
+        GD.Print($"Network match: {(paused ? "paused" : "unpaused")} by player {player} at tick {_world?.Tick ?? 0}.");
+    }
+
+    private void OnPauseRefused()
+    {
+        // "You can't pause the game, you are over the pause limit" (string 10071)
+        _netNote = GameText(10071, "You can't pause the game, you are over the pause limit");
+        _netNoteSeconds = 6;
+        GD.Print("Network match: pause refused.");
     }
 
     private void OnHostChanged(string newHost)

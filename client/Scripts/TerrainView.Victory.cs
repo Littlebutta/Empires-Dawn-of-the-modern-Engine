@@ -114,8 +114,10 @@ public partial class TerrainView
         bool pictureTime = _endShownAt > 0 && Time.GetTicksMsec() - _endShownAt < EndPictureMilliseconds && _endText.Length > 0 && overlay.HasPicture;
         overlay.ShowPicture(pictureTime);
 
-        // "GAME PAUSED" (string 30614) takes the line while the player here has paused the match.
-        overlay.Line = PausedByPlayer ? GameText(30614, "GAME PAUSED") : _endShownAt > 0 && !pictureTime ? _endText : string.Empty;
+        // "GAME PAUSED" (string 30614) takes the line while the match is paused: by the player
+        // here, or in a network match by anyone.
+        bool paused = PausedByPlayer || (Lockstep?.PausedBy ?? 0) > 0;
+        overlay.Line = paused ? GameText(30614, "GAME PAUSED") : _endShownAt > 0 && !pictureTime ? _endText : string.Empty;
 
         // "Seconds left until %s wins a Wonder victory: %d" (string 31282): a row for each player
         // holding a wonder, the nearest first, in the player's colour (the form's ten

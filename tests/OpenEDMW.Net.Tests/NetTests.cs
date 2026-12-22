@@ -635,6 +635,60 @@ public class LockstepTests
     }
 
     [Fact]
+    public void Anyone_pauses_a_network_match_four_times_and_anyone_unpauses_it()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
+        LockstepSession host = sessions[0].Match!;
+        LockstepSession joiner = sessions[1].Match!;
+        int refused = 0;
+        joiner.PauseRefused += () => refused++;
+        Play(hub, sessions, worlds, 60);
+
+        // The joiner pauses: both computers stop before the same turn and stay there.
+        joiner.RequestPause();
+        Play(hub, sessions, worlds, 60);
+        Assert.Equal(2, host.PausedBy);
+        Assert.Equal(2, joiner.PausedBy);
+        int stopped = worlds[0].Tick;
+        Assert.Equal(stopped, worlds[1].Tick);
+        Play(hub, sessions, worlds, 60);
+        Assert.Equal(stopped, worlds[0].Tick);
+        Assert.Equal(stopped, worlds[1].Tick);
+
+        // Anyone may unpause: the host does.
+        host.RequestPause();
+        Play(hub, sessions, worlds, 60);
+        Assert.Equal(0, host.PausedBy);
+        Assert.Equal(0, joiner.PausedBy);
+        Assert.True(worlds[1].Tick > stopped + 20);
+
+        // Three more pauses for the joiner; the fifth is refused, as in the original.
+        for (int pause = 2; pause <= LockstepSession.PausesPerPlayer; pause++)
+        {
+            joiner.RequestPause();
+            Play(hub, sessions, worlds, 40);
+            Assert.Equal(2, joiner.PausedBy);
+            joiner.RequestPause();
+            Play(hub, sessions, worlds, 40);
+            Assert.Equal(0, joiner.PausedBy);
+        }
+
+        joiner.RequestPause();
+        Play(hub, sessions, worlds, 40);
+        Assert.Equal(1, refused);
+        Assert.False(joiner.Pausing);
+        Assert.False(host.Pausing);
+
+        // The host still has its own.
+        host.RequestPause();
+        Play(hub, sessions, worlds, 40);
+        Assert.Equal(1, joiner.PausedBy);
+        Assert.Equal(worlds[0].Tick, worlds[1].Tick);
+        Assert.Equal(worlds[0].ComputeChecksum(), worlds[1].ComputeChecksum());
+    }
+
+    [Fact]
     public void Direct_connections_find_the_new_host_on_the_old_hosts_port()
     {
         TcpTransport hostTransport = TcpTransport.Host(0);

@@ -97,6 +97,8 @@ public partial class AssetBrowser
     }
 
     private bool _leaveCheckDone;
+    private bool _pauseCheckDone;
+    private int _pausedFrames;
 
     /// <summary>Lets Steam and the session do their work; called every frame.</summary>
     private void PollNetwork()
@@ -135,6 +137,23 @@ public partial class AssetBrowser
             _leaveCheckDone = true;
             GD.Print($"Leave check: quitting the match at tick {_terrainView.MatchTick}.");
             LeaveForPostGame();
+        }
+
+        // Automated checks of the network pause: --net-pause-at=TICK presses Pause there, and
+        // --net-unpause-after=FRAMES presses it again once the match has stood paused that long.
+        if (_net?.Match is { } paused)
+        {
+            if (!_pauseCheckDone && int.TryParse(GetArgument("--net-pause-at="), out int pauseTick) && _terrainView.MatchTick >= pauseTick)
+            {
+                _pauseCheckDone = true;
+                GD.Print($"Pause check: pressing Pause at tick {_terrainView.MatchTick}: {_terrainView.PauseNetworkMatch()}.");
+            }
+
+            _pausedFrames = paused.PausedBy > 0 ? _pausedFrames + 1 : 0;
+            if (int.TryParse(GetArgument("--net-unpause-after="), out int unpauseAfter) && _pausedFrames == unpauseAfter)
+            {
+                GD.Print($"Pause check: pressing Unpause after {unpauseAfter} paused frames: {_terrainView.PauseNetworkMatch()}.");
+            }
         }
 
         StepNetworkSaveChecks();

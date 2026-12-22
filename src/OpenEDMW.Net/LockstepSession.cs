@@ -53,6 +53,9 @@ public sealed class LockstepSession
     /// <summary>How long a new host waits for the others to come back before it goes on without them.</summary>
     public const double RejoinSeconds = 20;
 
+    /// <summary>How many times each person may pause a network match: the original's limit of 4.</summary>
+    public const int PausesPerPlayer = 4;
+
     private readonly INetTransport _transport;
     private readonly Dictionary<ulong, HashSet<int>> _rights;
     private readonly Dictionary<ulong, string> _names = new();
@@ -86,6 +89,15 @@ public sealed class LockstepSession
     /// <summary>Players to drop out once the new host has everyone back: the old host's and anyone who never came back.</summary>
     private readonly List<int> _dropping = new();
     private readonly Stopwatch _changeClock = new();
+
+    /// <summary>Turns everyone stops before, and whose pause it is: sealed into the turn like its orders.</summary>
+    private readonly Dictionary<int, int> _pauseTurns = new();
+
+    /// <summary>Host: how many pauses each player has used.</summary>
+    private readonly Dictionary<int, int> _pausesUsed = new();
+
+    /// <summary>Host: the player whose pause goes into the next sealed turn; 0 for none.</summary>
+    private int _pauseNext;
     private ulong _oldHost;
     private ulong _newHost;
     private bool _rejoinSent;
@@ -190,6 +202,44 @@ public sealed class LockstepSession
 
     /// <summary>On a new host: sealed turns it had missed and got from the others when it took over.</summary>
     public int TurnsHandedOver { get; private set; }
+
+    /// <summary>The player whose pause holds the match now, on this computer; 0 while it runs.</summary>
+    public int PausedBy { get; private set; }
+
+    /// <summary>True while the match is paused or about to stop for a pause.</summary>
+    public bool Pausing => PausedBy != 0 || _pauseTurns.Count > 0 || _pauseNext != 0;
+
+    /// <summary>Raised when the match stopped for a pause (the player who paused, true) and when it goes on again (false).</summary>
+    public event Action<int, bool>? PauseChanged;
+
+    /// <summary>Raised on the computer whose person asked for a pause after using up their <see cref="PausesPerPlayer"/>.</summary>
+    public event Action? PauseRefused;
+
+    /// <summary>
+    /// The original's Pause button in a network match: this computer's person pauses the match
+    /// for everyone, or unpauses it if it is paused. Anyone may unpause; each person may pause
+    /// <see cref="PausesPerPlayer"/> times. Every computer stops before the same turn.
+    /// </summary>
+    public void RequestPause()
+    {
+        if (HostGone || LocalPlayer <= 0)
+        {
+            return;
+        }
+
+        if (IsHost)
+        {
+            DecidePause(LocalPlayer, _transport.LocalId);
+            return;
+        }
+
+        if (_transport.HostId != 0 && Change == HostChange.None)
+        {
+            _writer.Clear();
+            _writer.WriteByte((byte)MessageType.PauseRequest);
+            _transport.Send(_transport.HostId, _writer.Written);
+        }
+    }
 
     /// <summary>Who the game is waiting for when <see cref="TryStep"/> last said no; null when it is not waiting.</summary>
     public string? WaitingFor { get; private set; }
@@ -305,9 +355,23 @@ public sealed class LockstepSession
                 case MessageType.HostMoved when !IsHost && netEvent.Peer == _transport.HostId:
                     FinishFollowing();
                     return true;
+                case MessageType.PauseRequest when IsHost:
+                    if (_acked.ContainsKey(netEvent.Peer))
+                    {
+                        DecidePause(PlayerOfPeer(netEvent.Peer), netEvent.Peer);
+                    }
+
+                    return true;
+                case MessageType.PauseRefused when !IsHost && netEvent.Peer == _transport.HostId:
+                    PauseRefused?.Invoke();
+                    return true;
+                case MessageType.Resume when !IsHost && netEvent.Peer == _transport.HostId:
+                    ClearPauses();
+                    return true;
                 default:
                     return type is MessageType.Commands or MessageType.TurnAck or MessageType.TurnBundle or MessageType.Desync
-                        or MessageType.Addresses or MessageType.PeerGone or MessageType.Rejoin or MessageType.HostMoved;
+                        or MessageType.Addresses or MessageType.PeerGone or MessageType.Rejoin or MessageType.HostMoved
+                        or MessageType.PauseRequest or MessageType.PauseRefused or MessageType.Resume;
             }
         }
         catch (InvalidDataException)
@@ -341,6 +405,18 @@ public sealed class LockstepSession
 
     private bool StartTurn(SimWorld world, int turn)
     {
+        if (_pauseTurns.TryGetValue(turn, out int pauser))
+        {
+            // Paused: every computer stops here, before this turn's orders, until someone unpauses.
+            if (PausedBy != pauser)
+            {
+                PausedBy = pauser;
+                PauseChanged?.Invoke(pauser, true);
+            }
+
+            return false;
+        }
+
         // A new host seals nothing until everyone who comes back has handed over their turns.
         if (IsHost && Change == HostChange.None)
         {
@@ -428,13 +504,81 @@ public sealed class LockstepSession
         _pending.Clear();
         _bundles[turn] = commands;
         _highestBundle = Math.Max(_highestBundle, turn);
+        if (_pauseNext != 0)
+        {
+            _pauseTurns[turn] = _pauseNext;
+            _pauseNext = 0;
+        }
+
+        WriteTurn(turn, commands);
+        foreach (ulong peer in _acked.Keys)
+        {
+            _transport.Send(peer, _writer.Written);
+        }
+    }
+
+    /// <summary>A sealed turn as it travels: its number, its orders and whose pause stops the match before it (0 for none).</summary>
+    private void WriteTurn(int turn, List<PlayerCommand> commands)
+    {
         _writer.Clear();
         _writer.WriteByte((byte)MessageType.TurnBundle);
         _writer.WriteInt32(turn);
         CommandCodec.WriteList(_writer, commands);
-        foreach (ulong peer in _acked.Keys)
+        _writer.WriteVarInt(_pauseTurns.TryGetValue(turn, out int pauser) ? pauser : 0);
+    }
+
+    /// <summary>Host: a person pressed Pause; it pauses the match, or unpauses it when it is paused.</summary>
+    private void DecidePause(int player, ulong peer)
+    {
+        if (player <= 0)
         {
-            _transport.Send(peer, _writer.Written);
+            return;
+        }
+
+        if (Pausing)
+        {
+            // Anyone may unpause, as in the original.
+            _pauseNext = 0;
+            _writer.Clear();
+            _writer.WriteByte((byte)MessageType.Resume);
+            foreach (ulong other in _acked.Keys)
+            {
+                _transport.Send(other, _writer.Written);
+            }
+
+            ClearPauses();
+            return;
+        }
+
+        _pausesUsed.TryGetValue(player, out int used);
+        if (used >= PausesPerPlayer)
+        {
+            if (peer == _transport.LocalId)
+            {
+                PauseRefused?.Invoke();
+            }
+            else
+            {
+                _writer.Clear();
+                _writer.WriteByte((byte)MessageType.PauseRefused);
+                _transport.Send(peer, _writer.Written);
+            }
+
+            return;
+        }
+
+        _pausesUsed[player] = used + 1;
+        _pauseNext = player;
+    }
+
+    private void ClearPauses()
+    {
+        _pauseTurns.Clear();
+        if (PausedBy != 0)
+        {
+            int pauser = PausedBy;
+            PausedBy = 0;
+            PauseChanged?.Invoke(pauser, false);
         }
     }
 
@@ -459,10 +603,15 @@ public sealed class LockstepSession
     {
         int turn = reader.ReadInt32();
         List<PlayerCommand> commands = ReadTurn(turn, ref reader);
+        int pauser = reader.ReadVarInt();
         if (turn > _lastStarted)
         {
             _bundles[turn] = commands;
             _highestBundle = Math.Max(_highestBundle, turn);
+            if (pauser > 0)
+            {
+                _pauseTurns[turn] = pauser;
+            }
         }
     }
 
@@ -780,7 +929,14 @@ public sealed class LockstepSession
         {
             int turn = reader.ReadInt32();
             List<PlayerCommand> commands = ReadTurn(turn, ref reader);
+            int pauser = reader.ReadVarInt();
             highest = Math.Max(highest, turn);
+            if (pauser > 0 && turn > _lastStarted)
+            {
+                // A pause the old host sealed: it stays until someone unpauses.
+                _pauseTurns[turn] = pauser;
+            }
+
             if (turn > _lastStarted && !_bundles.ContainsKey(turn))
             {
                 // A turn the old host sent there but not here: the same for everyone.
@@ -812,10 +968,7 @@ public sealed class LockstepSession
             {
                 if (_bundles.TryGetValue(turn, out List<PlayerCommand>? commands) || _history.TryGetValue(turn, out commands))
                 {
-                    _writer.Clear();
-                    _writer.WriteByte((byte)MessageType.TurnBundle);
-                    _writer.WriteInt32(turn);
-                    CommandCodec.WriteList(_writer, commands);
+                    WriteTurn(turn, commands);
                     _transport.Send(peer, _writer.Written);
                 }
             }
@@ -861,6 +1014,7 @@ public sealed class LockstepSession
         {
             _writer.WriteInt32(turn);
             CommandCodec.WriteList(_writer, commands);
+            _writer.WriteVarInt(_pauseTurns.TryGetValue(turn, out int pauser) ? pauser : 0);
         }
 
         _transport.Send(_newHost, _writer.Written);

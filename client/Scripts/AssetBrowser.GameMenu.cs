@@ -126,7 +126,8 @@ public partial class AssetBrowser
             return;
         }
 
-        _gameMenuHost = new GameMenu(PausedHere, _lastSkirmish?.Type, _lastSkirmish?.Tiles ?? 0);
+        bool paused = _net?.Match is { } match ? match.Pausing : PausedHere;
+        _gameMenuHost = new GameMenu(paused, _lastSkirmish?.Type, _lastSkirmish?.Tiles ?? 0, _originalMenu?.TextOfString(30666) is { Length: > 0 } unpause ? unpause : "Unpause Game");
         if (!_gameMenu.ShowFormOverGame(GameMenu.FormName, _gameMenuHost))
         {
             return;
@@ -134,7 +135,7 @@ public partial class AssetBrowser
 
         _gameMenu.Visible = true;
 
-        // A network match goes on behind the menu; only the host's pause stops everyone.
+        // A network match goes on behind the menu; its Pause button stops everyone (see PauseNetworkMatch).
         _terrainView.Paused = _net?.Match is null || PausedHere;
     }
 
@@ -634,8 +635,17 @@ public partial class AssetBrowser
             case "IGO Play Saved Game Button":
                 ShowLoadScreenInGame();
                 break;
-            case "IGO Pause-unpause Button" when _net?.Match is not null && !_net.IsHost:
-                _gameMenu?.SetNote("Only the host can pause a network game.");
+            case "IGO Pause-unpause Button" when _net?.Match is not null:
+                // As in the original: anyone pauses (four times each) or unpauses, for everyone.
+                if (_terrainView.PauseNetworkMatch())
+                {
+                    CloseGameMenu();
+                }
+                else
+                {
+                    _gameMenu?.SetNote(_originalMenu?.TextOfString(10071) is { Length: > 0 } limit ? limit : "You can't pause the game, you are over the pause limit");
+                }
+
                 break;
             case "IGO Restart Game Button" when _net?.Match is not null:
                 _gameMenu?.SetNote("A network game cannot be restarted; leave it and host a new one.");
@@ -1913,13 +1923,18 @@ public sealed class GameMenu : IMenuFormHost
     private readonly bool _paused;
     private readonly SkirmishMapType? _mapType;
     private readonly int _tiles;
+    private readonly string _unpause;
 
-    /// <summary>Creates the host for a match on a map of a type and size; a null type hides the map summary.</summary>
-    public GameMenu(bool paused, SkirmishMapType? mapType, int tiles)
+    /// <summary>
+    /// Creates the host for a match on a map of a type and size; a null type hides the map
+    /// summary. While the match is paused the Pause button reads <paramref name="unpause"/>.
+    /// </summary>
+    public GameMenu(bool paused, SkirmishMapType? mapType, int tiles, string unpause = "Unpause Game")
     {
         _paused = paused;
         _mapType = mapType;
         _tiles = tiles;
+        _unpause = unpause;
     }
 
     /// <inheritdoc/>
@@ -1933,7 +1948,8 @@ public sealed class GameMenu : IMenuFormHost
     /// <inheritdoc/>
     public string? TextOf(UiControl control) => control.Name switch
     {
-        "IGO Pause-unpause Button" when _paused => "Resume Game",
+        // "Unpause Game" (string 30666) while the match is paused.
+        "IGO Pause-unpause Button" when _paused => _unpause,
         "IGO Map Type text label" when _mapType is { } type => MapTypePicker.TitleOf(type),
         "IGO Map Size text label" => $"{_tiles} x {_tiles}",
         _ => null,
