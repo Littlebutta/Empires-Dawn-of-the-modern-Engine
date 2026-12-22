@@ -81,6 +81,7 @@ public partial class AssetBrowser
         menu.SetAnchorsPreset(LayoutPreset.FullRect);
         AddChild(menu);
         menu.ControlPressed += OnGameMenuPressed;
+        menu.ClickedOutside += CloseGameMenu;
         menu.HostedChange += () =>
         {
             if (_settings is not null)
@@ -349,6 +350,112 @@ public partial class AssetBrowser
         }
     }
 
+    /// <summary>The Civilization Transition window while it is open over the match.</summary>
+    private NationChoiceMenu? _nationForm;
+
+    /// <summary>The game's nation table, read once.</summary>
+    private IReadOnlyList<CivilizationRow>? _civilizations;
+
+    private IReadOnlyList<CivilizationRow> Civilizations()
+    {
+        if (_civilizations is not null)
+        {
+            return _civilizations;
+        }
+
+        _civilizations = Array.Empty<CivilizationRow>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbphoenixcivtable.dat", out GameFile? file))
+        {
+            try
+            {
+                _civilizations = CivilizationTable.Read(_fileSystem.ReadAllBytes(file));
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+            {
+                GD.PushWarning($"The nation table could not be read: {exception.Message}");
+            }
+        }
+
+        return _civilizations;
+    }
+
+    /// <summary>A nation's row of the nation table, or null.</summary>
+    private CivilizationRow? CivilizationOf(Nation? nation) =>
+        nation is not null && nation.MusicIndex >= 0 && nation.MusicIndex < Civilizations().Count ? Civilizations()[nation.MusicIndex] : null;
+
+    /// <summary>
+    /// The town centre's advance to World War I: the original's Civilization Transition window
+    /// over the match (paused in single player, as the other windows). The choices are shown in
+    /// the technology table's order, as the original lists the epoch's advances.
+    /// </summary>
+    private bool OpenNationChoiceForm(int building, IReadOnlyList<NationChoice> offered)
+    {
+        if (_gameMenu is null || _gameMenu.TextOfString(30146) is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        if (_gameMenu.Visible || !_terrainView.MatchRunning || offered.Count == 0)
+        {
+            return true;
+        }
+
+        var order = new Dictionary<int, int>();
+        IReadOnlyList<TechEntry> entries = TechEntries();
+        for (int index = entries.Count - 1; index >= 0; index--)
+        {
+            order[entries[index].Id] = index;
+        }
+
+        var choices = new List<NationChoice>(offered);
+        choices.Sort((a, b) => order.GetValueOrDefault(a.Research.Id, int.MaxValue).CompareTo(order.GetValueOrDefault(b.Research.Id, int.MaxValue)));
+        var names = choices.ConvertAll(choice =>
+            CivilizationOf(choice.Research.Becomes) is { NameStringId: > 0 } row && _gameMenu.TextOfString(row.NameStringId) is { Length: > 0 } name
+                ? name
+                : choice.Research.Becomes?.Name ?? choice.Research.Name);
+        int transition = CivilizationOf(_terrainView.HumanNation)?.TransitionTextStringId ?? 0;
+        var form = new NationChoiceMenu(
+            building,
+            EpochName(choices[0].Research.FromEpoch + 1),
+            transition > 0 ? _gameMenu.TextOfString(transition) : string.Empty,
+            choices,
+            names);
+        if (!_gameMenu.ShowFormOverGame(NationChoiceMenu.FormName, form))
+        {
+            return false;
+        }
+
+        _nationForm = form;
+        _gameMenu.ClosesOnClickOutside = true;
+        _gameMenu.Visible = true;
+        _terrainView.Paused = _net?.Match is null || PausedHere;
+        GD.Print($"Nation choice window: '{form.Title}', {form.Text.Length} letters of text, choices {string.Join(", ", form.Names)}");
+        return true;
+    }
+
+    /// <summary>Automated check of the Civilization Transition window: a click outside or inside it, or a press of one of its controls.</summary>
+    private void PressNationChoiceForCheck(string press)
+    {
+        if (press is "outside" or "inside")
+        {
+            // Where the form's 4:3 area lies in the window, as OriginalMenu lays it out.
+            Vector2 size = GetViewport().GetVisibleRect().Size;
+            float height = Mathf.Min(size.Y, size.X * 3f / 4f);
+            var area = new Rect2((size.X - (height * 4f / 3f)) / 2f, (size.Y - height) / 2f, height * 4f / 3f, height);
+            Vector2 at = press == "outside" ? new Vector2(8f, 8f) : area.Position + (new Vector2(0.27f, 0.70f) * area.Size);
+            GetViewport().PushInput(new InputEventMouseMotion { Position = at, GlobalPosition = at });
+            GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = at, GlobalPosition = at });
+            GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = at, GlobalPosition = at });
+        }
+        else
+        {
+            _gameMenu?.PressForCheck(press);
+        }
+
+        GetTree().CreateTimer(1.0).Timeout += () =>
+            GD.Print($"Nation choice check: {press}: window {(_nationForm is null ? "closed" : "open")}; {_terrainView.NationChoiceCheck()}");
+    }
+
     private void OpenDiplomacy()
     {
         if (_gameMenu is null || _gameMenu.Visible || !_terrainView.MatchRunning || _terrainView.DiplomacyHost() is not { } host)
@@ -382,6 +489,7 @@ public partial class AssetBrowser
         _settings = null;
         _gameHotkeys = null;
         _chatLog = null;
+        _nationForm = null;
         if (_gameMenu is not null)
         {
             _gameMenu.Visible = false;
@@ -403,6 +511,18 @@ public partial class AssetBrowser
             if (control.Name == ChatLogMenu.CloseButton)
             {
                 CloseGameMenu();
+            }
+
+            return;
+        }
+
+        if (_nationForm is { } nations)
+        {
+            // A nation's button sends its advance and closes the window (Empires_DMW.exe 0x758a45).
+            if (nations.ChoiceOf(control) is { } picked)
+            {
+                CloseGameMenu();
+                _terrainView.ChooseNation(nations.Building, picked);
             }
 
             return;
@@ -668,6 +788,7 @@ public partial class AssetBrowser
         _terrainView.Hotkeys = Hotkeys();
         _terrainView.DiplomacyRequested -= OpenDiplomacy;
         _terrainView.DiplomacyRequested += OpenDiplomacy;
+        _terrainView.NationChoiceForm = OpenNationChoiceForm;
         _terrainView.WindowOpen = () => _gameMenu?.Visible == true;
         _terrainView.AftermathLookup = FindAftermath;
         _terrainView.LeftoverLookup = FindLeftover;

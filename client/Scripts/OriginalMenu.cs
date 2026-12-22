@@ -27,6 +27,9 @@ public partial class OriginalMenu : Control
     /// <summary>Captions whose words come from the form's host, so they can follow its changes in place.</summary>
     private readonly List<(UiControl Control, Control Node)> _hostedTexts = new();
 
+    /// <summary>Text boxes with a host's words, which shrink their text until all of it shows (a nation's name under its flag).</summary>
+    private readonly HashSet<Label> _fitted = new();
+
     /// <summary>The host's sliders on show by control name (automated checks move them).</summary>
     private readonly Dictionary<string, HSlider> _sliders = new(StringComparer.Ordinal);
 
@@ -155,6 +158,7 @@ public partial class OriginalMenu : Control
     {
         _host = host;
         FadeWhenMouseAway = false;
+        ClosesOnClickOutside = false;
         _popup?.Hide();
         _palette?.Hide();
         UiForm? form = _tables.FindForm(name);
@@ -193,6 +197,7 @@ public partial class OriginalMenu : Control
             }
 
             _placed.Clear();
+            _fitted.Clear();
             foreach (MenuScene3D? scene in _scenes.Values)
             {
                 if (scene is not null)
@@ -216,6 +221,7 @@ public partial class OriginalMenu : Control
         {
             // Without a 3D scene the bars beside the 4:3 area are plain black.
             var black = new ColorRect { Color = overGame ? new Color(0f, 0f, 0f, 0.4f) : Colors.Black, MouseFilter = MouseFilterEnum.Stop };
+            black.GuiInput += OnBackdropInput;
             Place(black, UiRect.Full, null, wholeWindow: true);
             _backdrop = black;
         }
@@ -289,6 +295,40 @@ public partial class OriginalMenu : Control
         }
 
         _help.AddThemeFontSizeOverride("font_size", size);
+    }
+
+    /// <summary>
+    /// Shrinks a text box's words from the size the form gives them until they fit the box: no
+    /// word wider than a line, no more lines than the box holds. A long name ("United Kingdom")
+    /// in a narrow box under its flag was cut to its first letters.
+    /// </summary>
+    private static void FitLabel(Label label, int fontSize)
+    {
+        if (label.Size.X <= 1f || label.Size.Y <= 1f || label.Text.Length == 0)
+        {
+            return;
+        }
+
+        Font font = label.GetThemeFont("font");
+        StyleBox? fill = label.GetThemeStylebox("normal");
+        float width = label.Size.X - (fill?.GetMinimumSize().X ?? 0f) - 2f;
+        string[] words = label.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        int smallest = Math.Max(8, (int)(fontSize * 0.55f));
+        for (int size = fontSize; ; size--)
+        {
+            label.AddThemeFontSizeOverride("font_size", size);
+            bool wordsFit = true;
+            foreach (string word in words)
+            {
+                wordsFit &= font.GetStringSize(word, HorizontalAlignment.Left, -1f, size).X <= width;
+            }
+
+            // The label's own count of lines, with its line spacing, against the lines it shows.
+            if (size <= smallest || (wordsFit && label.GetLineCount() <= label.GetVisibleLineCount()))
+            {
+                return;
+            }
+        }
     }
 
     /// <summary>
@@ -495,6 +535,7 @@ public partial class OriginalMenu : Control
                 else
                 {
                     box.ClipText = true;
+                    _fitted.Add(box);
                 }
                 BackLabel(box);
                 Place(box, control.Rect, font);
@@ -634,6 +675,10 @@ public partial class OriginalMenu : Control
                     {
                         _helpFontSize = fontSize;
                         FitHelp();
+                    }
+                    else if (placed.Control is Label fitted && _fitted.Contains(fitted))
+                    {
+                        FitLabel(fitted, fontSize);
                     }
 
                     break;

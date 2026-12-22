@@ -101,6 +101,9 @@ public interface IMenuFormHost
 
     /// <summary>False leaves one of the form's background pictures out (a victory or a defeat picture).</summary>
     bool ShowsBackground(UiBackground background) => true;
+
+    /// <summary>The words that show while the mouse rests on a picture button; null or empty for none.</summary>
+    string? TooltipOf(UiControl control) => null;
 }
 
 /// <summary>A control drawn by a host that writes text: the menu sets its font size to the window's size.</summary>
@@ -119,6 +122,13 @@ public partial class OriginalMenu
     private const int ComboKind = 36;
     private const int BitmapKind = 0;
     private const int PictureButtonKind = 1025;
+
+    /// <summary>
+    /// A technology's button (the Civilization Transition window's choices): Empires_DMW.exe fills
+    /// one with a technology at 0x76e871, which sets the technology's picture and the order its
+    /// click sends. Drawn as a picture button with the picture the host names.
+    /// </summary>
+    private const int TechButtonKind = 1000;
     private const int ListBoxKind = 22;
     private const int OldListBoxKind = 9;
 
@@ -138,6 +148,40 @@ public partial class OriginalMenu
     public bool FadeWhenMouseAway { get; set; }
 
     private const float AwayAlpha = 0.35f;
+
+    /// <summary>
+    /// When set, a press of the left or right mouse button outside the form's own rectangle raises
+    /// <see cref="ClickedOutside"/>: the Civilization Transition window closes so (its
+    /// EEUIECSEEscape click events, Empires_DMW.exe 0x417a39, close the form when the form's
+    /// rectangle does not contain the click). Cleared each time a form is shown.
+    /// </summary>
+    public bool ClosesOnClickOutside { get; set; }
+
+    /// <summary>The mouse was pressed outside the form while <see cref="ClosesOnClickOutside"/> is set.</summary>
+    public event Action? ClickedOutside;
+
+    /// <summary>
+    /// A press that no control of the form took: the menu itself catches it (it covers the whole
+    /// window and stops the mouse; its pictures and words let presses through).
+    /// </summary>
+    public override void _GuiInput(InputEvent inputEvent) => OnBackdropInput(inputEvent);
+
+    /// <summary>A press on the game around a form shown over it.</summary>
+    private void OnBackdropInput(InputEvent inputEvent)
+    {
+        if (!ClosesOnClickOutside || _form is null || _form.Rect.IsEmpty || _area.Size.X <= 0f || _area.Size.Y <= 0f
+            || inputEvent is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left or MouseButton.Right } click)
+        {
+            return;
+        }
+
+        Vector2 at = (click.GlobalPosition - _area.GlobalPosition) / _area.Size;
+        if (at.X < _form.Rect.Left || at.X > _form.Rect.Right || at.Y < _form.Rect.Top || at.Y > _form.Rect.Bottom)
+        {
+            AcceptEvent();
+            ClickedOutside?.Invoke();
+        }
+    }
 
     public override void _Process(double delta)
     {
@@ -283,6 +327,7 @@ public partial class OriginalMenu
 
             case BitmapKind:
             case PictureButtonKind:
+            case TechButtonKind:
             {
                 string? name = host.PictureOf(control, out bool dimmed);
                 Texture2D? texture = name is null ? null : PictureTexture(name);
@@ -298,6 +343,7 @@ public partial class OriginalMenu
                     StretchMode = TextureButton.StretchModeEnum.KeepAspectCentered,
                     Modulate = dimmed ? new Color(0.45f, 0.45f, 0.45f) : Colors.White,
                     MouseDefaultCursorShape = dimmed ? CursorShape.Arrow : CursorShape.PointingHand,
+                    TooltipText = host.TooltipOf(control) ?? string.Empty,
                 };
                 if (host.TakesRightClick(control))
                 {

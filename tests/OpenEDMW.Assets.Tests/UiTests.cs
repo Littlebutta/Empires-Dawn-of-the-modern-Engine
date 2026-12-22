@@ -113,6 +113,26 @@ public class UiTests
     }
 
     [Fact]
+    public void CivilizationTable_ReadsNamesAndTransitionTexts()
+    {
+        byte[] data = Table(CivilizationTable.RecordSize, 3, (record, index) =>
+        {
+            Int(record, 0, index + 1);
+            Int(record, 4, index);
+            Name(record, 8, index == 2 ? "Portugal" : "Any Civilization");
+            Int(record, 208, 31893 + index);
+            Int(record, 336, index == 1 ? 22002 : -1);
+        });
+
+        IReadOnlyList<CivilizationRow> rows = CivilizationTable.Read(data);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new CivilizationRow(1, "Any Civilization", 31894, 22002), rows[1]);
+        Assert.Equal(new CivilizationRow(2, "Portugal", 31895, 0), rows[2]);
+        Assert.Throws<InvalidDataException>(() => CivilizationTable.Read(Table(340, 1, (_, _) => { })));
+    }
+
+    [Fact]
     public void LanguageStrings_ReadStringResourcesOfAModule()
     {
         LanguageStrings strings = LanguageStrings.Read(BuildModule(1888, new Dictionary<int, string>

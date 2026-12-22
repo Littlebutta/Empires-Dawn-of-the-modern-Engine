@@ -1849,6 +1849,11 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--nation-choice"))
         {
             GD.Print(_terrainView.RunNationChoiceTest());
+            if (GetArgument("--nation-choice-press=") is { Length: > 0 } nationPress)
+            {
+                // Once the window is laid out: a click "outside" or "inside" it, or a press of its control of that name.
+                GetTree().CreateTimer(0.5).Timeout += () => PressNationChoiceForCheck(nationPress);
+            }
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--no-fog"))
