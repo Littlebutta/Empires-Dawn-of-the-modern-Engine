@@ -65,8 +65,8 @@ public partial class AssetBrowser
 
         if (!_terrainView.CanSave)
         {
-            _gameMenu.SetNote(_net?.Match is not null
-                ? "A network game cannot be saved."
+            _gameMenu.SetNote(_net?.Match is not null && !_net.IsHost
+                ? HostOnlySaveText()
                 : "This game cannot be saved (a recorded game, or a game still loading).");
             return;
         }
@@ -374,8 +374,8 @@ public sealed class SavedGameList : IMenuFormHost
         _selected = _nameBox is null && _paths.Count > 0 ? 0 : -1;
     }
 
-    /// <summary>A few lines about a saved game for the info box.</summary>
-    private static string Describe(string path)
+    /// <summary>A few lines about a saved game for the info box (and the network lobby's).</summary>
+    public static string Describe(string path)
     {
         if (!RecordingList.TryRead(path, out Dictionary<string, string> settings, out _))
         {

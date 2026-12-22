@@ -29,8 +29,10 @@ public partial class AssetBrowser
     /// <summary>
     /// The settings lines written at the top of a recording; a network match also keeps the
     /// recording computer's seat and everyone's names (escaped, as names may hold anything).
+    /// A saved game also says which players were people (<paramref name="humans"/>), so that a
+    /// saved network game keeps their seats for them when it is continued.
     /// </summary>
-    private IEnumerable<string> RecordingSettings(int tiles, int players, int seed, SkirmishMapType type, IReadOnlyList<Color>? colors, IReadOnlyList<int>? nations, bool globe, int localPlayer = 1, IReadOnlyList<string>? names = null)
+    private IEnumerable<string> RecordingSettings(int tiles, int players, int seed, SkirmishMapType type, IReadOnlyList<Color>? colors, IReadOnlyList<int>? nations, bool globe, int localPlayer = 1, IReadOnlyList<string>? names = null, IReadOnlyCollection<int>? humans = null)
     {
         MatchRules rules = _terrainView.Rules;
         string Join<T>(IEnumerable<T>? items, Func<T, string> show) => items is null ? string.Empty : string.Join(';', System.Linq.Enumerable.Select(items, show));
@@ -60,6 +62,99 @@ public partial class AssetBrowser
         {
             yield return "names=" + Join(names, Uri.EscapeDataString);
         }
+
+        if (humans is not null)
+        {
+            var sorted = new List<int>(humans);
+            sorted.Sort();
+            yield return "humans=" + Join(sorted, player => player.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    /// <summary>The match a recording or a saved game was played on, as its settings lines give it.</summary>
+    private sealed record RecordedMatch(
+        int Tiles,
+        int Players,
+        int Seed,
+        SkirmishMapType Type,
+        List<Color>? Colors,
+        List<int>? Nations,
+        int Player,
+        List<string>? Names,
+        bool Globe,
+        HashSet<int> Humans,
+        List<int>? Teams);
+
+    /// <summary>
+    /// Reads the match from a recording's or saved game's settings, and sets the map view's
+    /// rules, speed and computer skill from them.
+    /// </summary>
+    private RecordedMatch ApplyRecordedSettings(Dictionary<string, string> settings)
+    {
+        RecordedMatch match = ReadRecordedMatch(settings, out MatchRules rules, out int difficulty, out int speed);
+        _terrainView.ComputerDifficulty = difficulty;
+        _terrainView.StartSpeed = speed;
+        _terrainView.RecordTo = null;
+        _terrainView.Rules = rules;
+        return match;
+    }
+
+    /// <summary>Reads the match, its rules, the computers' skill and the starting speed from a recording's or saved game's settings.</summary>
+    private static RecordedMatch ReadRecordedMatch(Dictionary<string, string> settings, out MatchRules rules, out int difficulty, out int speed)
+    {
+        int Number(string key, int fallback = 0) =>
+            settings.TryGetValue(key, out string? text) && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : fallback;
+        List<int>? Numbers(string key)
+        {
+            if (!settings.TryGetValue(key, out string? text) || text.Length == 0)
+            {
+                return null;
+            }
+
+            var list = new List<int>();
+            foreach (string part in text.Split(';'))
+            {
+                list.Add(int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0);
+            }
+
+            return list;
+        }
+
+        List<string>? names = null;
+        if (settings.TryGetValue("names", out string? nameText) && nameText.Length > 0)
+        {
+            names = new List<string>(Array.ConvertAll(nameText.Split(';'), Uri.UnescapeDataString));
+        }
+
+        var colors = new List<Color>();
+        if (settings.TryGetValue("colors", out string? colorText) && colorText.Length > 0)
+        {
+            foreach (string html in colorText.Split(';'))
+            {
+                colors.Add(Color.FromHtml(html));
+            }
+        }
+
+        difficulty = Number("difficulty", 2);
+        speed = Number("speed", 2);
+        rules = new MatchRules(
+            StartEpoch: Number("start"),
+            EndEpoch: Number("end"),
+            PopulationLimit: Number("population"),
+            Variant: (GameVariant)Number("variant"),
+            Deathmatch: Number("deathmatch") == 1,
+            RevealMap: Number("reveal") == 1,
+            LockTeams: Number("lock") == 1,
+            WondersForVictory: Number("wonders") == 1,
+            Teams: Numbers("teams"),
+            DayCycleMinutes: Number("daycycle"),
+            Biome: Enum.IsDefined((MapBiome)Number("biome")) ? (MapBiome)Number("biome") : MapBiome.Random);
+
+        // A game saved before the people were written down had one: the player who saved it.
+        int player = Number("player", 1);
+        var humans = new HashSet<int>(Numbers("humans") ?? new List<int> { player });
+        humans.RemoveWhere(number => number <= 0);
+        return new RecordedMatch(Number("tiles", 120), Number("players", 2), Number("seed", 1), (SkirmishMapType)Number("type"), colors.Count > 0 ? colors : null, Numbers("nations"), player, names, Number("globe") == 1, humans, Numbers("teams"));
     }
 
     /// <summary>
@@ -209,60 +304,13 @@ public partial class AssetBrowser
             _replayEnd = int.MaxValue;
         }
 
-        int Number(string key, int fallback = 0) =>
-            settings.TryGetValue(key, out string? text) && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : fallback;
-        List<int>? Numbers(string key)
-        {
-            if (!settings.TryGetValue(key, out string? text) || text.Length == 0)
-            {
-                return null;
-            }
-
-            var list = new List<int>();
-            foreach (string part in text.Split(';'))
-            {
-                list.Add(int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0);
-            }
-
-            return list;
-        }
-
-        List<string>? names = null;
-        if (settings.TryGetValue("names", out string? nameText) && nameText.Length > 0)
-        {
-            names = new List<string>(Array.ConvertAll(nameText.Split(';'), Uri.UnescapeDataString));
-        }
-
-        var colors = new List<Color>();
-        if (settings.TryGetValue("colors", out string? colorText) && colorText.Length > 0)
-        {
-            foreach (string html in colorText.Split(';'))
-            {
-                colors.Add(Color.FromHtml(html));
-            }
-        }
-
-        _terrainView.ComputerDifficulty = Number("difficulty", 2);
-        _terrainView.StartSpeed = Number("speed", 2);
-        _terrainView.RecordTo = null;
-        _terrainView.Rules = new MatchRules(
-            StartEpoch: Number("start"),
-            EndEpoch: Number("end"),
-            PopulationLimit: Number("population"),
-            Variant: (GameVariant)Number("variant"),
-            Deathmatch: Number("deathmatch") == 1,
-            RevealMap: Number("reveal") == 1,
-            LockTeams: Number("lock") == 1,
-            WondersForVictory: Number("wonders") == 1,
-            Teams: Numbers("teams"),
-            DayCycleMinutes: Number("daycycle"),
-            Biome: Enum.IsDefined((MapBiome)Number("biome")) ? (MapBiome)Number("biome") : MapBiome.Random);
+        RecordedMatch match = ApplyRecordedSettings(settings);
         _replayOrders = orders;
         _replays = null;
         GD.Print($"Replay: {Path.GetFileName(path)}, {orders.Count} orders{(_resumeAt <= 0 ? $", ends at tick {_replayEnd}" : string.Empty)}.");
         // Played back from the seat it was recorded at: a network match's recording starts on the
         // player of the computer that made it, as the original's playback does (combo entry 0).
-        return StartSkirmish(Number("tiles", 120), Number("players", 2), Number("seed", 1), (SkirmishMapType)Number("type"), colors.Count > 0 ? colors : null, Numbers("nations"), Number("player", 1), names: names, globe: Number("globe") == 1);
+        return StartSkirmish(match.Tiles, match.Players, match.Seed, match.Type, match.Colors, match.Nations, match.Player, names: match.Names, globe: match.Globe);
     }
 }
 
@@ -327,9 +375,6 @@ public sealed class RecordingList : IMenuFormHost
     /// </summary>
     public static bool TryRead(string path, out Dictionary<string, string> settings, out List<(int At, PlayerCommand Command)> orders, out int ended)
     {
-        settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        orders = new List<(int, PlayerCommand)>();
-        ended = -1;
         string[] lines;
         try
         {
@@ -337,16 +382,25 @@ public sealed class RecordingList : IMenuFormHost
         }
         catch (IOException)
         {
-            return false;
+            lines = Array.Empty<string>();
         }
 
-        if (lines.Length == 0 || lines[0] != TerrainView.RecordingMagic)
+        return TryReadLines(lines, out settings, out orders, out ended);
+    }
+
+    /// <summary>Reads a recording or saved game from its lines, as <see cref="TryRead(string, out Dictionary{string, string}, out List{ValueTuple{int, PlayerCommand}}, out int)"/> does from a file.</summary>
+    public static bool TryReadLines(IReadOnlyList<string> lines, out Dictionary<string, string> settings, out List<(int At, PlayerCommand Command)> orders, out int ended)
+    {
+        settings = new Dictionary<string, string>(StringComparer.Ordinal);
+        orders = new List<(int, PlayerCommand)>();
+        ended = -1;
+        if (lines.Count == 0 || lines[0] != TerrainView.RecordingMagic)
         {
             return false;
         }
 
         bool inOrders = false;
-        for (int i = 1; i < lines.Length; i++)
+        for (int i = 1; i < lines.Count; i++)
         {
             string line = lines[i];
             if (!inOrders)

@@ -231,6 +231,11 @@ public partial class AssetBrowser
             return;
         }
 
+        if (OnNetSavePickerPressed(control))
+        {
+            return;
+        }
+
         if (OnMenuLoadScreenPressed(control))
         {
             return;
@@ -343,8 +348,12 @@ public partial class AssetBrowser
             case SkirmishLobby.MapTypePicture:
                 if (_netLobby is not null)
                 {
-                    // Only the host picks the map.
-                    if (_net?.IsHost == true)
+                    // Only the host picks the map, or the saved game to continue.
+                    if (_net?.IsHost == true && _net.Setup.IsSavedGame)
+                    {
+                        ShowNetSavePicker();
+                    }
+                    else if (_net?.IsHost == true)
                     {
                         _mapPicker = new MapTypePicker(_netLobby.MapType, id => _originalMenu?.TextOfString(id));
                         ShowLobby();
@@ -833,6 +842,8 @@ public partial class AssetBrowser
         _terrainView.PlayerPowers = powers;
         _terrainView.PlayerNations = starting;
         bool watchingRecording = lockstep is null && _replayOrders is not null && _resumeAt <= 0;
+        // A saved game, on this computer or over the network, runs its orders up to where it was saved.
+        bool resuming = _resumeAt > 0 && _replayOrders is not null;
         var playerList = new List<ScenarioPlayer>();
         for (int player = 0; player <= players; player++)
         {
@@ -864,7 +875,7 @@ public partial class AssetBrowser
         _terrainView.EffectFileLookup = ReadEffectFile;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
-        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null, lockstep is null ? _resumeAt : 0, _replayEnd);
+        _terrainView.PlayRecording(lockstep is null || resuming ? _replayOrders : null, lockstep is null || resuming ? _resumeAt : 0, _replayEnd);
         if (_terrainView.RecordTo is not null && _replayOrders is null)
         {
             _terrainView.RecordTo = TerrainView.NewRecordingPath();
@@ -875,17 +886,19 @@ public partial class AssetBrowser
             _terrainView.EndRecording();
         }
 
-        // Every match on this computer keeps its orders so it can be saved; a loaded saved game
-        // keeps the orders it was saved with, and plays on from where it was saved.
-        if (lockstep is null && _resumeAt > 0 && _replayOrders is not null)
+        // Every match keeps its orders so it can be saved (a network match by its host, every
+        // computer keeping the same copy); a loaded saved game keeps the orders it was saved
+        // with, and plays on from where it was saved. The saved game says who were people.
+        var humans = new HashSet<int>(remotePlayers ?? new HashSet<int>()) { localPlayer };
+        if (resuming)
         {
-            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names), _replayOrders);
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names, humans), _replayOrders);
             _replayOrders = null;
             _resumeAt = 0;
         }
-        else if (lockstep is null && _replayOrders is null)
+        else if (_replayOrders is null)
         {
-            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names), null);
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names, humans), null);
         }
         else
         {

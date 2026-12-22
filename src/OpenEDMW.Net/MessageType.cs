@@ -21,6 +21,12 @@ public enum MessageType : byte
     /// <summary>Host to everyone: the match starts with this setup.</summary>
     Start = 6,
 
+    /// <summary>
+    /// Host to everyone in a match: the host saved the game under a name at a tick; every
+    /// computer writes the same saved game, as the original does ("Saving game as '%s' ...").
+    /// </summary>
+    SavedGame = 7,
+
     /// <summary>Joiner to host: commands given since the last batch.</summary>
     Commands = 10,
 

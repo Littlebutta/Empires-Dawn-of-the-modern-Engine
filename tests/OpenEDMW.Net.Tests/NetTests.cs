@@ -172,6 +172,97 @@ public class LobbyTests
         Assert.Equal(SeatKind.Open, host.Setup.Seats[1].Kind);
     }
 
+    [Fact]
+    public void A_saved_game_keeps_each_persons_seat_and_needs_everyone_back()
+    {
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "t", NewLobby(1));
+        var alice = new MultiplayerSession(hub.Join(2, 1), "Alice", "t");
+        var bob = new MultiplayerSession(hub.Join(3, 1), "Bob", "t");
+        Run(hub, host, alice, bob);
+        Assert.True(alice.Seated && bob.Seated);
+
+        // The saved game had the host as player 1, Bob as 2, a computer as 3 and Carol as 4.
+        host.UseSavedGame("Evening game", "4 players", new[]
+        {
+            new SeatInfo(SeatKind.Human, 0, "Host", 1, 4, 0),
+            new SeatInfo(SeatKind.Open, 0, "Bob", 2, 7, 0),
+            new SeatInfo(SeatKind.Computer, 0, "Computer", 3, 9, 0),
+            new SeatInfo(SeatKind.Open, 0, "Carol", 0, 12, 0),
+        });
+        Run(hub, host, alice, bob);
+        Assert.Equal("Evening game", bob.Setup.SavedGameName);
+        Assert.Equal("4 players", alice.Setup.SavedGameInfo);
+        Assert.Equal(0, host.Setup.SeatOf(1));
+        Assert.Equal(1, host.Setup.SeatOf(3)); // Bob sits where his name was kept
+        Assert.Equal(3, host.Setup.SeatOf(2)); // Alice takes the seat left over
+        Assert.Equal(4, host.Setup.Players.Count);
+        Assert.Equal((4, 7, 12), (host.Setup.Seats[0].Color, host.Setup.Seats[1].Color, host.Setup.Seats[3].Color));
+        Assert.Equal(SeatKind.Closed, host.Setup.Seats[4].Kind);
+
+        // The seats are the saved game's: nobody changes them.
+        alice.ChangeSeat(3, 2, 20, 3);
+        host.SetSeatKind(2, SeatKind.Closed);
+        Run(hub, host, alice, bob);
+        Assert.Equal((0, 12, 0), (host.Setup.Seats[3].Nation, host.Setup.Seats[3].Color, host.Setup.Seats[3].Team));
+        Assert.Equal(SeatKind.Computer, host.Setup.Seats[2].Kind);
+
+        // A new match needs the saved game set aside first; one more person finds no seat.
+        Assert.False(host.Start(5, 120));
+        var dave = new MultiplayerSession(hub.Join(4, 1), "Dave", "t");
+        Run(hub, host, alice, bob, dave);
+        Assert.False(dave.Seated);
+        Assert.Contains("too many players", dave.RefusedReason);
+
+        // Alice leaves: her seat waits for Carol again, and the game cannot go on without her.
+        hub.Drop(2);
+        Run(hub, host, bob);
+        Assert.Equal((SeatKind.Open, "Carol"), (host.Setup.Seats[3].Kind, host.Setup.Seats[3].Name));
+        Assert.False(host.StartSaved(new byte[] { 1, 2, 3 }, 101, out string problem));
+        Assert.Equal("This saved game requires 3 players, the lobby contains only 2.", problem);
+
+        // Someone else may sit in for Carol, and moves over when she comes.
+        var zed = new MultiplayerSession(hub.Join(6, 1), "Zed", "t");
+        Run(hub, host, bob, zed);
+        Assert.Equal(3, host.Setup.SeatOf(6));
+        var carol = new MultiplayerSession(hub.Join(5, 1), "carol", "t");
+        Run(hub, host, bob, carol, zed);
+        Assert.Equal(3, host.Setup.SeatOf(5));
+        Assert.Equal(-1, host.Setup.SeatOf(6));
+        Assert.Contains("too many players", zed.RefusedReason);
+        MatchSetup? started = null;
+        carol.MatchStarted += setup => started = setup;
+        Assert.True(host.StartSaved(new byte[] { 1, 2, 3 }, 101, out problem), problem);
+        Run(hub, host, bob, carol);
+        Assert.NotNull(started);
+        Assert.Equal(101, started!.ResumeTick);
+        Assert.Equal(new byte[] { 1, 2, 3 }, started.SavedGame);
+        Assert.Equal(4, carol.Match!.LocalPlayer);
+        Assert.Equal(2, bob.Match!.LocalPlayer);
+        Assert.Equal(101, bob.Match.ResumeTick);
+    }
+
+    [Fact]
+    public void Going_back_to_a_random_map_opens_the_kept_seats_to_anyone()
+    {
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "t", NewLobby(1));
+        host.UseSavedGame("Save", string.Empty, new[]
+        {
+            new SeatInfo(SeatKind.Human, 0, "Host", 0, 0, 0),
+            new SeatInfo(SeatKind.Open, 0, "Bob", 0, 1, 0),
+        });
+        Assert.True(host.Setup.IsSavedGame);
+        host.ClearSavedGame();
+        Assert.False(host.Setup.IsSavedGame);
+        Assert.Equal((SeatKind.Open, string.Empty), (host.Setup.Seats[1].Kind, host.Setup.Seats[1].Name));
+        var anyone = new MultiplayerSession(hub.Join(2, 1), "Anyone", "t");
+        Run(hub, host, anyone);
+        host.ChangeSeat(1, 3, 5, 2);
+        Assert.Equal(1, host.Setup.SeatOf(2));
+        Assert.Equal(3, host.Setup.Seats[1].Nation);
+    }
+
     internal static MatchSetup NewLobby(ulong hostId)
     {
         var setup = new MatchSetup();
@@ -302,6 +393,102 @@ public class LockstepTests
         }
 
         Assert.NotEqual(World().ComputeChecksum(), worlds[0].ComputeChecksum());
+    }
+
+    [Fact]
+    public void A_saved_match_goes_on_together_from_the_tick_it_was_saved_on()
+    {
+        // A match is played for a while; the host writes down every order with its tick, as a saved game does.
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
+        var log = new List<(int At, PlayerCommand Command)>();
+        var checksums = new Dictionary<int, ulong>();
+        SimWorld played = worlds[0];
+        sessions[0].Match!.OrderApplied += command => log.Add((played.Tick, command));
+        var orders = new Random(4);
+        for (int frame = 0; frame < 300; frame++)
+        {
+            hub.Pump();
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                GiveRandomOrder(orders, sessions[i].Match!, worlds[i]);
+                if (sessions[i].Match!.TryStep(worlds[i]) && i == 0)
+                {
+                    checksums[played.Tick] = played.ComputeChecksum();
+                }
+            }
+        }
+
+        // Saved on an odd tick, in the middle of a turn: the orders given before it, and the tick.
+        int saved = played.Tick % 2 == 1 ? played.Tick : played.Tick - 1;
+        Assert.True(saved > 100);
+        List<(int At, PlayerCommand Command)> savedOrders = log.Where(order => order.At < saved).ToList();
+        Assert.Contains(savedOrders, order => order.Command.PlayerId == 2);
+
+        // Later the same people continue it: the lobby keeps the joiner's seat, the start carries the tick.
+        var again = new LoopbackHub { Delay = 2 };
+        var host = new MultiplayerSession(again.CreateHost(1), "Host", "t", LobbyTests.NewLobby(1));
+        var joiner = new MultiplayerSession(again.Join(2, 1), "Player 2", "t");
+        host.UseSavedGame("Saved", string.Empty, new[]
+        {
+            new SeatInfo(SeatKind.Human, 0, "Host", 0, 0, 0),
+            new SeatInfo(SeatKind.Open, 0, "Player 2", 0, 1, 0),
+            new SeatInfo(SeatKind.Computer, 0, "Computer", 0, 2, 0),
+        });
+        LobbyTests.Run(again, host, joiner);
+        Assert.True(host.StartSaved(new byte[] { 9 }, saved, out string problem), problem);
+        LobbyTests.Run(again, host, joiner);
+        var resumed = new[] { host, joiner };
+        var continued = new[] { World(), World() };
+
+        // Every computer runs the saved orders alone up to the saved tick: the match as it was.
+        foreach (SimWorld world in continued)
+        {
+            int next = 0;
+            while (world.Tick < saved)
+            {
+                while (next < savedOrders.Count && savedOrders[next].At <= world.Tick)
+                {
+                    world.Enqueue(savedOrders[next].Command);
+                    next++;
+                }
+
+                world.Step();
+            }
+
+            Assert.Equal(checksums[saved], world.ComputeChecksum());
+        }
+
+        // From there the turns go on together: new orders run on both, and the games stay the same.
+        int joinerOrders = 0;
+        joiner.Match!.OrderApplied += command => joinerOrders += command.PlayerId == 2 ? 1 : 0;
+        for (int frame = 0; frame < 300; frame++)
+        {
+            again.Pump();
+            for (int i = 0; i < resumed.Length; i++)
+            {
+                resumed[i].Poll();
+                GiveRandomOrder(orders, resumed[i].Match!, continued[i]);
+                resumed[i].Match!.TryStep(continued[i]);
+            }
+        }
+
+        Assert.True(continued[0].Tick > saved + 150, $"the host reached tick {continued[0].Tick} from {saved}");
+        Assert.True(joinerOrders > 0);
+        int common = Math.Min(continued[0].Tick, continued[1].Tick) + 20;
+        Assert.Equal(ChecksumAt(resumed, continued, 0, common, again), ChecksumAt(resumed, continued, 1, common, again));
+        Assert.False(host.Match!.Desynced);
+    }
+
+    private static void GiveRandomOrder(Random orders, LockstepSession match, SimWorld world)
+    {
+        if (orders.Next(5) == 0)
+        {
+            int player = match.LocalPlayer;
+            var target = FixVector2.FromInts(orders.Next(1, 23), orders.Next(1, 23));
+            match.Submit(new PlayerCommand(0, player, CommandType.Move, UnitsOf(world, player), target));
+        }
     }
 
     [Fact]

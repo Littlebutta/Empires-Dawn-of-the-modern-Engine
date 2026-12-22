@@ -66,6 +66,13 @@ public sealed class PacketWriter
         Encoding.UTF8.GetBytes(value, Reserve(count));
     }
 
+    /// <summary>Writes a block of bytes with its length in front (a saved game, a file).</summary>
+    public void WriteBytes(ReadOnlySpan<byte> value)
+    {
+        WriteVarUInt((uint)value.Length);
+        value.CopyTo(Reserve(value.Length));
+    }
+
     private Span<byte> Reserve(int count)
     {
         if (Length + count > _buffer.Length)

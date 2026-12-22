@@ -58,14 +58,19 @@ public partial class TerrainView
     /// <summary>
     /// A network match is recorded from the orders the session hands the world, on the tick it
     /// hands them over: every player's, the computer players' and a dropped player's resignation,
-    /// so the recording plays back the whole match on any computer that made it.
+    /// so the recording plays back the whole match on any computer that made it. The match's own
+    /// log takes them too, so that the host can save the match and everyone keeps a copy.
     /// </summary>
     private void RecordNetworkOrder(PlayerCommand command)
     {
-        if (_recorder is not null && _world is not null)
+        if (_world is null || (_recorder is null && _orderLog is null))
         {
-            _recorder.WriteLine(OrderLine(_world.Tick, command));
+            return;
         }
+
+        string line = OrderLine(_world.Tick, command);
+        _recorder?.WriteLine(line);
+        _orderLog?.Add(line);
     }
 
     /// <summary>
@@ -141,8 +146,10 @@ public partial class TerrainView
             return false;
         }
 
-        if (Lockstep is null)
+        if (Lockstep is null || CatchingUp)
         {
+            // A match on this computer; or a saved network game running its saved orders alone
+            // up to where it was saved, before the turns go on together.
             FeedRecordedOrders();
             _world.Step();
         }
@@ -184,10 +191,11 @@ public partial class TerrainView
     /// <summary>Shows who the match waits for, and what went wrong on the network.</summary>
     private void UpdateNetworkLabel(double delta, bool stalled)
     {
+        // Loading a saved game, a save made.
+        string? local = SavedGameNote(delta);
         if (Lockstep is null)
         {
-            // A match on this computer shows only its own notes: loading a saved game, a save made.
-            string? local = SavedGameNote(delta);
+            // A match on this computer shows only its own notes.
             if (local is not null)
             {
                 ShowTopNote(local);
@@ -207,6 +215,10 @@ public partial class TerrainView
         {
             text = "The host left the game. The match cannot go on.";
         }
+        else if (CatchingUp)
+        {
+            text = local;
+        }
         else if (_waitingSeconds > 0.75 && Lockstep.WaitingFor is not null)
         {
             text = $"Waiting for {Lockstep.WaitingFor}...";
@@ -214,6 +226,10 @@ public partial class TerrainView
         else if (_netNote is not null && (_netNoteSeconds > 0 || Lockstep.Desynced))
         {
             text = _netNote;
+        }
+        else
+        {
+            text = local;
         }
 
         if (text is null)

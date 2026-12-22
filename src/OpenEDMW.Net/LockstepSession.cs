@@ -35,15 +35,22 @@ public sealed class LockstepSession
     private readonly Dictionary<int, ulong> _checksums = new();
     private readonly Dictionary<(ulong Peer, int Turn), ulong> _peerChecksums = new();
     private readonly PacketWriter _writer = new();
+    private readonly int _firstTurn;
     private int _highestBundle = -1;
 
-    /// <summary>Starts a match session; every human seat's peer must already be connected on the host.</summary>
+    /// <summary>
+    /// Starts a match session; every human seat's peer must already be connected on the host.
+    /// A continued saved game (<see cref="MatchSetup.ResumeTick"/>) starts its turns where the
+    /// saved game was left: each computer first runs the saved orders up to that tick alone.
+    /// </summary>
     public LockstepSession(INetTransport transport, MatchSetup setup, int inputDelay = DefaultInputDelay)
     {
         _transport = transport;
         _rights = setup.CommandRights();
         InputDelay = Math.Max(1, inputDelay);
         LocalPlayer = setup.PlayerOf(transport.LocalId);
+        ResumeTick = Math.Max(0, setup.ResumeTick);
+        _firstTurn = (ResumeTick + TicksPerTurn - 1) / TicksPerTurn;
         foreach (SeatInfo seat in setup.Seats)
         {
             if (seat.Kind == SeatKind.Human && seat.PeerId != setup.HostId)
@@ -51,11 +58,17 @@ public sealed class LockstepSession
                 _names[seat.PeerId] = seat.Name;
                 if (transport.IsHost)
                 {
-                    _acked[seat.PeerId] = -1;
+                    _acked[seat.PeerId] = _firstTurn - 1;
                 }
             }
         }
     }
+
+    /// <summary>
+    /// The tick the session's turns start from: 0 for a new match, the saved tick for a continued
+    /// saved game. Nobody's orders run on the first <see cref="InputDelay"/> turns from there.
+    /// </summary>
+    public int ResumeTick { get; }
 
     /// <summary>Raised when the games drifted apart: the turn, and the player whose game differs from the host's.</summary>
     public event Action<int, int>? DesyncDetected;
@@ -219,7 +232,7 @@ public sealed class LockstepSession
 
         if (!_bundles.Remove(turn, out List<PlayerCommand>? commands))
         {
-            if (turn >= InputDelay)
+            if (turn >= _firstTurn + InputDelay)
             {
                 WaitingFor = "the host";
                 return false;

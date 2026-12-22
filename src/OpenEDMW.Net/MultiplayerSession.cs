@@ -9,12 +9,13 @@ namespace OpenEDMW.Net;
 public sealed class MultiplayerSession : IDisposable
 {
     /// <summary>Changes whenever the messages change; host and joiners must match.</summary>
-    public const int ProtocolVersion = 2;
+    public const int ProtocolVersion = 3;
 
     private readonly INetTransport _transport;
     private readonly string _localName;
     private readonly string _build;
     private readonly PacketWriter _writer = new();
+    private readonly string[] _reservedNames = Enumerable.Repeat(string.Empty, MatchSetup.SeatCount).ToArray();
     private bool _helloSent;
 
     /// <summary>Starts a session; on the host the given setup is the lobby (the host's own seat must be in it).</summary>
@@ -48,6 +49,12 @@ public sealed class MultiplayerSession : IDisposable
 
     /// <summary>Raised on a joiner when the host left before the match began.</summary>
     public event Action? HostLeft;
+
+    /// <summary>
+    /// Raised on a joiner when the host saved the match: the name and the tick it was saved on,
+    /// so that every computer keeps the same saved game, as in the original.
+    /// </summary>
+    public event Action<string, int>? SaveRequested;
 
     /// <summary>The transport underneath.</summary>
     public INetTransport Transport => _transport;
@@ -99,8 +106,9 @@ public sealed class MultiplayerSession : IDisposable
     /// <summary>Host: sets what sits in a seat that no person holds (open, closed or computer).</summary>
     public void SetSeatKind(int seat, SeatKind kind, string name = "")
     {
-        if (!IsHost || Match is not null || (uint)seat >= (uint)Setup.Seats.Count || kind == SeatKind.Human || Setup.Seats[seat].Kind == SeatKind.Human)
+        if (!IsHost || Match is not null || (uint)seat >= (uint)Setup.Seats.Count || kind == SeatKind.Human || Setup.Seats[seat].Kind == SeatKind.Human || Setup.IsSavedGame)
         {
+            // A saved game's seats are the saved game's own.
             return;
         }
 
@@ -173,7 +181,7 @@ public sealed class MultiplayerSession : IDisposable
         ulong peer = Setup.Seats[seat].PeerId;
         Refuse(peer, "The host removed you from the game.");
         _transport.Disconnect(peer);
-        Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = string.Empty };
+        Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = ReservedName(seat) };
         Broadcast();
     }
 
@@ -212,7 +220,7 @@ public sealed class MultiplayerSession : IDisposable
     /// </summary>
     public bool Start(int seed, int tiles, int inputDelay = LockstepSession.DefaultInputDelay, OpenEDMW.Sim.MatchRules? rules = null)
     {
-        if (!IsHost || Match is not null)
+        if (!IsHost || Match is not null || Setup.IsSavedGame)
         {
             return false;
         }
@@ -234,18 +242,218 @@ public sealed class MultiplayerSession : IDisposable
         Setup.Seed = seed;
         Setup.Tiles = tiles;
         Setup.Rules = rules;
+        Setup.ResumeTick = 0;
+        Setup.SavedGame = Array.Empty<byte>();
+        SendStart(inputDelay);
+        return true;
+    }
+
+    /// <summary>
+    /// Host: sets the lobby up to continue a saved game, as the original's "Saved Game" game
+    /// type does. <paramref name="players"/> are the saved game's players in player order: the
+    /// host's own player as a person in the host's seat, computer players as computers, and
+    /// every other person's player as an open seat carrying that person's name. They take the
+    /// first seats; the rest close. People already in the lobby move into the seats kept for
+    /// their names, else into any seat left for a person; anyone left over is turned away.
+    /// </summary>
+    public void UseSavedGame(string name, string info, IReadOnlyList<SeatInfo> players)
+    {
+        if (!IsHost || Match is not null || name.Length == 0)
+        {
+            return;
+        }
+
+        List<(ulong Peer, string Name, int Seat)> waiting = PeopleWaiting();
+        Setup.SavedGameName = name;
+        Setup.SavedGameInfo = info;
+        for (int seat = 0; seat < Setup.Seats.Count; seat++)
+        {
+            SeatInfo given = seat < players.Count ? players[seat] : new SeatInfo(SeatKind.Closed, 0, string.Empty, 0, seat % 30, 0);
+            if (given.Kind == SeatKind.Human)
+            {
+                given = given with { PeerId = _transport.LocalId, Name = _localName };
+            }
+
+            Setup.Seats[seat] = given;
+            _reservedNames[seat] = given.Kind == SeatKind.Open ? given.Name : string.Empty;
+        }
+
+        // Nobody has a seat in the new layout yet.
+        for (int i = 0; i < waiting.Count; i++)
+        {
+            waiting[i] = (waiting[i].Peer, waiting[i].Name, -1);
+        }
+
+        SeatSavedGamePeople(waiting);
+        Broadcast();
+    }
+
+    /// <summary>Host: back to a new match on a random map; the seats stay as they are, the kept ones open to anyone.</summary>
+    public void ClearSavedGame()
+    {
+        if (!IsHost || Match is not null || !Setup.IsSavedGame)
+        {
+            return;
+        }
+
+        Setup.SavedGameName = string.Empty;
+        Setup.SavedGameInfo = string.Empty;
+        for (int seat = 0; seat < Setup.Seats.Count; seat++)
+        {
+            _reservedNames[seat] = string.Empty;
+            if (Setup.Seats[seat].Kind == SeatKind.Open)
+            {
+                Setup.Seats[seat] = Setup.Seats[seat] with { Name = string.Empty };
+            }
+        }
+
+        Broadcast();
+    }
+
+    /// <summary>
+    /// Host: starts the saved game chosen with <see cref="UseSavedGame"/>, from the tick it was
+    /// saved on; <paramref name="savedGame"/> goes to every computer. False, with the reason,
+    /// while a person the saved game needs is missing: as in the original, every player must be
+    /// there to continue a saved multiplayer game.
+    /// </summary>
+    public bool StartSaved(byte[] savedGame, int resumeTick, out string problem, int inputDelay = LockstepSession.DefaultInputDelay)
+    {
+        problem = string.Empty;
+        if (!IsHost || Match is not null || !Setup.IsSavedGame)
+        {
+            problem = "Choose a saved game first.";
+            return false;
+        }
+
+        int needed = 0;
+        int present = 0;
+        foreach (SeatInfo seat in Setup.Seats)
+        {
+            needed += seat.Kind is SeatKind.Human or SeatKind.Open ? 1 : 0;
+            present += seat.Kind == SeatKind.Human ? 1 : 0;
+        }
+
+        if (present < needed)
+        {
+            // "This saved game requires %d players, the lobby contains only %d" (string 10038)
+            problem = $"This saved game requires {needed} players, the lobby contains only {present}.";
+            return false;
+        }
+
+        Setup.ResumeTick = Math.Max(0, resumeTick);
+        Setup.SavedGame = savedGame;
+        SendStart(inputDelay);
+        return true;
+    }
+
+    /// <summary>Host, in a match: tells everyone the game was saved under a name at a tick, so they save it too.</summary>
+    public void SendSavedGame(string name, int tick)
+    {
+        if (!IsHost || Match is null)
+        {
+            return;
+        }
+
+        _writer.Clear();
+        _writer.WriteByte((byte)MessageType.SavedGame);
+        _writer.WriteString(Cut(name));
+        _writer.WriteVarInt(tick);
+        foreach (ulong peer in Joiners())
+        {
+            _transport.Send(peer, _writer.Written);
+        }
+    }
+
+    private void SendStart(int inputDelay)
+    {
         _writer.Clear();
         _writer.WriteByte((byte)MessageType.Start);
         _writer.WriteByte((byte)inputDelay);
         Setup.Write(_writer);
+        _writer.WriteVarInt(Setup.ResumeTick);
+        _writer.WriteBytes(Setup.SavedGame);
         foreach (ulong peer in Joiners())
         {
             _transport.Send(peer, _writer.Written);
         }
 
         BeginMatch(inputDelay);
-        return true;
     }
+
+    /// <summary>The people in the lobby other than the host, with their seats.</summary>
+    private List<(ulong Peer, string Name, int Seat)> PeopleWaiting()
+    {
+        var people = new List<(ulong Peer, string Name, int Seat)>();
+        for (int seat = 0; seat < Setup.Seats.Count; seat++)
+        {
+            SeatInfo info = Setup.Seats[seat];
+            if (info.Kind == SeatKind.Human && info.PeerId != _transport.LocalId)
+            {
+                people.Add((info.PeerId, info.Name, seat));
+            }
+        }
+
+        return people;
+    }
+
+    /// <summary>
+    /// Seats the people of a saved game's lobby: everyone whose name the saved game keeps a seat
+    /// for sits there; the others keep the seat they had if it is still free, else take the
+    /// first seat left for a person. Whoever finds none is turned away.
+    /// </summary>
+    private void SeatSavedGamePeople(List<(ulong Peer, string Name, int Seat)> people)
+    {
+        for (int seat = 0; seat < Setup.Seats.Count; seat++)
+        {
+            if (_reservedNames[seat].Length > 0)
+            {
+                Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = _reservedNames[seat] };
+            }
+        }
+
+        var placed = new int[people.Count];
+        Array.Fill(placed, -1);
+        for (int i = 0; i < people.Count; i++)
+        {
+            for (int seat = 0; seat < Setup.Seats.Count && placed[i] < 0; seat++)
+            {
+                if (Setup.Seats[seat].Kind == SeatKind.Open && string.Equals(_reservedNames[seat], people[i].Name.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    placed[i] = seat;
+                    Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Human, PeerId = people[i].Peer, Name = people[i].Name };
+                }
+            }
+        }
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < people.Count; i++)
+            {
+                if (placed[i] >= 0)
+                {
+                    continue;
+                }
+
+                int seat = pass == 0
+                    ? (people[i].Seat >= 0 && Setup.Seats[people[i].Seat].Kind == SeatKind.Open ? people[i].Seat : -1)
+                    : Setup.Seats.FindIndex(each => each.Kind == SeatKind.Open);
+                if (seat >= 0)
+                {
+                    placed[i] = seat;
+                    Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Human, PeerId = people[i].Peer, Name = people[i].Name };
+                }
+                else if (pass == 1)
+                {
+                    // "There are too many players in the lobby to play this saved game." (string 10034)
+                    Refuse(people[i].Peer, "There are too many players in the lobby to play this saved game.");
+                    _transport.Disconnect(people[i].Peer);
+                }
+            }
+        }
+    }
+
+    /// <summary>The name a saved game keeps a seat under; empty outside saved games.</summary>
+    private string ReservedName(int seat) => Setup.IsSavedGame && (uint)seat < (uint)_reservedNames.Length ? _reservedNames[seat] : string.Empty;
 
     /// <inheritdoc/>
     public void Dispose() => _transport.Dispose();
@@ -295,7 +503,7 @@ public sealed class MultiplayerSession : IDisposable
                 break;
             case MessageType.SeatRequest:
                 int seat = Setup.SeatOf(peer);
-                if (seat >= 0 && Match is null)
+                if (seat >= 0 && Match is null && !Setup.IsSavedGame)
                 {
                     ApplySeatChange(seat, reader.ReadByte(), reader.ReadByte(), reader.ReadByte());
                 }
@@ -340,8 +548,16 @@ public sealed class MultiplayerSession : IDisposable
                 break;
             case MessageType.Start:
                 int inputDelay = reader.ReadByte();
-                Setup = MatchSetup.Read(ref reader);
+                MatchSetup started = MatchSetup.Read(ref reader);
+                started.ResumeTick = Math.Max(0, reader.ReadVarInt());
+                started.SavedGame = reader.ReadBytes();
+                Setup = started;
                 BeginMatch(inputDelay);
+                break;
+            case MessageType.SavedGame when Match is not null:
+                string saveName = reader.ReadString();
+                int savedTick = reader.ReadVarInt();
+                SaveRequested?.Invoke(saveName, savedTick);
                 break;
         }
     }
@@ -366,6 +582,24 @@ public sealed class MultiplayerSession : IDisposable
             return;
         }
 
+        if (Setup.IsSavedGame)
+        {
+            // A saved game keeps each person's seat under their name, and someone sitting in it
+            // for them moves over; anyone may take a seat left over (the original turns away a
+            // name the saved game lacks, string 10090).
+            string person = string.IsNullOrWhiteSpace(name) ? "Player" : name.Trim();
+            List<(ulong Peer, string Name, int Seat)> people = PeopleWaiting();
+            people.Add((peer, person, -1));
+            SeatSavedGamePeople(people);
+            Broadcast();
+            if (Setup.SeatOf(peer) >= 0)
+            {
+                Notice($"{person} joined the game.");
+            }
+
+            return;
+        }
+
         int seat = Setup.Seats.FindIndex(each => each.Kind == SeatKind.Open);
         if (seat < 0)
         {
@@ -382,7 +616,7 @@ public sealed class MultiplayerSession : IDisposable
 
     private void ApplySeatChange(int seat, int nation, int color, int team)
     {
-        if ((uint)seat >= (uint)Setup.Seats.Count || Match is not null)
+        if ((uint)seat >= (uint)Setup.Seats.Count || Match is not null || Setup.IsSavedGame)
         {
             return;
         }
@@ -437,7 +671,7 @@ public sealed class MultiplayerSession : IDisposable
             if (seat >= 0 && Match is null)
             {
                 string name = Setup.Seats[seat].Name;
-                Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = string.Empty };
+                Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = ReservedName(seat) };
                 Broadcast();
                 Notice($"{name} left the game.");
             }

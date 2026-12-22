@@ -30,6 +30,7 @@ public partial class AssetBrowser
     private void StartNetworking()
     {
         BuildChat();
+        _terrainView.GameSaved += OnGameSavedHere;
         var arguments = new List<string>(OS.GetCmdlineArgs());
         arguments.AddRange(OS.GetCmdlineUserArgs());
         if (!arguments.Contains("--no-steam"))
@@ -125,7 +126,8 @@ public partial class AssetBrowser
             }
         }
 
-        if (_netLobbyDirty && _netLobby is not null && _net?.Match is null && _menu.Visible)
+        StepNetworkSaveChecks();
+        if (_netLobbyDirty && _netLobby is not null && _net?.Match is null && _menu.Visible && _netSavePicker is null)
         {
             _netLobbyDirty = false;
             ShowLobby();
@@ -228,6 +230,8 @@ public partial class AssetBrowser
         session.ChatReceived += _ => _netLobbyDirty = true;
         session.ChatReceived += OnNetworkChat;
         session.MatchStarted += StartNetworkMatch;
+        session.SaveRequested += OnHostSavedGame;
+        _netLobby.SavedGameWanted += () => Callable.From(ShowNetSavePicker).CallDeferred();
         session.Refused += reason =>
         {
             LeaveMultiplayer();
@@ -291,6 +295,12 @@ public partial class AssetBrowser
             return;
         }
 
+        if (_net.Setup.IsSavedGame)
+        {
+            StartNetworkSave();
+            return;
+        }
+
         MatchRules rules = _netLobby.BuildRules(limit => (int)(GD.Randi() % (uint)limit));
         if (!_net.Start(1 + (int)(GD.Randi() % 999999), _netLobby.Tiles, LockstepSession.DefaultInputDelay, rules))
         {
@@ -311,6 +321,14 @@ public partial class AssetBrowser
             SteamService.CloseLobby(steam.Lobby);
         }
 
+        _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int checkTick) ? checkTick : 0;
+        if (setup.SavedGame.Length > 0)
+        {
+            // A saved game continued: its own map and players, from where it was saved.
+            StartNetworkSaveHere(setup, match);
+            return;
+        }
+
         IReadOnlyList<SeatInfo> players = setup.Players;
         var colors = new List<Color>();
         var nations = new List<int>();
@@ -329,7 +347,6 @@ public partial class AssetBrowser
         }
 
         _mapPicker = null;
-        _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int orderTick) ? orderTick : 0;
         GD.Print($"Network match: seed {setup.Seed}, {setup.Tiles} tiles, {players.Count} players, this computer plays {match.LocalPlayer}{(match.IsHost ? " and hosts" : string.Empty)}.");
         // The host's lobby options and teams, the same on every computer; the computers' skill only matters where they think.
         SkirmishLobby options = _netLobby?.Options ?? new SkirmishLobby();
@@ -351,6 +368,8 @@ public partial class AssetBrowser
         _net = null;
         _netLobby = null;
         _netLobbyDirty = false;
+        _netSavePicker = null;
+        _netSavedPath = null;
         _terrainView.UseNetwork(null, null);
         if (_originalMenu is not null)
         {

@@ -519,6 +519,7 @@ public partial class TerrainView
         }
 
         FinishCatchingUp();
+        WritePendingSave();
         ProfileStart();
         UpdateWalls();
         ProfileEnd("UpdateWalls");
