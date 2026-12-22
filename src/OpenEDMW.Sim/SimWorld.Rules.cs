@@ -87,7 +87,7 @@ public sealed partial class SimWorld
     {
         Rules = rules;
         _playerCount = players;
-        ScaleSitesForVariant();
+        ScaleMinesForVariant();
         TeamsLocked = rules.LockTeams;
         // Shared evenly, but never so thin that houses stop counting in a crowded match.
         PopulationLimitPerPlayer = rules.PopulationLimit > 0
@@ -430,8 +430,21 @@ public sealed partial class SimWorld
         return (int)Math.Clamp(ticks, 1, int.MaxValue);
     }
 
-    /// <summary>What a resource site holds in an Empire Builder game, in percent of its amount in the tables (the variant table's 2.86).</summary>
-    public const int EmpireBuilderSitePercent = 286;
+    /// <summary>
+    /// What a mine (gold, stone or iron) holds when the match starts, in percent of its amount on
+    /// the map: the variant table's +256, 1.3 in Action and 7 in Empire Builder. As the match
+    /// starts the game's program multiplies the amount of every object of resource kind 4 to 6
+    /// by it, rounded, and adds <see cref="MineAmountSpread"/> (0x5909f8, called from 0x638452).
+    /// Other sites (trees, bushes, fish, game) keep the table's amount. (The table's 2.86 for
+    /// Empire Builder, +240, is not for sites: it scales what an ability hands out, 0x4d6937.)
+    /// </summary>
+    public int MineAmountPercent => Rules.Variant == GameVariant.Action ? 130 : 700;
+
+    /// <summary>
+    /// How far each mine's amount strays from <see cref="MineAmountPercent"/>, either way, drawn
+    /// evenly for each mine: the variant table's +292, 500 in Action and 5000 in Empire Builder.
+    /// </summary>
+    public int MineAmountSpread => Rules.Variant == GameVariant.Action ? 500 : 5000;
 
     /// <summary>
     /// Citizens that may gather at one resource site at a time: 6 in Empire Builder, 20 in
@@ -445,22 +458,44 @@ public sealed partial class SimWorld
     private bool _sitesScaled;
     private int[] _siteCounts = Array.Empty<int>();
 
-    /// <summary>Empire Builder's larger resource sites: once, when the rules are set, every site on the map but the farm plots grows.</summary>
-    private void ScaleSitesForVariant()
+    /// <summary>The variant's mines: once, when the rules are set, every mine on the map takes its variant's amount.</summary>
+    private void ScaleMinesForVariant()
     {
-        if (_sitesScaled || Rules.Variant != GameVariant.EmpireBuilder)
+        if (_sitesScaled)
         {
             return;
         }
 
         _sitesScaled = true;
+        int percent = MineAmountPercent;
+        int spread = MineAmountSpread;
         for (int node = 0; node < _nodeAmount.Count; node++)
         {
-            if (_nodeHome[node] < 0 && _nodeLimit[node] == 0 && _nodeAmount[node] > 0)
+            if (_nodeHome[node] < 0 && _nodeLimit[node] == 0 && _nodeAmount[node] > 0
+                && (ResourceKind)_nodeKind[node] is ResourceKind.Gold or ResourceKind.Stone or ResourceKind.Iron)
             {
-                _nodeAmount[node] = (int)Math.Min(int.MaxValue, (long)_nodeAmount[node] * EmpireBuilderSitePercent / 100);
+                long amount = ((((long)_nodeAmount[node] * percent) + 50) / 100) + MineSpreadDraw(node, spread);
+                _nodeAmount[node] = (int)Math.Clamp(amount, 1, int.MaxValue);
             }
         }
+    }
+
+    /// <summary>
+    /// A mine's share of <see cref="MineAmountSpread"/>, from -spread to +spread: drawn from where
+    /// the mine lies and its number, so that every machine in a match draws the same.
+    /// </summary>
+    private int MineSpreadDraw(int node, int spread)
+    {
+        if (spread <= 0)
+        {
+            return 0;
+        }
+
+        ulong z = unchecked(((ulong)_nodeX[node].Raw * 0x9E3779B97F4A7C15UL) ^ ((ulong)_nodeY[node].Raw * 0xC2B2AE3D27D4EB4FUL) ^ ((ulong)node * 0x165667B19E3779F9UL));
+        z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
+        z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
+        z ^= z >> 31;
+        return (int)(z % (ulong)((2 * spread) + 1)) - spread;
     }
 
     /// <summary>Once a tick, before the orders run: how many gatherers are at work on each site.</summary>

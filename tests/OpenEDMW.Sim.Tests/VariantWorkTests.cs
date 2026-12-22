@@ -54,6 +54,53 @@ public class VariantWorkTests
         }
     }
 
+    private static SimWorld MapWithMines(GameVariant variant, out List<int> mines, out int tree, out int bush)
+    {
+        var land = new bool[64 * 64];
+        Array.Fill(land, true);
+        var world = new SimWorld(new NavGrid(64, 64, land));
+        mines = new List<int>();
+        for (int i = 0; i < 20; i++)
+        {
+            ResourceKind kind = i % 2 == 0 ? ResourceKind.Gold : ResourceKind.Stone;
+            mines.Add(world.AddResourceNode(kind, new FixVector2(Fix64.FromInt(3 + (i * 3)), Fix64.FromInt(10)), Fix64.FromInt(2), 3600));
+        }
+
+        tree = world.AddResourceNode(ResourceKind.Wood, new FixVector2(Fix64.FromInt(10), Fix64.FromInt(40)), Fix64.One, 500);
+        bush = world.AddResourceNode(ResourceKind.Food, new FixVector2(Fix64.FromInt(20), Fix64.FromInt(40)), Fix64.One, 2000);
+        world.ApplyRules(new MatchRules(Variant: variant), 2);
+        return world;
+    }
+
+    [Fact]
+    public void Mines_take_the_variants_amount_give_or_take_its_spread_and_other_sites_keep_theirs()
+    {
+        foreach ((GameVariant variant, int percent, int spread) in new[] { (GameVariant.EmpireBuilder, 700, 5000), (GameVariant.Action, 130, 500) })
+        {
+            SimWorld world = MapWithMines(variant, out List<int> mines, out int tree, out int bush);
+            Assert.Equal(percent, world.MineAmountPercent);
+            Assert.Equal(spread, world.MineAmountSpread);
+            int centre = 3600 * percent / 100;
+            var amounts = new HashSet<int>();
+            foreach (int mine in mines)
+            {
+                Assert.InRange(world.GetNodeAmount(mine), centre - spread, centre + spread);
+                amounts.Add(world.GetNodeAmount(mine));
+            }
+
+            // Drawn for each mine, the same way on every machine.
+            Assert.True(amounts.Count > 10);
+            SimWorld again = MapWithMines(variant, out List<int> sameMines, out _, out _);
+            for (int i = 0; i < mines.Count; i++)
+            {
+                Assert.Equal(world.GetNodeAmount(mines[i]), again.GetNodeAmount(sameMines[i]));
+            }
+
+            Assert.Equal(500, world.GetNodeAmount(tree));
+            Assert.Equal(2000, world.GetNodeAmount(bush));
+        }
+    }
+
     [Fact]
     public void A_producing_building_takes_its_whole_steps_plus_one_for_each_unit()
     {

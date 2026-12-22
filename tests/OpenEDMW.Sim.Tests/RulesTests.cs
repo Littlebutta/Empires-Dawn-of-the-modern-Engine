@@ -228,8 +228,9 @@ public class RulesTests
         int second = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(8, 5), Fix64.FromInt(2), 1000);
         world.AddDropSite(1, NavGrid.CellCenter(15, 15), Fix64.FromInt(3));
         world.ApplyRules(new MatchRules(), 2);
-        // Empire Builder's sites hold 2.86 times the table's amount.
-        Assert.Equal(2860, world.GetNodeAmount(mine));
+        // Empire Builder's mines hold 7 times the table's amount, give or take up to 5000.
+        Assert.InRange(world.GetNodeAmount(mine), 2000, 12000);
+        Assert.InRange(world.GetNodeAmount(second), 2000, 12000);
         Assert.Equal(6, world.GatherersPerSite);
 
         var miners = new int[8];
