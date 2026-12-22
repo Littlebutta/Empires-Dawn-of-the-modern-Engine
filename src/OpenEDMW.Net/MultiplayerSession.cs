@@ -197,8 +197,11 @@ public sealed class MultiplayerSession : IDisposable
         Broadcast();
     }
 
-    /// <summary>Host: sends a person away and opens their seat.</summary>
-    public void Kick(int seat)
+    /// <summary>
+    /// Host: sends a person away and opens their seat; <paramref name="reason"/> is what their
+    /// screen says (the original: "The server has removed you from the game.").
+    /// </summary>
+    public void Kick(int seat, string? reason = null)
     {
         if (!IsHost || (uint)seat >= (uint)Setup.Seats.Count || Setup.Seats[seat].Kind != SeatKind.Human || Setup.Seats[seat].PeerId == _transport.LocalId)
         {
@@ -206,10 +209,13 @@ public sealed class MultiplayerSession : IDisposable
         }
 
         ulong peer = Setup.Seats[seat].PeerId;
-        Refuse(peer, "The host removed you from the game.");
+        string name = Setup.Seats[seat].Name;
+        Refuse(peer, string.IsNullOrWhiteSpace(reason) ? "The host removed you from the game." : reason);
         _transport.Disconnect(peer);
+        _peerPings.Remove(peer);
         Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = ReservedName(seat) };
         Broadcast();
+        Notice($"{name} was removed from the game.");
     }
 
     /// <summary>
@@ -737,8 +743,9 @@ public sealed class MultiplayerSession : IDisposable
                 Notice($"{name} left the game.");
             }
         }
-        else if (peer == _transport.HostId && Match is null)
+        else if (peer == _transport.HostId && Match is null && RefusedReason is null)
         {
+            // A joiner the host turned away already knows why; the line closing after it says nothing new.
             HostLeft?.Invoke();
         }
     }

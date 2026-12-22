@@ -217,6 +217,11 @@ public partial class AssetBrowser
                 _mapPicker = null;
             }
         }
+        else
+        {
+            // A question the host has not answered yet stays over the lobby built again.
+            AskBootAgain();
+        }
     }
 
     private void OnOriginalMenuPressed(OpenEDMW.Assets.Ui.UiControl control)

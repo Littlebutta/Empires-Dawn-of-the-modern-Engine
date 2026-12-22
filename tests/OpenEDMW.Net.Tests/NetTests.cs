@@ -752,6 +752,39 @@ public class LockstepTests
         Assert.True(leftWorlds[0].HasResigned(1));
     }
 
+    [Fact]
+    public void A_person_the_host_boots_hears_why_even_over_a_direct_connection()
+    {
+        using TcpTransport hostTransport = TcpTransport.Host(0);
+        using TcpTransport joinerTransport = TcpTransport.Join("127.0.0.1", hostTransport.Port);
+        var host = new MultiplayerSession(hostTransport, "Host", "t", LobbyTests.NewLobby(hostTransport.LocalId));
+        var joiner = new MultiplayerSession(joinerTransport, "Ben", "t");
+        var heard = new List<string>();
+        host.ChatReceived += line => heard.Add(line.Text);
+        bool hostLeft = false;
+        joiner.HostLeft += () => hostLeft = true;
+        Wait(() => joiner.Seated, host, joiner);
+
+        // The refusal goes out before the line closes, so the person learns why.
+        int seat = host.Setup.SeatOf(joinerTransport.LocalId);
+        host.Kick(seat, "The server has removed you from the game.");
+        Wait(() => joiner.RefusedReason is not null, host, joiner);
+        Assert.Equal("The server has removed you from the game.", joiner.RefusedReason);
+        Assert.Equal(SeatKind.Open, host.Setup.Seats[seat].Kind);
+        Assert.Contains("Ben was removed from the game.", heard);
+
+        // The line closing afterwards is no news: the joiner is not told the host left.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 4000)
+        {
+            host.Poll();
+            joiner.Poll();
+            Thread.Sleep(5);
+        }
+
+        Assert.False(hostLeft);
+    }
+
     /// <summary>Runs direct-connection sessions until every world reaches a tick (10 s at most).</summary>
     private static void Steps(MultiplayerSession[] sessions, SimWorld[] worlds, int tick)
     {

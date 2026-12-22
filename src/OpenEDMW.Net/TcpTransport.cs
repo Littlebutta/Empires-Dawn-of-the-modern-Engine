@@ -133,7 +133,8 @@ public sealed class TcpTransport : INetTransport
     {
         if (_peers.TryRemove(peer, out Peer? gone))
         {
-            gone.Close();
+            // What was already sent to it still goes out (a refusal says why); then the line closes.
+            gone.CloseAfterSending();
         }
     }
 
@@ -362,6 +363,16 @@ public sealed class TcpTransport : INetTransport
         {
             Outbox.CompleteAdding();
             Client.Dispose();
+        }
+
+        /// <summary>
+        /// Takes no more messages; the write loop sends those queued, and the line closes a little
+        /// later (also when the other side stopped reading).
+        /// </summary>
+        public void CloseAfterSending()
+        {
+            Outbox.CompleteAdding();
+            _ = Task.Delay(TimeSpan.FromSeconds(3)).ContinueWith(_ => Client.Dispose(), TaskScheduler.Default);
         }
     }
 }

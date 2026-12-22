@@ -170,6 +170,36 @@ public sealed class NetworkLobby : IMenuFormHost
     /// <summary>Raised on the host when it chose "Saved Game" as the game type: the saved games should be listed.</summary>
     public event Action? SavedGameWanted;
 
+    /// <summary>
+    /// Raised on the host when it picked Open, Computer or Closed for a seat a person holds: the
+    /// original asks "Boot this Player?" (string 10006) first. The seat and what it should become.
+    /// </summary>
+    public event Action<int, SeatKind>? BootWanted;
+
+    /// <summary>
+    /// Host: sends the person in a seat away, if they still sit there, and makes the seat what was
+    /// picked; <paramref name="reason"/> is what their screen says.
+    /// </summary>
+    public void Boot(int seat, ulong peer, SeatKind kind, string reason)
+    {
+        if (!IsHost || (uint)seat >= (uint)_session.Setup.Seats.Count || _session.Setup.Seats[seat] is not { Kind: SeatKind.Human } held || held.PeerId != peer)
+        {
+            return;
+        }
+
+        _session.Kick(seat, reason);
+        if (kind != SeatKind.Open)
+        {
+            _session.SetSeatKind(seat, kind, "Computer");
+        }
+    }
+
+    /// <summary>
+    /// True for a seat the host may boot its person from, as in the original: anyone's but the
+    /// host's own (a saved game's seats are the saved game's).
+    /// </summary>
+    private bool MayBoot(SeatInfo info) => IsHost && !SavedGame && info.Kind == SeatKind.Human && info.PeerId != 0 && info.PeerId != _session.Transport.LocalId;
+
     /// <summary>True while the host has a saved game to continue rather than a new map.</summary>
     public bool SavedGame => _session.Setup.IsSavedGame;
 
@@ -477,7 +507,8 @@ public sealed class NetworkLobby : IMenuFormHost
             return Shown(info);
         }
 
-        bool hostSets = IsHost && info.Kind != SeatKind.Human && !SavedGame;
+        // The host sets what sits in a seat without a person, and may boot the person from another's.
+        bool hostSets = IsHost && !SavedGame && (info.Kind != SeatKind.Human || MayBoot(info));
         if (control.Name.Contains("Name Label Player", StringComparison.Ordinal))
         {
             return !hostSets;
@@ -754,6 +785,13 @@ public sealed class NetworkLobby : IMenuFormHost
             return Nation.ChoiceNames();
         }
 
+        if (control.Name.Contains("Name Combo Player", StringComparison.Ordinal) && MayBoot(info))
+        {
+            // The person's name, then what the seat may become instead (Empires_DMW.exe 0x68c6e4).
+            selected = 0;
+            return new[] { info.Name, SeatChoices[0], SeatChoices[1], SeatChoices[2] };
+        }
+
         if (control.Name.Contains("Name Combo Player", StringComparison.Ordinal) && IsHost)
         {
             selected = info.Kind switch { SeatKind.Open => 0, SeatKind.Computer => 1, _ => 2 };
@@ -810,6 +848,14 @@ public sealed class NetworkLobby : IMenuFormHost
         if (control.Name.Contains("Team Button", StringComparison.Ordinal) && MayEdit(seat - 1))
         {
             _session.ChangeSeat(seat - 1, info.Nation, info.Color, Math.Clamp(index, 0, TeamCount + 1));
+        }
+        else if (control.Name.Contains("Name Combo", StringComparison.Ordinal) && MayBoot(info))
+        {
+            // Picking anything but the person asks first, as the original does.
+            if (index > 0)
+            {
+                BootWanted?.Invoke(seat - 1, index switch { 1 => SeatKind.Open, 2 => SeatKind.Computer, _ => SeatKind.Closed });
+            }
         }
         else if (control.Name.Contains("Name Combo", StringComparison.Ordinal))
         {

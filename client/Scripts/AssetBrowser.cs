@@ -2196,8 +2196,22 @@ public partial class AssetBrowser : Control
                     else if (keys.StartsWith("Menu:", StringComparison.Ordinal) && keys["Menu:".Length..].Split('=') is [string boxName, string boxValue]
                         && int.TryParse(boxValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ticked))
                     {
-                        // A box, slider or drop-down of the in-game window on show, set as a click does.
-                        _gameMenu?.SlideForCheck(boxName, ticked);
+                        // A box, slider or drop-down of the in-game window on show or, in the menus, of the form on show, set as a click does.
+                        if (_gameMenu?.Visible == true)
+                        {
+                            _gameMenu.SlideForCheck(boxName, ticked);
+                        }
+                        else if (_menu.Visible)
+                        {
+                            _originalMenu?.SlideForCheck(boxName, ticked);
+                        }
+                    }
+                    else if (keys.StartsWith("Answer:", StringComparison.Ordinal) && int.TryParse(keys["Answer:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int answer))
+                    {
+                        // An answer of the question over the menus, by its place in the row (0 first).
+                        string asked = _originalMenu?.QuestionText?.Replace('\n', ' ') ?? "no question";
+                        GD.Print($"Answer check: frame {i}, '{asked}', answer {answer}: {_originalMenu?.AnswerQuestion(answer) == true}");
+                        continue;
                     }
                     else if (keys.StartsWith("Press:", StringComparison.Ordinal))
                     {

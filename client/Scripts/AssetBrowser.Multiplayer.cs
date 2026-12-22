@@ -302,6 +302,7 @@ public partial class AssetBrowser
         session.MatchStarted += StartNetworkMatch;
         session.SaveRequested += OnHostSavedGame;
         _netLobby.SavedGameWanted += () => Callable.From(ShowNetSavePicker).CallDeferred();
+        _netLobby.BootWanted += AskBoot;
         session.Refused += reason => ShowMultiplayerScreen(reason);
         session.HostLeft += () =>
         {
@@ -320,6 +321,61 @@ public partial class AssetBrowser
             ShowLobby();
         }
     }
+
+    /// <summary>
+    /// Host: the seat it chose to boot a person from, the person, and what the seat becomes, while
+    /// "Boot this Player?" waits for an answer; null otherwise.
+    /// </summary>
+    private (int Seat, ulong Peer, SeatKind Kind)? _bootAsked;
+
+    /// <summary>The host picked Open, Computer or Closed for a person's seat: ask first, as the original does.</summary>
+    private void AskBoot(int seat, SeatKind kind)
+    {
+        if (_net is null || (uint)seat >= (uint)_net.Setup.Seats.Count)
+        {
+            return;
+        }
+
+        // The lobby is built again after a pick, which takes a question away; it asks once built.
+        _bootAsked = (seat, _net.Setup.Seats[seat].PeerId, kind);
+    }
+
+    /// <summary>
+    /// Puts "Boot this Player?" (string 10006) with Yes and No over the lobby while the host has
+    /// not answered; it goes when the person left meanwhile. Yes sends them away with the
+    /// original's "The server has removed you from the game." (10007).
+    /// </summary>
+    private void AskBootAgain()
+    {
+        if (_bootAsked is not { } boot || _originalMenu is null)
+        {
+            return;
+        }
+
+        if (_net is not { IsHost: true, Match: null } net || (uint)boot.Seat >= (uint)net.Setup.Seats.Count
+            || net.Setup.Seats[boot.Seat] is not { Kind: SeatKind.Human } held || held.PeerId != boot.Peer)
+        {
+            _bootAsked = null;
+            return;
+        }
+
+        if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--lobby-chat-log"))
+        {
+            GD.Print($"Boot check: asking to boot {held.Name} from seat {boot.Seat + 1}, the seat to become {boot.Kind}.");
+        }
+
+        _originalMenu.Ask(
+            MenuText(10006, "Boot this Player?"),
+            (MenuText(30288, "Yes"), () =>
+            {
+                _bootAsked = null;
+                _netLobby?.Boot(boot.Seat, boot.Peer, boot.Kind, MenuText(10007, "The server has removed you from the game."));
+            }),
+            (MenuText(30289, "No"), () => _bootAsked = null));
+    }
+
+    /// <summary>A string of the game's language files, or the English words when the game has none.</summary>
+    private string MenuText(int id, string english) => _originalMenu?.TextOfString(id) is { Length: > 0 } text ? text : english;
 
     /// <summary>The main menu, without throwing away a match that is not running anyway.</summary>
     private void ShowMenuForLobby()

@@ -26,6 +26,7 @@ public sealed class SteamTransport : INetTransport
 
     private readonly Queue<NetEvent> _events = new();
     private readonly HashSet<ulong> _dropped = new();
+    private readonly List<(ulong Peer, DateTime At)> _closing = new();
     private Lobby _lobby;
     private ulong _hostId;
     private bool _disposed;
@@ -86,8 +87,12 @@ public sealed class SteamTransport : INetTransport
     /// <inheritdoc/>
     public void Disconnect(ulong peer)
     {
-        _dropped.Add(peer);
-        SteamNetworking.CloseP2PSessionWithUser(peer);
+        // Nothing more is read from it; the session closes a little later, so that what was
+        // already sent to it (a refusal says why) still arrives.
+        if (_dropped.Add(peer))
+        {
+            _closing.Add((peer, DateTime.UtcNow.AddSeconds(3)));
+        }
     }
 
     /// <inheritdoc/>
@@ -99,6 +104,15 @@ public sealed class SteamTransport : INetTransport
         }
 
         SteamService.RunCallbacks();
+        for (int i = _closing.Count - 1; i >= 0; i--)
+        {
+            if (_closing[i].At <= DateTime.UtcNow)
+            {
+                SteamNetworking.CloseP2PSessionWithUser(_closing[i].Peer);
+                _closing.RemoveAt(i);
+            }
+        }
+
         while (SteamNetworking.IsP2PPacketAvailable(Channel))
         {
             P2Packet? packet = SteamNetworking.ReadP2PPacket(Channel);
