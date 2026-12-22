@@ -58,9 +58,10 @@ public class TechnologyTests
         Assert.True(world.HasResearched(1, WoodRate));
         Assert.Equal(100, world.GetGatherBonus(1, GatherGroup.Wood));
 
+        // 500 ms a unit, 2.5 times as long in Empire Builder, then twice as fast: 16 in ten seconds.
         Run(world, 200);
         int after = 1000 - world.GetNodeAmount(tree) - before;
-        Assert.InRange(after, 39, 41);
+        Assert.InRange(after, 15, 17);
 
         // A finished technology cannot be ordered again.
         world.SetEpoch(1, 5);

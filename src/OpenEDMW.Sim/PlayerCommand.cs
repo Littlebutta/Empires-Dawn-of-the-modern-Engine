@@ -692,8 +692,13 @@ public readonly record struct BuildingType(
 /// <param name="TypeId">The building type.</param>
 /// <param name="Kind">What it makes.</param>
 /// <param name="Amount">How much each time.</param>
-/// <param name="IntervalTicks">Ticks between payments.</param>
-public readonly record struct BuildingIncome(int TypeId, ResourceKind Kind, int Amount, int IntervalTicks);
+/// <param name="IntervalTicks">Ticks between payments, when <paramref name="MillisecondsPerUnit"/> is 0.</param>
+/// <param name="MillisecondsPerUnit">
+/// The object table's work time for one unit; when set, the building works like the game's
+/// producing buildings (<see cref="SimWorld.BuildingWorkTicks"/>) and pays <paramref name="Amount"/>
+/// once it has made that many.
+/// </param>
+public readonly record struct BuildingIncome(int TypeId, ResourceKind Kind, int Amount, int IntervalTicks, int MillisecondsPerUnit = 0);
 
 /// <summary>The things players stockpile.</summary>
 public enum ResourceKind

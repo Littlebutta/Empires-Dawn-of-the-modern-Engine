@@ -106,7 +106,24 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>
+    /// Marks a building type as a mine shaft that works as the game's program has it: one unit of
+    /// gold every <paramref name="goldMillisecondsPerUnit"/> of work, or of stone every
+    /// <paramref name="stoneMillisecondsPerUnit"/> (the object table's work times), handed in
+    /// <paramref name="amount"/> at a time (<see cref="BuildingWorkTicks"/>).
+    /// </summary>
+    public void DefineMineShaftWork(int typeId, int amount, int goldMillisecondsPerUnit, int stoneMillisecondsPerUnit)
+    {
+        _miningCampTypes.Add(typeId);
+        if (amount > 0 && goldMillisecondsPerUnit > 0 && stoneMillisecondsPerUnit > 0)
+        {
+            _miningCampRates[typeId] = (amount, 0, 0);
+            _mineShaftWork[typeId] = (goldMillisecondsPerUnit, stoneMillisecondsPerUnit);
+        }
+    }
+
     private readonly SortedDictionary<int, (int Amount, int GoldEvery, int StoneEvery)> _miningCampRates = new();
+    private readonly SortedDictionary<int, (int GoldMs, int StoneMs)> _mineShaftWork = new();
 
     /// <summary>Ticks until an ability can be used again; 0 when ready.</summary>
     public int GetPowerRest(int player, PowerKind power) =>
@@ -393,9 +410,15 @@ public sealed partial class SimWorld
                 {
                     // The camp works the mine it stands on: at the gold pace on gold, at the stone pace on stone.
                     int node = MineOf(unit);
-                    int every = node >= 0 && (ResourceKind)_nodeKind[node] == ResourceKind.Gold
-                        ? Math.Max(1, rate.GoldEvery * 100 / (100 + GetBoost(owner, BoostKind.CampGold, _typeId[unit])))
-                        : rate.StoneEvery;
+                    bool onGold = node >= 0 && (ResourceKind)_nodeKind[node] == ResourceKind.Gold;
+                    int every = _mineShaftWork.TryGetValue(_typeId[unit], out (int GoldMs, int StoneMs) work)
+                        ? BuildingWorkTicks(onGold ? work.GoldMs : work.StoneMs, onGold ? ResourceKind.Gold : ResourceKind.Stone, rate.Amount)
+                        : onGold ? rate.GoldEvery : rate.StoneEvery;
+                    if (onGold)
+                    {
+                        every = Math.Max(1, every * 100 / (100 + GetBoost(owner, BoostKind.CampGold, _typeId[unit])));
+                    }
+
                     if (node >= 0 && (Tick + 1) % every == 0)
                     {
                         TakeFromMine(unit, node, rate.Amount);

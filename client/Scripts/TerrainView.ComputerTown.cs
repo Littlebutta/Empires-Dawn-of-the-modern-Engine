@@ -80,6 +80,7 @@ public partial class TerrainView
         _scoutAfter.Clear();
         _crossings.Clear();
         _wantsDock.Clear();
+        _wantsFarms.Clear();
         _bellRungAt.Clear();
         _enemiesSeen.Clear();
         _counterWaitSince.Clear();

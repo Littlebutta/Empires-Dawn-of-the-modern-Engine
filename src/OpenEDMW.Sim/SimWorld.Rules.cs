@@ -390,10 +390,45 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
-    /// Gathering speed of the variant, in percent. The game's variant table gives Action a work
-    /// time of 0.625 of Empire Builder's, which is 160 percent of its pace.
+    /// How long a unit of a resource takes to gather in this variant, in percent of the object
+    /// table's work time. The game multiplies every work time by its variant's factor for the
+    /// resource: dbgamevariant +260 food, +264 wood, +272 stone and +268 gold, loaded at 0x51cf2d
+    /// into the variant's +0x5c, +0x60, +0x64 and +0x68 and read by resource kind for citizens and
+    /// boats (0x6ebedc), mine shafts and England's food warehouse (0x6dd623, 0x6dd98c). Empire
+    /// Builder: 2.5, 2.5, 1.9 and 2.0; Action: 1 each. Iron, which no map holds, takes gold's.
     /// </summary>
-    private int VariantGatherPercent => Rules.Variant == GameVariant.Action ? 160 : 100;
+    public int VariantWorkPercent(ResourceKind kind) => Rules.Variant == GameVariant.Action
+        ? 100
+        : kind switch
+        {
+            ResourceKind.Food => 250,
+            ResourceKind.Wood => 250,
+            ResourceKind.Stone => 190,
+            _ => 200,
+        };
+
+    /// <summary>Steps a second of the game's program, whose countdowns <see cref="BuildingWorkTicks"/> follows.</summary>
+    public const int OriginalStepsPerSecond = 15;
+
+    /// <summary>Milliseconds the game's program takes off a countdown each step (1000 / 15, rounded).</summary>
+    public const int OriginalStepMilliseconds = 67;
+
+    /// <summary>
+    /// Ticks a producing building (England's food warehouse, a mine shaft, the Brandenburg Gate)
+    /// takes to make <paramref name="units"/> units at <paramref name="millisecondsPerUnit"/> of
+    /// work each (the object table's time). As the game's program does it (0x6dd741..0x6dd771): the
+    /// work time is stretched by the variant (<see cref="VariantWorkPercent"/>) and counted down by
+    /// 67 ms a step, and the unit is made on the step after the countdown reaches 0, so each unit
+    /// takes its whole steps plus one. A mine shaft's 872 ms a unit of gold in an Action game: 14 + 1
+    /// steps, one second.
+    /// </summary>
+    public int BuildingWorkTicks(int millisecondsPerUnit, ResourceKind kind, int units)
+    {
+        long timer = (((long)Math.Max(1, millisecondsPerUnit) * VariantWorkPercent(kind)) + 50) / 100;
+        long steps = ((timer + OriginalStepMilliseconds - 1) / OriginalStepMilliseconds) + 1;
+        long ticks = ((steps * Math.Max(1, units) * TicksPerSecond) + (OriginalStepsPerSecond / 2)) / OriginalStepsPerSecond;
+        return (int)Math.Clamp(ticks, 1, int.MaxValue);
+    }
 
     /// <summary>What a resource site holds in an Empire Builder game, in percent of its amount in the tables (the variant table's 2.86).</summary>
     public const int EmpireBuilderSitePercent = 286;

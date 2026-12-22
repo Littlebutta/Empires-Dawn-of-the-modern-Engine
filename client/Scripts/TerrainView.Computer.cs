@@ -362,6 +362,7 @@ public partial class TerrainView
 
         // Every turn one citizen moves from the least needed resource to the neediest, when the
         // difference is large, so that a town does not keep mining stone it has no use for.
+        _wantsFarms.Remove(player);
         List<(ResourceKind Kind, long Need)> needs = Needs();
         (ResourceKind neediest, long lowest) = needs[0];
         // The least needed resource that has hands to spare (a heap nobody works, such as the
@@ -388,6 +389,11 @@ public partial class TerrainView
                 workers[richest]--;
                 workers[neediest] = workers.GetValueOrDefault(neediest) + 1;
             }
+            else if (mover >= 0 && neediest == ResourceKind.Food)
+            {
+                // Food comes first and every plot near a town has its farmer.
+                _wantsFarms.Add(player);
+            }
         }
 
         foreach (int id in idle)
@@ -407,6 +413,11 @@ public partial class TerrainView
                         workers[kind] = workers.GetValueOrDefault(kind) + 1;
                         break;
                     }
+
+                    if (pass == 0 && kind == ResourceKind.Food && kind == order[0].Kind)
+                    {
+                        _wantsFarms.Add(player);
+                    }
                 }
 
                 if (node >= 0)
@@ -416,7 +427,8 @@ public partial class TerrainView
             }
         }
 
-        if (!ComputerExpand(player, reserve, workers))
+        // (A town short of food with every plot worked puts up a granary before a new town.)
+        if (_wantsFarms.Contains(player) || !ComputerExpand(player, reserve, workers))
         {
             ComputerBuild(player, idle.Count > 0 ? idle : null, reserve);
         }
@@ -760,6 +772,7 @@ public partial class TerrainView
         bool constructing = false;
         bool guild = _world.HasPower(player, CivPowers.MasonsGuild);
         int guildSites = 0;
+        var rising = new HashSet<int>();
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (!_world.IsAlive(id) || _world.GetOwner(id) != player)
@@ -789,6 +802,7 @@ public partial class TerrainView
                         // seldom got past its houses and barracks to its food warehouses).
                         guildSites++;
                         have[type] = have.GetValueOrDefault(type) + 1;
+                        rising.Add(type);
                     }
                     else if (!_world.IsWallType(type) && _siteSends.GetValueOrDefault(id) < SiteSendsBeforeGivingUp)
                     {
@@ -914,6 +928,16 @@ public partial class TerrainView
         // (Not while it already holds far more food than it spends.)
         int granaries = _world.GetStockpile(player, ResourceKind.Food) > HoardHeap ? 1 : 1 + (gatherers / (paysFood ? 3 : 8));
         plan.Insert(Math.Min(4, plan.Count), ("Granary", granaries));
+        if (_wantsFarms.Contains(player) && PlanChoice(player, "Granary", can) is { } granary && !rising.Contains(granary.TypeId))
+        {
+            // Food comes first and every plot near a town has its farmer: one more granary (or
+            // English food warehouse) before anything else, after a house when out of room. At
+            // Empire Builder's pace a Chinese town of 45 citizens kept one granary, 12 farmers and
+            // 1,175 gold for 15 minutes, its plan held up by the saving for a second town.
+            // (Not while one is going up: the plots it plants are the farmers'.)
+            plan.Insert(cramped ? 1 : 0, ("Granary", have.GetValueOrDefault(granary.TypeId) + 1));
+        }
+
         if (_wantsDock.Remove(player))
         {
             // Its army waits for a transport across the water.
@@ -1385,6 +1409,9 @@ public partial class TerrainView
 
     /// <summary>How many times over the price of a building being waited for counts against what is held.</summary>
     private const long SavingUrgency = 4;
+
+    /// <summary>Computer players whose food comes first and whose citizens found every plot near a town worked.</summary>
+    private readonly HashSet<int> _wantsFarms = new();
 
     /// <summary>The building each computer player is saving up for, so its citizens gather what it costs.</summary>
     private readonly Dictionary<int, TrainCost> _computerSaving = new();

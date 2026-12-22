@@ -782,18 +782,13 @@ public partial class TerrainView
                 {
                     // (Shown as "Mining Camp".)
                     _mineShaftTypes.Add(item.TypeId);
-                    // The table gives the Mine Shaft 10 a payment (+416) and a work time for each unit
-                    // of gold (872 ms) and of stone (1250 ms), like a citizen's. Read as: it works at
-                    // that pace and pays ten at a time, so 10 gold every 8.7 s or 10 stone every 12.5 s.
+                    // The game's program (0x6dd89c, types 264 and 1511) makes a unit of gold each time
+                    // the gold work time (+320: 872 ms) runs out, or of stone (+324: 1250 ms), takes it
+                    // from the mine and hands in the table's payment (+416: 10) at once.
                     IReadOnlyList<float> pace = model.WorkMilliseconds;
                     if (model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount) && pace.Count > 4 && pace[3] >= 1f && pace[4] >= 1f)
                     {
-                        int lot = (int)model.YieldAmount;
-                        world.DefineMiningCampType(
-                            item.TypeId,
-                            lot,
-                            Math.Max(1, Mathf.RoundToInt(pace[3] * lot * SimWorld.TicksPerSecond / 1000f)),
-                            Math.Max(1, Mathf.RoundToInt(pace[4] * lot * SimWorld.TicksPerSecond / 1000f)));
+                        world.DefineMineShaftWork(item.TypeId, (int)model.YieldAmount, Mathf.RoundToInt(pace[3]), Mathf.RoundToInt(pace[4]));
                     }
                     else
                     {
@@ -820,21 +815,14 @@ public partial class TerrainView
                     DefineWonderPower(world, item.TypeId, model);
                 }
 
-                if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
+                if (IsFoodWarehouse(item.TypeId) && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
-                    // England's food warehouse: the table gives 10 a payment (+416) and one work time
-                    // (1430 ms a unit, in the third work slot). Read like the Mine Shaft: it works at
-                    // that pace and pays ten at a time, every 14.3 s. With no work time, every 10 s.
-                    float unitTime = 0f;
-                    foreach (float slot in model.WorkMilliseconds)
-                    {
-                        unitTime = slot >= 1f && float.IsFinite(slot) && unitTime < 1f ? slot : unitTime;
-                    }
-
-                    int every = unitTime >= 1f
-                        ? Math.Max(1, Mathf.RoundToInt(unitTime * (int)model.YieldAmount * SimWorld.TicksPerSecond / 1000f))
-                        : IncomeIntervalSeconds * SimWorld.TicksPerSecond;
-                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, every));
+                    // England's food warehouse: the game's program (0x6dd82e) makes a unit of food each
+                    // time its work time runs out, the third one in the table (+316: 1430 ms), and hands
+                    // in the table's payment (+416: 10) at once. With no such time, 10 every 10 s.
+                    IReadOnlyList<float> pace = model.WorkMilliseconds;
+                    int unitTime = pace.Count > 2 && pace[2] >= 1f && float.IsFinite(pace[2]) ? Mathf.RoundToInt(pace[2]) : 0;
+                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, IncomeIntervalSeconds * SimWorld.TicksPerSecond, unitTime));
                 }
 
                 world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
@@ -2184,6 +2172,12 @@ public partial class TerrainView
     private const int WonderPlaneType = 979;
 
     /// <summary>What each modern nation's wonder does, by the nation in its name ("b  Wonder (USA)").</summary>
+    /// <summary>
+    /// England's and the United Kingdom's food warehouse ("Food Mining Camp" in the table): the game's
+    /// program picks them out by type, 1558 and 1559 (0x6dd816), to make food on their own.
+    /// </summary>
+    private static bool IsFoodWarehouse(int typeId) => typeId is 1558 or 1559;
+
     private void DefineWonderPower(SimWorld world, int typeId, SceneryModel model)
     {
         WonderKind kind = model.Name switch
@@ -2201,6 +2195,19 @@ public partial class TerrainView
         }
 
         world.DefineWonderPower(typeId, kind);
+        if (kind == WonderKind.BrandenburgGate && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount)
+            && model.WorkMilliseconds.Count > 3 && model.WorkMilliseconds[3] >= 1f && float.IsFinite(model.WorkMilliseconds[3]))
+        {
+            // The game's program pays it like the food warehouse (special id 33, 0x6dd777): a unit of
+            // gold each time its gold work time (+320: 100 ms) runs out, handed in 10 (+416) at once.
+            world.DefineIncome(new BuildingIncome(
+                typeId,
+                ResourceKind.Gold,
+                (int)model.YieldAmount,
+                SimWorld.WonderGoldTicks,
+                Mathf.RoundToInt(model.WorkMilliseconds[3])));
+        }
+
         if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
         {
             world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);

@@ -225,7 +225,7 @@ public sealed partial class SimWorld
     /// </summary>
     public void DefineIncome(BuildingIncome income)
     {
-        if (income.IntervalTicks > 0 && income.Amount > 0)
+        if ((income.IntervalTicks > 0 || income.MillisecondsPerUnit > 0) && income.Amount > 0)
         {
             _incomes[income.TypeId] = income;
         }
@@ -2496,7 +2496,12 @@ public sealed partial class SimWorld
         return reach;
     }
 
-    /// <summary>One tick of a builder: walk to the site, then add a tick of work to the building.</summary>
+    /// <summary>Ticks between two payments of a building's income.</summary>
+    private int IncomeTicks(BuildingIncome income) => income.MillisecondsPerUnit > 0
+        ? BuildingWorkTicks(income.MillisecondsPerUnit, income.Kind, income.Amount)
+        : income.IntervalTicks;
+
+    /// <summary>Pays every finished income building whose time has come.</summary>
     private void PayIncomes()
     {
         if (_incomes.Count == 0)
@@ -2508,7 +2513,7 @@ public sealed partial class SimWorld
         {
             if (_alive[unit] && _buildLeft[unit] == 0 && _owner[unit] >= 0
                 && _incomes.TryGetValue(_typeId[unit], out BuildingIncome income)
-                && (Tick + 1) % income.IntervalTicks == 0)
+                && (Tick + 1) % IncomeTicks(income) == 0)
             {
                 AddToStockpile(_owner[unit], income.Kind, income.Amount * (100 + IncomeBonus(_owner[unit])) / 100);
             }
@@ -2965,9 +2970,10 @@ public sealed partial class SimWorld
                     _facingX[unit] = DeltaX(_x[unit], _nodeX[node]);
                     _facingY[unit] = DeltaY(_y[unit], _nodeY[node]);
                     // Progress counts hundredths of a millisecond of work; one unit needs the
-                    // type's work time for this resource (citizens: 2.7 s a unit of wood).
-                    _gatherProgress[unit] += MillisecondsPerTick * (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
-                    int needed = GetWorkMilliseconds(unit, node) * 100;
+                    // type's work time for this resource (English citizens: 2.7 s a unit of wood)
+                    // times the variant's factor (Empire Builder 2.5 for wood).
+                    _gatherProgress[unit] += MillisecondsPerTick * (100 + GatherBonus(_owner[unit], node));
+                    int needed = GetWorkMilliseconds(unit, node) * VariantWorkPercent((ResourceKind)_nodeKind[node]);
                     if (_gatherProgress[unit] >= needed)
                     {
                         _gatherProgress[unit] -= needed;
