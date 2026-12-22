@@ -26,8 +26,11 @@ public partial class AssetBrowser
     /// <summary>The file of the recording being played back, to start it again; null in a match.</summary>
     private string? _playbackPath;
 
-    /// <summary>The settings lines written at the top of a recording.</summary>
-    private IEnumerable<string> RecordingSettings(int tiles, int players, int seed, SkirmishMapType type, IReadOnlyList<Color>? colors, IReadOnlyList<int>? nations, bool globe)
+    /// <summary>
+    /// The settings lines written at the top of a recording; a network match also keeps the
+    /// recording computer's seat and everyone's names (escaped, as names may hold anything).
+    /// </summary>
+    private IEnumerable<string> RecordingSettings(int tiles, int players, int seed, SkirmishMapType type, IReadOnlyList<Color>? colors, IReadOnlyList<int>? nations, bool globe, int localPlayer = 1, IReadOnlyList<string>? names = null)
     {
         MatchRules rules = _terrainView.Rules;
         string Join<T>(IEnumerable<T>? items, Func<T, string> show) => items is null ? string.Empty : string.Join(';', System.Linq.Enumerable.Select(items, show));
@@ -52,6 +55,11 @@ public partial class AssetBrowser
         yield return $"biome={(int)rules.Biome}";
         yield return "teams=" + Join(rules.Teams, team => team.ToString(CultureInfo.InvariantCulture));
         yield return "date=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        yield return $"player={localPlayer}";
+        if (names is not null)
+        {
+            yield return "names=" + Join(names, Uri.EscapeDataString);
+        }
     }
 
     /// <summary>
@@ -219,6 +227,12 @@ public partial class AssetBrowser
             return list;
         }
 
+        List<string>? names = null;
+        if (settings.TryGetValue("names", out string? nameText) && nameText.Length > 0)
+        {
+            names = new List<string>(Array.ConvertAll(nameText.Split(';'), Uri.UnescapeDataString));
+        }
+
         var colors = new List<Color>();
         if (settings.TryGetValue("colors", out string? colorText) && colorText.Length > 0)
         {
@@ -246,7 +260,9 @@ public partial class AssetBrowser
         _replayOrders = orders;
         _replays = null;
         GD.Print($"Replay: {Path.GetFileName(path)}, {orders.Count} orders{(_resumeAt <= 0 ? $", ends at tick {_replayEnd}" : string.Empty)}.");
-        return StartSkirmish(Number("tiles", 120), Number("players", 2), Number("seed", 1), (SkirmishMapType)Number("type"), colors.Count > 0 ? colors : null, Numbers("nations"), globe: Number("globe") == 1);
+        // Played back from the seat it was recorded at: a network match's recording starts on the
+        // player of the computer that made it, as the original's playback does (combo entry 0).
+        return StartSkirmish(Number("tiles", 120), Number("players", 2), Number("seed", 1), (SkirmishMapType)Number("type"), colors.Count > 0 ? colors : null, Numbers("nations"), Number("player", 1), names: names, globe: Number("globe") == 1);
     }
 }
 
@@ -373,8 +389,11 @@ public sealed class RecordingList : IMenuFormHost
         int lastTick = ended >= 0 ? ended : orders.Count > 0 ? orders[^1].At : 0;
         TimeSpan length = TimeSpan.FromSeconds(lastTick / (double)SimWorld.TicksPerSecond);
         int type = int.TryParse(Get("type"), out int parsed) ? parsed : 0;
+        string people = settings.TryGetValue("names", out string? names) && names.Length > 0
+            ? "\n" + string.Join(", ", Array.ConvertAll(names.Split(';'), Uri.UnescapeDataString))
+            : string.Empty;
         return $"{Get("date")}\n{Get("players")} players, {Get("tiles")} x {Get("tiles")} tiles\n"
-            + $"{MapTypePicker.TitleOf((SkirmishMapType)type)}\n{orders.Count} orders, about {length:h\\:mm\\:ss} long";
+            + $"{MapTypePicker.TitleOf((SkirmishMapType)type)}{people}\n{orders.Count} orders, about {length:h\\:mm\\:ss} long";
     }
 
     /// <inheritdoc/>

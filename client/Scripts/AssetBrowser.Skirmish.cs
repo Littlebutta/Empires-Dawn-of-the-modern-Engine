@@ -802,12 +802,13 @@ public partial class AssetBrowser
 
         _terrainView.PlayerPowers = powers;
         _terrainView.PlayerNations = starting;
+        bool watchingRecording = lockstep is null && _replayOrders is not null && _resumeAt <= 0;
         var playerList = new List<ScenarioPlayer>();
         for (int player = 0; player <= players; player++)
         {
             // Player 0 is the world; the human is player 1 and the rest are computers.
             string name = player == 0 ? "World"
-                : names is not null && player <= names.Count ? (player == localPlayer ? $"{names[player - 1]} (you)" : names[player - 1])
+                : names is not null && player <= names.Count ? (player == localPlayer && !watchingRecording ? $"{names[player - 1]} (you)" : names[player - 1])
                 : player == localPlayer ? "You" : $"Computer {player}";
             Color color = player == 0
                 ? new Color(0.75f, 0.75f, 0.75f)
@@ -834,10 +835,10 @@ public partial class AssetBrowser
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
         _terrainView.PlayRecording(lockstep is null ? _replayOrders : null, lockstep is null ? _resumeAt : 0, _replayEnd);
-        if (_terrainView.RecordTo is not null && lockstep is null && _replayOrders is null)
+        if (_terrainView.RecordTo is not null && _replayOrders is null)
         {
             _terrainView.RecordTo = TerrainView.NewRecordingPath();
-            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations, globe));
+            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names));
         }
         else
         {
@@ -848,13 +849,13 @@ public partial class AssetBrowser
         // keeps the orders it was saved with, and plays on from where it was saved.
         if (lockstep is null && _resumeAt > 0 && _replayOrders is not null)
         {
-            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe), _replayOrders);
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names), _replayOrders);
             _replayOrders = null;
             _resumeAt = 0;
         }
         else if (lockstep is null && _replayOrders is null)
         {
-            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe), null);
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names), null);
         }
         else
         {

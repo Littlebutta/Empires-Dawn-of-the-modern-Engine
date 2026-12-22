@@ -39,6 +39,7 @@ public partial class TerrainView
             Lockstep.DesyncDetected -= OnDesync;
             Lockstep.PlayerLeft -= OnPlayerLeft;
             Lockstep.HostLost -= OnHostLost;
+            Lockstep.OrderApplied -= RecordNetworkOrder;
         }
 
         Lockstep = lockstep;
@@ -50,6 +51,20 @@ public partial class TerrainView
             lockstep.DesyncDetected += OnDesync;
             lockstep.PlayerLeft += OnPlayerLeft;
             lockstep.HostLost += OnHostLost;
+            lockstep.OrderApplied += RecordNetworkOrder;
+        }
+    }
+
+    /// <summary>
+    /// A network match is recorded from the orders the session hands the world, on the tick it
+    /// hands them over: every player's, the computer players' and a dropped player's resignation,
+    /// so the recording plays back the whole match on any computer that made it.
+    /// </summary>
+    private void RecordNetworkOrder(PlayerCommand command)
+    {
+        if (_recorder is not null && _world is not null)
+        {
+            _recorder.WriteLine(OrderLine(_world.Tick, command));
         }
     }
 
@@ -71,13 +86,14 @@ public partial class TerrainView
             return;
         }
 
-        RecordOrder(command);
         if (Lockstep is not null)
         {
+            // Recorded once the session hands it to the world (RecordNetworkOrder).
             Lockstep.Submit(command);
         }
         else
         {
+            RecordOrder(command);
             _world?.Enqueue(command);
         }
     }
@@ -129,15 +145,18 @@ public partial class TerrainView
         {
             FeedRecordedOrders();
             _world.Step();
-            if (PrintChecksums && _world.Tick % 500 == 0)
-            {
-                GD.Print($"Checksum at tick {_world.Tick}: {_world.ComputeChecksum():X16}");
-            }
-
-            return true;
+        }
+        else if (!Lockstep.TryStep(_world))
+        {
+            return false;
         }
 
-        return Lockstep.TryStep(_world);
+        if (PrintChecksums && _world.Tick % 500 == 0)
+        {
+            GD.Print($"Checksum at tick {_world.Tick}: {_world.ComputeChecksum():X16}");
+        }
+
+        return true;
     }
 
     /// <summary>

@@ -191,6 +191,67 @@ public class LockstepTests
     }
 
     [Fact]
+    public void Every_computer_can_record_the_whole_match_and_play_it_again_alone()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        var recordings = new List<(int At, PlayerCommand Command)>[3];
+        for (int i = 0; i < 3; i++)
+        {
+            var recording = new List<(int At, PlayerCommand Command)>();
+            SimWorld world = worlds[i];
+            sessions[i].Match!.OrderApplied += command => recording.Add((world.Tick, command));
+            recordings[i] = recording;
+        }
+
+        var orders = new Random(9);
+        for (int frame = 0; frame < 400; frame++)
+        {
+            hub.Pump();
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                LockstepSession match = sessions[i].Match!;
+                if (orders.Next(6) == 0)
+                {
+                    int player = match.LocalPlayer;
+                    var target = FixVector2.FromInts(orders.Next(1, 23), orders.Next(1, 23));
+                    match.Submit(new PlayerCommand(0, player, orders.Next(3) == 0 ? CommandType.Attack : CommandType.Move, UnitsOf(worlds[i], player), target, orders.Next(0, 9)));
+                }
+
+                match.TryStep(worlds[i]);
+            }
+        }
+
+        // Each computer wrote down everyone's orders, not only its own.
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(new[] { 1, 2, 3 }, recordings[i].Select(order => order.Command.PlayerId).Distinct().Order());
+        }
+
+        // Played back alone, without the network, each recording is the same match tick for tick.
+        for (int i = 0; i < 3; i++)
+        {
+            SimWorld replay = World();
+            int next = 0;
+            while (replay.Tick < worlds[i].Tick)
+            {
+                while (next < recordings[i].Count && recordings[i][next].At <= replay.Tick)
+                {
+                    replay.Enqueue(recordings[i][next].Command);
+                    next++;
+                }
+
+                replay.Step();
+            }
+
+            Assert.Equal(worlds[i].ComputeChecksum(), replay.ComputeChecksum());
+        }
+
+        Assert.NotEqual(World().ComputeChecksum(), worlds[0].ComputeChecksum());
+    }
+
+    [Fact]
     public void A_joiner_cannot_give_orders_for_someone_else()
     {
         var hub = new LoopbackHub();

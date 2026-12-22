@@ -170,6 +170,14 @@ public partial class AssetBrowser
         var setup = new MatchSetup();
         setup.Seats[0] = new SeatInfo(SeatKind.Human, transport.LocalId, SteamService.PlayerName, 0, 0, 0);
         setup.Seats[1] = setup.Seats[1] with { Kind = SeatKind.Open };
+
+        // Automated checks: --net-computers=N seats N computer players after the open seat.
+        _ = int.TryParse(GetArgument("--net-computers="), out int computers);
+        for (int seat = 2; seat < Math.Min(setup.Seats.Count, 2 + computers); seat++)
+        {
+            setup.Seats[seat] = setup.Seats[seat] with { Kind = SeatKind.Computer, Name = "Computer" };
+        }
+
         OpenSession(new MultiplayerSession(transport, SteamService.PlayerName, NetworkBuild, setup), steam, status);
     }
 
@@ -328,7 +336,9 @@ public partial class AssetBrowser
         _terrainView.Rules = setup.Rules ?? new MatchRules();
         _terrainView.StartSpeed = options.StartSpeed;
         _terrainView.ComputerDifficulty = options.Difficulty;
-        _terrainView.RecordTo = null;
+        // The host's "Record Game" records the match on every computer in it, each with every
+        // player's orders (--net-record does it in automated checks).
+        _terrainView.RecordTo = options.RecordGame || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--net-record") ? TerrainView.NewRecordingPath() : null;
         _replayOrders = null;
         StartSkirmish(setup.Tiles, players.Count, setup.Seed, (SkirmishMapType)setup.MapType, colors, nations, match.LocalPlayer, match, remote, names, options.Globe);
     }

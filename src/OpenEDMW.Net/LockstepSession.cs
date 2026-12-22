@@ -66,6 +66,13 @@ public sealed class LockstepSession
     /// <summary>Raised on a joiner when the host can no longer be reached; the match cannot go on.</summary>
     public event Action? HostLost;
 
+    /// <summary>
+    /// Raised for every order as it is handed to the world, just before the tick it runs on: the
+    /// same orders in the same order on every computer, everyone's and the computer players'.
+    /// Written down with the tick, they play the whole match again (a recorded game).
+    /// </summary>
+    public event Action<PlayerCommand>? OrderApplied;
+
     /// <summary>Turns between an order and its tick.</summary>
     public int InputDelay { get; }
 
@@ -224,6 +231,7 @@ public sealed class LockstepSession
         foreach (PlayerCommand command in commands)
         {
             world.Enqueue(command);
+            OrderApplied?.Invoke(command);
         }
 
         bool check = turn % ChecksumTurns == 0;

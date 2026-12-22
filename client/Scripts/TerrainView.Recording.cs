@@ -64,7 +64,7 @@ public partial class TerrainView
 
         try
         {
-            _recorder = new StreamWriter(RecordTo, false) { AutoFlush = true };
+            _recorder = new StreamWriter(CreateRecordingFile()) { AutoFlush = true };
             _recorder.WriteLine(RecordingMagic);
             foreach (string line in settings)
             {
@@ -77,6 +77,28 @@ public partial class TerrainView
         {
             GD.PrintErr($"Recording: cannot write {RecordTo}: {error.Message}");
             _recorder = null;
+        }
+    }
+
+    /// <summary>
+    /// Makes the file of <see cref="RecordTo"/>, never over another recording: two matches
+    /// started in the same second (two copies of the game on one computer) get "Match ... (2)".
+    /// </summary>
+    private FileStream CreateRecordingFile()
+    {
+        string path = RecordTo!;
+        for (int copy = 2; ; copy++)
+        {
+            try
+            {
+                var file = new FileStream(path, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.Read);
+                RecordTo = path;
+                return file;
+            }
+            catch (IOException) when (File.Exists(path) && copy < 100)
+            {
+                path = Path.Combine(Path.GetDirectoryName(RecordTo!) ?? string.Empty, $"{Path.GetFileNameWithoutExtension(RecordTo!)} ({copy}){Path.GetExtension(RecordTo!)}");
+            }
         }
     }
 
