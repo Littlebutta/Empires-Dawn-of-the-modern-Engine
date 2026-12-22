@@ -222,7 +222,7 @@ public partial class TerrainView
         _waitingSeconds = stalled ? _waitingSeconds + delta : 0;
         _netNoteSeconds = Math.Max(0, _netNoteSeconds - delta);
         string? text = null;
-        if (Lockstep.OutOfSync)
+        if (Lockstep.OutOfSync || Lockstep.LaggedOut)
         {
             // This computer was dropped: the question over the match says so, and nothing else shows.
             text = null;
@@ -318,6 +318,15 @@ public partial class TerrainView
     public int CheckDriftTick { get; set; }
 
     /// <summary>
+    /// For automated checks (<c>--net-stall-at=TICK,SECONDS</c>): on this tick this computer's
+    /// program stops for a while, as a frozen or badly lagging computer would. 0 for never.
+    /// </summary>
+    public int CheckStallTick { get; set; }
+
+    /// <summary>How long the stall of <see cref="CheckStallTick"/> lasts, in seconds.</summary>
+    public double CheckStallSeconds { get; set; }
+
+    /// <summary>
     /// After each tick of a network match: prints the checksum every 200 ticks so the logs of
     /// two computers can be compared, and gives the automated check's order.
     /// </summary>
@@ -331,6 +340,12 @@ public partial class TerrainView
         if (_world.Tick % 200 == 0)
         {
             GD.Print($"Net check: tick {_world.Tick} checksum {_world.ComputeChecksum():X16}");
+        }
+
+        if (CheckStallTick > 0 && _world.Tick == CheckStallTick)
+        {
+            GD.Print($"Net check: this computer stops for {CheckStallSeconds:0.#} s at tick {_world.Tick}.");
+            System.Threading.Thread.Sleep(TimeSpan.FromSeconds(CheckStallSeconds));
         }
 
         if (CheckDriftTick > 0 && _world.Tick == CheckDriftTick && _humanPlayer > 0)

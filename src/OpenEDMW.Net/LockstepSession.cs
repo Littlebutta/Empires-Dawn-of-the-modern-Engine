@@ -56,6 +56,12 @@ public sealed class LockstepSession
     /// <summary>How many times each person may pause a network match: the original's limit of 4.</summary>
     public const int PausesPerPlayer = 4;
 
+    /// <summary>How long the host waits on one person's computer in a match before it boots them for lag.</summary>
+    public const int DefaultLagBootMilliseconds = 30000;
+
+    /// <summary>The same before that computer has started the match: a big map can take a while to make.</summary>
+    public const int DefaultStartLagBootMilliseconds = 180000;
+
     private readonly INetTransport _transport;
     private readonly Dictionary<ulong, HashSet<int>> _rights;
     private readonly Dictionary<ulong, string> _names = new();
@@ -91,6 +97,10 @@ public sealed class LockstepSession
     /// <summary>Players to drop out once the new host has everyone back: the old host's and anyone who never came back.</summary>
     private readonly List<int> _dropping = new();
     private readonly Stopwatch _changeClock = new();
+
+    /// <summary>Host: since when (on <see cref="_lagClock"/>) the match has waited on each lagging computer.</summary>
+    private readonly Dictionary<ulong, long> _waitingSince = new();
+    private readonly Stopwatch _lagClock = Stopwatch.StartNew();
 
     /// <summary>Turns everyone stops before, and whose pause it is: sealed into the turn like its orders.</summary>
     private readonly Dictionary<int, int> _pauseTurns = new();
@@ -179,6 +189,12 @@ public sealed class LockstepSession
     /// </summary>
     public event Action? DroppedOutOfSync;
 
+    /// <summary>
+    /// Raised on a computer the host booted because the match waited on it too long: it is out
+    /// of the match ("You have been booted due to internet lag.").
+    /// </summary>
+    public event Action? DroppedForLag;
+
     /// <summary>Raised on a joiner when the host can no longer be reached and nobody can take over; the match cannot go on.</summary>
     public event Action? HostLost;
 
@@ -216,6 +232,21 @@ public sealed class LockstepSession
     /// <summary>True on a computer removed from the match for being out of step with the others.</summary>
     public bool OutOfSync { get; private set; }
 
+    /// <summary>True on a computer the host booted for making the match wait too long.</summary>
+    public bool LaggedOut { get; private set; }
+
+    /// <summary>
+    /// How long the host waits on one person's computer before it boots them (the original's
+    /// "You have been booted due to internet lag."): <see cref="DefaultLagBootMilliseconds"/>.
+    /// </summary>
+    public int LagBootMilliseconds { get; set; } = DefaultLagBootMilliseconds;
+
+    /// <summary>The same for a computer that has not started the match yet: <see cref="DefaultStartLagBootMilliseconds"/>.</summary>
+    public int StartLagBootMilliseconds { get; set; } = DefaultStartLagBootMilliseconds;
+
+    /// <summary>True on a computer that is out of the match, for being out of step or for lag.</summary>
+    private bool Out => OutOfSync || LaggedOut;
+
     /// <summary>True on a joiner whose host left for being out of step with the others (until the new host has taken over).</summary>
     public bool HostOutOfSync { get; private set; }
 
@@ -247,7 +278,7 @@ public sealed class LockstepSession
     /// </summary>
     public void RequestPause()
     {
-        if (HostGone || OutOfSync || LocalPlayer <= 0)
+        if (HostGone || Out || LocalPlayer <= 0)
         {
             return;
         }
@@ -279,7 +310,7 @@ public sealed class LockstepSession
     public bool Submit(PlayerCommand command)
     {
         // While a new host takes over, orders wait here and go to it.
-        if (HostGone || OutOfSync || !_rights.TryGetValue(_transport.LocalId, out HashSet<int>? mine) || !mine.Contains(command.PlayerId))
+        if (HostGone || Out || !_rights.TryGetValue(_transport.LocalId, out HashSet<int>? mine) || !mine.Contains(command.PlayerId))
         {
             return false;
         }
@@ -318,7 +349,7 @@ public sealed class LockstepSession
         }
 
         // Orders go to a new host only after this computer's turns, which it must see first.
-        if (IsHost || _pending.Count == 0 || HostGone || OutOfSync || _transport.HostId == 0 || (Change == HostChange.Following && !_rejoinSent))
+        if (IsHost || _pending.Count == 0 || HostGone || Out || _transport.HostId == 0 || (Change == HostChange.Following && !_rejoinSent))
         {
             return;
         }
@@ -333,7 +364,7 @@ public sealed class LockstepSession
     /// <summary>Takes one event from the transport; false when it is not a match message.</summary>
     public bool Handle(in NetEvent netEvent)
     {
-        if (OutOfSync)
+        if (Out)
         {
             // Out of the match: nothing more of it matters here.
             return netEvent.Kind != NetEventKind.Connected;
@@ -389,6 +420,10 @@ public sealed class LockstepSession
                 case MessageType.OutOfSync when !IsHost && netEvent.Peer == _transport.HostId:
                     ReceiveOutOfSync(ref reader);
                     return true;
+                case MessageType.LagBoot when !IsHost && netEvent.Peer == _transport.HostId:
+                    LaggedOut = true;
+                    DroppedForLag?.Invoke();
+                    return true;
                 case MessageType.Rejoin when IsHost:
                     ReceiveRejoin(netEvent.Peer, ref reader);
                     return true;
@@ -411,7 +446,8 @@ public sealed class LockstepSession
                 default:
                     return type is MessageType.Commands or MessageType.TurnAck or MessageType.TurnBundle or MessageType.Desync
                         or MessageType.Addresses or MessageType.PeerGone or MessageType.Rejoin or MessageType.HostMoved
-                        or MessageType.PauseRequest or MessageType.PauseRefused or MessageType.Resume or MessageType.OutOfSync;
+                        or MessageType.PauseRequest or MessageType.PauseRefused or MessageType.Resume or MessageType.OutOfSync
+                        or MessageType.LagBoot;
             }
         }
         catch (InvalidDataException)
@@ -427,7 +463,7 @@ public sealed class LockstepSession
     /// </summary>
     public bool TryStep(SimWorld world)
     {
-        if (OutOfSync)
+        if (Out)
         {
             WaitingFor = null;
             return false;
@@ -460,19 +496,17 @@ public sealed class LockstepSession
                 PauseChanged?.Invoke(pauser, true);
             }
 
+            // Nobody is waited on while the match is paused.
+            _waitingSince.Clear();
             return false;
         }
 
         // A new host seals nothing until everyone who comes back has handed over their turns.
         if (IsHost && Change == HostChange.None)
         {
-            foreach ((ulong peer, int acked) in _acked)
+            if (WaitForLaggards(turn))
             {
-                if (acked < turn - MaxLeadTurns)
-                {
-                    WaitingFor = _names.TryGetValue(peer, out string? name) && name.Length > 0 ? name : "a player";
-                    return false;
-                }
+                return false;
             }
 
             Seal(turn + InputDelay);
@@ -687,7 +721,7 @@ public sealed class LockstepSession
     /// <summary>Host: one computer's checksum of a checked turn; judged once every computer still in the match has sent its own.</summary>
     private void Collect(int turn, ulong peer, ulong checksum)
     {
-        if (Desynced || OutOfSync)
+        if (Desynced || Out)
         {
             return;
         }
@@ -705,7 +739,7 @@ public sealed class LockstepSession
     /// <summary>Host: judges, oldest first, every checked turn for which each computer still in the match has sent its checksum.</summary>
     private void JudgeReadyTurns()
     {
-        while (!Desynced && !OutOfSync && _verdicts.Count > 0)
+        while (!Desynced && !Out && _verdicts.Count > 0)
         {
             int turn = _verdicts.Keys.Min();
             Dictionary<ulong, ulong> sums = _verdicts[turn];
@@ -831,6 +865,62 @@ public sealed class LockstepSession
         {
             RemovePeer(peer, outOfSync: true);
         }
+    }
+
+    /// <summary>
+    /// Host: whether the match waits on someone's computer that has fallen too far behind. One
+    /// it has waited on too long is booted ("You have been booted due to internet lag."; the
+    /// others hear "Player '%s' has dropped out of the game!") and the match goes on without it.
+    /// </summary>
+    private bool WaitForLaggards(int turn)
+    {
+        long now = _lagClock.ElapsedMilliseconds;
+        ulong? waitingOn = null;
+        List<ulong>? booting = null;
+        foreach ((ulong peer, int acked) in _acked)
+        {
+            if (acked >= turn - MaxLeadTurns)
+            {
+                _waitingSince.Remove(peer);
+                continue;
+            }
+
+            if (!_waitingSince.TryGetValue(peer, out long since))
+            {
+                since = now;
+                _waitingSince[peer] = since;
+            }
+
+            int limit = acked < _firstTurn ? StartLagBootMilliseconds : LagBootMilliseconds;
+            if (now - since >= limit)
+            {
+                (booting ??= new List<ulong>()).Add(peer);
+            }
+            else
+            {
+                waitingOn ??= peer;
+            }
+        }
+
+        if (booting is not null)
+        {
+            foreach (ulong peer in booting)
+            {
+                _writer.Clear();
+                _writer.WriteByte((byte)MessageType.LagBoot);
+                _transport.Send(peer, _writer.Written);
+                _waitingSince.Remove(peer);
+                RemovePeer(peer, outOfSync: false);
+            }
+        }
+
+        if (waitingOn is ulong slow)
+        {
+            WaitingFor = _names.TryGetValue(slow, out string? name) && name.Length > 0 ? name : "a player";
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>A joiner hears who was out of step: itself (it is out), others (they leave), and whether the host leaves too.</summary>

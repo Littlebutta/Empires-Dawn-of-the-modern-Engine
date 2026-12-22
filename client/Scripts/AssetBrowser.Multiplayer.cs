@@ -487,6 +487,25 @@ public partial class AssetBrowser
             (MenuText(30228, "OK"), () => Callable.From(LeaveForPostGame).CallDeferred()));
     }
 
+    /// <summary>
+    /// The host booted this computer because the match waited on it too long: the original's
+    /// message box "You have been booted due to internet lag.  Game will exit after you click
+    /// OK." (31711), and OK ends the match here.
+    /// </summary>
+    private void OnDroppedForLag()
+    {
+        GD.Print($"Network match: the host booted this computer for lag; frame {Engine.GetProcessFrames()}.");
+        if (_hud is null)
+        {
+            Callable.From(LeaveForPostGame).CallDeferred();
+            return;
+        }
+
+        _hud.Ask(
+            MenuText(31711, "You have been booted due to internet lag.  Game will exit after you click OK."),
+            (MenuText(30228, "OK"), () => Callable.From(LeaveForPostGame).CallDeferred()));
+    }
+
     private void StartNetworkMatch(MatchSetup setup)
     {
         if (_net?.Match is not LockstepSession match)
@@ -501,8 +520,19 @@ public partial class AssetBrowser
 
         _terrainView.CheckOrderTick = int.TryParse(GetArgument("--net-order="), out int checkTick) ? checkTick : 0;
         _terrainView.CheckDriftTick = int.TryParse(GetArgument("--net-drift-at="), out int driftTick) ? driftTick : 0;
+        string[] stall = (GetArgument("--net-stall-at=") ?? string.Empty).Split(',');
+        _terrainView.CheckStallTick = stall.Length == 2 && int.TryParse(stall[0], out int stallTick) ? stallTick : 0;
+        _terrainView.CheckStallSeconds = stall.Length == 2 && double.TryParse(stall[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double stallSeconds) ? stallSeconds : 0;
         match.DroppedOutOfSync -= OnDroppedOutOfSync;
         match.DroppedOutOfSync += OnDroppedOutOfSync;
+        match.DroppedForLag -= OnDroppedForLag;
+        match.DroppedForLag += OnDroppedForLag;
+        if (int.TryParse(GetArgument("--net-lag-boot-ms="), out int lagBoot))
+        {
+            // Automated checks: how long the host waits on a person's computer before it boots them.
+            match.LagBootMilliseconds = lagBoot;
+        }
+
         if (setup.SavedGame.Length > 0)
         {
             // A saved game continued: its own map and players, from where it was saved.

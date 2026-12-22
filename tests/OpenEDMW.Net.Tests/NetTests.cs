@@ -609,6 +609,59 @@ public class LockstepTests
     }
 
     [Fact]
+    public void A_computer_the_match_waits_on_too_long_is_booted_and_the_match_goes_on()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        LockstepSession host = sessions[0].Match!;
+        host.LagBootMilliseconds = 0;
+        var left = new List<string>();
+        host.PlayerLeft += player => left.Add($"host: {player}");
+        sessions[1].Match!.PlayerLeft += player => left.Add($"2: {player}");
+        bool booted = false;
+        sessions[2].Match!.DroppedForLag += () => booted = true;
+        Play(hub, sessions, worlds, 60);
+        Assert.Empty(left);
+
+        // Player 3's computer stops answering; the host waits on it no longer than it may.
+        Play(hub, sessions[..2], worlds[..2], 120);
+        Assert.Equal(new[] { "2: 3", "host: 3" }, left.OrderBy(line => line, StringComparer.Ordinal).ToArray());
+        Assert.True(worlds[0].Tick > 100, $"stuck at {worlds[0].Tick}");
+
+        // When it wakes up it hears why it is out.
+        Play(hub, sessions, worlds, 20);
+        Assert.True(booted);
+        Assert.True(sessions[2].Match!.LaggedOut);
+        Assert.False(sessions[2].Match!.Submit(new PlayerCommand(0, 3, CommandType.Move, Array.Empty<int>(), FixVector2.FromInts(5, 5))));
+        int goal = Math.Max(worlds[0].Tick, worlds[1].Tick) + 20;
+        Assert.Equal(ChecksumAt(sessions[..2], worlds[..2], 0, goal, hub), ChecksumAt(sessions[..2], worlds[..2], 1, goal, hub));
+        Assert.True(worlds[0].HasResigned(3));
+        Assert.True(worlds[1].HasResigned(3));
+    }
+
+    [Fact]
+    public void A_computer_still_making_the_map_is_given_longer()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        LockstepSession host = sessions[0].Match!;
+        host.LagBootMilliseconds = 0;
+        var left = new List<int>();
+        host.PlayerLeft += left.Add;
+
+        // Player 3's computer has not started the match yet: the host waits.
+        Play(hub, sessions[..2], worlds[..2], 120);
+        Assert.Empty(left);
+        Assert.Equal("Player 3", host.WaitingFor);
+
+        // Past the longer wait it is booted too.
+        host.StartLagBootMilliseconds = 0;
+        Play(hub, sessions[..2], worlds[..2], 60);
+        Assert.Equal(new[] { 3 }, left);
+        Assert.True(worlds[0].Tick > 60);
+    }
+
+    [Fact]
     public void After_a_new_host_takes_over_a_computer_out_of_step_still_leaves()
     {
         var hub = new LoopbackHub { Delay = 2 };

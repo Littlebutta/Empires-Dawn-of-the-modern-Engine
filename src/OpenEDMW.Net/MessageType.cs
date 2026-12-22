@@ -84,4 +84,10 @@ public enum MessageType : byte
     /// removed from the game"), the host too when it was one of them.
     /// </summary>
     OutOfSync = 24,
+
+    /// <summary>
+    /// Host to a joiner the match has waited on too long: it is out ("You have been booted due
+    /// to internet lag."); the others hear it dropped out.
+    /// </summary>
+    LagBoot = 25,
 }
