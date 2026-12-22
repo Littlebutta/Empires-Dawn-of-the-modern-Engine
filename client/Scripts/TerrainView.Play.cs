@@ -304,6 +304,23 @@ public partial class TerrainView
         set => _gameSpeed = Math.Clamp(value, 0, GameSpeeds.Count - 1);
     }
 
+    /// <summary>
+    /// The person's speed keys or button. A network match keeps the speed the host chose in the
+    /// lobby on every computer, as the original's lobby sets it ("Game Speed"): one computer
+    /// running faster or slower would only wait for, or keep catching up with, the others.
+    /// </summary>
+    private void ChangeSpeed(int by)
+    {
+        if (Lockstep is not null && !Replaying)
+        {
+            _netNote = "The host chose this match's speed in the lobby; it is the same for everyone.";
+            _netNoteSeconds = 4;
+            return;
+        }
+
+        GameSpeed += by;
+    }
+
     /// <summary>True when each frame's parts are timed and printed every two seconds (the --profile check).</summary>
     public bool Profiling { get; set; }
 

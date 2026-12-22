@@ -126,7 +126,7 @@ public partial class TerrainView
         if (key.Keycode is Key.Equal or Key.Plus or Key.KpAdd or Key.Minus or Key.KpSubtract)
         {
             // Plus and minus make a single-player match run faster or slower.
-            GameSpeed += key.Keycode is Key.Minus or Key.KpSubtract ? -1 : 1;
+            ChangeSpeed(key.Keycode is Key.Minus or Key.KpSubtract ? -1 : 1);
             GetViewport().SetInputAsHandled();
             return;
         }

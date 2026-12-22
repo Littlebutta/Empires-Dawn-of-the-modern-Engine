@@ -270,7 +270,7 @@ public partial class TerrainView : IHudSource
     public string HudSpeed => GameSpeeds[_gameSpeed].Name;
 
     /// <inheritdoc />
-    public void HudNextSpeed() => GameSpeed = (_gameSpeed + 1) % GameSpeeds.Count;
+    public void HudNextSpeed() => ChangeSpeed(_gameSpeed + 1 < GameSpeeds.Count ? 1 : -_gameSpeed);
 
     /// <inheritdoc />
     public double HudSeconds => _world is null ? 0.0 : _world.Tick / (double)SimWorld.TicksPerSecond;
