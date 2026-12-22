@@ -45,6 +45,8 @@ public sealed class SettingsMenu : IMenuFormHost
     private const string KeepSlider = "GS Autosaves to Keep Slider";
     private const string KeepNumber = "GS Autosaves to Keep Number Label";
     private const string StanceCombo = "GS Default Unit Stance Combo Box";
+    private const string AdvancedHelpBox = "GS Advance Help CheckBox";
+    private const string GroupSpeedBox = "GS Use Group Speed CheckBox";
 
     /// <summary>The Default Unit Behavior list's lines (Aggressive, Stand Ground, Guard, Scout), in the order of <see cref="OpenEDMW.Sim.UnitStance"/>.</summary>
     private static readonly (int Text, string English)[] StanceNames =
@@ -77,7 +79,7 @@ public sealed class SettingsMenu : IMenuFormHost
         {
             "GS Interface SettingsTitle", "GS Mouse Settings Title", "GS Side Scroll Speed Label", EdgeSlider, "GS Slow Speed Label", "GS Fast Speed Label",
             "GS Grab Scroll Speed Label", KeySlider, "GS Slow Speed Label 2", "GS Fast Speed Label 2", HotkeysButton,
-            "GS Gameplay Settings Title", "GS Default Unit Stance Label", StanceCombo,
+            "GS Gameplay Settings Title", "GS Default Unit Stance Label", StanceCombo, AdvancedHelpBox, GroupSpeedBox,
             "GS Autosave Settings Title", "GS Autosave Freq. Label", AutosaveSlider, AutosaveNumber,
             "GS Autosaves to Keep Label", KeepSlider, KeepNumber,
         },
@@ -113,6 +115,8 @@ public sealed class SettingsMenu : IMenuFormHost
     private int _autosaveMinutes = GameSettings.AutosaveMinutes;
     private int _autosavesKept = GameSettings.AutosavesToKeep;
     private OpenEDMW.Sim.UnitStance _stance = GameSettings.DefaultStance;
+    private bool _advancedHelp = GameSettings.AdvancedHelp;
+    private bool _groupSpeed = GameSettings.UseGroupSpeed;
     private readonly Func<int, string>? _text;
 
     /// <summary>Starts the screen from the settings in use.</summary>
@@ -145,6 +149,8 @@ public sealed class SettingsMenu : IMenuFormHost
             _autosaveMinutes = 10;
             _autosavesKept = 10;
             _stance = OpenEDMW.Sim.UnitStance.Aggressive;
+            _advancedHelp = true;
+            _groupSpeed = false;
             return true;
         }
 
@@ -166,6 +172,8 @@ public sealed class SettingsMenu : IMenuFormHost
         GameSettings.AutosaveMinutes = _autosaveMinutes;
         GameSettings.AutosavesToKeep = _autosavesKept;
         GameSettings.DefaultStance = _stance;
+        GameSettings.AdvancedHelp = _advancedHelp;
+        GameSettings.UseGroupSpeed = _groupSpeed;
         GameSettings.Save();
         GameSettings.Apply();
     }
@@ -349,6 +357,8 @@ public sealed class SettingsMenu : IMenuFormHost
     {
         VSyncBox => _vsync,
         AmbientBox => _ambience,
+        AdvancedHelpBox => _advancedHelp,
+        GroupSpeedBox => _groupSpeed,
         _ => null,
     };
 
@@ -362,6 +372,14 @@ public sealed class SettingsMenu : IMenuFormHost
         else if (control.Name == AmbientBox)
         {
             _ambience = ticked;
+        }
+        else if (control.Name == AdvancedHelpBox)
+        {
+            _advancedHelp = ticked;
+        }
+        else if (control.Name == GroupSpeedBox)
+        {
+            _groupSpeed = ticked;
         }
     }
 

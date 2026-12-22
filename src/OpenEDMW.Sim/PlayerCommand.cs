@@ -3,7 +3,12 @@ namespace OpenEDMW.Sim;
 /// <summary>What a command asks units to do.</summary>
 public enum CommandType
 {
-    /// <summary>Walk to a point.</summary>
+    /// <summary>
+    /// Walk to a point. <c>TargetUnitId</c> <see cref="SimWorld.MoveAtGroupSpeed"/> keeps a group
+    /// to the pace of its slowest, as the original does for players who tick "Use Group Speed"
+    /// (the move message's flag, msg 0x4d +0x1f, settings +0x763 "Formation Movement");
+    /// any other value lets each walk at its own speed.
+    /// </summary>
     Move = 1,
 
     /// <summary>Stop where they are.</summary>

@@ -1278,7 +1278,7 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Move:
                     PackForMove(command);
-                    RunMove(command);
+                    RunMove(command with { TargetUnitId = -1 }, together: command.TargetUnitId == MoveAtGroupSpeed);
                     break;
                 case CommandType.MoveFacing:
                     PackForMove(command);
@@ -1497,7 +1497,7 @@ public sealed partial class SimWorld
         }
     }
 
-    private void RunMove(PlayerCommand command, FixVector2? facing = null)
+    private void RunMove(PlayerCommand command, FixVector2? facing = null, bool together = false)
     {
         if (Wraps)
         {
@@ -1512,7 +1512,7 @@ public sealed partial class SimWorld
         bool first = true;
 
         // The group on the ground: it may line up in a formation, face a given way once there,
-        // and (sent with a facing) keep to the pace of its slowest.
+        // and (sent with a facing, or with "Use Group Speed") keep to the pace of its slowest.
         var marchers = new List<int>();
         Fix64 slowest = Fix64.Zero;
         foreach (int unit in command.UnitIds)
@@ -1525,6 +1525,7 @@ public sealed partial class SimWorld
         }
 
         bool faced = facing is { } given && (given.X != Fix64.Zero || given.Y != Fix64.Zero);
+        together |= faced;
         FixVector2 heading = faced ? UnitVector(facing!.Value) : HeadingOf(marchers, command.Target);
         Dictionary<int, (int X, int Y, FixVector2 Face)>? formation = _formations.Count > 0 ? PlanFormation(marchers, command.Target, heading) : null;
         foreach (int unit in command.UnitIds)
@@ -1637,7 +1638,7 @@ public sealed partial class SimWorld
                 _arriveFacing[unit] = heading;
             }
 
-            if (faced && marchers.Count > 1)
+            if (together && marchers.Count > 1)
             {
                 // "Move to the destination at the same speed, so they won't get separated en route."
                 _pace[unit] = slowest;

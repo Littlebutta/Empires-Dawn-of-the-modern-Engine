@@ -63,6 +63,20 @@ public static class GameSettings
     /// </summary>
     public static OpenEDMW.Sim.UnitStance DefaultStance { get; set; } = OpenEDMW.Sim.UnitStance.Aggressive;
 
+    /// <summary>
+    /// The Interface tab's "Use Group Speed": a group told to move walks at the pace of its
+    /// slowest, as a right-button drag always makes it. Off at first, as the original reads it
+    /// ("Formation Movement" in the registry, 0 unless set).
+    /// </summary>
+    public static bool UseGroupSpeed { get; set; }
+
+    /// <summary>
+    /// The Interface tab's "Advanced Help": button tips add the long description in yellow (the
+    /// tech's advanced help, dbtechtree +236, over the basic one, +232). On at first, as the
+    /// original keeps it ("Use Advanced Help", 1 unless set).
+    /// </summary>
+    public static bool AdvancedHelp { get; set; } = true;
+
     /// <summary>The behaviours the Default Unit Behavior list offers, in its order.</summary>
     public static bool IsDefaultStanceChoice(int stance) =>
         (OpenEDMW.Sim.UnitStance)stance is OpenEDMW.Sim.UnitStance.Aggressive or OpenEDMW.Sim.UnitStance.StandGround
@@ -137,6 +151,8 @@ public static class GameSettings
         int stance = (int)file.GetValue("interface", "default_unit_behavior", (int)DefaultStance);
         // As the original reads it: anything not in the list is Aggressive.
         DefaultStance = IsDefaultStanceChoice(stance) ? (OpenEDMW.Sim.UnitStance)stance : OpenEDMW.Sim.UnitStance.Aggressive;
+        UseGroupSpeed = (bool)file.GetValue("interface", "use_group_speed", UseGroupSpeed);
+        AdvancedHelp = (bool)file.GetValue("interface", "advanced_help", AdvancedHelp);
     }
 
     /// <summary>The ends of the two autosave sliders (dbuicontrols +864).</summary>
@@ -177,6 +193,8 @@ public static class GameSettings
         file.SetValue("interface", "edge_scroll", EdgeScrollSpeed);
         file.SetValue("interface", "key_scroll", KeyScrollSpeed);
         file.SetValue("interface", "default_unit_behavior", (int)DefaultStance);
+        file.SetValue("interface", "use_group_speed", UseGroupSpeed);
+        file.SetValue("interface", "advanced_help", AdvancedHelp);
         file.SetValue("video", "hd", Hd);
         HdChoices.Write(file);
         var keys = new string[CustomKeys.Count];

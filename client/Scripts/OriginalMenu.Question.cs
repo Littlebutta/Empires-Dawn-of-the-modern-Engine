@@ -57,15 +57,21 @@ public partial class OriginalMenu
     }
 
     /// <summary>
-    /// Moves a slider of the form on show, by its control's name, to a value, as a drag does, or
-    /// picks the line at that index of a drop-down, as a click does (automated checks); false
-    /// when no such control is on show.
+    /// Moves a slider of the form on show, by its control's name, to a value, as a drag does,
+    /// picks the line at that index of a drop-down, or ticks a box (1) or clears it (0), as a
+    /// click does (automated checks); false when no such control is on show.
     /// </summary>
     public bool SlideForCheck(string name, int value)
     {
         if (_sliders.TryGetValue(name, out HSlider? slider) && IsInstanceValid(slider))
         {
             slider.Value = value;
+            return true;
+        }
+
+        if (_checks.TryGetValue(name, out CheckBox? box) && IsInstanceValid(box))
+        {
+            box.ButtonPressed = value != 0;
             return true;
         }
 

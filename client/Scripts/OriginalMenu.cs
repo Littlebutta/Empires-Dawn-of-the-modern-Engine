@@ -32,6 +32,7 @@ public partial class OriginalMenu : Control
 
     /// <summary>The host's drop-downs on show by control name (automated checks pick from them).</summary>
     private readonly Dictionary<string, (UiControl Control, TextButton Shown)> _combos = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CheckBox> _checks = new(StringComparer.Ordinal);
 
     private GameFileSystem _fileSystem = null!;
     private string _dataPath = string.Empty;
@@ -168,6 +169,7 @@ public partial class OriginalMenu : Control
         _hostedTexts.Clear();
         _sliders.Clear();
         _combos.Clear();
+        _checks.Clear();
         bool hasScene = overlay;
         if (overlay)
         {

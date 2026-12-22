@@ -277,6 +277,7 @@ public partial class OriginalMenu
                     HostedChange?.Invoke();
                 };
                 Place(box, control.Rect, font);
+                _checks[control.Name] = box;
                 return true;
             }
 

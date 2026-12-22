@@ -347,7 +347,8 @@ public sealed partial class GameHud : Control
             {
                 HudButton button = _buttons[index];
                 string tip = button.Key > 0 ? $"{button.Tip}{KeyMark}{DirectInputKeys.Text(button.Key)}" : button.Tip;
-                return button.Help.Length > 0 ? $"{tip}{HelpMark}{button.Help}" : tip;
+                // The long description only with "Advanced Help" ticked (Basic Help leaves it out).
+                return button.Help.Length > 0 && GameSettings.AdvancedHelp ? $"{tip}{HelpMark}{button.Help}" : tip;
             }
         }
 

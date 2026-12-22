@@ -3701,9 +3701,12 @@ void fragment() {
         foreach ((int owner, List<int> units) in byOwner)
         {
             // With Shift held the move waits until the units have done what they were told before.
+            // "Use Group Speed" keeps a group to its slowest, as a drawn arrow always does.
             Issue(facing >= 0 && !queued
                 ? new PlayerCommand(_world.Tick + 1, owner, CommandType.MoveFacing, units, target, facing)
-                : new PlayerCommand(_world.Tick + 1, owner, queued ? CommandType.QueueMove : CommandType.Move, units, target));
+                : queued
+                    ? new PlayerCommand(_world.Tick + 1, owner, CommandType.QueueMove, units, target)
+                    : new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target, GameSettings.UseGroupSpeed ? SimWorld.MoveAtGroupSpeed : -1));
         }
 
         if (byOwner.Count > 0 && ShowMoveArrows(tile))

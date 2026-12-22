@@ -19,6 +19,7 @@ public partial class TerrainView
     private int[] _formationTestUnits = Array.Empty<int>();
     private int _formationTestRider = -1;
     private Vector2 _formationTestHome;
+    private bool _formationTestPaceShown;
 
     public string RunFormationTest()
     {
@@ -179,6 +180,13 @@ public partial class TerrainView
             _selected.Add(_formationTestRider);
             OrderMove(east);
             GD.Print($"Formation test: button \"{first}\"; pressed, the bar offers {offered.Count}: {string.Join("; ", offered)}; Long Line chosen, sent 18 tiles east");
+        }
+        else if (_formationTestStage == 1 && seconds >= 5 && !_formationTestPaceShown)
+        {
+            // A plain move: the fast unit keeps the others' pace only with "Use Group Speed".
+            _formationTestPaceShown = true;
+            float gap = _playUnits[_formationTestRider].Current.DistanceTo(_playUnits[_formationTestUnits[0]].Current);
+            GD.Print($"Formation test at {seconds} s: on the way east (Use Group Speed {(GameSettings.UseGroupSpeed ? "on" : "off")}) the fast unit keeps pace: {_world.KeepsPace(_formationTestRider)}, {gap:0.#} tiles from the first soldier");
         }
         else if (_formationTestStage == 1 && seconds >= 28)
         {

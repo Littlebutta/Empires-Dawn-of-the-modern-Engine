@@ -210,6 +210,39 @@ public class FormationTests
     }
 
     [Fact]
+    public void A_plain_move_keeps_the_group_together_only_with_group_speed()
+    {
+        var walkable = new bool[60 * 40];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(60, 40, walkable));
+        var soldier = new UnitStats(100, 10, Fix64.FromInt(1), Fix64.FromInt(6), 10);
+        int rider = world.SpawnUnit(1, 6, NavGrid.CellCenter(10, 18), Fix64.FromInt(4), soldier);
+        int walker = world.SpawnUnit(1, 5, NavGrid.CellCenter(10, 22), Fix64.FromInt(1), soldier);
+        int[] both = { rider, walker };
+
+        // "Use Group Speed" off: each walks at its own speed.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, both, NavGrid.CellCenter(50, 20)));
+        Run(world, 3);
+        Assert.False(world.KeepsPace(rider));
+        Assert.False(world.KeepsPace(walker));
+        Fix64 riderGone = world.GetPosition(rider).X - NavGrid.CellCenter(10, 18).X;
+        Assert.InRange(riderGone.ToFloat(), 10.0f, 12.6f);
+
+        // On: the rider holds back to the walker's step until they get there.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, both, NavGrid.CellCenter(10, 20), SimWorld.MoveAtGroupSpeed));
+        Fix64 before = world.GetPosition(rider).X;
+        Run(world, 3);
+        Assert.True(world.KeepsPace(rider));
+        Assert.True(world.KeepsPace(walker));
+        Assert.InRange((before - world.GetPosition(rider).X).ToFloat(), 2.0f, 3.6f);
+
+        // A single unit has no group to keep to.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { rider }, NavGrid.CellCenter(50, 18), SimWorld.MoveAtGroupSpeed));
+        Run(world, 1);
+        Assert.False(world.KeepsPace(rider));
+    }
+
+    [Fact]
     public void A_new_order_gives_a_unit_its_own_pace_back()
     {
         var walkable = new bool[60 * 40];
