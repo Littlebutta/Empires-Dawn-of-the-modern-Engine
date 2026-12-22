@@ -54,6 +54,13 @@ public static class HdModels
             return original;
         }
 
+        if (level >= BackgroundFrom)
+        {
+            // The original shows for a moment while the fine mesh is made on another core.
+            Queue(entry, level);
+            return original;
+        }
+
         entry.Level = level;
         return Refine(original, level);
     }
@@ -74,7 +81,7 @@ public static class HdModels
     /// <summary>Switches every tracked mesh to a detail level; finer meshes are made in the background.</summary>
     public static void Apply(int level)
     {
-        level = Math.Clamp(level, 0, 3);
+        level = Math.Clamp(level, 0, HdOptions.MaxModelDetail);
         if (level == _level)
         {
             return;
@@ -97,26 +104,32 @@ public static class HdModels
                 continue;
             }
 
-            Task.Run(async () =>
-            {
-                await Workers.WaitAsync().ConfigureAwait(false);
-                try
-                {
-                    if (_level == level)
-                    {
-                        Finished.Enqueue((entry, level, Refine(entry.Original, level)));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    GD.PushWarning($"HD model could not be refined: {ex.Message}");
-                }
-                finally
-                {
-                    Workers.Release();
-                }
-            });
+            Queue(entry, level);
         }
+    }
+
+    /// <summary>Makes an entry's mesh at a level on a background core.</summary>
+    private static void Queue(Entry entry, int level)
+    {
+        Task.Run(async () =>
+        {
+            await Workers.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_level == level)
+                {
+                    Finished.Enqueue((entry, level, Refine(entry.Original, level)));
+                }
+            }
+            catch (Exception ex)
+            {
+                GD.PushWarning($"HD model could not be refined: {ex.Message}");
+            }
+            finally
+            {
+                Workers.Release();
+            }
+        });
     }
 
     /// <summary>Puts finished meshes in place, a few milliseconds' worth a frame; call from the main thread.</summary>
@@ -166,8 +179,23 @@ public static class HdModels
             }
 
             done.Entry.Level = done.Level;
+            _placed++;
+            foreach (MeshSurface surface in done.Surfaces)
+            {
+                _placedTriangles += surface.Indices.Length / 3;
+            }
+        }
+
+        if (Finished.IsEmpty && _placed > 0)
+        {
+            GD.Print($"HD models: {_placed} meshes at detail {_level} put in place ({_placedTriangles:N0} triangles)");
+            _placed = 0;
+            _placedTriangles = 0;
         }
     }
+
+    private static int _placed;
+    private static long _placedTriangles;
 
     private static void Prune()
     {
@@ -190,9 +218,25 @@ public static class HdModels
     /// Splits every triangle of a model frame into level+1 squared pieces on curved PN patches.
     /// All surfaces are done together so that edges shared by two materials bend the same way.
     /// </summary>
+    /// <summary>
+    /// How many pieces each edge of a triangle is cut into at a detail level; the triangle becomes
+    /// that number squared: 4, 9, 16, 64 and 144 triangles for each original one.
+    /// </summary>
+    public static int StepsOf(int level) => Math.Clamp(level, 1, HdOptions.MaxModelDetail) switch
+    {
+        1 => 2,
+        2 => 3,
+        3 => 4,
+        4 => 8,
+        _ => 12,
+    };
+
+    /// <summary>Levels this fine are made in the background, so loading a model never waits for them.</summary>
+    private const int BackgroundFrom = 3;
+
     public static MeshSurface[] Refine(MeshSurface[] surfaces, int level)
     {
-        int steps = Math.Clamp(level, 1, 3) + 1;
+        int steps = StepsOf(level);
         var positions = new Vector3[surfaces.Length][];
         var normals = new Vector3[surfaces.Length][];
         for (int s = 0; s < surfaces.Length; s++)
