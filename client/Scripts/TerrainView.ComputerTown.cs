@@ -88,12 +88,22 @@ public partial class TerrainView
         _noRoomUntil.Clear();
     }
 
+    /// <summary>The finished buildings a computer player's bell watches over (reused between thinks).</summary>
+    private readonly List<Vector2> _bellPlaces = new();
+
     /// <summary>
-    /// Rings the Town Bell when known enemy soldiers near home outnumber the player's own there by
-    /// <see cref="BellThreat"/> or more, and sends the citizens back to work when no enemy is near or
-    /// its soldiers there are as many as the enemy's, or after a minute at most (a town under siege
-    /// that hid for good would starve), not ringing again for another minute.
+    /// Rings the Town Bell when known enemy soldiers at one of the player's towns outnumber its own
+    /// soldiers there and are cutting down its citizens, or come in force (<see cref="BellThreat"/>
+    /// or more) where at least as many citizens work, unless the citizens there can beat them (then
+    /// they fight). Sends the citizens back to work when no enemy is near any building of the
+    /// player's or its soldiers there are as many as the enemy's, or after a minute at most (a town
+    /// under siege that hid for good would starve), not ringing again for another minute.
     /// </summary>
+    /// <remarks>
+    /// Every finished building counts, not only the first: six English knights killed 25 Korean
+    /// citizens at a gold settlement 28 tiles from home while the bell stayed silent, and a raid
+    /// smaller than <see cref="BellThreat"/> was never answered at all.
+    /// </remarks>
     private void ComputerBell(int player)
     {
         if (_world is null)
@@ -101,100 +111,166 @@ public partial class TerrainView
             return;
         }
 
-        Vector2? home = null;
+        _bellPlaces.Clear();
         bool houses = false;
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (_world.IsAlive(id) && _world.GetOwner(id) == player && _playUnits[id].Building && !_world.IsUnderConstruction(id))
+            if (_world.IsAlive(id) && _world.GetOwner(id) == player && _playUnits[id].Building && !_world.IsUnderConstruction(id)
+                && !_world.IsWallType(_world.GetTypeId(id)))
             {
-                home ??= _playUnits[id].Current;
+                _bellPlaces.Add(_playUnits[id].Current);
                 houses |= _world.IsBellHouse(id);
             }
         }
 
-        if (home is null || !houses)
+        if (_bellPlaces.Count == 0)
         {
             return;
         }
 
-        int enemies = 0;
-        int guards = 0;
-        long enemyPower = 0;
-        long ownPower = 0;
-        var raiders = new List<int>();
-        var hands = new List<int>();
+        // Armed enemy soldiers near any of the player's buildings.
         float reach = DefenceRange * DefenceRange;
+        var near = new List<int>();
         for (int id = 0; id < _playUnits.Count; id++)
         {
-            if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsStowed(id)
-                || _playUnits[id].Current.DistanceSquaredTo(home.Value) > reach)
+            if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsStowed(id) || _world.GetOwner(id) == player
+                || _world.IsGatherer(id) || _world.GetAttackDamage(id) <= 0 || !IsKnownEnemy(player, id))
             {
                 continue;
             }
 
-            if (_world.GetOwner(id) == player)
+            Vector2 at = _playUnits[id].Current;
+            foreach (Vector2 place in _bellPlaces)
             {
+                if (place.DistanceSquaredTo(at) <= reach)
+                {
+                    near.Add(id);
+                    break;
+                }
+            }
+        }
+
+        // Judged where most of them are: the enemy with the most others within reach of it.
+        Vector2 spot = Vector2.Zero;
+        int most = -1;
+        foreach (int id in near)
+        {
+            Vector2 at = _playUnits[id].Current;
+            int others = 0;
+            foreach (int other in near)
+            {
+                if (_playUnits[other].Current.DistanceSquaredTo(at) <= reach)
+                {
+                    others++;
+                }
+            }
+
+            if (others > most || (others == most && AttacksPlayer(id, player)))
+            {
+                most = others;
+                spot = at;
+            }
+        }
+
+        int enemies = 0;
+        int guards = 0;
+        int workers = 0;
+        var raiders = new List<int>();
+        var hands = new List<int>();
+        if (near.Count > 0)
+        {
+            foreach (int id in near)
+            {
+                if (_playUnits[id].Current.DistanceSquaredTo(spot) <= reach)
+                {
+                    enemies++;
+                    raiders.Add(id);
+                }
+            }
+
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (!_world.IsAlive(id) || _playUnits[id].Building || _world.IsStowed(id) || _world.GetOwner(id) != player
+                    || _playUnits[id].Current.DistanceSquaredTo(spot) > reach)
+                {
+                    continue;
+                }
+
                 if (!_world.IsGatherer(id))
                 {
-                    guards++;
+                    if (_world.GetAttackDamage(id) > 0)
+                    {
+                        guards++;
+                    }
+
+                    continue;
                 }
-                else if (_world.GetAttackDamage(id) > 0 && !_world.IsShip(id) && _world.GetTarget(id) < 0)
+
+                if (!_world.IsShip(id))
+                {
+                    workers++;
+                }
+
+                if (_world.GetAttackDamage(id) > 0 && !_world.IsShip(id) && _world.GetTarget(id) < 0)
                 {
                     hands.Add(id);
                 }
             }
-            else if (!_world.IsGatherer(id) && IsKnownEnemy(player, id) && _world.GetAttackDamage(id) > 0)
-            {
-                enemies++;
-                raiders.Add(id);
-            }
         }
 
         bool rung = _world.HasRungBell(player);
+        bool cutting = raiders.Exists(raider => AttacksPlayer(raider, player) && _world.IsGatherer(_world.GetTarget(raider)) && !_world.IsShip(_world.GetTarget(raider)));
         if (!rung && raiders.Count > 0 && hands.Count > 0)
         {
-            // Strength as each side's hit points times what one blow does to the other after
-            // armour (raw attack let citizens take on men-at-arms, and towns lost citizens).
+            // Citizens fight raiders they can beat: against each, as many as it takes for their
+            // strength (count squared times hit points times blow after armour, as a melee goes)
+            // to be MilitiaOdds times the raider's. A herd's wolf (90 hit points) takes three of
+            // England's citizens (400 and an axe); a 595 hit point knight that kills a citizen in
+            // seven blows takes eight. Three were sent against anything, and died to knights.
+            // A town with no houses to hide in (the Franks) fights any raid its citizens can win:
+            // standing at work they would only be cut down one by one.
             int sample = hands[0];
-            long blows = 0;
+            long odds = houses ? MilitiaOdds : 1;
+            var wanted = new List<(int Raider, int Count)>();
+            int needed = 0;
             foreach (int raider in raiders)
             {
-                enemyPower += (long)_world.GetHitPoints(raider) * Blow(raider, sample);
-                blows += Blow(sample, raider);
+                long theirs = odds * _world.GetHitPoints(raider) * (long)Math.Max(1, Blow(raider, sample));
+                long ours = (long)Math.Max(1, _world.GetHitPoints(sample)) * Math.Max(1, Blow(sample, raider));
+                int count = Math.Max(MilitiaPerRaider, (int)Math.Ceiling(Math.Sqrt(theirs / (double)ours)));
+                needed += count;
+                wanted.Add((raider, count));
             }
 
-            ownPower = (long)hands.Count * _world.GetHitPoints(sample) * blows / raiders.Count;
-        }
-
-        if (!rung && raiders.Count > 0 && hands.Count > 0 && ownPower >= MilitiaOdds * enemyPower)
-        {
-            // A few raiders against many strong citizens (a herd's wolves, 90 hit points, against
-            // English citizens with 400 and an axe): the citizens near them fight instead of
-            // hiding, which left a town ringing its bell every two minutes for a whole match.
-            foreach (int raider in raiders)
+            if (needed <= hands.Count)
             {
-                if (AttacksPlayer(raider, player))
+                foreach ((int raider, int count) in wanted)
                 {
+                    if (!AttacksPlayer(raider, player) || hands.Count == 0)
+                    {
+                        continue;
+                    }
+
                     Vector2 at = _playUnits[raider].Current;
                     hands.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(at).CompareTo(_playUnits[b].Current.DistanceSquaredTo(at)));
-                    int[] militia = hands.GetRange(0, Math.Min(MilitiaPerRaider, hands.Count)).ToArray();
-                    if (militia.Length > 0)
-                    {
-                        Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, militia, FixVector2.Zero, raider));
-                        hands.RemoveAll(unit => Array.IndexOf(militia, unit) >= 0);
-                    }
+                    int[] militia = hands.GetRange(0, Math.Min(count, hands.Count)).ToArray();
+                    Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, militia, FixVector2.Zero, raider));
+                    hands.RemoveRange(0, militia.Length);
                 }
-            }
 
-            return;
+                return;
+            }
         }
 
         int since = _bellRungAt.TryGetValue(player, out int rangAt) ? _world.Tick - rangAt : int.MaxValue;
-        if (!rung && enemies >= BellThreat && enemies > guards && since > 2 * BellTicks)
+        // Only for a raid on citizens: soldiers at an outlying mine or wall with no one at work
+        // there rang it every two minutes and kept a whole English town indoors half the match.
+        // (The Franks have no houses to shelter in, so they never ring it; their citizens still fight.)
+        if (!rung && houses && ((enemies >= BellThreat && workers >= BellThreat) || cutting) && enemies > guards && since > 2 * BellTicks)
         {
             _bellRungAt[player] = _world.Tick;
             Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.TownBell, Array.Empty<int>(), FixVector2.Zero, 1));
-            GD.Print($"Computer player {player} rings the Town Bell at {ClockText()}: {enemies} enemy soldiers near home against {guards}");
+            GD.Print($"Computer player {player} rings the Town Bell at {ClockText()}: {enemies} enemy soldiers near its town against {guards}");
         }
         else if (rung && (enemies == 0 || guards >= enemies || since > BellTicks))
         {
