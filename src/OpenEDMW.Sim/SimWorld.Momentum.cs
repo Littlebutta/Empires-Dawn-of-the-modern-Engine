@@ -41,7 +41,10 @@ public sealed partial class SimWorld
     private Fix64 PaceStep(int unit, Fix64 step)
     {
         int ticks = _accelerationTicks.TryGetValue(_typeId[unit], out int own) ? own : AccelerationTicks;
-        int gain = Math.Max(1, 1000 * (Rules.Variant == GameVariant.Action ? ActionAccelerationFactor : 1) / Math.Max(1, ticks));
+        // The game leaves fliers and its ICBM family (the V-1 and V-2) out of Action's quicker
+        // pick-up: their acceleration keeps the table's (0x713119..0x713136).
+        bool quicker = Rules.Variant == GameVariant.Action && !_missileTypes.Contains(_typeId[unit]);
+        int gain = Math.Max(1, 1000 * (quicker ? ActionAccelerationFactor : 1) / Math.Max(1, ticks));
         // A unit that walked last tick (or the one before, between two paths) keeps its pace.
         int was = _pacePermille.TryGetValue(unit, out (int Pace, long Tick) entry) && Tick - entry.Tick <= 2 ? entry.Pace : 0;
         int pace = Math.Min(1000, was + gain);

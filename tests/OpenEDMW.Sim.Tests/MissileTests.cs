@@ -58,6 +58,38 @@ public class MissileTests
     }
 
     [Fact]
+    public void A_missile_picks_up_speed_at_the_tables_pace_in_either_game_type()
+    {
+        // Action's sixteen-times-quicker pick-up leaves the V-1 and V-2 out (their family is the
+        // ICBM family, 0x713122), so both game types launch alike.
+        int Launched(GameVariant variant)
+        {
+            SimWorld world = World(out int rocketBase);
+            world.ApplyRules(new MatchRules(Variant: variant), 2);
+            world.DefineAcceleration(V2, 74);
+            world.Enqueue(new PlayerCommand(0, 1, CommandType.Train, new[] { rocketBase }, FixVector2.Zero, V2));
+            for (int i = 0; i < 20; i++)
+            {
+                world.Step();
+            }
+
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.LaunchMissile, new[] { rocketBase }, NavGrid.CellCenter(40, 40), V2));
+            world.Step();
+            int missile = world.UnitCount - 1;
+            for (int i = 0; i < 5; i++)
+            {
+                world.Step();
+            }
+
+            return world.GetPacePermille(missile);
+        }
+
+        int builder = Launched(GameVariant.EmpireBuilder);
+        Assert.InRange(builder, 1, 200);
+        Assert.Equal(builder, Launched(GameVariant.Action));
+    }
+
+    [Fact]
     public void A_missile_can_be_shot_down_on_the_way()
     {
         SimWorld world = World(out int rocketBase);
