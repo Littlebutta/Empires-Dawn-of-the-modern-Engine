@@ -34,6 +34,7 @@ public sealed class SettingsMenu : IMenuFormHost
     private const string InterfaceTab = "GS Interface Tab";
     private const string WindowList = "GS Screen Res List Box";
     private const string VSyncBox = "GS Vsync Checkbox";
+    private const string BloodBox = "GS Show Blood CheckBox";
     private const string MusicSlider = "GS Music Volume Slider";
     private const string SoundSlider = "GS Sound Volume Slider";
     private const string AmbientBox = "GS Ambient Sounds CheckBox";
@@ -92,7 +93,7 @@ public sealed class SettingsMenu : IMenuFormHost
 
     private static string[] VideoControls()
     {
-        var names = new List<string> { "GS Video Settings Title", ScreenLabel, WindowList, VSyncBox };
+        var names = new List<string> { "GS Video Settings Title", ScreenLabel, WindowList, VSyncBox, BloodBox };
         for (int row = 0; row < GraphicsRows.Length; row++)
         {
             names.Add(RowTitle(row));
@@ -107,6 +108,7 @@ public sealed class SettingsMenu : IMenuFormHost
     private HdOptions _hdChoices = GameSettings.HdChoices;
     private GameSettings.WindowKind _window = GameSettings.Window;
     private bool _vsync = GameSettings.VSync;
+    private bool _blood = GameSettings.ShowBlood;
     private int _music = GameSettings.MusicVolume;
     private int _sound = GameSettings.SoundVolume;
     private bool _ambience = GameSettings.Ambience;
@@ -139,6 +141,7 @@ public sealed class SettingsMenu : IMenuFormHost
         {
             _window = GameSettings.WindowKind.FullScreen;
             _vsync = true;
+            _blood = true;
             _music = 8;
             _sound = 8;
             _ambience = true;
@@ -162,6 +165,7 @@ public sealed class SettingsMenu : IMenuFormHost
     {
         GameSettings.Window = _window;
         GameSettings.VSync = _vsync;
+        GameSettings.ShowBlood = _blood;
         GameSettings.MusicVolume = _music;
         GameSettings.SoundVolume = _sound;
         GameSettings.Ambience = _ambience;
@@ -208,6 +212,12 @@ public sealed class SettingsMenu : IMenuFormHost
             {
                 UiRect list = FindRect(controls, WindowList);
                 placed = control with { Rect = new UiRect(list.Left, list.Top + 0.12f, list.Right, list.Top + 0.165f) };
+            }
+            else if (control.Name == BloodBox)
+            {
+                // The original keeps it in the right half, where the HD rows are: under Vertical Sync instead.
+                UiRect list = FindRect(controls, WindowList);
+                placed = control with { Rect = new UiRect(list.Left, list.Top + 0.175f, list.Right, list.Top + 0.22f) };
             }
 
             arranged.Add(placed);
@@ -356,6 +366,7 @@ public sealed class SettingsMenu : IMenuFormHost
     public bool? CheckedOf(UiControl control) => control.Name switch
     {
         VSyncBox => _vsync,
+        BloodBox => _blood,
         AmbientBox => _ambience,
         AdvancedHelpBox => _advancedHelp,
         GroupSpeedBox => _groupSpeed,
@@ -368,6 +379,10 @@ public sealed class SettingsMenu : IMenuFormHost
         if (control.Name == VSyncBox)
         {
             _vsync = ticked;
+        }
+        else if (control.Name == BloodBox)
+        {
+            _blood = ticked;
         }
         else if (control.Name == AmbientBox)
         {

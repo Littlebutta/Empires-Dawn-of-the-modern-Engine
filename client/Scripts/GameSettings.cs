@@ -77,6 +77,13 @@ public static class GameSettings
     /// </summary>
     public static bool AdvancedHelp { get; set; } = true;
 
+    /// <summary>
+    /// The Video tab's "Show Red Blood": off leaves out the effects marked as blood (pools of
+    /// blood, red splashes where soldiers are hit). On at first, as the original keeps it
+    /// ("Show Blood" in the registry, 1 unless set).
+    /// </summary>
+    public static bool ShowBlood { get; set; } = true;
+
     /// <summary>The behaviours the Default Unit Behavior list offers, in its order.</summary>
     public static bool IsDefaultStanceChoice(int stance) =>
         (OpenEDMW.Sim.UnitStance)stance is OpenEDMW.Sim.UnitStance.Aggressive or OpenEDMW.Sim.UnitStance.StandGround
@@ -153,6 +160,7 @@ public static class GameSettings
         DefaultStance = IsDefaultStanceChoice(stance) ? (OpenEDMW.Sim.UnitStance)stance : OpenEDMW.Sim.UnitStance.Aggressive;
         UseGroupSpeed = (bool)file.GetValue("interface", "use_group_speed", UseGroupSpeed);
         AdvancedHelp = (bool)file.GetValue("interface", "advanced_help", AdvancedHelp);
+        ShowBlood = (bool)file.GetValue("video", "show_blood", ShowBlood);
     }
 
     /// <summary>The ends of the two autosave sliders (dbuicontrols +864).</summary>
@@ -196,6 +204,7 @@ public static class GameSettings
         file.SetValue("interface", "use_group_speed", UseGroupSpeed);
         file.SetValue("interface", "advanced_help", AdvancedHelp);
         file.SetValue("video", "hd", Hd);
+        file.SetValue("video", "show_blood", ShowBlood);
         HdChoices.Write(file);
         var keys = new string[CustomKeys.Count];
         for (int i = 0; i < keys.Length; i++)

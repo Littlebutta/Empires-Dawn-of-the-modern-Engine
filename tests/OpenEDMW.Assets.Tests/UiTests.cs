@@ -378,6 +378,45 @@ public class EffectDefinitionTests
         Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Effects.EffectDefinition.Read(new byte[16]));
     }
 
+    [Fact]
+    public void BloodMarkIsReadWhereEachVersionKeepsIt()
+    {
+        // Version 26: a blood node (mark at +384 after the texts) that sends out a plain child.
+        var bytes = new List<byte>();
+        bytes.AddRange("ESTR"u8.ToArray());
+        bytes.AddRange(BitConverter.GetBytes(26));
+        AddNode(bytes, "Blood pool", 384, children: 1);
+        AddNode(bytes, "Spray", -1, children: 0);
+        var effect = OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray());
+        Assert.True(effect.Root!.Blood);
+        Assert.Single(effect.Root.Children);
+        Assert.False(effect.Root.Children[0].Blood);
+
+        // Version 28 keeps one more byte before the mark: +385 counts, +384 does not.
+        foreach ((int at, bool blood) in new[] { (385, true), (384, false) })
+        {
+            bytes.Clear();
+            bytes.AddRange("ESTR"u8.ToArray());
+            bytes.AddRange(BitConverter.GetBytes(28));
+            AddNode(bytes, "New", at, children: 0);
+            Assert.Equal(blood, OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray()).Root!.Blood);
+        }
+    }
+
+    /// <summary>A node with a full block of 420 bytes after its texts, a mark byte at <paramref name="markAt"/> (none when negative) and its child count last.</summary>
+    private static void AddNode(List<byte> bytes, string name, int markAt, int children)
+    {
+        AddPart(bytes, name, string.Empty, "sfx_xbloodpool", 0f);
+        var body = new byte[420 - 4];
+        if (markAt >= 0)
+        {
+            body[markAt - 4] = 1;
+        }
+
+        BitConverter.GetBytes(children).CopyTo(body, body.Length - 4);
+        bytes.AddRange(body);
+    }
+
     private static void AddPart(List<byte> bytes, string name, string model, string texture, float turn)
     {
         foreach (string text in new[] { name, model, string.Empty, texture })

@@ -204,6 +204,10 @@ public partial class TerrainView
     /// <summary>Effects started since the match began, by name; for the automated checks.</summary>
     private readonly Dictionary<string, int> _effectsPlayed = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Blood nodes not started because "Show Red Blood" is off, and blood nodes started, for the checks.</summary>
+    private int _bloodLeftOut;
+    private int _bloodShown;
+
     /// <summary>The effect file by name, read once; null when the install has none.</summary>
     private EffectDefinition? EffectFile(string name)
     {
@@ -354,11 +358,24 @@ public partial class TerrainView
     /// <summary>Starts one copy of a node and, through its bursts, its children.</summary>
     private void Spawn(EffectNode node, Vector3 parentAt, Basis parentFrame, float scale, Vector3 velocity, int loop, float lifeShare = 1f, bool still = false, bool towering = false)
     {
+        if (node.Blood && !GameSettings.ShowBlood)
+        {
+            // "Show Red Blood" off: as in the original, a node marked as blood is not started, so
+            // neither is anything it would send out.
+            _bloodLeftOut++;
+            return;
+        }
+
         // Lasting loops (chimney smoke, fires, wakes) stop at the cap; a one-off blast (a shell, the
         // atomic bomb's mushroom cloud) may go past it, so that a busy map never swallows it.
         if (_effectCopies.Count + _effectBorn.Count >= (loop > 0 ? MaxEffectCopies : MaxEffectCopies * 2))
         {
             return;
+        }
+
+        if (node.Blood)
+        {
+            _bloodShown++;
         }
 
         Basis frame = parentFrame * new Basis(Vector3.Up, node.Turn) * new Basis(Vector3.Right, node.Tilt) * new Basis(Vector3.Back, node.Roll);
@@ -952,6 +969,8 @@ public partial class TerrainView
         _effectBorn.Clear();
         _effectLoops.Clear();
         _effectsPlayed.Clear();
+        _bloodLeftOut = 0;
+        _bloodShown = 0;
     }
 
     /// <summary>One line on the effects played so far, for the automated checks.</summary>
@@ -973,6 +992,7 @@ public partial class TerrainView
         }
 
         names.Sort(StringComparer.OrdinalIgnoreCase);
-        return $"Effects: {_effectCopies.Count} live copies, {sprites} pictures, {_effectLoops.Count} loops; played {string.Join(", ", names)}";
+        string blood = _bloodLeftOut + _bloodShown > 0 ? $"; blood parts {(GameSettings.ShowBlood ? "shown" : "left out")} {_bloodShown + _bloodLeftOut}" : string.Empty;
+        return $"Effects: {_effectCopies.Count} live copies, {sprites} pictures, {_effectLoops.Count} loops{blood}; played {string.Join(", ", names)}";
     }
 }

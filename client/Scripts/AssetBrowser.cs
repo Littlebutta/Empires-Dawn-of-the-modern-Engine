@@ -117,6 +117,12 @@ public partial class AssetBrowser : Control
             GameSettings.UseGroupSpeed = groupSpeed == "1";
         }
 
+        if (GetArgument("--show-blood=") is { } showBlood)
+        {
+            // Automated checks: "Show Red Blood" for this run only (saved only if the settings screen's OK is pressed).
+            GameSettings.ShowBlood = showBlood == "1";
+        }
+
         _menu.Visible = !automated || GetArgument("--menu-form=") is not null || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
         if (!automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--startup-logo"))
         {
