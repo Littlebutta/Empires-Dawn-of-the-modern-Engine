@@ -889,6 +889,7 @@ public partial class AssetBrowser
             _terrainView.EndOrderLog();
         }
 
+        _terrainView.DefaultStance = _stanceForCheck ?? GameSettings.DefaultStance;
         string summary = _terrainView.StartSkirmish(localPlayer, new Vector2(startX, startY));
         if (missing.Count > 0)
         {

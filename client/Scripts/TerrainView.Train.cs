@@ -56,11 +56,20 @@ public partial class TerrainView
     /// Automated check: queues <paramref name="count"/> citizens at the first town centre of a
     /// player. Returns a one-line summary.
     /// </summary>
-    public string RunTrainTest(int player, int count)
+    public string RunTrainTest(int player, int count, string? building = null)
     {
         if (_world is null)
         {
             return "Train test: no match is running";
+        }
+
+        if (!string.IsNullOrWhiteSpace(building))
+        {
+            // At a building that is not there yet (built by --play-build): ordered once it stands.
+            _trainTestBuilding = building.Trim();
+            _trainTestCount = count;
+            _trainTestPlayer = player;
+            return $"Train test: {count} to train at the first finished {_trainTestBuilding} of player {player}";
         }
 
         for (int id = 0; id < _playUnits.Count; id++)
@@ -80,6 +89,63 @@ public partial class TerrainView
         }
 
         return $"Train test: player {player} has no building that trains";
+    }
+
+    private string? _trainTestBuilding;
+    private int _trainTestCount;
+    private int _trainTestPlayer;
+    private int _trainTestAt = -1;
+
+    /// <summary>
+    /// One tick of a train check at a named building: orders the units once the player has a
+    /// finished one, then every ten seconds prints the behaviour each of the player's units is in
+    /// (checks of the Default Unit Behavior setting).
+    /// </summary>
+    private void StepTrainTest()
+    {
+        if (_world is null || _trainTestBuilding is null)
+        {
+            return;
+        }
+
+        if (_trainTestAt < 0)
+        {
+            for (int id = 0; id < _playUnits.Count; id++)
+            {
+                if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _trainTestPlayer && !_world.IsUnderConstruction(id)
+                    && _playUnits[id].Group.Model.Name.Contains(_trainTestBuilding, StringComparison.OrdinalIgnoreCase)
+                    && _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? can) && can.Count > 0)
+                {
+                    for (int i = 0; i < _trainTestCount; i++)
+                    {
+                        Issue(new PlayerCommand(_world.Tick + 1, _trainTestPlayer, CommandType.Train, new[] { id }, FixVector2.Zero, can[0].TypeId));
+                    }
+
+                    _trainTestAt = _world.Tick;
+                    GD.Print($"Train test: {_trainTestCount} of type {can[0].TypeId} ordered at {_playUnits[id].Group.Model.Name.Trim()} ({id}) at tick {_world.Tick}");
+                    break;
+                }
+            }
+
+            return;
+        }
+
+        if ((_world.Tick - _trainTestAt) % (10 * SimWorld.TicksPerSecond) != 0)
+        {
+            return;
+        }
+
+        var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        for (int id = 0; id < _playUnits.Count; id++)
+        {
+            if (!_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == _trainTestPlayer)
+            {
+                string line = $"{_playUnits[id].Group.Model.Name.Trim()}: {_world.GetStance(id)}";
+                counts[line] = counts.TryGetValue(line, out int had) ? had + 1 : 1;
+            }
+        }
+
+        GD.Print($"Stances at tick {_world.Tick} (default {_world.GetDefaultStance(_trainTestPlayer)?.ToString() ?? "none"}): {string.Join("; ", System.Linq.Enumerable.Select(counts, pair => $"{pair.Value} x {pair.Key}"))}");
     }
 
     /// <summary>Makes every town centre a unit of the simulation and tells it what citizens are.</summary>

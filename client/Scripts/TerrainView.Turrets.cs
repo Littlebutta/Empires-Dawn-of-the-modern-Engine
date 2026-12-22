@@ -259,6 +259,13 @@ public partial class TerrainView
         return false;
     }
 
+    /// <summary>
+    /// The unit set "Q Invalid Units For Default Unit Behavior": citizens, priests and prophets,
+    /// transports, carriers, the drummer, the surgeon, the falcon and the wolf, the Katyusha and
+    /// the Cho-ku-nu. Their new units keep their own behaviour.
+    /// </summary>
+    private const int NoDefaultBehaviourSet = 414;
+
     /// <summary>Power one Arrow Barrage costs (dbcalamity "Q Chokunu Arrow Barrage" +224).</summary>
     private const int ArrowBarragePower = 60;
 
@@ -279,6 +286,13 @@ public partial class TerrainView
                 8 => UnitStance.Passive,
                 _ => UnitStance.Aggressive,
             });
+
+            // The player's Default Unit Behavior is for the units with the behaviour button, but
+            // not those of the set "Invalid Units For Default Unit Behavior" (Empires_DMW.exe 0x702b39).
+            if (model.SetsBehaviour && (_unitSetTable is null || !_unitSetTable.Has(NoDefaultBehaviourSet) || !_unitSetTable.Contains(NoDefaultBehaviourSet, model.FamilyId, typeId)))
+            {
+                world.DefineTakesDefaultStance(typeId);
+            }
         }
 
         if (!model.Flies && model.Magazine > 1 && model.RefillSeconds > 0f)

@@ -1211,6 +1211,10 @@ public sealed partial class SimWorld
                         _buildJob[unit] = -1;
                         _dropAt[unit] = -1;
                         ForgetStandingOrders(unit);
+                        if (command.Type is CommandType.Move or CommandType.MoveFacing)
+                        {
+                            GuardWhereStopped(unit);
+                        }
                     }
                 }
             }
@@ -1244,6 +1248,9 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.DeleteUnits:
                     DeleteUnits(command);
+                    break;
+                case CommandType.SetDefaultStance:
+                    SetDefaultStance(command.PlayerId, command.TargetUnitId);
                     break;
                 case CommandType.Tribute:
                     SendTribute(command);
@@ -2886,6 +2893,7 @@ public sealed partial class SimWorld
         OnHerdBorn(spawned, unit);
         OnShipLaunched(spawned, unit);
         ApplyInnovation(spawned);
+        TakeDefaultStance(spawned);
         if (type.CarryCapacity > 0)
         {
             MakeGatherer(spawned, type.CarryCapacity, type.TicksPerResource);
@@ -2905,6 +2913,7 @@ public sealed partial class SimWorld
             else
             {
                 RunMove(new PlayerCommand(Tick, _owner[unit], CommandType.Move, new[] { spawned }, _rally[unit]));
+                GuardWhereStopped(spawned);
             }
         }
     }

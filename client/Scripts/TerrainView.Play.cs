@@ -464,6 +464,7 @@ public partial class TerrainView
             ProfileEnd("RunComputerPlayers");
             ProfileStart();
             StepTechTest();
+            StepTrainTest();
             StepEnigma();
             StepEnigmaTest();
             StepTrapTest();
@@ -687,6 +688,9 @@ public partial class TerrainView
     /// <summary>True during a match the person only watches.</summary>
     public bool Spectating => _world is not null && _humanPlayer == SimWorld.NeutralPlayer;
 
+    /// <summary>The behaviour the person's new soldiers start in (Game Settings' Default Unit Behavior); null sends none.</summary>
+    public UnitStance? DefaultStance { get; set; }
+
     public string StartSkirmish(int humanPlayer, Vector2 startTile)
     {
         StopPlay();
@@ -745,6 +749,14 @@ public partial class TerrainView
             {
                 sent += SendToNearestNode(id) ? 1 : 0;
             }
+        }
+
+        // The person's Default Unit Behavior (Game Settings): from now on their buildings' new
+        // soldiers start in it. As in the original, each person's computer sends its own as the
+        // match starts (a recorded or saved game plays back the order it was given with).
+        if (humanPlayer > SimWorld.NeutralPlayer && DefaultStance is UnitStance stance)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, humanPlayer, CommandType.SetDefaultStance, Array.Empty<int>(), FixVector2.Zero, (int)stance));
         }
 
         FocusOn(startTile.X, startTile.Y, 32f);

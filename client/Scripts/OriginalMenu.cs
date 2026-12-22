@@ -30,6 +30,9 @@ public partial class OriginalMenu : Control
     /// <summary>The host's sliders on show by control name (automated checks move them).</summary>
     private readonly Dictionary<string, HSlider> _sliders = new(StringComparer.Ordinal);
 
+    /// <summary>The host's drop-downs on show by control name (automated checks pick from them).</summary>
+    private readonly Dictionary<string, (UiControl Control, TextButton Shown)> _combos = new(StringComparer.Ordinal);
+
     private GameFileSystem _fileSystem = null!;
     private string _dataPath = string.Empty;
     private UiTables _tables = null!;
@@ -164,6 +167,7 @@ public partial class OriginalMenu : Control
         _help = null;
         _hostedTexts.Clear();
         _sliders.Clear();
+        _combos.Clear();
         bool hasScene = overlay;
         if (overlay)
         {

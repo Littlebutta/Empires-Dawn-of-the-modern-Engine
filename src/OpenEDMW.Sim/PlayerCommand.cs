@@ -216,6 +216,15 @@ public enum CommandType
     DeleteUnits = 44,
 
     /// <summary>
+    /// The player's "Default Unit Behavior" (Game Settings, Interface tab): <c>TargetUnitId</c>
+    /// is the <see cref="UnitStance"/> (Aggressive, Stand Ground, Guard or Scout) their buildings'
+    /// new soldiers start in from then on. As in the original (Empires_DMW.exe
+    /// EEMDefaultUnitBehavior, handler 0x50d507), each person's computer sends its setting as the
+    /// match starts; computer players send none and keep each type's own behaviour.
+    /// </summary>
+    SetDefaultStance = 45,
+
+    /// <summary>
     /// Herd animals breed by themselves, or stop: <c>TargetUnitId</c> 1 turns it on for the units,
     /// 0 off. Auto-breeding grazers, birds and sea animals go to a mate of their kind close by;
     /// wolves and bears hunt small animals to feed their young.

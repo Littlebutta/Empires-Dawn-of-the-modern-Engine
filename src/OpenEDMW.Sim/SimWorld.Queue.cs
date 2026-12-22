@@ -58,6 +58,7 @@ public sealed partial class SimWorld
             if (IsAlive(unit) && _owner[unit] == command.PlayerId && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]))
             {
                 Enqueue(unit, new QueuedOrder(command.Target, -1));
+                GuardWhereStopped(unit);
             }
         }
     }

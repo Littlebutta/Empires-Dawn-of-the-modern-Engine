@@ -9,7 +9,8 @@ namespace OpenEDMW.Client;
 /// The game's "Game Settings Screen" with its Video, Audio and Interface tabs, showing the
 /// settings OpenEDMW has: the window (full screen keeps the mouse in, so the edges scroll the
 /// map), vertical sync, music and sound volume, nature sounds, the scrolling speeds, the
-/// button to the Customize Hotkeys screen, and the autosave choices (how often, how many kept).
+/// button to the Customize Hotkeys screen, the behaviour new soldiers start in, and the
+/// autosave choices (how often, how many kept).
 /// </summary>
 public sealed class SettingsMenu : IMenuFormHost
 {
@@ -43,6 +44,13 @@ public sealed class SettingsMenu : IMenuFormHost
     private const string AutosaveNumber = "GS Autosave Freq. Number Label";
     private const string KeepSlider = "GS Autosaves to Keep Slider";
     private const string KeepNumber = "GS Autosaves to Keep Number Label";
+    private const string StanceCombo = "GS Default Unit Stance Combo Box";
+
+    /// <summary>The Default Unit Behavior list's lines (Aggressive, Stand Ground, Guard, Scout), in the order of <see cref="OpenEDMW.Sim.UnitStance"/>.</summary>
+    private static readonly (int Text, string English)[] StanceNames =
+    {
+        (31297, "Aggressive"), (31298, "Stand Ground"), (31299, "Guard"), (31300, "Scout"),
+    };
 
     /// <summary>"%d (min)", the minutes beside the autosave slider.</summary>
     private const int MinutesText = 6997;
@@ -67,8 +75,9 @@ public sealed class SettingsMenu : IMenuFormHost
         },
         [InterfaceTab] = new[]
         {
-            "GS Interface SettingsTitle", "GS Side Scroll Speed Label", EdgeSlider, "GS Slow Speed Label", "GS Fast Speed Label",
+            "GS Interface SettingsTitle", "GS Mouse Settings Title", "GS Side Scroll Speed Label", EdgeSlider, "GS Slow Speed Label", "GS Fast Speed Label",
             "GS Grab Scroll Speed Label", KeySlider, "GS Slow Speed Label 2", "GS Fast Speed Label 2", HotkeysButton,
+            "GS Gameplay Settings Title", "GS Default Unit Stance Label", StanceCombo,
             "GS Autosave Settings Title", "GS Autosave Freq. Label", AutosaveSlider, AutosaveNumber,
             "GS Autosaves to Keep Label", KeepSlider, KeepNumber,
         },
@@ -103,6 +112,7 @@ public sealed class SettingsMenu : IMenuFormHost
     private int _keys = GameSettings.KeyScrollSpeed;
     private int _autosaveMinutes = GameSettings.AutosaveMinutes;
     private int _autosavesKept = GameSettings.AutosavesToKeep;
+    private OpenEDMW.Sim.UnitStance _stance = GameSettings.DefaultStance;
     private readonly Func<int, string>? _text;
 
     /// <summary>Starts the screen from the settings in use.</summary>
@@ -134,6 +144,7 @@ public sealed class SettingsMenu : IMenuFormHost
             _hdChoices = HdOptions.Default;
             _autosaveMinutes = 10;
             _autosavesKept = 10;
+            _stance = OpenEDMW.Sim.UnitStance.Aggressive;
             return true;
         }
 
@@ -154,6 +165,7 @@ public sealed class SettingsMenu : IMenuFormHost
         GameSettings.HdChoices = _hdChoices;
         GameSettings.AutosaveMinutes = _autosaveMinutes;
         GameSettings.AutosavesToKeep = _autosavesKept;
+        GameSettings.DefaultStance = _stance;
         GameSettings.Save();
         GameSettings.Apply();
     }
@@ -356,6 +368,12 @@ public sealed class SettingsMenu : IMenuFormHost
     /// <inheritdoc/>
     public IReadOnlyList<string>? OptionsOf(UiControl control, out int selected)
     {
+        if (control.Name == StanceCombo)
+        {
+            selected = Math.Clamp((int)_stance, 0, StanceNames.Length - 1);
+            return Array.ConvertAll(StanceNames, line => _text?.Invoke(line.Text) is { Length: > 0 } text ? text : line.English);
+        }
+
         int row = RowOf(control, true);
         (string[]? names, selected) = row switch
         {
@@ -379,6 +397,12 @@ public sealed class SettingsMenu : IMenuFormHost
     /// <inheritdoc/>
     public void Chosen(UiControl control, int index)
     {
+        if (control.Name == StanceCombo && GameSettings.IsDefaultStanceChoice(index))
+        {
+            _stance = (OpenEDMW.Sim.UnitStance)index;
+            return;
+        }
+
         switch (RowOf(control, true))
         {
             case 0:

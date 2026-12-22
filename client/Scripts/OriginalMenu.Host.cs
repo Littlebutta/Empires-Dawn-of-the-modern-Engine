@@ -256,6 +256,7 @@ public partial class OriginalMenu
                 }
 
                 Place(combo, control.Rect, font);
+                _combos[control.Name] = (control, combo);
                 return true;
             }
 

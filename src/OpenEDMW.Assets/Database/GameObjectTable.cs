@@ -145,6 +145,12 @@ public sealed record GameObject(
     /// <summary>+924: row of the behaviour table the unit starts in (1 Stand Ground, 2 Guard, 5 Aggressive, 8 No Fight No Flee).</summary>
     public int DefaultBehaviour { get; init; }
 
+    /// <summary>
+    /// +368..+400: the keys (technology table +104) of the unit's nine action buttons, such as
+    /// "ACTION - Stop" or "ACTION - Set Unit Behavior"; empty slots are left out.
+    /// </summary>
+    public IReadOnlyList<int> ActionKeys { get; init; } = Array.Empty<int>();
+
     /// <summary>+764..+792: rows of the area effect table the object spreads around it (healing, morale, speed); empty for none.</summary>
     public IReadOnlyList<int> AreaEffects { get; init; } = Array.Empty<int>();
 
@@ -242,6 +248,8 @@ public static class GameObjectTable
 
     private const int FamilyOffset = 104;
     private const int IdOffset = 116;
+    private const int ActionKeysOffset = 368;
+    private const int ActionSlots = 9;
     private const int HitPointsOffset = 120;
     private const int AttackRangeOffset = 132;
     private const int LineOfSightOffset = 136;
@@ -336,6 +344,7 @@ public static class GameObjectTable
                 HealRate = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[484..]), 0, 10000),
                 ConvertPower = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[796..])),
                 DefaultBehaviour = BinaryPrimitives.ReadInt32LittleEndian(bytes[924..]),
+                ActionKeys = ReadActionKeys(bytes),
                 AreaEffects = ReadAreaEffects(bytes),
                 SpecialUnitRow = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[1092..]), 0, 10000),
                 LifeStealShare = Share(BinaryPrimitives.ReadSingleLittleEndian(bytes[784..])),
@@ -397,6 +406,21 @@ public static class GameObjectTable
         }
 
         return any ? times : Array.Empty<float>();
+    }
+
+    private static int[] ReadActionKeys(ReadOnlySpan<byte> bytes)
+    {
+        var keys = new List<int>(ActionSlots);
+        for (int slot = 0; slot < ActionSlots; slot++)
+        {
+            int key = BinaryPrimitives.ReadInt32LittleEndian(bytes[(ActionKeysOffset + (slot * 4))..]);
+            if (key > 0)
+            {
+                keys.Add(key);
+            }
+        }
+
+        return keys.Count == 0 ? Array.Empty<int>() : keys.ToArray();
     }
 
     /// <summary>A float field that holds a small distance or share; anything else (an int in that slot) reads as 0.</summary>

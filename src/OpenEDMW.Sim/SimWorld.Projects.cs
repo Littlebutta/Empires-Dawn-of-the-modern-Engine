@@ -720,6 +720,7 @@ public sealed partial class SimWorld
                 _trainProgress[building] = 0;
                 int spawned = SpawnBeside(building, type);
                 ApplyInnovation(spawned);
+                TakeDefaultStance(spawned);
             }
         }
     }

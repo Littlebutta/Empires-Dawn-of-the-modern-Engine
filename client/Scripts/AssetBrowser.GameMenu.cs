@@ -244,6 +244,9 @@ public partial class AssetBrowser
     /// <summary>Seconds between autosaves given by <c>--autosave-seconds=N</c> for checks; automated runs otherwise never autosave.</summary>
     private double? _autosaveSecondsForCheck;
 
+    /// <summary>The Default Unit Behavior an automated check starts matches with (--default-stance=N), over the saved setting.</summary>
+    private OpenEDMW.Sim.UnitStance? _stanceForCheck;
+
     /// <summary>
     /// The original's autosave (main loop 0x5b1fb2): while a match is played and not paused, the
     /// time adds up, and past the chosen minutes the match is saved as "AutoSave" with the date

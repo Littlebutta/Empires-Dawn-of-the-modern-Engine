@@ -46,6 +46,70 @@ public sealed partial class SimWorld
         }
     }
 
+    /// <summary>
+    /// Each player's "Default Unit Behavior" (the original's Game Settings, Interface tab), by
+    /// player: the behaviour their buildings' new soldiers start in. A player who sent none (the
+    /// computer players) leaves each type's own.
+    /// </summary>
+    private readonly SortedDictionary<int, int> _playerDefaultStance = new();
+
+    /// <summary>The unit types a player's default behaviour is for (<see cref="DefineTakesDefaultStance"/>).</summary>
+    private readonly SortedSet<int> _takesDefaultStance = new();
+
+    /// <summary>Guards walking where they were sent: they guard the place they stop at, not the one they left.</summary>
+    private readonly SortedSet<int> _guardMoving = new();
+
+    /// <summary>
+    /// New units of a type start in their player's default behaviour. In the original
+    /// (Empires_DMW.exe 0x702b26, as a building finishes a unit) these are the types with the
+    /// "Set Unit Behavior" button that are not in the unit set "Invalid Units For Default Unit
+    /// Behavior" (citizens, priests and prophets, transports, carriers, the drummer, the surgeon,
+    /// the Katyusha, the Cho-ku-nu and a few more).
+    /// </summary>
+    public void DefineTakesDefaultStance(int typeId) => _takesDefaultStance.Add(typeId);
+
+    /// <summary>The behaviour a player's new soldiers start in, or null when the player set none.</summary>
+    public UnitStance? GetDefaultStance(int player) =>
+        _playerDefaultStance.TryGetValue(player, out int stance) ? (UnitStance)stance : null;
+
+    /// <summary>
+    /// Sets a player's default behaviour. The original's list offers Aggressive, Stand Ground,
+    /// Guard and Scout; anything else is turned away.
+    /// </summary>
+    private void SetDefaultStance(int player, int stance)
+    {
+        if (player <= NeutralPlayer || (UnitStance)stance is not (UnitStance.Aggressive or UnitStance.StandGround or UnitStance.Guard or UnitStance.Scout))
+        {
+            return;
+        }
+
+        _playerDefaultStance[player] = stance;
+    }
+
+    /// <summary>A unit a building has just finished takes its player's default behaviour, when its type is one that does.</summary>
+    private void TakeDefaultStance(int unit)
+    {
+        if (!_takesDefaultStance.Contains(_typeId[unit]) || !_playerDefaultStance.TryGetValue(_owner[unit], out int stance))
+        {
+            return;
+        }
+
+        _stance[unit] = stance;
+        if ((UnitStance)stance == UnitStance.Guard)
+        {
+            _guardSpot[unit] = new FixVector2(_x[unit], _y[unit]);
+        }
+    }
+
+    /// <summary>A guard sent somewhere guards the place where it stops (checked once it has).</summary>
+    private void GuardWhereStopped(int unit)
+    {
+        if (_guardSpot.ContainsKey(unit) && GetStance(unit) == UnitStance.Guard)
+        {
+            _guardMoving.Add(unit);
+        }
+    }
+
     /// <summary>True while a unit walks somewhere fighting on the way (attack-move or patrol).</summary>
     public bool IsMarching(int unitId) => _marchTo.ContainsKey(unitId);
 
@@ -201,9 +265,15 @@ public sealed partial class SimWorld
             {
                 case CommandType.SetStance when IsAlive(unit) && _owner[unit] == command.PlayerId && !_buildingTypes.ContainsKey(_typeId[unit]):
                     _stance[unit] = Math.Clamp(command.TargetUnitId, 0, 3);
+                    _guardMoving.Remove(unit);
                     if ((UnitStance)_stance[unit] == UnitStance.Guard)
                     {
                         _guardSpot[unit] = new FixVector2(_x[unit], _y[unit]);
+                        if (IsMoving(unit) && _target[unit] < 0)
+                        {
+                            // Told to guard on the way: it guards where it stops.
+                            _guardMoving.Add(unit);
+                        }
                     }
                     else
                     {
@@ -287,6 +357,11 @@ public sealed partial class SimWorld
             _toldToAttack.RemoveWhere(unit => !_alive[unit] || _target[unit] < 0);
         }
 
+        if (_guardMoving.Count > 0)
+        {
+            _guardMoving.RemoveWhere(unit => !_guardSpot.ContainsKey(unit));
+        }
+
         if (_marchTo.Count == 0 && _exploring.Count == 0 && _guardSpot.Count == 0)
         {
             return;
@@ -353,6 +428,19 @@ public sealed partial class SimWorld
             if (!_alive[unit] || GetStance(unit) != UnitStance.Guard)
             {
                 _guardSpot.Remove(unit);
+                _guardMoving.Remove(unit);
+                continue;
+            }
+
+            if (_guardMoving.Contains(unit))
+            {
+                // Sent somewhere: once there (its waiting orders done too), that is its post.
+                if (!IsMoving(unit) && _target[unit] < 0 && !_queuedOrders.ContainsKey(unit))
+                {
+                    _guardSpot[unit] = new FixVector2(_x[unit], _y[unit]);
+                    _guardMoving.Remove(unit);
+                }
+
                 continue;
             }
 
@@ -433,6 +521,16 @@ public sealed partial class SimWorld
         mix(_patrolBack.Count);
         mix(_exploring.Count);
         mix(_guardSpot.Count);
+        if (_guardMoving.Count > 0 || _playerDefaultStance.Count > 0)
+        {
+            mix(_guardMoving.Count);
+            foreach ((int player, int stance) in _playerDefaultStance)
+            {
+                mix(player);
+                mix(stance);
+            }
+        }
+
         mix(_changingMode.Count);
         foreach ((int unit, (int to, int at)) in _changingMode)
         {

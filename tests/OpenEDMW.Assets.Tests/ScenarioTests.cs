@@ -270,6 +270,24 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void GameObjectTable_reads_the_action_button_keys()
+    {
+        // A soldier's nine action slots at +368: Stop, an empty slot, Set Unit Behavior.
+        var data = new byte[4 + GameObjectTable.RecordSize];
+        BitConverter.TryWriteBytes(data, 1);
+        Span<byte> record = data.AsSpan(4, GameObjectTable.RecordSize);
+        Encoding.Latin1.GetBytes("Test Soldier", record);
+        BitConverter.TryWriteBytes(record[116..], 7);
+        for (int slot = 0; slot < 9; slot++)
+        {
+            BitConverter.TryWriteBytes(record[(368 + (slot * 4))..], slot switch { 0 => 1700, 2 => 1703, _ => -1 });
+        }
+
+        GameObject soldier = Assert.Single(GameObjectTable.Read(data));
+        Assert.Equal(new[] { 1700, 1703 }, soldier.ActionKeys);
+    }
+
+    [Fact]
     public void GameObjectTable_reads_the_fastest_turn_not_how_quickly_it_is_reached()
     {
         // A tank's row: +156 "Ang Accel" 200 degrees a second squared, +160 "Max Ang Vel" 100

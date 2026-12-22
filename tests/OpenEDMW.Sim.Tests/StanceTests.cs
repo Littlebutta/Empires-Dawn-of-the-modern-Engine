@@ -26,6 +26,106 @@ public class StanceTests
         }
     }
 
+    private const int Hall = 100;
+    private const int Healer = 8;
+
+    /// <summary>A world with a hall for each of two players, and soldiers and healers to train there.</summary>
+    private static (SimWorld World, int First, int Second) TrainingWorld()
+    {
+        SimWorld world = OpenWorld(40);
+        var hallStats = new UnitStats(500, 0, Fix64.Zero, Fix64.Zero, 1);
+        int first = world.SpawnUnit(1, Hall, NavGrid.CellCenter(5, 5), Fix64.Zero, hallStats);
+        int second = world.SpawnUnit(2, Hall, NavGrid.CellCenter(30, 30), Fix64.Zero, hallStats);
+        world.DefineUnitType(new UnitType(Soldier, Rifle, Fix64.FromInt(3), 0, 0, Hall, 0, 0, 10, 0, 5));
+        world.DefineUnitType(new UnitType(Healer, Rifle, Fix64.FromInt(3), 0, 0, Hall, 0, 0, 10, 0, 5));
+        world.AddToStockpile(1, ResourceKind.Food, 500);
+        world.AddToStockpile(2, ResourceKind.Food, 500);
+        return (world, first, second);
+    }
+
+    /// <summary>Trains one unit of a type at a hall and returns it.</summary>
+    private static int TrainOne(SimWorld world, int hall, int typeId)
+    {
+        int before = world.UnitCount;
+        world.Enqueue(new PlayerCommand(world.Tick, world.GetOwner(hall), CommandType.Train, new[] { hall }, FixVector2.Zero, typeId));
+        for (int tick = 0; tick < 40 && world.UnitCount == before; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.Equal(before + 1, world.UnitCount);
+        return world.UnitCount - 1;
+    }
+
+    [Fact]
+    public void New_soldiers_start_in_their_players_default_behaviour()
+    {
+        (SimWorld world, int hall, int computerHall) = TrainingWorld();
+        world.DefineTakesDefaultStance(Soldier);
+        world.DefineDefaultStance(Soldier, UnitStance.StandGround);
+        world.DefineDefaultStance(Healer, UnitStance.StandGround);
+
+        // Before the player's setting arrives, a soldier starts in its type's own behaviour.
+        int early = TrainOne(world, hall, Soldier);
+        Assert.Equal(UnitStance.StandGround, world.GetStance(early));
+        Assert.Null(world.GetDefaultStance(1));
+
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.SetDefaultStance, Array.Empty<int>(), FixVector2.Zero, (int)UnitStance.Scout));
+        world.Step();
+        Assert.Equal(UnitStance.Scout, world.GetDefaultStance(1));
+        int soldier = TrainOne(world, hall, Soldier);
+        Assert.Equal(UnitStance.Scout, world.GetStance(soldier));
+        Assert.Equal(UnitStance.StandGround, world.GetStance(early));
+
+        // Aggressive overrides a type that stands its ground, as in the original.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.SetDefaultStance, Array.Empty<int>(), FixVector2.Zero, (int)UnitStance.Aggressive));
+        world.Step();
+        Assert.Equal(UnitStance.Aggressive, world.GetStance(TrainOne(world, hall, Soldier)));
+
+        // A type outside the rule (citizens, priests, transports) keeps its own.
+        Assert.Equal(UnitStance.StandGround, world.GetStance(TrainOne(world, hall, Healer)));
+
+        // A player who sent no setting (a computer) keeps the type's own.
+        Assert.Equal(UnitStance.StandGround, world.GetStance(TrainOne(world, computerHall, Soldier)));
+
+        // The list holds four behaviours; No Fight No Flee is not one of them.
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.SetDefaultStance, Array.Empty<int>(), FixVector2.Zero, (int)UnitStance.Passive));
+        world.Step();
+        Assert.Equal(UnitStance.Aggressive, world.GetDefaultStance(1));
+    }
+
+    [Fact]
+    public void A_guard_sent_somewhere_guards_the_place_it_stops_at()
+    {
+        SimWorld world = OpenWorld();
+        int guard = world.SpawnUnit(1, Soldier, NavGrid.CellCenter(5, 5), Fix64.FromInt(3), Rifle);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.SetStance, new[] { guard }, FixVector2.Zero, (int)UnitStance.Guard));
+        world.Step();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Move, new[] { guard }, NavGrid.CellCenter(25, 5)));
+        Run(world, 20 * SimWorld.TicksPerSecond);
+        Assert.Equal(25, world.GetPosition(guard).X.FloorToInt());
+
+        // It stays at its new post instead of walking back to where it was told to guard.
+        Run(world, 10 * SimWorld.TicksPerSecond);
+        Assert.Equal(25, world.GetPosition(guard).X.FloorToInt());
+        Assert.Equal(UnitStance.Guard, world.GetStance(guard));
+    }
+
+    [Fact]
+    public void A_new_guard_guards_its_rally_point()
+    {
+        (SimWorld world, int hall, _) = TrainingWorld();
+        world.DefineTakesDefaultStance(Soldier);
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.SetDefaultStance, Array.Empty<int>(), FixVector2.Zero, (int)UnitStance.Guard));
+        world.Enqueue(new PlayerCommand(0, 1, CommandType.SetRally, new[] { hall }, NavGrid.CellCenter(20, 5)));
+        world.Step();
+        int soldier = TrainOne(world, hall, Soldier);
+        Assert.Equal(UnitStance.Guard, world.GetStance(soldier));
+        Run(world, 30 * SimWorld.TicksPerSecond);
+        Assert.Equal(20, world.GetPosition(soldier).X.FloorToInt());
+        Assert.Equal(5, world.GetPosition(soldier).Y.FloorToInt());
+    }
+
     [Fact]
     public void Patrolling_units_walk_back_and_forth_between_the_two_ends()
     {

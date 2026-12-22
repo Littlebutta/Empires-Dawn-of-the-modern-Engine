@@ -56,6 +56,18 @@ public static class GameSettings
     /// </summary>
     public static int AutosaveMinutes { get; set; } = 10;
 
+    /// <summary>
+    /// The behaviour the player's new soldiers start in, the Interface tab's "Default Unit
+    /// Behavior": Aggressive, Stand Ground, Guard or Scout. Aggressive at first, as the original
+    /// keeps it ("Unit Default Behavior" in the registry, 5 = Aggressive unless changed).
+    /// </summary>
+    public static OpenEDMW.Sim.UnitStance DefaultStance { get; set; } = OpenEDMW.Sim.UnitStance.Aggressive;
+
+    /// <summary>The behaviours the Default Unit Behavior list offers, in its order.</summary>
+    public static bool IsDefaultStanceChoice(int stance) =>
+        (OpenEDMW.Sim.UnitStance)stance is OpenEDMW.Sim.UnitStance.Aggressive or OpenEDMW.Sim.UnitStance.StandGround
+            or OpenEDMW.Sim.UnitStance.Guard or OpenEDMW.Sim.UnitStance.Scout;
+
     /// <summary>Most autosaves kept, 1 to 100 ("Autosaves to Keep", 10 at first); the oldest file goes first.</summary>
     public static int AutosavesToKeep { get; set; } = 10;
 
@@ -122,6 +134,9 @@ public static class GameSettings
         AutosavesToKeep = Math.Clamp((int)file.GetValue("saves", "autosaves_kept", AutosavesToKeep), 1, MostAutosavesKept);
         LastQuickSave = (string)file.GetValue("saves", "last_quick_save", LastQuickSave);
         LastAutoSave = (string)file.GetValue("saves", "last_autosave", LastAutoSave);
+        int stance = (int)file.GetValue("interface", "default_unit_behavior", (int)DefaultStance);
+        // As the original reads it: anything not in the list is Aggressive.
+        DefaultStance = IsDefaultStanceChoice(stance) ? (OpenEDMW.Sim.UnitStance)stance : OpenEDMW.Sim.UnitStance.Aggressive;
     }
 
     /// <summary>The ends of the two autosave sliders (dbuicontrols +864).</summary>
@@ -161,6 +176,7 @@ public static class GameSettings
         file.SetValue("audio", "ambience", Ambience);
         file.SetValue("interface", "edge_scroll", EdgeScrollSpeed);
         file.SetValue("interface", "key_scroll", KeyScrollSpeed);
+        file.SetValue("interface", "default_unit_behavior", (int)DefaultStance);
         file.SetValue("video", "hd", Hd);
         HdChoices.Write(file);
         var keys = new string[CustomKeys.Count];

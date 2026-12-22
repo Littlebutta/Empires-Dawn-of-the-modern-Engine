@@ -57,17 +57,30 @@ public partial class OriginalMenu
     }
 
     /// <summary>
-    /// Moves a slider of the form on show, by its control's name, to a value, as a drag does
-    /// (automated checks); false when no such slider is on show.
+    /// Moves a slider of the form on show, by its control's name, to a value, as a drag does, or
+    /// picks the line at that index of a drop-down, as a click does (automated checks); false
+    /// when no such control is on show.
     /// </summary>
     public bool SlideForCheck(string name, int value)
     {
-        if (!_sliders.TryGetValue(name, out HSlider? slider) || !IsInstanceValid(slider))
+        if (_sliders.TryGetValue(name, out HSlider? slider) && IsInstanceValid(slider))
+        {
+            slider.Value = value;
+            return true;
+        }
+
+        if (_host is null || !_combos.TryGetValue(name, out (UiControl Control, TextButton Shown) combo) || !IsInstanceValid(combo.Shown))
         {
             return false;
         }
 
-        slider.Value = value;
+        _host.Chosen(combo.Control, value);
+        if (_host.OptionsOf(combo.Control, out int now) is { Count: > 0 } choices)
+        {
+            combo.Shown.Text = choices[Math.Clamp(now, 0, choices.Count - 1)];
+        }
+
+        HostedChange?.Invoke();
         return true;
     }
 

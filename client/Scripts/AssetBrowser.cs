@@ -104,6 +104,13 @@ public partial class AssetBrowser : Control
             _autosaveSecondsForCheck = autosaveSeconds;
         }
 
+        if (int.TryParse(GetArgument("--default-stance="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int stanceForCheck)
+            && GameSettings.IsDefaultStanceChoice(stanceForCheck))
+        {
+            // Automated checks: the Default Unit Behavior to start matches with (0 Aggressive, 1 Stand Ground, 2 Guard, 3 Scout).
+            _stanceForCheck = (OpenEDMW.Sim.UnitStance)stanceForCheck;
+        }
+
         _menu.Visible = !automated || GetArgument("--menu-form=") is not null || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
         if (!automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--startup-logo"))
         {
@@ -687,6 +694,23 @@ public partial class AssetBrowser : Control
             bomber ? Math.Max(0, item.BombsPerPass) : 0);
     }
 
+    private int _behaviourActionKey = -1;
+
+    /// <summary>
+    /// True when one of the object's action buttons is "ACTION - Set Unit Behavior", which the
+    /// original checks (Empires_DMW.exe 0x6feb29: an action whose entry is of kind 29) before new
+    /// units take their player's default behaviour.
+    /// </summary>
+    private bool HasBehaviourButton(GameObject item)
+    {
+        if (_behaviourActionKey < 0)
+        {
+            _behaviourActionKey = TechEntries().FirstOrDefault(entry => entry.Name.Trim() == "ACTION - Set Unit Behavior")?.Key ?? 0;
+        }
+
+        return _behaviourActionKey > 0 && item.ActionKeys.Contains(_behaviourActionKey);
+    }
+
     /// <summary>Follows object type, graphic entry and unit definition to the model.</summary>
     /// <summary>
     /// Added to an object type's id for its winter looks: the same object with frosted pictures
@@ -814,6 +838,7 @@ public partial class AssetBrowser : Control
                         HealRate = item.HealRate,
                         ConvertPower = item.ConvertPower,
                         DefaultBehaviour = item.DefaultBehaviour,
+                        SetsBehaviour = HasBehaviourButton(item),
                         Magazine = item.ShotsPerAttack,
                         RefillSeconds = item.RefillSeconds,
                         DamageType = item.DamageType,
@@ -1757,10 +1782,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunShipTest(shipCount, shipView));
         }
 
-        string? trainTest = GetArgument("--play-train=");
-        if (trainTest is not null && int.TryParse(trainTest, NumberStyles.Integer, CultureInfo.InvariantCulture, out int trainCount))
+        // "--play-train=N" trains N at the first town centre; "--play-train=N,Barracks" at the first finished Barracks.
+        string[] trainTest = (GetArgument("--play-train=") ?? string.Empty).Split(',', 2);
+        if (int.TryParse(trainTest[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int trainCount))
         {
-            GD.Print(_terrainView.RunTrainTest(1, trainCount));
+            GD.Print(_terrainView.RunTrainTest(1, trainCount, trainTest.Length > 1 ? trainTest[1] : null));
         }
 
         string[] fight = (GetArgument("--play-fight=") ?? string.Empty).Split(',');

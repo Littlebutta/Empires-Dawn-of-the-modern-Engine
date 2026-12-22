@@ -112,6 +112,9 @@ public sealed record SceneryModel(
     /// <inheritdoc cref="Capacity"/>
     public int DefaultBehaviour { get; init; }
 
+    /// <summary>True when the unit has the "Set Unit Behavior" button (one of its action buttons in the object table).</summary>
+    public bool SetsBehaviour { get; init; }
+
     /// <summary>Damage type dealt (0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile) and armour against the first four.</summary>
     public int DamageType { get; init; }
 
