@@ -306,6 +306,16 @@ public sealed partial class GameHud : Control
 
     public override string _GetTooltip(Vector2 atPosition)
     {
+        if (_question is not null)
+        {
+            return string.Empty;
+        }
+
+        if (PlaybackTip(atPosition) is { } playbackTip)
+        {
+            return playbackTip;
+        }
+
         foreach ((Rect2 area, int index) in _buttonAreas)
         {
             if (area.HasPoint(atPosition) && index < _buttons.Count)
@@ -380,6 +390,17 @@ public sealed partial class GameHud : Control
         }
 
         AcceptEvent();
+        if (_question is not null)
+        {
+            // A question over the match takes the clicks until it is answered.
+            if (button.ButtonIndex == MouseButton.Left && button.Pressed)
+            {
+                PressQuestion(button.Position);
+            }
+
+            return;
+        }
+
         if (button.ButtonIndex == MouseButton.Right && button.Pressed && _mapArea.HasPoint(button.Position))
         {
             // A right-click on the small map orders the selected units there, as on the map itself.
@@ -408,6 +429,11 @@ public sealed partial class GameHud : Control
         if (!button.Pressed)
         {
             _draggingMap = false;
+            return;
+        }
+
+        if (PressPlayback(button.Position))
+        {
             return;
         }
 
@@ -521,8 +547,11 @@ public sealed partial class GameHud : Control
         DrawButtons(source);
         DrawMap(source);
         DrawSideButtons(source);
+        _clockBox = default;
         DrawClock(source);
         DrawStored(source);
+        DrawPlayback(source);
+        DrawQuestion();
     }
 
     /// <summary>
@@ -1472,6 +1501,7 @@ public sealed partial class GameHud : Control
         Line(_speedArea, $"Speed: {source.HudSpeed}", _speedArea.HasPoint(_pointer) ? Colors.Yellow : Colors.White, -box.Size.Y * 0.05f);
         _solid.Add(_speedArea);
         _solid.Add(box);
+        _clockBox = box;
     }
 
     /// <summary>Draws a framed piece of art into a box of another size: corners and edges keep their thickness, the middle stretches.</summary>

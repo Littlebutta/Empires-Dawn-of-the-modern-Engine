@@ -432,12 +432,19 @@ public partial class TerrainView
         }
         else
         {
-            _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+            _tickAccumulator += Paused || PlaybackHeld ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate * PlaybackRate;
         }
 
         bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
+            if (PlaybackHeld)
+            {
+                // A playback paused, or at its end, between two ticks of one frame.
+                _tickAccumulator = Math.Min(_tickAccumulator, TickSeconds * 0.99);
+                break;
+            }
+
             ProfileStart();
             bool stepped = StepWorld();
             ProfileEnd("StepWorld");
@@ -741,6 +748,7 @@ public partial class TerrainView
         }
 
         FocusOn(startTile.X, startTile.Y, 32f);
+        StartPlaybackView();
         return $"Skirmish started: {players.Count} players, {_playUnits.Count} units, {_world.ResourceNodeCount} resource nodes, {sent} computer citizens gathering.";
     }
 
@@ -962,6 +970,9 @@ public partial class TerrainView
         {
             return;
         }
+
+        // A recording being written ends here, with the tick the match was left on.
+        EndRecording();
 
         // Put every unit back where the scenario placed it, drawn by the shared instanced meshes again.
         foreach (PlayUnit unit in _playUnits)

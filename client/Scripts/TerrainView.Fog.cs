@@ -92,10 +92,11 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     /// Whether the human player's fog is drawn; false shows the whole map (scenario viewing,
     /// tests). Once the match has ended for the player here, won or lost, the whole map shows,
     /// as the original reveals it then (Empires_DMW.exe 0x591f42 sets the player's reveal flag).
+    /// A playback shows it while its "Show FOW" box is ticked.
     /// </summary>
     public bool ShowFog
     {
-        get => _showFog && !MatchEndedHere;
+        get => _showFog && !MatchEndedHere && (!PlayingBack || Playback.ShowFog);
         set => _showFog = value;
     }
 

@@ -22,6 +22,12 @@ public partial class TerrainView
     /// <summary>The line between the match settings and the orders.</summary>
     public const string RecordingOrders = "orders";
 
+    /// <summary>
+    /// The first word of the last line of a recording, before the tick the recorded match was
+    /// left on: the playback ends there.
+    /// </summary>
+    public const string RecordingEnded = "ended";
+
     private StreamWriter? _recorder;
     private List<(int At, PlayerCommand Command)>? _replay;
     private int _replayNext;
@@ -74,19 +80,38 @@ public partial class TerrainView
         }
     }
 
-    /// <summary>Closes the recording, if one is being written.</summary>
+    /// <summary>Closes the recording, if one is being written, with the tick the match is left on.</summary>
     public void EndRecording()
     {
+        if (_recorder is not null && _world is not null)
+        {
+            try
+            {
+                _recorder.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{RecordingEnded} {_world.Tick}"));
+            }
+            catch (IOException error)
+            {
+                GD.PrintErr($"Recording: cannot finish {RecordTo}: {error.Message}");
+            }
+        }
+
         _recorder?.Dispose();
         _recorder = null;
     }
 
-    /// <summary>Plays the orders of a recorded game in the next match instead of letting anyone give orders; null ends that.</summary>
-    public void PlayRecording(List<(int At, PlayerCommand Command)>? orders, int resumeAt = 0)
+    /// <summary>
+    /// Plays the orders of a recorded game in the next match instead of letting anyone give
+    /// orders; null ends that. A playback ends at <paramref name="endTick"/>, where the recorded
+    /// match was left.
+    /// </summary>
+    public void PlayRecording(List<(int At, PlayerCommand Command)>? orders, int resumeAt = 0, int endTick = int.MaxValue)
     {
         _replay = orders;
         _replayNext = 0;
         _resumeAt = orders is null ? 0 : resumeAt;
+        _playbackEnd = endTick;
+        _playbackComplete = false;
+        PlaybackAsking = false;
     }
 
     /// <summary>Notes an order in the recording and in the match's own log (for saving), with the tick it was given on.</summary>
@@ -170,5 +195,7 @@ public partial class TerrainView
             _world.Enqueue(_replay[_replayNext].Command);
             _replayNext++;
         }
+
+        CheckPlaybackEnd();
     }
 }

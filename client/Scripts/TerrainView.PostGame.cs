@@ -62,7 +62,8 @@ public partial class TerrainView
             return null;
         }
 
-        PostGameReport report = PostGameReport.Create(_world, Enumerable.Range(1, count), _humanPlayer, _hotKeysPressed, _mouseClicks);
+        // A playback has nobody's keys and clicks to show: those columns read N/A for all.
+        PostGameReport report = PostGameReport.Create(_world, Enumerable.Range(1, count), PlayingBack ? -1 : _humanPlayer, _hotKeysPressed, _mouseClicks);
         // Whoever only watched sees the victory picture; a player who left before winning, the defeat one.
         bool victory = _humanPlayer <= SimWorld.NeutralPlayer || _world.Victors.Contains(_humanPlayer);
         return new PostGameStatistics(

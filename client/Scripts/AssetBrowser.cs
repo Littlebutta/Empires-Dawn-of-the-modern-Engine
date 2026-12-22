@@ -176,6 +176,8 @@ public partial class AssetBrowser : Control
 
     public override void _ExitTree()
     {
+        // A match being recorded when the program closes still gets the line that ends its recording.
+        _terrainView?.EndRecording();
         HdTextures.StopWorkers();
         LeaveMultiplayer();
         SteamService.Stop();
@@ -1835,6 +1837,21 @@ public partial class AssetBrowser : Control
         // "--resign-at=frame" resigns there as the menu's Resign button does.
         int pauseAt = int.TryParse(GetArgument("--pause-at="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pausing) ? pausing : -1;
         int resignAt = int.TryParse(GetArgument("--resign-at="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int resigning) ? resigning : -1;
+
+        // "--playback-press=name[:value]@frame;..." uses a playback control at a frame, as a click
+        // on it does (toggle, restart, pause, slow, play, fast, fog, loop, player:N), or answers
+        // the question on show (answer:0 for the first answer).
+        var playbackPresses = new List<(int Frame, string Name, int Value)>();
+        foreach (string part in (GetArgument("--playback-press=") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] at = part.Split('@');
+            string[] named = at[0].Split(':');
+            if (at.Length == 2 && int.TryParse(at[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int pressFrame))
+            {
+                playbackPresses.Add((pressFrame, named[0], named.Length > 1 && int.TryParse(named[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0));
+            }
+        }
+
         var frameWatch = new System.Diagnostics.Stopwatch();
         double longest = 0;
         double usual = 0;
@@ -1889,6 +1906,25 @@ public partial class AssetBrowser : Control
             if (i == resignAt)
             {
                 _terrainView.Resign();
+            }
+
+            foreach ((int pressFrame, string name, int value) in playbackPresses)
+            {
+                if (pressFrame != i)
+                {
+                    continue;
+                }
+
+                if (name == "answer")
+                {
+                    GD.Print($"Playback check: frame {i}, answer {value}: {(_hud?.Answer(value) == true ? "given" : "no question")}");
+                }
+                else if (Enum.TryParse(name, ignoreCase: true, out PlaybackControl control))
+                {
+                    _terrainView.HudPlaybackPress(control, value);
+                    PlaybackSettings set = _terrainView.Playback;
+                    GD.Print($"Playback check: frame {i}, tick {_terrainView.MatchTick}, {control}{(value != 0 ? $" {value}" : string.Empty)}: speed {set.Speed}, paused {set.Paused}, fog {set.ShowFog}, loop {set.Loop}, panel {set.ControlsShown}, watching {_terrainView.HudPlayback?.Watched}");
+                }
             }
 
             if (i == postGameAt)

@@ -539,6 +539,7 @@ public partial class AssetBrowser
         }
 
         _lastSkirmish = (tiles, players, seed, type, colors, nations, globe);
+        _hud?.ForgetQuestion();
         localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
         _chat?.Clear();
         _terrainView.UseNetwork(lockstep, remotePlayers);
@@ -832,7 +833,7 @@ public partial class AssetBrowser
         _terrainView.EffectFileLookup = ReadEffectFile;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
-        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null, lockstep is null ? _resumeAt : 0);
+        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null, lockstep is null ? _resumeAt : 0, _replayEnd);
         if (_terrainView.RecordTo is not null && lockstep is null && _replayOrders is null)
         {
             _terrainView.RecordTo = TerrainView.NewRecordingPath();

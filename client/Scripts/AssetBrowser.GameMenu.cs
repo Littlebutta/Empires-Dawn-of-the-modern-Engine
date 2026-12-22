@@ -296,6 +296,7 @@ public partial class AssetBrowser
     /// </summary>
     private void LeaveForPostGame()
     {
+        _hud?.ForgetQuestion();
         PostGameStatistics? summary = _terrainView.PostGameHost(LoadTextureByName);
         LeaveMultiplayer();
         ShowMenu();
@@ -388,7 +389,12 @@ public partial class AssetBrowser
         _terrainView.EpochChanged += OnEpochChanged;
         _terrainView.NationChanged -= OnNationChanged;
         _terrainView.NationChanged += OnNationChanged;
+        _terrainView.PlaybackComplete -= OnPlaybackComplete;
+        _terrainView.PlaybackComplete += OnPlaybackComplete;
+        _terrainView.PlaybackRestartPressed -= OnPlaybackRestartPressed;
+        _terrainView.PlaybackRestartPressed += OnPlaybackRestartPressed;
         hud.EpochName = EpochName;
+        hud.GameText = id => _originalMenu?.TextOfString(id);
         _hud = hud;
     }
 

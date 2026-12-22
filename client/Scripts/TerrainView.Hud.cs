@@ -173,6 +173,12 @@ public interface IHudSource
 
     /// <summary>Sends the aircraft at a place of <see cref="HudHangar"/> down the runway.</summary>
     void HudLaunch(int place);
+
+    /// <summary>The controls of a recorded game being played back; null in a match.</summary>
+    HudPlayback? HudPlayback { get; }
+
+    /// <summary>The person used one of the playback controls; <paramref name="value"/> is the player picked to watch.</summary>
+    void HudPlaybackPress(PlaybackControl control, int value);
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
