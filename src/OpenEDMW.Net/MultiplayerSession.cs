@@ -9,7 +9,7 @@ namespace OpenEDMW.Net;
 public sealed class MultiplayerSession : IDisposable
 {
     /// <summary>Changes whenever the messages change; host and joiners must match.</summary>
-    public const int ProtocolVersion = 1;
+    public const int ProtocolVersion = 2;
 
     private readonly INetTransport _transport;
     private readonly string _localName;
@@ -33,8 +33,12 @@ public sealed class MultiplayerSession : IDisposable
     /// <summary>Raised when the lobby changed (on joiners: when the host's new lobby arrived).</summary>
     public event Action? SetupChanged;
 
-    /// <summary>Raised for each chat line: who said it and what.</summary>
-    public event Action<string, string>? ChatReceived;
+    /// <summary>
+    /// Raised for each chat line: who said it, what, and who it is for. Every computer gets every
+    /// line, as in the original; the screen shows a line only to the players it is for
+    /// (<see cref="ChatLine.Reaches"/>).
+    /// </summary>
+    public event Action<ChatLine>? ChatReceived;
 
     /// <summary>Raised when the match starts; <see cref="Match"/> is ready by then.</summary>
     public event Action<MatchSetup>? MatchStarted;
@@ -173,8 +177,11 @@ public sealed class MultiplayerSession : IDisposable
         Broadcast();
     }
 
-    /// <summary>Sends a chat line to everyone in the game.</summary>
-    public void Say(string text)
+    /// <summary>
+    /// Sends a chat line: to everyone, or in a match to the speaker's allies, enemies or chosen
+    /// players (<paramref name="customPlayers"/>, one bit per player number, for <see cref="ChatTo.Custom"/>).
+    /// </summary>
+    public void Say(string text, ChatTo to = ChatTo.All, uint customPlayers = 0)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -183,15 +190,18 @@ public sealed class MultiplayerSession : IDisposable
 
         if (IsHost)
         {
-            SendChat(_localName, text);
-            ChatReceived?.Invoke(_localName, text);
+            var line = new ChatLine(_localName, Cut(text), Match is null ? 0 : Setup.PlayerOf(_transport.LocalId), to, customPlayers);
+            SendChat(line);
+            ChatReceived?.Invoke(line);
         }
         else
         {
             _writer.Clear();
             _writer.WriteByte((byte)MessageType.Chat);
             _writer.WriteString(_localName);
-            _writer.WriteString(text);
+            _writer.WriteString(Cut(text));
+            _writer.WriteByte((byte)to);
+            _writer.WriteVarUInt(customPlayers);
             _transport.Send(_transport.HostId, _writer.Written);
         }
     }
@@ -295,12 +305,14 @@ public sealed class MultiplayerSession : IDisposable
                 int from = Setup.SeatOf(peer);
                 reader.ReadString();
                 string text = reader.ReadString();
+                var to = (ChatTo)reader.ReadByte();
+                uint customPlayers = reader.ReadVarUInt();
                 if (from >= 0)
                 {
-                    // The name comes from the seat, so nobody can speak for someone else.
-                    string speaker = Setup.Seats[from].Name;
-                    SendChat(speaker, text);
-                    ChatReceived?.Invoke(speaker, text);
+                    // The name and the player come from the seat, so nobody can speak for someone else.
+                    var line = new ChatLine(Setup.Seats[from].Name, Cut(text), Match is null ? 0 : Setup.PlayerOf(peer), to > ChatTo.Custom ? ChatTo.All : to, customPlayers);
+                    SendChat(line);
+                    ChatReceived?.Invoke(line);
                 }
 
                 break;
@@ -320,7 +332,11 @@ public sealed class MultiplayerSession : IDisposable
                 SetupChanged?.Invoke();
                 break;
             case MessageType.Chat:
-                ChatReceived?.Invoke(reader.ReadString(), reader.ReadString());
+                string speaker = reader.ReadString();
+                string said = reader.ReadString();
+                int player = reader.ReadByte();
+                var heardTo = (ChatTo)reader.ReadByte();
+                ChatReceived?.Invoke(new ChatLine(speaker, said, player, heardTo > ChatTo.Custom ? ChatTo.All : heardTo, reader.ReadVarUInt()));
                 break;
             case MessageType.Start:
                 int inputDelay = reader.ReadByte();
@@ -361,8 +377,7 @@ public sealed class MultiplayerSession : IDisposable
         Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Human, PeerId = peer, Name = shown };
         TakeFreeColor(seat);
         Broadcast();
-        SendChat(string.Empty, $"{shown} joined the game.");
-        ChatReceived?.Invoke(string.Empty, $"{shown} joined the game.");
+        Notice($"{shown} joined the game.");
     }
 
     private void ApplySeatChange(int seat, int nation, int color, int team)
@@ -424,8 +439,7 @@ public sealed class MultiplayerSession : IDisposable
                 string name = Setup.Seats[seat].Name;
                 Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = string.Empty };
                 Broadcast();
-                SendChat(string.Empty, $"{name} left the game.");
-                ChatReceived?.Invoke(string.Empty, $"{name} left the game.");
+                Notice($"{name} left the game.");
             }
         }
         else if (peer == _transport.HostId && Match is null)
@@ -459,12 +473,25 @@ public sealed class MultiplayerSession : IDisposable
         _transport.Send(peer, _writer.Written);
     }
 
-    private void SendChat(string speaker, string text)
+    /// <summary>Host: a line of its own (someone joined or left) for everyone.</summary>
+    private void Notice(string text)
+    {
+        var line = new ChatLine(string.Empty, text);
+        SendChat(line);
+        ChatReceived?.Invoke(line);
+    }
+
+    private static string Cut(string text) => text.Length > 500 ? text[..500] : text;
+
+    private void SendChat(ChatLine line)
     {
         _writer.Clear();
         _writer.WriteByte((byte)MessageType.Chat);
-        _writer.WriteString(speaker);
-        _writer.WriteString(text.Length > 500 ? text[..500] : text);
+        _writer.WriteString(line.Speaker);
+        _writer.WriteString(Cut(line.Text));
+        _writer.WriteByte((byte)Math.Clamp(line.Player, 0, byte.MaxValue));
+        _writer.WriteByte((byte)line.To);
+        _writer.WriteVarUInt(line.CustomPlayers);
         foreach (ulong peer in Joiners())
         {
             _transport.Send(peer, _writer.Written);

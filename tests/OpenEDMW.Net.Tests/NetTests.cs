@@ -62,7 +62,7 @@ public class LobbyTests
         var alice = new MultiplayerSession(hub.Join(2, 1), "Alice", "test");
         var bob = new MultiplayerSession(hub.Join(3, 1), "Bob", "test");
         var heard = new List<string>();
-        bob.ChatReceived += (who, text) => heard.Add($"{who}: {text}");
+        bob.ChatReceived += line => heard.Add($"{line.Speaker}: {line.Text}");
         Run(hub, host, alice, bob);
 
         Assert.True(alice.Seated);
@@ -93,6 +93,59 @@ public class LobbyTests
         Assert.Equal(3, bob.Match!.LocalPlayer);
         Assert.Equal(1, host.Match!.LocalPlayer);
         Assert.Equal(SeatKind.Closed, started.Seats[4].Kind);
+    }
+
+    [Fact]
+    public void Match_chat_carries_who_it_is_for_and_the_speakers_player()
+    {
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "test", NewLobby(1));
+        var alice = new MultiplayerSession(hub.Join(2, 1), "Alice", "test");
+        var bob = new MultiplayerSession(hub.Join(3, 1), "Bob", "test");
+        var lobbyLines = new List<ChatLine>();
+        bob.ChatReceived += lobbyLines.Add;
+        Run(hub, host, alice, bob);
+        alice.Say("ready?", ChatTo.Allies);
+        Run(hub, host, alice, bob);
+
+        // In the lobby nobody has a player number yet: the line is plain.
+        Assert.Contains(new ChatLine("Alice", "ready?", 0, ChatTo.Allies, 0), lobbyLines);
+
+        Assert.True(host.Start(5, 120));
+        Run(hub, host, alice, bob);
+        var heard = new List<ChatLine>();
+        bob.ChatReceived += heard.Add;
+        alice.Say("to my team", ChatTo.Allies);
+        alice.Say("psst", ChatTo.Custom, ChatLine.BitOf(3));
+        host.Say("hello all");
+        Run(hub, host, alice, bob);
+        // The host's own line comes straight from it, the others through it: only the set matters.
+        Assert.Equal(3, heard.Count);
+        Assert.Contains(new ChatLine("Alice", "to my team", 2, ChatTo.Allies, 0), heard);
+        Assert.Contains(new ChatLine("Alice", "psst", 2, ChatTo.Custom, 8u), heard);
+        Assert.Contains(new ChatLine("Host", "hello all", 1, ChatTo.All, 0), heard);
+    }
+
+    [Fact]
+    public void Chat_lines_reach_the_players_they_are_for()
+    {
+        var world = new SimWorld(new NavGrid(8, 8, Enumerable.Repeat(true, 64).ToArray()));
+        world.SetTeam(1, 1);
+        world.SetTeam(2, 1);
+
+        // Player 3 counts player 4 an ally; 4 has not answered.
+        world.Enqueue(new PlayerCommand(0, 3, CommandType.SetDiplomacy, Array.Empty<int>(), new FixVector2(Fix64.One, Fix64.Zero), 4));
+        world.Step();
+
+        string Reached(ChatLine line) => string.Concat(Enumerable.Range(1, 4).Select(player => line.Reaches(world, player) ? player.ToString() : "-"));
+        Assert.Equal("1234", Reached(new ChatLine("A", "x", 1, ChatTo.All)));
+        Assert.Equal("12--", Reached(new ChatLine("A", "x", 1, ChatTo.Allies)));
+        Assert.Equal("1-34", Reached(new ChatLine("A", "x", 1, ChatTo.Enemies)));
+        Assert.Equal("--34", Reached(new ChatLine("C", "x", 3, ChatTo.Allies)));
+        Assert.Equal("---4", Reached(new ChatLine("D", "x", 4, ChatTo.Allies)));
+        Assert.Equal("1234", Reached(new ChatLine("D", "x", 4, ChatTo.Enemies)));
+        Assert.Equal("1--4", Reached(new ChatLine("A", "x", 1, ChatTo.Custom, ChatLine.BitsOf(new[] { 4 }))));
+        Assert.Equal("1234", Reached(new ChatLine(string.Empty, "Bob left the game.")));
     }
 
     [Fact]

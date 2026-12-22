@@ -52,9 +52,9 @@ public sealed class NetworkLobby : IMenuFormHost
             session.SetOptions(_layout.SaveOptions());
         }
 
-        session.ChatReceived += (speaker, text) =>
+        session.ChatReceived += line =>
         {
-            _chat.Add(speaker.Length > 0 ? $"{speaker}: {text}" : text);
+            _chat.Add(line.Speaker.Length > 0 ? $"{line.Speaker}: {line.Text}" : line.Text);
             if (_chat.Count > ChatLines)
             {
                 _chat.RemoveAt(0);

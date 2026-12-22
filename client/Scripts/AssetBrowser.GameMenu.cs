@@ -106,6 +106,7 @@ public partial class AssetBrowser
         };
         _gameMenu = menu;
         BuildHud(menu);
+        BuildChatBox(install, fileSystem);
     }
 
     private void OpenGameMenu()
@@ -464,6 +465,7 @@ public partial class AssetBrowser
         }
 
         _diplomacy = host;
+        host.CustomChat.UnionWith(_customChat);
         if (_gameMenu.ShowFormOverGame(DiplomacyMenu.FormName, host))
         {
             // See-through while the mouse is away from it, so the match shows behind the long player list.
@@ -580,6 +582,8 @@ public partial class AssetBrowser
             {
                 case DiplomacyMenu.OkButton:
                     _terrainView.IssueAll(diplomacy.Orders(_terrainView.NextTick));
+                    _customChat.Clear();
+                    _customChat.UnionWith(diplomacy.CustomChat);
                     CloseGameMenu();
                     break;
                 case DiplomacyMenu.CancelButton:

@@ -132,6 +132,16 @@ public partial class OriginalMenu
     private const int ListBoxKind = 22;
     private const int OldListBoxKind = 9;
 
+    /// <summary>
+    /// A radio button: one of a group of which one is chosen (the chat box's "Allies", "All",
+    /// "Enemies" and "Custom"). The host says which is chosen through <see cref="IMenuFormHost.CheckedOf"/>
+    /// and hears a click through <see cref="IMenuFormHost.Toggled"/>.
+    /// </summary>
+    private const int RadioButtonKind = 11;
+
+    /// <summary>Marks a check box whose words take the form's font size (the radio buttons).</summary>
+    private const string SizedMeta = "openedmw_sized";
+
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
     private UiControl? _popupControl;
@@ -322,6 +332,43 @@ public partial class OriginalMenu
                 };
                 Place(box, control.Rect, font);
                 _checks[control.Name] = box;
+                _hostedChecks.Add((control, box));
+                return true;
+            }
+
+            case RadioButtonKind:
+            {
+                bool? chosen = host.CheckedOf(control);
+                if (chosen is null)
+                {
+                    return true;
+                }
+
+                // Never takes the keyboard: the chat box's text keeps it while a choice is clicked.
+                var radio = new CheckBox { Text = text, ButtonPressed = chosen.Value, ClipText = true, FocusMode = FocusModeEnum.None, MouseDefaultCursorShape = CursorShape.PointingHand };
+                radio.AddThemeFontOverride("font", FontFor(font));
+                radio.SetMeta(SizedMeta, true);
+                StyleCheckBox(radio);
+                _radioOff ??= RadioTexture(false);
+                _radioOn ??= RadioTexture(true);
+                radio.AddThemeIconOverride("unchecked", _radioOff);
+                radio.AddThemeIconOverride("checked", _radioOn);
+                radio.Toggled += on =>
+                {
+                    if (!on)
+                    {
+                        // A choice is cleared only by choosing another one.
+                        radio.SetPressedNoSignal(true);
+                        return;
+                    }
+
+                    host.Toggled(control, true);
+                    ControlPressed?.Invoke(control);
+                    RefreshHostedChecks();
+                };
+                Place(radio, control.Rect, font);
+                _checks[control.Name] = radio;
+                _hostedChecks.Add((control, radio));
                 return true;
             }
 
@@ -521,6 +568,53 @@ public partial class OriginalMenu
         _tickOn ??= TickTexture(true);
         box.AddThemeIconOverride("unchecked", _tickOff);
         box.AddThemeIconOverride("checked", _tickOn);
+    }
+
+    private static Texture2D? _radioOff;
+    private static Texture2D? _radioOn;
+
+    /// <summary>A 16-pixel gold ring, empty or with a gold dot: the mark of a radio button.</summary>
+    private static Texture2D RadioTexture(bool on)
+    {
+        const int Size = 16;
+        var image = Image.CreateEmpty(Size, Size, false, Image.Format.Rgba8);
+        var gold = new Color(0.82f, 0.68f, 0.2f);
+        var dark = new Color(0.06f, 0.05f, 0.035f, 0.9f);
+        var centre = new Vector2((Size - 1) / 2f, (Size - 1) / 2f);
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                float distance = new Vector2(x, y).DistanceTo(centre);
+                Color pixel = distance > 7.6f ? Colors.Transparent
+                    : distance > 6f ? gold
+                    : on && distance < 3.6f ? gold.Lightened(0.25f)
+                    : dark;
+                image.SetPixel(x, y, pixel);
+            }
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    /// <summary>
+    /// Asks the host again which check boxes and radio buttons are ticked and shows that, without
+    /// raising their clicks (the chat box's Tab moves its choice this way).
+    /// </summary>
+    public void RefreshHostedChecks()
+    {
+        if (_host is null)
+        {
+            return;
+        }
+
+        foreach ((UiControl control, CheckBox box) in _hostedChecks)
+        {
+            if (IsInstanceValid(box) && _host.CheckedOf(control) is bool ticked)
+            {
+                box.SetPressedNoSignal(ticked);
+            }
+        }
     }
 
     /// <summary>A 16-pixel gold box, empty or with a gold cross-hatched mark.</summary>

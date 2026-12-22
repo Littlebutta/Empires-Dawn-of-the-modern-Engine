@@ -1443,6 +1443,35 @@ public partial class AssetBrowser : Control
     /// </summary>
     private static void PressKeysForCheck(string keys)
     {
+        if (keys.StartsWith("Click:", StringComparison.Ordinal) && keys["Click:".Length..].Split(',') is [string clickX, string clickY]
+            && float.TryParse(clickX, NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+            && float.TryParse(clickY, NumberStyles.Float, CultureInfo.InvariantCulture, out float y))
+        {
+            // A left click at a place of the window, in pixels.
+            var at = new Vector2(x, y);
+            Input.ParseInputEvent(new InputEventMouseMotion { Position = at, GlobalPosition = at });
+            foreach (bool down in new[] { true, false })
+            {
+                Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = down, Position = at, GlobalPosition = at });
+            }
+
+            return;
+        }
+
+        if (keys.StartsWith("Text:", StringComparison.Ordinal))
+        {
+            // Words typed letter by letter, as a keyboard sends them to the box being typed in.
+            foreach (char letter in keys["Text:".Length..])
+            {
+                foreach (bool down in new[] { true, false })
+                {
+                    Input.ParseInputEvent(new InputEventKey { Unicode = letter, Pressed = down });
+                }
+            }
+
+            return;
+        }
+
         string[] parts = keys.Split('+', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0)
         {
@@ -2139,7 +2168,27 @@ public partial class AssetBrowser : Control
             {
                 if (keyFrame == i)
                 {
-                    PressKeysForCheck(keys);
+                    if (keys.StartsWith("Radio:", StringComparison.Ordinal))
+                    {
+                        // A click on one of the chat box's radio buttons, by its control's name.
+                        _chatMenu?.SlideForCheck(keys["Radio:".Length..], 1);
+                    }
+                    else if (keys.StartsWith("Menu:", StringComparison.Ordinal) && keys["Menu:".Length..].Split('=') is [string boxName, string boxValue]
+                        && int.TryParse(boxValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ticked))
+                    {
+                        // A box, slider or drop-down of the in-game window on show, set as a click does.
+                        _gameMenu?.SlideForCheck(boxName, ticked);
+                    }
+                    else if (keys.StartsWith("Press:", StringComparison.Ordinal))
+                    {
+                        // A button of the in-game window on show, by its control's name.
+                        _gameMenu?.PressForCheck(keys["Press:".Length..]);
+                    }
+                    else
+                    {
+                        PressKeysForCheck(keys);
+                    }
+
                     GD.Print($"Key check: frame {i}, tick {_terrainView.MatchTick}, {keys}: {_terrainView.KeyCheckState()}{(_gameMenu?.Visible == true ? ", a window is open" : string.Empty)}");
                 }
             }

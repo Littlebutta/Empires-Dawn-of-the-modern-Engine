@@ -631,6 +631,17 @@ public partial class TerrainView : IHudSource
                 : Colors.White);
     }
 
+    /// <summary>
+    /// Who Enter first opens the chat for in a match: a player on a team talks to the allies, any
+    /// other to everyone, as the original sets each player's choice at the start (0x586b1f).
+    /// </summary>
+    public OpenEDMW.Net.ChatTo FirstChatTo =>
+        _world is not null && _humanPlayer > SimWorld.NeutralPlayer && _world.GetTeam(_humanPlayer) > 0 ? OpenEDMW.Net.ChatTo.Allies : OpenEDMW.Net.ChatTo.All;
+
+    /// <summary>Whether the player at this computer sees a chat line, by who it is for (one who only watches sees every line).</summary>
+    public bool ChatReachesHere(OpenEDMW.Net.ChatLine line) =>
+        _world is null || _humanPlayer <= SimWorld.NeutralPlayer || line.Reaches(_world, _humanPlayer);
+
     /// <summary>Gives a player's name as the lobby had it; null names them by number.</summary>
     public Func<int, string?>? PlayerNames { get; set; }
 

@@ -225,7 +225,7 @@ public partial class AssetBrowser
         _netOverSteam = steam;
         _netLobby = new NetworkLobby(session, steam, id => _originalMenu?.TextOfString(id)) { Status = status };
         session.SetupChanged += () => _netLobbyDirty = true;
-        session.ChatReceived += (_, _) => _netLobbyDirty = true;
+        session.ChatReceived += _ => _netLobbyDirty = true;
         session.ChatReceived += OnNetworkChat;
         session.MatchStarted += StartNetworkMatch;
         session.Refused += reason =>

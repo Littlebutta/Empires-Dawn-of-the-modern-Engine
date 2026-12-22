@@ -37,6 +37,9 @@ public partial class OriginalMenu : Control
     private readonly Dictionary<string, (UiControl Control, TextButton Shown)> _combos = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CheckBox> _checks = new(StringComparer.Ordinal);
 
+    /// <summary>The hosted check boxes and radio buttons with their controls, to show the host's ticks again.</summary>
+    private readonly List<(UiControl Control, CheckBox Box)> _hostedChecks = new();
+
     private GameFileSystem _fileSystem = null!;
     private string _dataPath = string.Empty;
     private UiTables _tables = null!;
@@ -115,6 +118,22 @@ public partial class OriginalMenu : Control
     /// <summary>Number of strings found in the game's language files.</summary>
     public int StringCount => _strings.Count;
 
+    private bool _passThrough;
+
+    /// <summary>
+    /// True for a small window that stands over a running match without stopping it (the chat
+    /// box): no backdrop, and clicks beside the window's own controls reach the map.
+    /// </summary>
+    public bool PassThrough
+    {
+        get => _passThrough;
+        set
+        {
+            _passThrough = value;
+            MouseFilter = value ? MouseFilterEnum.Ignore : MouseFilterEnum.Stop;
+        }
+    }
+
     /// <summary>Shows the form with a designer name such as "Main Menu Screen"; false when the game has no such form.</summary>
     public bool ShowForm(string name, IMenuFormHost? host = null) => ShowForm(name, host, overlay: false);
 
@@ -174,6 +193,7 @@ public partial class OriginalMenu : Control
         _sliders.Clear();
         _combos.Clear();
         _checks.Clear();
+        _hostedChecks.Clear();
         bool hasScene = overlay;
         if (overlay)
         {
@@ -217,7 +237,7 @@ public partial class OriginalMenu : Control
             }
         }
 
-        if (!hasScene)
+        if (!hasScene && !PassThrough)
         {
             // Without a 3D scene the bars beside the 4:3 area are plain black.
             var black = new ColorRect { Color = overGame ? new Color(0f, 0f, 0f, 0.4f) : Colors.Black, MouseFilter = MouseFilterEnum.Stop };
@@ -685,6 +705,9 @@ public partial class OriginalMenu : Control
                 case IMenuTextSize sized:
                     sized.FontSize = fontSize;
                     placed.Control.QueueRedraw();
+                    break;
+                case CheckBox radio when radio.HasMeta(SizedMeta):
+                    radio.AddThemeFontSizeOverride("font_size", fontSize);
                     break;
                 default:
                     placed.Control.QueueRedraw();

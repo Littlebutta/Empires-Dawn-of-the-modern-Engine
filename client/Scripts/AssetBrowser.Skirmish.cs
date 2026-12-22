@@ -567,7 +567,10 @@ public partial class AssetBrowser
         _lastSkirmish = (tiles, players, seed, type, colors, nations, globe);
         _hud?.ForgetQuestion();
         localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
+        CloseChatBox();
         _chat?.Clear();
+        _chatChoicePending = true;
+        _chatHistorySeen = 0;
         _terrainView.UseNetwork(lockstep, remotePlayers);
         if (_fileSystem is not null)
         {

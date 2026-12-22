@@ -90,6 +90,10 @@ public partial class OriginalMenu
         return true;
     }
 
+    /// <summary>Whether a check box or radio button of the form on show is ticked; null when there is none by that name (automated checks).</summary>
+    public bool? TickedForCheck(string name) =>
+        _checks.TryGetValue(name, out CheckBox? box) && IsInstanceValid(box) ? box.ButtonPressed : null;
+
     /// <summary>Answers the question on show with its answer at <paramref name="index"/>, as a click does (automated checks).</summary>
     public bool AnswerQuestion(int index) => Asking && _question!.Choose(index);
 
