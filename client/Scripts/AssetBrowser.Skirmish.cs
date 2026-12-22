@@ -29,6 +29,9 @@ public partial class AssetBrowser
 
     private SkirmishLobby? _lobby;
     private SettingsMenu? _menuSettings;
+
+    /// <summary>The Customize Hotkeys screen while it is open over the main menu's settings.</summary>
+    private HotkeyMenu? _menuHotkeys;
     private MapTypePicker? _mapPicker;
     private Control _leftPanel = null!;
     private Control _menu = null!;
@@ -90,9 +93,9 @@ public partial class AssetBrowser
                 // A player's box ticked or cleared, or the rows scrolled.
                 _originalMenu?.ShowForm(PostGameStatistics.FormName, summary);
             }
-            else if (_menuSettings is not null)
+            else if (_menuSettings is not null || _menuHotkeys is not null)
             {
-                // Sliders and boxes keep their own state; nothing to show again.
+                // Sliders, boxes and the key lists keep their own state; nothing to show again.
             }
             else
             {
@@ -236,10 +239,31 @@ public partial class AssetBrowser
             return;
         }
 
+        if (_menuHotkeys is { } keys)
+        {
+            if (OnHotkeysPressed(keys, control, _originalMenu))
+            {
+                _menuHotkeys = null;
+                if (_menuSettings is not null)
+                {
+                    _originalMenu.ShowForm(SettingsMenu.FormName, _menuSettings);
+                }
+                else
+                {
+                    _originalMenu.ShowForm("Main Menu Screen");
+                }
+            }
+
+            return;
+        }
+
         if (_menuSettings is { } settings)
         {
             switch (control.Name)
             {
+                case SettingsMenu.HotkeysButton:
+                    _menuHotkeys = OpenHotkeys(_originalMenu, overGame: false);
+                    return;
                 case SettingsMenu.OkButton:
                     settings.Accept();
                     _menuSettings = null;

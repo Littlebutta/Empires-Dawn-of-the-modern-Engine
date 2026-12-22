@@ -32,6 +32,15 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
 
     /// <summary>The key of its button, as a DirectInput code (the technology table's +200: B for a Barracks); 0 for none.</summary>
     public int Key { get; init; }
+
+    /// <summary>
+    /// The number of its technology entry, 0 for none. The button's key is looked up by it when
+    /// the bar is drawn, so a key changed on the Customize Hotkeys screen counts at once.
+    /// </summary>
+    public int TechId { get; init; }
+
+    /// <summary>The key of its button now: the player's key for its entry, or <see cref="Key"/> without an entry.</summary>
+    public int KeyNow(Func<int, int> techKey) => TechId > 0 ? techKey(TechId) : Key;
 }
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
@@ -1430,7 +1439,7 @@ public partial class TerrainView
                 trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
-                Key = item.Key,
+                Key = item.KeyNow(TechKey),
             });
             _hudActions.Add((trains ? 't' : 'b', item.TypeId));
         }

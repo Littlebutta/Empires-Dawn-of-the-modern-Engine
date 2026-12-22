@@ -146,6 +146,9 @@ public static class DirectInputKeys
     /// How the game writes a key in its tips (0x77779f): in brackets, after the names of the keys
     /// held with it, as "(Shift-B)" or "(Ctrl-Alt-T)". Empty for no key.
     /// </summary>
+    public static string Text(OpenEDMW.Assets.Ui.HotkeyBinding key) => Text(key.Key, key.WithShift, key.WithControl, key.WithAlt);
+
+    /// <inheritdoc cref="Text(OpenEDMW.Assets.Ui.HotkeyBinding)"/>
     public static string Text(int code, bool shift = false, bool control = false, bool alt = false)
     {
         string name = Name(code);

@@ -62,6 +62,14 @@ public sealed record Nation(string Name, string CitizenEntry, string HudCode, st
     public bool IsHerd { get; init; }
 
     /// <summary>
+    /// The nation's civilization number, the same row number as <see cref="MusicIndex"/>: China 3,
+    /// Korea 4, the Franks 5, the United Kingdom 6, Germany 7, Russia 8, France 9, England 10, the
+    /// USA 11. The technology table marks which nations have an entry by it, and the hot key
+    /// profile keeps each nation's keys under it (the Customize Hotkeys screen's tabs).
+    /// </summary>
+    public int CivilizationId => MusicIndex;
+
+    /// <summary>
     /// The five nations of the World War epochs. A player becomes one of them with the advance
     /// out of the last medieval epoch; <see cref="AdvanceName"/> is how the technology table
     /// names that advance ("Epoch 9 Up - UK").

@@ -146,6 +146,33 @@ public sealed record TechEntry(
     /// whose set is below 18 and whose code is below 256.
     /// </summary>
     public int HotkeyGroup { get; init; } = -1;
+
+    /// <summary>
+    /// +224: the <see cref="Key"/> of the entry whose key this one uses on the Customize Hotkeys
+    /// screen and in a match: every nation's Barracks names "HOTKEY - Barracks", a Mary Rose its
+    /// first warship. -1 or a number no entry has when it stands for itself. Empires_DMW.exe
+    /// keeps it at +0x138, follows the chain to its end for the key's name (0x671d32), and lists
+    /// only entries whose link leads nowhere (0x66e3ee).
+    /// </summary>
+    public int HotkeyShares { get; init; } = -1;
+
+    /// <summary>
+    /// +228: the string of the command's name on the Customize Hotkeys screen ("Barracks" for
+    /// "HOTKEY - Barracks"); 0 or less uses <see cref="TechEntry.NameStringId"/> (exe +0x13c, 0x66e3ee).
+    /// </summary>
+    public int HotkeyNameStringId { get; init; }
+
+    /// <summary>
+    /// The nations that have the entry, one bit per civilization number: China 3, Korea 4, the
+    /// Franks 5, the United Kingdom 6, Germany 7, Russia 8, France 9, England 10, the USA 11.
+    /// Bytes 315 to 323 give the nations one by one, byte 312 all of them; numbers 1 and 2 are
+    /// never set (Empires_DMW.exe 0x671d68). The Customize Hotkeys screen lists a nation's
+    /// commands by it (0x66e3ee).
+    /// </summary>
+    public int NationMask { get; init; }
+
+    /// <summary>True when the entry belongs to the nation with the civilization number (see <see cref="NationMask"/>).</summary>
+    public bool IsFor(int civilization) => civilization is >= 0 and < 31 && (NationMask & (1 << civilization)) != 0;
 }
 
 /// <summary>
@@ -182,6 +209,14 @@ public static class TechTreeTable
     private const int AnnouncedOffset = 266;
     private const int HotkeyKeyOffset = 200;
     private const int HotkeyGroupOffset = 220;
+    private const int HotkeySharesOffset = 224;
+    private const int HotkeyNameOffset = 228;
+    private const int AllNationsOffset = 312;
+
+    // Nation n (3 to 11) has its byte at 312 + n.
+    private const int NationByteBase = 312;
+    private const int FirstNation = 3;
+    private const int LastNation = 11;
     private const int HotkeyGroupCount = 18;
     private const int HotkeyKeyCount = 256;
     private const int UpgradeSourceCount = 6;
@@ -245,6 +280,9 @@ public static class TechTreeTable
                     Announced = record[AnnouncedOffset] == 1,
                     HotkeyKey = hasHotkey ? hotkey : 0,
                     HotkeyGroup = hasHotkey ? hotkeyGroup : -1,
+                    HotkeyShares = BinaryPrimitives.ReadInt32LittleEndian(record[HotkeySharesOffset..]),
+                    HotkeyNameStringId = BinaryPrimitives.ReadInt32LittleEndian(record[HotkeyNameOffset..]),
+                    NationMask = ReadNations(record),
                 });
             }
 
@@ -252,6 +290,22 @@ public static class TechTreeTable
         }
 
         return entries;
+    }
+
+    /// <summary>The nation bits: byte 312 for all nations, else bytes 315 to 323 for the nations 3 to 11.</summary>
+    private static int ReadNations(ReadOnlySpan<byte> record)
+    {
+        bool all = record[AllNationsOffset] != 0;
+        int mask = 0;
+        for (int nation = FirstNation; nation <= LastNation; nation++)
+        {
+            if (all || record[NationByteBase + nation] != 0)
+            {
+                mask |= 1 << nation;
+            }
+        }
+
+        return mask;
     }
 
     private static int[] ReadSources(ReadOnlySpan<byte> record)

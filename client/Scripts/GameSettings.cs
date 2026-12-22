@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 
 namespace OpenEDMW.Client;
@@ -48,6 +49,13 @@ public static class GameSettings
     /// <summary>How fast the arrow keys scroll the map, 1 to 10.</summary>
     public static int KeyScrollSpeed { get; set; } = 5;
 
+    /// <summary>
+    /// The player's changes to the keys from the Customize Hotkeys screen, as the hot key profile
+    /// keeps them (<see cref="OpenEDMW.Assets.Ui.HotkeyProfile.Changes"/>): nation, set, command
+    /// and value. Empty keeps the tables' keys.
+    /// </summary>
+    public static IReadOnlyList<(int Nation, int Group, string Name, int Value)> CustomKeys { get; set; } = Array.Empty<(int, int, string, int)>();
+
     /// <summary>Raised after the settings were put in place, so music and sounds can follow.</summary>
     public static event Action? Changed;
 
@@ -90,6 +98,24 @@ public static class GameSettings
         KeyScrollSpeed = Math.Clamp((int)file.GetValue("interface", "key_scroll", KeyScrollSpeed), 1, 10);
         Hd = (bool)file.GetValue("video", "hd", Hd);
         HdChoices = HdOptions.Read(file, HdChoices);
+        CustomKeys = ReadKeys(file.GetValue("hotkeys", "custom", Array.Empty<string>()).AsStringArray());
+    }
+
+    /// <summary>The kept key changes, one "nation|set|value|command" line each; lines that do not read are left out.</summary>
+    private static IReadOnlyList<(int Nation, int Group, string Name, int Value)> ReadKeys(string[] lines)
+    {
+        var keys = new List<(int, int, string, int)>(lines.Length);
+        foreach (string line in lines)
+        {
+            string[] parts = line.Split('|', 4);
+            if (parts.Length == 4 && int.TryParse(parts[0], out int nation) && int.TryParse(parts[1], out int group) && int.TryParse(parts[2], out int value)
+                && parts[3].Length > 0)
+            {
+                keys.Add((nation, group, parts[3], value));
+            }
+        }
+
+        return keys;
     }
 
     /// <summary>Writes the settings.</summary>
@@ -105,6 +131,14 @@ public static class GameSettings
         file.SetValue("interface", "key_scroll", KeyScrollSpeed);
         file.SetValue("video", "hd", Hd);
         HdChoices.Write(file);
+        var keys = new string[CustomKeys.Count];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            (int nation, int group, string name, int value) = CustomKeys[i];
+            keys[i] = $"{nation}|{group}|{value}|{name}";
+        }
+
+        file.SetValue("hotkeys", "custom", keys);
         file.Save(FilePath);
     }
 

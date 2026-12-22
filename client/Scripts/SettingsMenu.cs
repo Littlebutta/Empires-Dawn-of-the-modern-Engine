@@ -8,7 +8,8 @@ namespace OpenEDMW.Client;
 /// <summary>
 /// The game's "Game Settings Screen" with its Video, Audio and Interface tabs, showing the
 /// settings OpenEDMW has: the window (full screen keeps the mouse in, so the edges scroll the
-/// map), vertical sync, music and sound volume, nature sounds, and the scrolling speeds.
+/// map), vertical sync, music and sound volume, nature sounds, the scrolling speeds, and the
+/// button to the Customize Hotkeys screen.
 /// </summary>
 public sealed class SettingsMenu : IMenuFormHost
 {
@@ -23,6 +24,9 @@ public sealed class SettingsMenu : IMenuFormHost
 
     /// <inheritdoc cref="OkButton"/>
     public const string DefaultsButton = "GS Restore Defaults Button";
+
+    /// <summary>The Interface tab's button that opens the Customize Hotkeys screen (<see cref="HotkeyMenu"/>).</summary>
+    public const string HotkeysButton = "GS Customize Hotkeys Button";
 
     private const string VideoTab = "GS Video Tab";
     private const string AudioTab = "GS Audio Tab";
@@ -57,7 +61,7 @@ public sealed class SettingsMenu : IMenuFormHost
         [InterfaceTab] = new[]
         {
             "GS Interface SettingsTitle", "GS Side Scroll Speed Label", EdgeSlider, "GS Slow Speed Label", "GS Fast Speed Label",
-            "GS Grab Scroll Speed Label", KeySlider, "GS Slow Speed Label 2", "GS Fast Speed Label 2",
+            "GS Grab Scroll Speed Label", KeySlider, "GS Slow Speed Label 2", "GS Fast Speed Label 2", HotkeysButton,
         },
     };
 

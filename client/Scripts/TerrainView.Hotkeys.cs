@@ -85,6 +85,20 @@ public partial class TerrainView
     /// <summary>The keys that work everywhere (<c>db/dbuihotkey.dat</c>), in the table's order; empty without the table.</summary>
     public IReadOnlyList<UiHotkey> GlobalHotkeys { get; set; } = Array.Empty<UiHotkey>();
 
+    /// <summary>
+    /// The player's keys, as the Customize Hotkeys screen leaves them: the keys that work
+    /// everywhere and the buttons' keys of each nation. Null uses the tables' keys as they are.
+    /// </summary>
+    public HotkeyProfile? Hotkeys { get; set; }
+
+    /// <summary>
+    /// The civilization number of the player here (see <see cref="Nation.CivilizationId"/>), whose
+    /// keys the bar's buttons use: the nation they started as, then the one they joined at World
+    /// War I. 0 when there is none (a spectator), which has only the keys that work everywhere.
+    /// </summary>
+    public int HumanCivilization =>
+        (_humanNation ?? (PlayerNations is not null && PlayerNations.TryGetValue(_humanPlayer, out Nation? nation) ? nation : null))?.CivilizationId ?? 0;
+
     /// <summary>The key of a technology entry's button by the entry's number (a DirectInput code); 0 for none.</summary>
     public Func<int, int>? TechKeyLookup { get; set; }
 
@@ -124,13 +138,31 @@ public partial class TerrainView
     {
         foreach (UiHotkey row in GlobalHotkeys)
         {
-            if (row.Key > 0 && (group < 0 || row.Group == group) && row.Name.Equals(commandName, StringComparison.OrdinalIgnoreCase))
+            if ((group < 0 || row.Group == group) && row.Name.Equals(commandName, StringComparison.OrdinalIgnoreCase))
             {
-                return DirectInputKeys.Text(row.Key, row.WithShift, row.WithControl, row.WithAlt);
+                HotkeyBinding key = BindingOf(row);
+                if (!key.IsNone)
+                {
+                    return DirectInputKeys.Text(key);
+                }
             }
         }
 
         return string.Empty;
+    }
+
+    /// <summary>
+    /// The key of one of the table's commands now: a fixed one's own, the others' from the
+    /// player's profile for their nation (none when they have none, or lost theirs to another).
+    /// </summary>
+    private HotkeyBinding BindingOf(UiHotkey row)
+    {
+        if (row.Fixed || Hotkeys is null)
+        {
+            return row.Key > 0 ? HotkeyBinding.Of(row) : default;
+        }
+
+        return Hotkeys.TryGetKey(HumanCivilization, row.Group, row.Name, out HotkeyBinding key) ? key : default;
     }
 
     /// <summary>Puts the keys in place of a game string's key codes (<c>/hk0[Flare]</c>); "/hotkey" takes <paramref name="buttonKey"/>.</summary>
@@ -178,7 +210,8 @@ public partial class TerrainView
 
         foreach (UiHotkey row in GlobalHotkeys)
         {
-            if (row.Key == code && row.WithControl == key.CtrlPressed && row.WithAlt == key.AltPressed && row.WithShift == key.ShiftPressed
+            HotkeyBinding binding = BindingOf(row);
+            if (binding.Key == code && binding.WithControl == key.CtrlPressed && binding.WithAlt == key.AltPressed && binding.WithShift == key.ShiftPressed
                 && RunHotkey((HotkeyCommand)row.Command))
             {
                 _hotkeysUsed++;

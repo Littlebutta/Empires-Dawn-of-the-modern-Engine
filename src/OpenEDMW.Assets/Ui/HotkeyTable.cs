@@ -20,6 +20,12 @@ namespace OpenEDMW.Assets.Ui;
 /// <param name="Fixed">True for the keys the player cannot change ("NOTUSABLE - Escape", the arrow keys, F1).</param>
 public sealed record UiHotkey(int Command, string Name, int Key, IReadOnlyList<int> Modifiers, int TextId, int Group, bool Fixed)
 {
+    /// <summary>
+    /// The command's place in the table's own order (+4); the Customize Hotkeys screen lists the
+    /// keys that work everywhere in this order (Empires_DMW.exe 0x77a5bc).
+    /// </summary>
+    public int Place { get; init; }
+
     /// <summary>DirectInput code of the left Ctrl key.</summary>
     public const int Control = 224;
 
@@ -41,8 +47,8 @@ public sealed record UiHotkey(int Command, string Name, int Key, IReadOnlyList<i
 
 /// <summary>
 /// Reads <c>db/dbuihotkey.dat</c>: a count, then records of 136 bytes. +0 the command, +4 its
-/// place in the list, +8 its name (100 bytes), +108 and +112 the keys held with it (224 Ctrl,
-/// 225 Shift, 226 Alt; 0, -1 or 32767 for none), +120 the key, +124 the string of its name,
+/// place in the list, +8 its name (100 bytes), +108, +112 and +116 the keys held with it (224 Ctrl,
+/// 225 Shift, 226 Alt; 0, -1 or 32767 for none; Empires_DMW.exe 0x777444 reads all three), +120 the key, +124 the string of its name,
 /// +128 the set of keys it belongs to and +132 1 when the player cannot change it. Unused records
 /// have a place below zero.
 /// </summary>
@@ -53,6 +59,7 @@ public static class HotkeyTable
     private const int NameOffset = 8;
     private const int ModifierOffset = 108;
     private const int SecondModifierOffset = 112;
+    private const int ThirdModifierOffset = 116;
     private const int KeyOffset = 120;
     private const int TextOffset = 124;
     private const int GroupOffset = 128;
@@ -84,8 +91,8 @@ public static class HotkeyTable
                 continue;
             }
 
-            var modifiers = new List<int>(2);
-            foreach (int offset in new[] { ModifierOffset, SecondModifierOffset })
+            var modifiers = new List<int>(3);
+            foreach (int offset in new[] { ModifierOffset, SecondModifierOffset, ThirdModifierOffset })
             {
                 int held = BinaryPrimitives.ReadInt32LittleEndian(record[offset..]);
                 if (held is UiHotkey.Control or UiHotkey.Shift or UiHotkey.Alt && !modifiers.Contains(held))
@@ -101,7 +108,10 @@ public static class HotkeyTable
                 modifiers,
                 BinaryPrimitives.ReadInt32LittleEndian(record[TextOffset..]),
                 BinaryPrimitives.ReadInt32LittleEndian(record[GroupOffset..]),
-                BinaryPrimitives.ReadInt32LittleEndian(record[FixedOffset..]) == 1));
+                BinaryPrimitives.ReadInt32LittleEndian(record[FixedOffset..]) == 1)
+            {
+                Place = place,
+            });
         }
 
         return keys;

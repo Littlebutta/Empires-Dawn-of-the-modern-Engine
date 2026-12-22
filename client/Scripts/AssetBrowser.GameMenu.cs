@@ -136,11 +136,15 @@ public partial class AssetBrowser
 
     private SettingsMenu? _settings;
 
+    /// <summary>The Customize Hotkeys screen while it is open over the in-game settings.</summary>
+    private HotkeyMenu? _gameHotkeys;
+
     private void CloseGameMenu()
     {
         _gameSaves = null;
         _diplomacy = null;
         _settings = null;
+        _gameHotkeys = null;
         if (_gameMenu is not null)
         {
             _gameMenu.Visible = false;
@@ -157,10 +161,31 @@ public partial class AssetBrowser
             return;
         }
 
+        if (_gameHotkeys is { } keys && _gameMenu is not null)
+        {
+            if (OnHotkeysPressed(keys, control, _gameMenu))
+            {
+                _gameHotkeys = null;
+                if (_settings is not null)
+                {
+                    _gameMenu.ShowFormOverGame(SettingsMenu.FormName, _settings);
+                }
+                else
+                {
+                    OpenGameMenu();
+                }
+            }
+
+            return;
+        }
+
         if (_settings is { } settings && _gameMenu is not null)
         {
             switch (control.Name)
             {
+                case SettingsMenu.HotkeysButton:
+                    _gameHotkeys = OpenHotkeys(_gameMenu, overGame: true);
+                    break;
                 case SettingsMenu.OkButton:
                     settings.Accept();
                     _settings = null;
@@ -353,6 +378,7 @@ public partial class AssetBrowser
         _techByKey = null;
         _techById = null;
         _globalHotkeys = null;
+        _hotkeys = null;
         _powerEntries = null;
         _gameButtons = null;
         if (_hud is not null)
@@ -392,6 +418,7 @@ public partial class AssetBrowser
         _terrainView.TechKeyLookup = FindTechKey;
         _terrainView.ActionKeyLookup = FindActionKey;
         _terrainView.GlobalHotkeys = GlobalHotkeys();
+        _terrainView.Hotkeys = Hotkeys();
         _terrainView.DiplomacyRequested -= OpenDiplomacy;
         _terrainView.DiplomacyRequested += OpenDiplomacy;
         _terrainView.WindowOpen = () => _gameMenu?.Visible == true;
@@ -580,6 +607,7 @@ public partial class AssetBrowser
                 IsWall = entry.Kind == TechKind.Wall,
                 RequiredTypeId = RequiredBuildingOf(entry),
                 Key = entry.HotkeyKey,
+                TechId = entry.Id,
             });
         }
 
@@ -1240,11 +1268,14 @@ public partial class AssetBrowser
     private string HelpOf(TechEntry entry) =>
         entry.HelpStringId > 0 && _gameMenu?.TextOfString(entry.HelpStringId) is { Length: > 0 } text ? text : string.Empty;
 
-    /// <summary>The key of a technology entry's button by the entry's number (a DirectInput code); 0 for none.</summary>
+    /// <summary>
+    /// The key of a technology entry's button by the entry's number (a DirectInput code), for the
+    /// nation of the player here as their keys have it; 0 for none.
+    /// </summary>
     private int FindTechKey(int techId)
     {
         _techById ??= TechEntries().GroupBy(entry => entry.Id).ToDictionary(group => group.Key, group => group.First());
-        return _techById.TryGetValue(techId, out TechEntry? entry) ? entry.HotkeyKey : 0;
+        return _techById.TryGetValue(techId, out TechEntry? entry) ? KeyOf(entry) : 0;
     }
 
     /// <summary>The key of a technology entry's button found by the entry's name, as <see cref="FindActionButton"/> finds its picture; 0 for none.</summary>
@@ -1254,13 +1285,128 @@ public partial class AssetBrowser
         string wanted = loose ? name[1..] : name;
         foreach (TechEntry entry in TechEntries())
         {
-            if ((loose ? entry.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) : entry.Name == wanted) && entry.HotkeyKey > 0)
+            if ((loose ? entry.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) : entry.Name == wanted) && entry.HotkeyKey > 0
+                && KeyOf(entry) is > 0 and var key)
             {
-                return entry.HotkeyKey;
+                return key;
             }
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// The key of an entry's button for the player here: the key their profile gives the command
+    /// the entry stands for in their nation (none when their nation has no such command, as the
+    /// original's 0x7778fd finds none), or the table's own key without the tables for a profile.
+    /// </summary>
+    private int KeyOf(TechEntry entry)
+    {
+        if (Hotkeys() is not { } keys)
+        {
+            return entry.HotkeyKey;
+        }
+
+        return keys.TryGetKey(_terrainView.HumanCivilization, entry, out HotkeyBinding key) ? key.Key : 0;
+    }
+
+    /// <summary>The DirectInput code of F2, which switches the graphics here and so is not anyone's key.</summary>
+    private const int GraphicsKey = 60;
+
+    private HotkeyProfile? _hotkeys;
+
+    /// <summary>
+    /// The player's keys: the tables' keys with the changes kept in the settings (the Customize
+    /// Hotkeys screen); null without the technology table.
+    /// </summary>
+    private HotkeyProfile? Hotkeys()
+    {
+        if (_hotkeys is not null)
+        {
+            return _hotkeys;
+        }
+
+        IReadOnlyList<TechEntry> techs = TechEntries();
+        if (techs.Count == 0)
+        {
+            return null;
+        }
+
+        _hotkeys = HotkeyProfile.Build(techs, GlobalHotkeys(), new[] { new HotkeyBinding(GraphicsKey) });
+        foreach ((int nation, int group, string name, int value) in GameSettings.CustomKeys)
+        {
+            _hotkeys.Restore(nation, group, name, value);
+        }
+
+        return _hotkeys;
+    }
+
+    /// <summary>Opens the Customize Hotkeys screen on a menu; null when the tables are missing.</summary>
+    private HotkeyMenu? OpenHotkeys(OriginalMenu menu, bool overGame)
+    {
+        if (Hotkeys() is not { } keys)
+        {
+            menu.SetNote("The game's key tables could not be read.");
+            return null;
+        }
+
+        var screen = new HotkeyMenu(keys, menu, id => menu.TextOfString(id), id => _sounds.PlayTableSound(id));
+        if (overGame && HotkeyMenu.HasTab(_terrainView.HumanCivilization))
+        {
+            // In a match the screen opens on the player's own nation.
+            screen.ShowNation(_terrainView.HumanCivilization);
+        }
+
+        bool shown = overGame ? menu.ShowFormOverGame(HotkeyMenu.FormName, screen) : menu.ShowForm(HotkeyMenu.FormName, screen);
+        return shown ? screen : null;
+    }
+
+    /// <summary>
+    /// A button of the Customize Hotkeys screen: Apply Changes keeps the keys, OK keeps them and
+    /// closes, Cancel closes, a tab shows its nation. True when the screen closes.
+    /// </summary>
+    private bool OnHotkeysPressed(HotkeyMenu keys, UiControl control, OriginalMenu menu)
+    {
+        if (menu.Asking)
+        {
+            return false;
+        }
+
+        switch (control.Name)
+        {
+            case HotkeyMenu.OkButton:
+                UseHotkeys(keys.Edited);
+                return true;
+            case HotkeyMenu.ApplyButton:
+                UseHotkeys(keys.Edited);
+                return false;
+            case HotkeyMenu.CancelButton:
+                return true;
+            default:
+                if (keys.Pressed(control))
+                {
+                    if (menu == _gameMenu)
+                    {
+                        menu.ShowFormOverGame(HotkeyMenu.FormName, keys);
+                    }
+                    else
+                    {
+                        menu.ShowForm(HotkeyMenu.FormName, keys);
+                    }
+                }
+
+                return false;
+        }
+    }
+
+    /// <summary>Puts edited keys in place for the menus and the match, and keeps them in the settings.</summary>
+    private void UseHotkeys(HotkeyProfile edited)
+    {
+        _hotkeys = edited.Copy();
+        _terrainView.Hotkeys = _hotkeys;
+        GameSettings.CustomKeys = _hotkeys.Changes();
+        GameSettings.Save();
+        GD.Print($"Hot keys: {GameSettings.CustomKeys.Count} changed from the tables' keys.");
     }
 
     private IReadOnlyList<UiHotkey>? _globalHotkeys;

@@ -169,11 +169,46 @@ public class ScenarioTests
         Assert.Equal((0, -1), (entries[3].HotkeyKey, entries[3].HotkeyGroup));
     }
 
+    [Fact]
+    public void TechTreeTable_reads_which_nations_have_an_entry_and_whose_key_it_uses()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(2);
+        WriteTechEntry(writer, "Epoch Middle", 8, 2, -1, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>());
+        // England (byte 322) and China (315); the Barracks' key comes from entry 14900, and the
+        // screen names it with string 1038.
+        WriteTechEntry(writer, "b  Barracks (English)", 1600, 1, 820, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(),
+            hotkey: (48, 2), nations: new[] { 10, 3 }, shares: 14900, hotkeyName: 1038);
+        // Byte 312: every nation.
+        WriteTechEntry(writer, "HOTKEY - Wall", 1601, 0, 0, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), allNations: true);
+
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(stream.ToArray());
+
+        Assert.Equal((1 << 10) | (1 << 3), entries[1].NationMask);
+        Assert.True(entries[1].IsFor(10));
+        Assert.False(entries[1].IsFor(5));
+        Assert.Equal((14900, 1038), (entries[1].HotkeyShares, entries[1].HotkeyNameStringId));
+        Assert.Equal(0b1111_1111_1000, entries[2].NationMask);
+        Assert.False(entries[2].IsFor(1) || entries[2].IsFor(2) || entries[2].IsFor(12));
+        Assert.Equal(-1, entries[2].HotkeyShares);
+        Assert.Equal(0, entries[0].NationMask);
+    }
+
     private static void WriteTechEntry(
         BinaryWriter writer, string name, int id, int kind, int objectId, int wood, int stone, int food, int gold, int time, int[] builtBy, int[] extra,
-        int prerequisite = 0, int[]? sources = null, bool announced = false, (int Key, int Group)? hotkey = null)
+        int prerequisite = 0, int[]? sources = null, bool announced = false, (int Key, int Group)? hotkey = null,
+        int[]? nations = null, bool allNations = false, int shares = -1, int hotkeyName = 0)
     {
         var record = new byte[436];
+        BitConverter.TryWriteBytes(record.AsSpan(224), shares);
+        BitConverter.TryWriteBytes(record.AsSpan(228), hotkeyName);
+        record[312] = allNations ? (byte)1 : (byte)0;
+        foreach (int nation in nations ?? Array.Empty<int>())
+        {
+            record[312 + nation] = 1;
+        }
+
         record[266] = announced ? (byte)1 : (byte)0;
         BitConverter.TryWriteBytes(record.AsSpan(200), hotkey?.Key ?? 0);
         BitConverter.TryWriteBytes(record.AsSpan(220), hotkey?.Group ?? -1);

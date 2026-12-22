@@ -136,6 +136,14 @@ public partial class AssetBrowser : Control
             {
                 ShowReplays();
             }
+            else if (form == HotkeyMenu.FormName)
+            {
+                _menuHotkeys = OpenHotkeys(_originalMenu, overGame: false);
+                if (_menuHotkeys is not null && GetArgument("--hotkey-script=") is { } script)
+                {
+                    RunHotkeyScript(_menuHotkeys, script);
+                }
+            }
             else
             {
                 _originalMenu.ShowForm(form);
@@ -1509,6 +1517,99 @@ public partial class AssetBrowser : Control
         _terrainView.Rules = rules;
     }
 
+    /// <summary>
+    /// Drives the Customize Hotkeys screen for an automated check, one step after another, and
+    /// prints the set on show after each: "tab:10" (a nation), "group:5", "pick:Longbowman",
+    /// "key:Shift+F4" (a key press), "answer:0" (the question's first answer), "reset", "apply",
+    /// "ok" (keeps the keys and closes) and "cancel".
+    /// </summary>
+    private void RunHotkeyScript(HotkeyMenu screen, string script)
+    {
+        if (_originalMenu is null)
+        {
+            return;
+        }
+
+        foreach (string step in script.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int colon = step.IndexOf(':');
+            string verb = colon < 0 ? step : step[..colon];
+            string value = colon < 0 ? string.Empty : step[(colon + 1)..];
+            switch (verb)
+            {
+                case "tab" when int.TryParse(value, out int nation):
+                    screen.ShowNation(nation);
+                    _originalMenu.ShowForm(HotkeyMenu.FormName, screen);
+                    break;
+                case "group" when int.TryParse(value, out int group):
+                    screen.PickGroup(group);
+                    break;
+                case "pick":
+                    if (!screen.PickCommand(value))
+                    {
+                        GD.Print($"Hotkey check: no command '{value}' in the set on show");
+                    }
+
+                    break;
+                case "key":
+                    screen.KeyPressed(KeyEventFor(value));
+                    break;
+                case "answer" when int.TryParse(value, out int answer):
+                    _originalMenu.AnswerQuestion(answer);
+                    break;
+                case "reset":
+                    screen.AskReset();
+                    break;
+                case "apply":
+                    UseHotkeys(screen.Edited);
+                    break;
+                case "ok":
+                    UseHotkeys(screen.Edited);
+                    _menuHotkeys = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    break;
+                case "cancel":
+                    _menuHotkeys = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    break;
+                default:
+                    GD.Print($"Hotkey check: step '{step}' not understood");
+                    continue;
+            }
+
+            string question = _originalMenu.QuestionText is { } asked ? $" | asks: {asked.Replace('\n', ' ')}" : string.Empty;
+            GD.Print($"Hotkey check: {step} -> {screen.Describe()}{question}");
+        }
+    }
+
+    /// <summary>A key press such as "Shift+F4" or "S", as the keyboard sends it.</summary>
+    private static InputEventKey KeyEventFor(string text)
+    {
+        var key = new InputEventKey { Pressed = true };
+        foreach (string part in text.Split('+'))
+        {
+            switch (part.ToLowerInvariant())
+            {
+                case "shift":
+                    key.ShiftPressed = true;
+                    break;
+                case "ctrl":
+                    key.CtrlPressed = true;
+                    break;
+                case "alt":
+                    key.AltPressed = true;
+                    break;
+                default:
+                    Key code = part == "," ? Key.Comma : OS.FindKeycodeFromString(part);
+                    key.Keycode = code;
+                    key.PhysicalKeycode = code;
+                    break;
+            }
+        }
+
+        return key;
+    }
+
     private async void RunAutomationIfRequested()
     {
         string? select = GetArgument("--select=");
@@ -1664,6 +1765,12 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--game-menu"))
         {
             OpenGameMenu();
+            foreach (string press in (GetArgument("--game-menu-press=") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                // Buttons of the in-game windows by name, one after another.
+                bool pressed = _gameMenu?.PressForCheck(press) == true;
+                GD.Print($"Game menu check: {press} {(pressed ? "pressed" : "not on show")}, now {_gameMenu?.Form?.Name ?? "no window"}{(_gameMenu?.Visible == true ? string.Empty : " (closed)")}");
+            }
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--diplomacy"))
