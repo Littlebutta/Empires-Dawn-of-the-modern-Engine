@@ -29,6 +29,9 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
     /// prerequisite, +148): a Barracks for a Tank Factory, an Armory for special units. 0 for none.
     /// </summary>
     public int RequiredTypeId { get; init; }
+
+    /// <summary>The key of its button, as a DirectInput code (the technology table's +200: B for a Barracks); 0 for none.</summary>
+    public int Key { get; init; }
 }
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
@@ -1268,6 +1271,7 @@ public partial class TerrainView
         ResetRoads();
         ResetDecodeAhead();
         ClearHerds();
+        ResetHotkeys();
     }
 
     /// <summary>The buttons of the bar for what is selected: a building's units or a citizen's buildings.</summary>
@@ -1334,6 +1338,7 @@ public partial class TerrainView
                     _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
                 {
                     Help = research.Help,
+                    Key = TechKey(research.Id),
                 });
                 _hudActions.Add(('r', research.Id));
             }
@@ -1345,7 +1350,10 @@ public partial class TerrainView
             slot = slot > 0 ? slot : MoveButtonSlot;
             used.Add(slot);
             bool packed = _world.IsPacked(first);
-            _hudButtons.Add(new HudButton(slot, icon, "Move", packed ? "On the move" : "Move: click, then click where it should go (right click to cancel)", !packed, 0, _movingBuilding == first ? 1f : -1f));
+            _hudButtons.Add(new HudButton(slot, icon, "Move", packed ? "On the move" : "Move: click, then click where it should go (right click to cancel)", !packed, 0, _movingBuilding == first ? 1f : -1f)
+            {
+                Key = ActionKey(MoveActionName),
+            });
             _hudActions.Add(('v', first));
         }
 
@@ -1360,7 +1368,10 @@ public partial class TerrainView
             (string? icon, int slot) = ActionButtonLookup?.Invoke(ReplantActionName) ?? (null, 0);
             slot = slot > 0 ? slot : 41;
             used.Add(slot);
-            _hudButtons.Add(new HudButton(slot, icon, "Replant Farms", "Replant Farms that have been destroyed or removed.", true, 0, -1f));
+            _hudButtons.Add(new HudButton(slot, icon, "Replant Farms", "Replant Farms that have been destroyed or removed.", true, 0, -1f)
+            {
+                Key = ActionKey(ReplantActionName),
+            });
             _hudActions.Add(('p', first));
         }
 
@@ -1419,6 +1430,7 @@ public partial class TerrainView
                 trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
+                Key = item.Key,
             });
             _hudActions.Add((trains ? 't' : 'b', item.TypeId));
         }

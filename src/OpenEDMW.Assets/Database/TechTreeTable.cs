@@ -129,6 +129,23 @@ public sealed record TechEntry(
     /// bit 7 of the entry's flags (0x671d68) and tests it where a power is used (0x49f78f).
     /// </summary>
     public bool Announced { get; init; }
+
+    /// <summary>
+    /// +200: the key that presses the entry's button, as a DirectInput key code (48 is B for the
+    /// Barracks, 37 is K for the Knight); 0 for none. Each entry carries its own, so the build,
+    /// train, research and ability buttons all have one. Empires_DMW.exe keeps it at +0x134 of
+    /// the entry (0x671d68) and adds the key, alone and with Shift, for every button on the bar
+    /// (0x76c3xx).
+    /// </summary>
+    public int HotkeyKey { get; init; }
+
+    /// <summary>
+    /// +220: which set of keys the entry's key belongs to (1 soldiers' orders, 2 a citizen's,
+    /// 3 the town centre's, 5 the barracks', 17 the abilities...): one key letter means one thing
+    /// within a set. -1 when the entry has no key. The exe keeps it at +0xb4 and only takes keys
+    /// whose set is below 18 and whose code is below 256.
+    /// </summary>
+    public int HotkeyGroup { get; init; } = -1;
 }
 
 /// <summary>
@@ -163,6 +180,10 @@ public static class TechTreeTable
     private const int PrerequisiteOffset = 148;
     private const int CalamityOffset = 196;
     private const int AnnouncedOffset = 266;
+    private const int HotkeyKeyOffset = 200;
+    private const int HotkeyGroupOffset = 220;
+    private const int HotkeyGroupCount = 18;
+    private const int HotkeyKeyCount = 256;
     private const int UpgradeSourceCount = 6;
     private const int MaxListLength = 4096;
 
@@ -192,6 +213,9 @@ public static class TechTreeTable
                 position += FixedSize;
                 int[] builtBy = ReadList(data, ref position);
                 int[] extra = ReadList(data, ref position);
+                int hotkey = BinaryPrimitives.ReadInt32LittleEndian(record[HotkeyKeyOffset..]);
+                int hotkeyGroup = BinaryPrimitives.ReadInt32LittleEndian(record[HotkeyGroupOffset..]);
+                bool hasHotkey = hotkey is > 0 and < HotkeyKeyCount && hotkeyGroup is >= 0 and < HotkeyGroupCount;
                 entries.Add(new TechEntry(
                     BinaryPrimitives.ReadInt32LittleEndian(record[IdOffset..]),
                     ReadText(record[..NameSize]),
@@ -219,6 +243,8 @@ public static class TechTreeTable
                     UpgradeSources = ReadSources(record),
                     CalamityId = BinaryPrimitives.ReadInt32LittleEndian(record[CalamityOffset..]),
                     Announced = record[AnnouncedOffset] == 1,
+                    HotkeyKey = hasHotkey ? hotkey : 0,
+                    HotkeyGroup = hasHotkey ? hotkeyGroup : -1,
                 });
             }
 

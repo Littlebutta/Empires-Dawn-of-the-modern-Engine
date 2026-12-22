@@ -352,6 +352,7 @@ public partial class AssetBrowser
         _calamityRows = null;
         _techByKey = null;
         _techById = null;
+        _globalHotkeys = null;
         _powerEntries = null;
         _gameButtons = null;
         if (_hud is not null)
@@ -377,6 +378,7 @@ public partial class AssetBrowser
             }
         };
         hud.DiplomacyPressed += OpenDiplomacy;
+        hud.KeyText = name => _terrainView.KeyText(name);
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
         _terrainView.ActionButtonLookup = FindActionButton;
@@ -387,6 +389,12 @@ public partial class AssetBrowser
         _terrainView.CalamityLookup = FindCalamity;
         _terrainView.AnnouncedPowerLookup = FindAnnouncedPower;
         _terrainView.PowerEntryLookup = FindPowerEntry;
+        _terrainView.TechKeyLookup = FindTechKey;
+        _terrainView.ActionKeyLookup = FindActionKey;
+        _terrainView.GlobalHotkeys = GlobalHotkeys();
+        _terrainView.DiplomacyRequested -= OpenDiplomacy;
+        _terrainView.DiplomacyRequested += OpenDiplomacy;
+        _terrainView.WindowOpen = () => _gameMenu?.Visible == true;
         _terrainView.AftermathLookup = FindAftermath;
         _terrainView.LeftoverLookup = FindLeftover;
         _terrainView.EpochChanged -= OnEpochChanged;
@@ -571,6 +579,7 @@ public partial class AssetBrowser
                 Help = HelpOf(entry),
                 IsWall = entry.Kind == TechKind.Wall,
                 RequiredTypeId = RequiredBuildingOf(entry),
+                Key = entry.HotkeyKey,
             });
         }
 
@@ -1230,6 +1239,55 @@ public partial class AssetBrowser
     /// <summary>The help text of a technology entry's button, from the language file; empty when none.</summary>
     private string HelpOf(TechEntry entry) =>
         entry.HelpStringId > 0 && _gameMenu?.TextOfString(entry.HelpStringId) is { Length: > 0 } text ? text : string.Empty;
+
+    /// <summary>The key of a technology entry's button by the entry's number (a DirectInput code); 0 for none.</summary>
+    private int FindTechKey(int techId)
+    {
+        _techById ??= TechEntries().GroupBy(entry => entry.Id).ToDictionary(group => group.Key, group => group.First());
+        return _techById.TryGetValue(techId, out TechEntry? entry) ? entry.HotkeyKey : 0;
+    }
+
+    /// <summary>The key of a technology entry's button found by the entry's name, as <see cref="FindActionButton"/> finds its picture; 0 for none.</summary>
+    private int FindActionKey(string name)
+    {
+        bool loose = name.StartsWith('~');
+        string wanted = loose ? name[1..] : name;
+        foreach (TechEntry entry in TechEntries())
+        {
+            if ((loose ? entry.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) : entry.Name == wanted) && entry.HotkeyKey > 0)
+            {
+                return entry.HotkeyKey;
+            }
+        }
+
+        return 0;
+    }
+
+    private IReadOnlyList<UiHotkey>? _globalHotkeys;
+
+    /// <summary>The keys that work everywhere in a match, from <c>db/dbuihotkey.dat</c>; empty when the table cannot be read.</summary>
+    private IReadOnlyList<UiHotkey> GlobalHotkeys()
+    {
+        if (_globalHotkeys is not null)
+        {
+            return _globalHotkeys;
+        }
+
+        _globalHotkeys = Array.Empty<UiHotkey>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbuihotkey.dat", out GameFile? file))
+        {
+            try
+            {
+                _globalHotkeys = HotkeyTable.Read(_fileSystem.ReadAllBytes(file));
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+            {
+                GD.PushWarning($"The hot key table could not be read: {exception.Message}");
+            }
+        }
+
+        return _globalHotkeys;
+    }
 
     private (string? Icon, int Slot) FindActionButton(string name)
     {

@@ -61,6 +61,12 @@ public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, 
 
     /// <summary>True while the selected units use this action on their own (Autoattack): the button shows a circle.</summary>
     public bool Auto { get; init; }
+
+    /// <summary>
+    /// The key that presses the button (with Shift too, as a Shift click), as a DirectInput code from
+    /// the button's technology entry (+200); 0 for none.
+    /// </summary>
+    public int Key { get; init; }
 }
 
 /// <summary>What the in-game bar needs to know about the match it is drawn over.</summary>
@@ -676,20 +682,26 @@ public partial class TerrainView : IHudSource
         _world.GetFlares(_humanPlayer, _flareList);
         AddAlarmPings(into);
         int fresh = -1;
+        Vector2 freshAt = default;
         foreach ((int player, FixVector2 at, int age) in _flareList)
         {
             Color color = _objects is not null && player < _objects.Players.Count
                 ? new Color(_objects.Players[player].Red, _objects.Players[player].Green, _objects.Players[player].Blue)
                 : Colors.White;
             into.Add((ToVector(at), color, age / (float)SimWorld.TicksPerSecond));
-            fresh = Math.Max(fresh, _world.Tick - age);
+            if (_world.Tick - age > fresh)
+            {
+                fresh = _world.Tick - age;
+                freshAt = ToVector(at);
+            }
         }
 
         if (fresh > _flaresHeard)
         {
-            // Each new flare is heard once.
+            // Each new flare is heard once, and Space can go to it.
             _flaresHeard = fresh;
             Sounds?.Play("game-flare");
+            NoteEvent(freshAt);
         }
     }
 

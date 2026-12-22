@@ -155,6 +155,16 @@ public sealed partial class GameHud : Control
     /// <summary>Separates a button's short tip from its help text in the tooltip string.</summary>
     private const char HelpMark = '\u001f';
 
+    /// <summary>Separates a tip from the key that does the same, which is shown after it in green as the game does ("(B)").</summary>
+    private const char KeyMark = '\u001e';
+
+    /// <summary>The key of one of the game's commands that work everywhere, as the game writes it ("(Tab)"); empty when it has none.</summary>
+    public Func<string, string>? KeyText { get; set; }
+
+    /// <summary>A tip with the key of a command of the key table after it.</summary>
+    private string WithKey(string tip, string commandName) =>
+        KeyText?.Invoke(commandName) is { Length: > 0 } key ? $"{tip}{KeyMark}{key}" : tip;
+
     private static readonly System.Text.RegularExpressions.Regex HelpCode = new(
         @"/t\[(?<texture>[^\]]*)\]|/co(?<preset>\d+)|/fb|/fn|/r(?<r>\d+)/g(?<g>\d+)/b(?<b>\d+)|\\n|\n|/[a-z]+\d*(\[\])?",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -186,9 +196,17 @@ public sealed partial class GameHud : Control
 
         Font bold = _fontFor(null);
         text.AddThemeColorOverride("default_color", new Color(0.95f, 0.92f, 0.85f));
+        string[] keyed = parts[0].Split(KeyMark, 2);
         text.PushColor(new Color(1f, 0.86f, 0.45f));
-        text.AddText(parts[0]);
+        text.AddText(keyed[0]);
         text.Pop();
+        if (keyed.Length > 1)
+        {
+            // The key in green, as the game's tips write it (/r0/g255/b0/hotkey).
+            text.PushColor(new Color(0f, 1f, 0f));
+            text.AddText(" " + keyed[1]);
+            text.Pop();
+        }
         if (parts.Length > 1)
         {
             text.Newline();
@@ -321,7 +339,8 @@ public sealed partial class GameHud : Control
             if (area.HasPoint(atPosition) && index < _buttons.Count)
             {
                 HudButton button = _buttons[index];
-                return button.Help.Length > 0 ? $"{button.Tip}{HelpMark}{button.Help}" : button.Tip;
+                string tip = button.Key > 0 ? $"{button.Tip}{KeyMark}{DirectInputKeys.Text(button.Key)}" : button.Tip;
+                return button.Help.Length > 0 ? $"{tip}{HelpMark}{button.Help}" : tip;
             }
         }
 
@@ -359,9 +378,9 @@ public sealed partial class GameHud : Control
             return "Game speed: click for the next speed, or press + and -";
         }
 
-        return _idleArea.HasPoint(atPosition) ? "Select a citizen with nothing to do"
-            : _allyArea.HasPoint(atPosition) ? "Alliance and Tribute"
-            : _flareArea.HasPoint(atPosition) ? "Fire a flare: click the map or the small map"
+        return _idleArea.HasPoint(atPosition) ? WithKey("Select a citizen with nothing to do", "Citizen Select")
+            : _allyArea.HasPoint(atPosition) ? WithKey("Alliance and Tribute", "Alliances & Tribute screen")
+            : _flareArea.HasPoint(atPosition) ? WithKey("Fire a flare: click the map or the small map", "Flare")
             : string.Empty;
     }
 

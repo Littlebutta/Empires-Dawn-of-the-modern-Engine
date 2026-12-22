@@ -59,7 +59,7 @@ public partial class TerrainView
                 string powerTip = !ready
                     ? $"{name}: needs {price} Power (has {most})"
                     : _aimingPower == power ? $"{name}: now click on the map (right click to cancel)" : $"{name}: {use} ({price} Power)";
-                _hudButtons.Add(new HudButton(slot, icon, name, powerTip, ready && enabled, 0, ready ? (_aimingPower == power ? 1f : -1f) : most / (float)price));
+                _hudButtons.Add(new HudButton(slot, icon, name, powerTip, ready && enabled, 0, ready ? (_aimingPower == power ? 1f : -1f) : most / (float)price) { Key = PowerKey(power) });
                 _hudActions.Add(('w', (int)power));
                 return;
             }
@@ -70,7 +70,7 @@ public partial class TerrainView
                 : _aimingPower == power ? $"{name}: now click on the map (right click to cancel)" : $"{name}: {use}";
             float total = power == PowerKind.WonderDrop ? SimWorld.WonderDropRestTicks : SimWorld.PowerRestTicks;
             float progress = rest > 0 ? Math.Max(0f, 1f - (rest / total)) : _aimingPower == power ? 1f : -1f;
-            _hudButtons.Add(new HudButton(slot, icon, name, tip, rest == 0 && enabled, 0, progress));
+            _hudButtons.Add(new HudButton(slot, icon, name, tip, rest == 0 && enabled, 0, progress) { Key = PowerKey(power) });
             _hudActions.Add(('w', (int)power));
         }
 

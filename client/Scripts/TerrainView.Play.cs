@@ -17,11 +17,11 @@ public partial class TerrainView
 {
     private const string ViewHelp = "   Drag to orbit, right-drag to pan, wheel to zoom.";
     private const string PlayHelp =
-        "   Drag to select, right-click to move or attack, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
+        "   Drag to select, right-click to move or attack, arrows to pan, middle-drag to rotate, wheel to zoom.";
 
     /// <summary>Object table speeds are small numbers; this turns them into tiles per second. Not checked against the game.</summary>
     private const string SkirmishHelp =
-        "   Drag to select your units, right-click to move, attack or gather, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
+        "   Drag to select your units, right-click to move, attack or gather, arrows to pan, middle-drag to rotate, wheel to zoom.";
 
     // What every player starts a skirmish with: the "Normal" row of db/dbstartingresources.dat
     // (200 in each slot; its "Death Match" rows give 15000, with 2000 gold).
@@ -2944,27 +2944,28 @@ void fragment() {
         }
 
         var direction = Vector2.Zero;
-        if (Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.Up))
+        if (Input.IsKeyPressed(Key.Up))
         {
             direction.Y += 1f;
         }
 
-        if (Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.Down))
+        if (Input.IsKeyPressed(Key.Down))
         {
             direction.Y -= 1f;
         }
 
-        if (Input.IsKeyPressed(Key.D) || Input.IsKeyPressed(Key.Right))
+        if (Input.IsKeyPressed(Key.Right))
         {
             direction.X += 1f;
         }
 
-        if (Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.Left))
+        if (Input.IsKeyPressed(Key.Left))
         {
             direction.X -= 1f;
         }
 
-        // Arrow keys at the chosen speed (5 is the old speed).
+        // Arrow keys at the chosen speed (5 is the old speed). The letters are the original's
+        // button and command keys, so they do not move the camera.
         float speed = GameSettings.KeyScrollSpeed / 5f;
 
         // The mouse at an edge of the window scrolls that way, as in the game.

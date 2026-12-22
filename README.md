@@ -28,6 +28,19 @@ unrecognised app because the launcher is not signed: choose **More info**, then 
 **No game assets are included or may be committed.** Everything is loaded at runtime
 from your own installed copy of the game (GOG or original disc).
 
+### Keys
+
+The keys are the original game's, read from its own tables: every button on the bar has its
+letter (shown in green in its tip; B builds a Barracks, C trains a citizen, Shift trains five), and
+these work everywhere: 1 to 0 select a group (Ctrl makes it, Shift adds to it, Alt selects it and
+looks at it), Tab and Shift+Tab an idle citizen, comma and Shift+comma an idle soldier, F3 every idle
+soldier, H the town centre, Ctrl+letter a building of a kind (Ctrl+B Barracks, Ctrl+S Stable...),
+I, T, J and G the soldiers' behaviours, F1 a special action, Space the last place something
+happened, Home the usual camera view, Alt+F a flare and Alt+T the Alliance and Tribute screen. The
+arrow keys move the camera, + and - change the game speed, F2 switches between the original and the
+HD graphics (the original game had "all idle citizens" there), and Ctrl+Tab steps through what is
+selected.
+
 ## Layout
 
 - `src/OpenEDMW.Assets` locates the local install and reads its `.ssa` archives in place.
@@ -98,7 +111,7 @@ their own; it does not build or attack yet. Training units and placing buildings
 ## Play test (Milestone 2, first step)
 
 Open a map in the viewer and tick **Play test**. The units placed on the map become simulation units:
-drag to select, right-click to move, WASD or the arrow keys to pan, middle-drag to rotate and the wheel to zoom.
+drag to select, right-click to move, the arrow keys to pan, middle-drag to rotate and the wheel to zoom.
 The rules run in `src/OpenEDMW.Sim` at a fixed 20 ticks per second with fixed-point maths; the client only draws the result
 and sends `PlayerCommand`s. Where units can walk depends on the kind of ground (cliff faces and water block), not on
 how steep it is; slopes slow units down instead. Units play their walk and idle animations.

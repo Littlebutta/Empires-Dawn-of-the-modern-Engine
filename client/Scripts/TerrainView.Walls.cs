@@ -149,6 +149,7 @@ public partial class TerrainView
         _hudButtons.Add(new HudButton(slot, gate.Icon, gate.Name, $"{gate.Name} ({CostText(gate.Cost)})", CanAfford(_humanPlayer, gate.Cost), 0, -1f)
         {
             Help = gate.Help,
+            Key = gate.Key,
         });
         _hudActions.Add(('g', gate.TypeId));
     }

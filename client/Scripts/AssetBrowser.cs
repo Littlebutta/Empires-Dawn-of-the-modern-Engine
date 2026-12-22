@@ -1391,6 +1391,62 @@ public partial class AssetBrowser : Control
         config.Save(SettingsPath);
     }
 
+    /// <summary>
+    /// For the checks: presses keys as the player does, such as "Ctrl+Shift+B" (the modifiers held,
+    /// then the key by Godot's name), sending the press and the release through the window's input.
+    /// </summary>
+    private static void PressKeysForCheck(string keys)
+    {
+        string[] parts = keys.Split('+', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            return;
+        }
+
+        Key key = OS.FindKeycodeFromString(parts[^1]);
+        if (key == Key.None && parts[^1] == ",")
+        {
+            key = Key.Comma;
+        }
+
+        bool Has(string name) => Array.Exists(parts, part => part.Equals(name, StringComparison.OrdinalIgnoreCase));
+        bool control = Has("Ctrl");
+        bool shift = Has("Shift");
+        bool alt = Has("Alt");
+        var held = new List<Key>();
+        held.AddRange(control ? new[] { Key.Ctrl } : Array.Empty<Key>());
+        held.AddRange(shift ? new[] { Key.Shift } : Array.Empty<Key>());
+        held.AddRange(alt ? new[] { Key.Alt } : Array.Empty<Key>());
+
+        // The keys held go down first and come up last, so the game sees them held as the key is pressed.
+        foreach (Key modifier in held)
+        {
+            Input.ParseInputEvent(new InputEventKey { Keycode = modifier, PhysicalKeycode = modifier, Pressed = true });
+        }
+
+        foreach (bool pressed in new[] { true, false })
+        {
+            Input.ParseInputEvent(new InputEventKey
+            {
+                Keycode = key,
+                PhysicalKeycode = key,
+                Pressed = pressed,
+                CtrlPressed = control,
+                ShiftPressed = shift,
+                AltPressed = alt,
+            });
+        }
+
+        // The keys held are let go a frame later, after the press has been handled.
+        Callable.From(() =>
+        {
+            foreach (Key modifier in held)
+            {
+                Input.ParseInputEvent(new InputEventKey { Keycode = modifier, PhysicalKeycode = modifier, Pressed = false });
+            }
+        }).CallDeferred();
+    }
+
     private static string? GetArgument(string prefix)
     {
         foreach (string argument in OS.GetCmdlineUserArgs())
@@ -1852,6 +1908,19 @@ public partial class AssetBrowser : Control
             }
         }
 
+        // "--key-press=Ctrl+B@20;H@40;Shift+Tab@60;..." presses keys over the match at those frames,
+        // as the player does (Godot's key names: B, Tab, Comma, Home, Space, F3...), and prints what
+        // they did.
+        var keyPresses = new List<(int Frame, string Keys)>();
+        foreach (string part in (GetArgument("--key-press=") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int split = part.LastIndexOf('@');
+            if (split > 0 && int.TryParse(part[(split + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int keyFrame))
+            {
+                keyPresses.Add((keyFrame, part[..split]));
+            }
+        }
+
         var frameWatch = new System.Diagnostics.Stopwatch();
         double longest = 0;
         double usual = 0;
@@ -1906,6 +1975,15 @@ public partial class AssetBrowser : Control
             if (i == resignAt)
             {
                 _terrainView.Resign();
+            }
+
+            foreach ((int keyFrame, string keys) in keyPresses)
+            {
+                if (keyFrame == i)
+                {
+                    PressKeysForCheck(keys);
+                    GD.Print($"Key check: frame {i}, tick {_terrainView.MatchTick}, {keys}: {_terrainView.KeyCheckState()}{(_gameMenu?.Visible == true ? ", a window is open" : string.Empty)}");
+                }
             }
 
             foreach ((int pressFrame, string name, int value) in playbackPresses)

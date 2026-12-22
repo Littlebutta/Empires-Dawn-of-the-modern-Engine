@@ -115,6 +115,7 @@ public partial class TerrainView
     {
         Vector2 at = ToVector(_world!.GetPosition(unit));
         _alarmPings.Add((at, _world.Tick));
+        NoteEvent(at);
         Sounds?.PlayWave(HeraldPrefix(_humanNation) + "_" + wave + ".wav");
         Announced?.Invoke(text);
     }

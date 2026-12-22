@@ -656,7 +656,7 @@ public partial class TerrainView
                 tip += auto ? " - Autoattack is on (right click to turn it off)" : " - right click for Autoattack";
             }
 
-            _hudButtons.Add(new HudButton(slot, info.Icon, info.Name, tip, powered && paid, 0, progress) { Help = info.Help, Auto = auto });
+            _hudButtons.Add(new HudButton(slot, info.Icon, info.Name, tip, powered && paid, 0, progress) { Help = info.Help, Auto = auto, Key = TechKey(id) });
             _hudActions.Add(('y', id));
         }
     }

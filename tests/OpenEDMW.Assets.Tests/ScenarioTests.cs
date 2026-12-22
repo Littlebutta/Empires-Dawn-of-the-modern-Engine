@@ -148,12 +148,35 @@ public class ScenarioTests
         Assert.True(entries[1].Announced);
     }
 
+    [Fact]
+    public void TechTreeTable_reads_the_key_of_each_button_and_its_set()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(3);
+        WriteTechEntry(writer, "Epoch Middle", 8, 2, -1, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), hotkey: (0, 0));
+        // The Knight of the stable's set (6): K, DirectInput code 37.
+        WriteTechEntry(writer, "Cav06 - Knight (English)", 1521, 1, 810, 0, 0, 85, 65, 45000, new[] { 806 }, Array.Empty<int>(), hotkey: (37, 6));
+        // Out of the ranges the game takes (set 18 and up, codes 256 and up): no key.
+        WriteTechEntry(writer, "Broken", 1522, 1, 811, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), hotkey: (37, 18));
+        WriteTechEntry(writer, "Broken too", 1523, 1, 812, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), hotkey: (300, 2));
+
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(stream.ToArray());
+
+        Assert.Equal((0, -1), (entries[0].HotkeyKey, entries[0].HotkeyGroup));
+        Assert.Equal((37, 6), (entries[1].HotkeyKey, entries[1].HotkeyGroup));
+        Assert.Equal((0, -1), (entries[2].HotkeyKey, entries[2].HotkeyGroup));
+        Assert.Equal((0, -1), (entries[3].HotkeyKey, entries[3].HotkeyGroup));
+    }
+
     private static void WriteTechEntry(
         BinaryWriter writer, string name, int id, int kind, int objectId, int wood, int stone, int food, int gold, int time, int[] builtBy, int[] extra,
-        int prerequisite = 0, int[]? sources = null, bool announced = false)
+        int prerequisite = 0, int[]? sources = null, bool announced = false, (int Key, int Group)? hotkey = null)
     {
         var record = new byte[436];
         record[266] = announced ? (byte)1 : (byte)0;
+        BitConverter.TryWriteBytes(record.AsSpan(200), hotkey?.Key ?? 0);
+        BitConverter.TryWriteBytes(record.AsSpan(220), hotkey?.Group ?? -1);
         BitConverter.TryWriteBytes(record.AsSpan(148), prerequisite);
         for (int i = 0; sources is not null && i < sources.Length; i++)
         {

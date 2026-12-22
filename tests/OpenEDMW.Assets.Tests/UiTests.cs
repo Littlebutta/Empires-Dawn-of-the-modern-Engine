@@ -396,3 +396,42 @@ public class ButtonTableTests
         Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Ui.ButtonTable.Read(new byte[] { 9, 0, 0, 0 }));
     }
 }
+
+public class HotkeyTableTests
+{
+    [Fact]
+    public void UsedKeysAreReadWithTheKeysHeldWithThem()
+    {
+        var bytes = new byte[4 + (3 * 136)];
+        BitConverter.GetBytes(3).CopyTo(bytes, 0);
+        WriteKey(bytes, 0, 103, 78, "Barracks Select", 48, (224, 32767), 15053, 0, false);
+        // An unused record: no name and a place below zero.
+        WriteKey(bytes, 1, 0, -1, string.Empty, -1, (-1, -1), -1, -1, false);
+        WriteKey(bytes, 2, 131, 94, "Scout", 23, (0, 0), 15070, 1, false);
+
+        IReadOnlyList<OpenEDMW.Assets.Ui.UiHotkey> keys = OpenEDMW.Assets.Ui.HotkeyTable.Read(bytes);
+
+        Assert.Equal(2, keys.Count);
+        Assert.Equal(("Barracks Select", 103, 48, 15053, 0), (keys[0].Name, keys[0].Command, keys[0].Key, keys[0].TextId, keys[0].Group));
+        Assert.True(keys[0].WithControl);
+        Assert.False(keys[0].WithShift || keys[0].WithAlt);
+        Assert.Equal(new[] { 224 }, keys[0].Modifiers);
+        Assert.Empty(keys[1].Modifiers);
+        Assert.Equal(1, keys[1].Group);
+        Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Ui.HotkeyTable.Read(new byte[] { 9, 0, 0, 0 }));
+    }
+
+    private static void WriteKey(byte[] bytes, int index, int command, int place, string name, int key, (int First, int Second) held, int text, int group, bool fixedKey)
+    {
+        int at = 4 + (index * 136);
+        BitConverter.GetBytes(command).CopyTo(bytes, at);
+        BitConverter.GetBytes(place).CopyTo(bytes, at + 4);
+        System.Text.Encoding.Latin1.GetBytes(name).CopyTo(bytes, at + 8);
+        BitConverter.GetBytes(held.First).CopyTo(bytes, at + 108);
+        BitConverter.GetBytes(held.Second).CopyTo(bytes, at + 112);
+        BitConverter.GetBytes(key).CopyTo(bytes, at + 120);
+        BitConverter.GetBytes(text).CopyTo(bytes, at + 124);
+        BitConverter.GetBytes(group).CopyTo(bytes, at + 128);
+        BitConverter.GetBytes(fixedKey ? 1 : 0).CopyTo(bytes, at + 132);
+    }
+}

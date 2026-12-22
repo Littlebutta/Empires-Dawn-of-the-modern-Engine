@@ -380,6 +380,7 @@ public partial class TerrainView
         {
             Control = $"SRMAction Button {place}",
             Help = helpId > 0 ? ExpandStrings(GameText(helpId, string.Empty)) : string.Empty,
+            Key = ActionKey(actionName),
         });
         _hudActions.Add((kind, value));
     }
@@ -432,7 +433,7 @@ public partial class TerrainView
     /// <summary>A game string without its colour and hot-key codes, for a one-line tip.</summary>
     private string PlainGameText(int id, string fallback)
     {
-        string text = Regex.Replace(GameText(id, fallback), @"/(r|g|b)\d+|/hk\d+|/fd|/hotkey", string.Empty);
+        string text = Regex.Replace(WithKeys(GameText(id, fallback)), @"/(r|g|b)\d+|/hk\d+|/fd|/hotkey", string.Empty);
         return text.Replace("[", "(").Replace("]", ")").Trim();
     }
 
