@@ -8,8 +8,9 @@ namespace OpenEDMW.Net;
 /// <summary>
 /// A direct connection by address, for a local network or two game windows on one computer.
 /// Each message is sent as a 4-byte length and the bytes. On connecting, the joiner sends its
-/// id and the host answers with its own. Sockets are read on background threads; events wait
-/// in a queue until <see cref="TryReceive"/>.
+/// id and the host answers with its own; the ids stay the same when a joiner later turns to a new
+/// host (<see cref="FollowHost"/>), which listens on the same port. Sockets are read on background
+/// threads; events wait in a queue until <see cref="TryReceive"/>.
 /// </summary>
 public sealed class TcpTransport : INetTransport
 {
@@ -18,16 +19,22 @@ public sealed class TcpTransport : INetTransport
 
     private const int MaxMessage = 64 * 1024 * 1024;
 
+    /// <summary>How long a joiner keeps trying to reach a new host before it gives up on it.</summary>
+    private const int FollowMilliseconds = 12000;
+
     private readonly ConcurrentQueue<NetEvent> _events = new();
     private readonly ConcurrentDictionary<ulong, Peer> _peers = new();
-    private readonly TcpListener? _listener;
+    private readonly ConcurrentDictionary<ulong, string> _addresses = new();
     private readonly CancellationTokenSource _stop = new();
+    private readonly int _port;
+    private volatile TcpListener? _listener;
     private ulong _hostId;
 
-    private TcpTransport(ulong localId, TcpListener? listener)
+    private TcpTransport(ulong localId, TcpListener? listener, int port)
     {
         LocalId = localId;
         _listener = listener;
+        _port = port;
     }
 
     /// <inheritdoc/>
@@ -47,7 +54,7 @@ public sealed class TcpTransport : INetTransport
     {
         var listener = new TcpListener(IPAddress.Any, port);
         listener.Start();
-        var transport = new TcpTransport(NewId(), listener);
+        var transport = new TcpTransport(NewId(), listener, ((IPEndPoint)listener.LocalEndpoint).Port);
         _ = Task.Run(transport.AcceptLoop);
         return transport;
     }
@@ -55,9 +62,49 @@ public sealed class TcpTransport : INetTransport
     /// <summary>Starts connecting to a host; a <see cref="NetEventKind.Connected"/> event follows once it answers.</summary>
     public static TcpTransport Join(string address, int port = DefaultPort)
     {
-        var transport = new TcpTransport(NewId(), null);
+        var transport = new TcpTransport(NewId(), null, port);
         _ = Task.Run(() => transport.ConnectLoop(address, port));
         return transport;
+    }
+
+    /// <inheritdoc/>
+    public string? AddressOf(ulong peer) => _addresses.TryGetValue(peer, out string? address) ? address : null;
+
+    /// <inheritdoc/>
+    /// <remarks>Listens on the port the old host used, where the others look for it.</remarks>
+    public bool BecomeHost()
+    {
+        if (_listener is not null)
+        {
+            return true;
+        }
+
+        try
+        {
+            var listener = new TcpListener(IPAddress.Any, _port);
+            listener.Start();
+            _listener = listener;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+
+        _ = Task.Run(AcceptLoop);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public bool FollowHost(ulong host, string? address)
+    {
+        if (_listener is not null || string.IsNullOrWhiteSpace(address) || _stop.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        Interlocked.Exchange(ref _hostId, 0);
+        _ = Task.Run(() => FollowLoop(address, host));
+        return true;
     }
 
     /// <inheritdoc/>
@@ -136,6 +183,55 @@ public sealed class TcpTransport : INetTransport
         }
     }
 
+    /// <summary>Keeps trying a new host for a while: it may not be listening yet when the old one leaves.</summary>
+    private async Task FollowLoop(string address, ulong host)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!_stop.IsCancellationRequested && clock.ElapsedMilliseconds < FollowMilliseconds)
+        {
+            var client = new TcpClient { NoDelay = true };
+            try
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                attempt.CancelAfter(3000);
+                await client.ConnectAsync(address, _port, attempt.Token).ConfigureAwait(false);
+                NetworkStream stream = client.GetStream();
+                var id = new byte[8];
+                BinaryPrimitives.WriteUInt64LittleEndian(id, LocalId);
+                await stream.WriteAsync(id, attempt.Token).ConfigureAwait(false);
+                var answer = new byte[8];
+                await stream.ReadExactlyAsync(answer, attempt.Token).ConfigureAwait(false);
+                if (BinaryPrimitives.ReadUInt64LittleEndian(answer) == host)
+                {
+                    Start(host, client, isHost: true);
+                    return;
+                }
+
+                // Someone else answers there: not the game this computer is in.
+                client.Dispose();
+                break;
+            }
+            catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or EndOfStreamException)
+            {
+                client.Dispose();
+            }
+
+            try
+            {
+                await Task.Delay(400, _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        if (!_stop.IsCancellationRequested)
+        {
+            _events.Enqueue(new NetEvent(NetEventKind.Disconnected, host, Array.Empty<byte>()));
+        }
+    }
+
     private async Task Greet(TcpClient client)
     {
         try
@@ -180,6 +276,12 @@ public sealed class TcpTransport : INetTransport
     {
         var peer = new Peer(client);
         _peers[id] = peer;
+        if (client.Client.RemoteEndPoint is IPEndPoint remote)
+        {
+            IPAddress seen = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address;
+            _addresses[id] = seen.ToString();
+        }
+
         if (isHost)
         {
             // Known as the host only once messages to it can be sent.

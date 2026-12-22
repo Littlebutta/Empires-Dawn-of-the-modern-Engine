@@ -38,4 +38,22 @@ public enum MessageType : byte
 
     /// <summary>Host to everyone: the games drifted apart at a turn.</summary>
     Desync = 13,
+
+    /// <summary>
+    /// Host to everyone as the match starts: where it reaches each person's computer, so that
+    /// they can find whoever takes over if the host leaves.
+    /// </summary>
+    Addresses = 14,
+
+    /// <summary>Host to everyone: a person's computer left the match (it is not asked to take over).</summary>
+    PeerGone = 15,
+
+    /// <summary>
+    /// Joiner to a new host after the old one left: the last turn it started and every sealed turn
+    /// it holds, so that nobody misses a turn the old host sent to some but not all.
+    /// </summary>
+    Rejoin = 16,
+
+    /// <summary>New host to everyone: everybody who came back is in; the match goes on.</summary>
+    HostMoved = 17,
 }

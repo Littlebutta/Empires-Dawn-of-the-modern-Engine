@@ -96,6 +96,8 @@ public partial class AssetBrowser
         return SteamService.DevelopmentAppId;
     }
 
+    private bool _leaveCheckDone;
+
     /// <summary>Lets Steam and the session do their work; called every frame.</summary>
     private void PollNetwork()
     {
@@ -125,6 +127,14 @@ public partial class AssetBrowser
             {
                 StartNetworkGame();
             }
+        }
+
+        // Automated check of the host hand-over: --leave-at=TICK quits the match through the menu there.
+        if (_net?.Match is not null && !_leaveCheckDone && int.TryParse(GetArgument("--leave-at="), out int leaveTick) && _terrainView.MatchTick >= leaveTick)
+        {
+            _leaveCheckDone = true;
+            GD.Print($"Leave check: quitting the match at tick {_terrainView.MatchTick}.");
+            LeaveForPostGame();
         }
 
         StepNetworkSaveChecks();
@@ -178,11 +188,18 @@ public partial class AssetBrowser
 
         var setup = new MatchSetup();
         setup.Seats[0] = new SeatInfo(SeatKind.Human, transport.LocalId, PlayerNameHere, 0, 0, 0);
-        setup.Seats[1] = setup.Seats[1] with { Kind = SeatKind.Open };
 
-        // Automated checks: --net-computers=N seats N computer players after the open seat.
+        // Automated checks: --net-open=N opens N seats for people (one unless given), and
+        // --net-computers=N seats N computer players after them.
+        _ = int.TryParse(GetArgument("--net-open="), out int open);
+        open = Math.Clamp(open <= 0 ? 1 : open, 1, setup.Seats.Count - 1);
+        for (int seat = 1; seat <= open; seat++)
+        {
+            setup.Seats[seat] = setup.Seats[seat] with { Kind = SeatKind.Open };
+        }
+
         _ = int.TryParse(GetArgument("--net-computers="), out int computers);
-        for (int seat = 2; seat < Math.Min(setup.Seats.Count, 2 + computers); seat++)
+        for (int seat = 1 + open; seat < Math.Min(setup.Seats.Count, 1 + open + computers); seat++)
         {
             setup.Seats[seat] = setup.Seats[seat] with { Kind = SeatKind.Computer, Name = "Computer" };
         }

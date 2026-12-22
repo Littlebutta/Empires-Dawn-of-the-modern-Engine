@@ -39,6 +39,8 @@ public partial class TerrainView
             Lockstep.DesyncDetected -= OnDesync;
             Lockstep.PlayerLeft -= OnPlayerLeft;
             Lockstep.HostLost -= OnHostLost;
+            Lockstep.HostChanging -= OnHostChanging;
+            Lockstep.HostChanged -= OnHostChanged;
             Lockstep.OrderApplied -= RecordNetworkOrder;
         }
 
@@ -51,6 +53,8 @@ public partial class TerrainView
             lockstep.DesyncDetected += OnDesync;
             lockstep.PlayerLeft += OnPlayerLeft;
             lockstep.HostLost += OnHostLost;
+            lockstep.HostChanging += OnHostChanging;
+            lockstep.HostChanged += OnHostChanged;
             lockstep.OrderApplied += RecordNetworkOrder;
         }
     }
@@ -213,7 +217,12 @@ public partial class TerrainView
         string? text = null;
         if (Lockstep.HostGone)
         {
-            text = "The host left the game. The match cannot go on.";
+            // Nobody could take over (string 10088).
+            text = GameText(10088, "The host of this game has gone away!  (Chat is no longer available)");
+        }
+        else if (Lockstep.Change != HostChange.None && _hostChangeNote is not null)
+        {
+            text = _hostChangeNote;
         }
         else if (CatchingUp)
         {
@@ -221,7 +230,10 @@ public partial class TerrainView
         }
         else if (_waitingSeconds > 0.75 && Lockstep.WaitingFor is not null)
         {
-            text = $"Waiting for {Lockstep.WaitingFor}...";
+            // A host that has gone quiet: the original's "The host is not responding - please wait..." (30621).
+            text = !Lockstep.IsHost && _waitingSeconds > 3 && Lockstep.WaitingFor == "the host"
+                ? GameText(30621, "The host is not responding - please wait...")
+                : $"Waiting for {Lockstep.WaitingFor}...";
         }
         else if (_netNote is not null && (_netNoteSeconds > 0 || Lockstep.Desynced))
         {
@@ -326,6 +338,30 @@ public partial class TerrainView
 
     private void OnHostLost()
     {
-        GD.Print("Network match: the host left.");
+        GD.Print("Network match: the host left and nobody could take over.");
+    }
+
+    /// <summary>What the original says while a new host takes over (two lines, as in its message box).</summary>
+    private string? _hostChangeNote;
+
+    private void OnHostChanging(string oldHost, string newHost, bool here)
+    {
+        // "The host '%s' is gone!" (30608), then "You are being promoted to host.  Waiting for
+        // connections..." (30610) or "Attempting to connect to the new host '%s'..." (30611).
+        string gone = GameText(30608, "The host '%s' is gone!").Replace("%s", oldHost, StringComparison.Ordinal);
+        string next = here
+            ? GameText(30610, "You are being promoted to host.  Waiting for connections...")
+            : GameText(30611, "Attempting to connect to the new host '%s'...").Replace("%s", newHost, StringComparison.Ordinal);
+        _hostChangeNote = gone + "\n" + next;
+        GD.Print($"Network match: the host {oldHost} left; {newHost} takes over{(here ? " (this computer)" : string.Empty)}; frame {Engine.GetProcessFrames()}.");
+    }
+
+    private void OnHostChanged(string newHost)
+    {
+        // "New host established.  Continuing the game in progress..." (30634)
+        _hostChangeNote = null;
+        _netNote = GameText(30634, "New host established.  Continuing the game in progress...");
+        _netNoteSeconds = 8;
+        GD.Print($"Network match: {newHost} is the host now; tick {_world?.Tick ?? 0}, frame {Engine.GetProcessFrames()}.");
     }
 }

@@ -27,6 +27,7 @@ public sealed class SteamTransport : INetTransport
     private readonly Queue<NetEvent> _events = new();
     private readonly HashSet<ulong> _dropped = new();
     private Lobby _lobby;
+    private ulong _hostId;
     private bool _disposed;
 
     /// <summary>Talks inside a lobby this player has already entered (or made).</summary>
@@ -34,7 +35,7 @@ public sealed class SteamTransport : INetTransport
     {
         _lobby = lobby;
         LocalId = SteamClient.SteamId.Value;
-        HostId = lobby.Owner.Id.Value;
+        _hostId = lobby.Owner.Id.Value;
         SteamNetworking.AllowP2PPacketRelay(true);
         SteamNetworking.OnP2PSessionRequest += OnSessionRequest;
         SteamNetworking.OnP2PConnectionFailed += OnConnectionFailed;
@@ -53,10 +54,11 @@ public sealed class SteamTransport : INetTransport
     public ulong LocalId { get; }
 
     /// <inheritdoc/>
-    public ulong HostId { get; }
+    /// <remarks>The lobby's owner at first; after a host left a match, the person who took over (not always Steam's new owner).</remarks>
+    public ulong HostId => _hostId;
 
     /// <inheritdoc/>
-    public bool IsHost => LocalId == HostId;
+    public bool IsHost => LocalId == _hostId;
 
     /// <inheritdoc/>
     public void Send(ulong peer, ReadOnlySpan<byte> data)
@@ -116,6 +118,31 @@ public sealed class SteamTransport : INetTransport
 
     /// <inheritdoc/>
     public bool TryReceive(out NetEvent netEvent) => _events.TryDequeue(out netEvent);
+
+    /// <inheritdoc/>
+    public string? AddressOf(ulong peer) => null;
+
+    /// <inheritdoc/>
+    public bool BecomeHost()
+    {
+        // Steam carries packets between any members of the lobby: listening to them all is enough.
+        _hostId = LocalId;
+        return !_disposed;
+    }
+
+    /// <inheritdoc/>
+    public bool FollowHost(ulong host, string? address)
+    {
+        if (_disposed || !IsMember(host) || _dropped.Contains(host))
+        {
+            return false;
+        }
+
+        _hostId = host;
+        SteamNetworking.AcceptP2PSessionWithUser(host);
+        _events.Enqueue(new NetEvent(NetEventKind.Connected, host, Array.Empty<byte>()));
+        return true;
+    }
 
     /// <inheritdoc/>
     public void Dispose()

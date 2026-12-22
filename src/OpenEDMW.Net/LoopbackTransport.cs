@@ -51,6 +51,16 @@ public sealed class LoopbackHub
         }
     }
 
+    /// <summary>
+    /// Cuts a member off as if its computer died: what it sent to <paramref name="missed"/> and
+    /// had not arrived yet is lost; the rest still arrives, then everyone hears that it left.
+    /// </summary>
+    public void Crash(ulong id, params ulong[] missed)
+    {
+        _inFlight.RemoveAll(each => each.Event.Peer == id && Array.IndexOf(missed, each.To) >= 0);
+        Drop(id);
+    }
+
     /// <summary>Cuts a member off: the others hear that it left.</summary>
     public void Drop(ulong id)
     {
@@ -66,6 +76,19 @@ public sealed class LoopbackHub
     }
 
     internal void Post(ulong to, NetEvent netEvent) => _inFlight.Add((_clock + Math.Max(1, Delay), to, netEvent));
+
+    /// <summary>Joins two members, as when a joiner reaches a new host; false when either is gone.</summary>
+    internal bool Connect(ulong from, ulong to)
+    {
+        if (!_members.ContainsKey(from) || !_members.ContainsKey(to))
+        {
+            return false;
+        }
+
+        Post(to, new NetEvent(NetEventKind.Connected, from, Array.Empty<byte>()));
+        Post(from, new NetEvent(NetEventKind.Connected, to, Array.Empty<byte>()));
+        return true;
+    }
 }
 
 /// <summary>One member of a <see cref="LoopbackHub"/>.</summary>
@@ -84,7 +107,7 @@ public sealed class LoopbackTransport : INetTransport
     public ulong LocalId { get; }
 
     /// <inheritdoc/>
-    public ulong HostId { get; }
+    public ulong HostId { get; private set; }
 
     /// <inheritdoc/>
     public bool IsHost => LocalId == HostId;
@@ -110,4 +133,26 @@ public sealed class LoopbackTransport : INetTransport
 
     /// <inheritdoc/>
     public void Dispose() => _hub.Drop(LocalId);
+
+    /// <inheritdoc/>
+    public string? AddressOf(ulong peer) => null;
+
+    /// <inheritdoc/>
+    public bool BecomeHost()
+    {
+        HostId = LocalId;
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public bool FollowHost(ulong host, string? address)
+    {
+        if (!_hub.Connect(LocalId, host))
+        {
+            return false;
+        }
+
+        HostId = host;
+        return true;
+    }
 }

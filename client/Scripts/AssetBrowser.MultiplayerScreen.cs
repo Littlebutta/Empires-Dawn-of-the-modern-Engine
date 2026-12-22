@@ -30,7 +30,21 @@ public partial class AssetBrowser
     private bool _netReached;
 
     /// <summary>The name the other players see: the one typed on the Multiplayer screen, else the Steam name (or the computer's user name).</summary>
-    private static string PlayerNameHere => GameSettings.PlayerName.Trim() is { Length: > 0 } typed ? typed : SteamService.PlayerName;
+    private static string PlayerNameHere => NameForCheck() ?? (GameSettings.PlayerName.Trim() is { Length: > 0 } typed ? typed : SteamService.PlayerName);
+
+    /// <summary>For automated checks with several copies on one computer: <c>--player-name=</c> names this copy's person.</summary>
+    private static string? NameForCheck()
+    {
+        foreach (string argument in OS.GetCmdlineUserArgs())
+        {
+            if (argument.StartsWith("--player-name=", StringComparison.Ordinal) && argument.Length > 14)
+            {
+                return argument[14..];
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Opens the Multiplayer screen, leaving any network game; <paramref name="note"/> shows under the list.</summary>
     private void ShowMultiplayerScreen(string? note = null)

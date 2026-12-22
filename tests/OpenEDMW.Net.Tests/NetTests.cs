@@ -547,19 +547,142 @@ public class LockstepTests
     }
 
     [Fact]
-    public void A_joiner_stops_when_the_host_is_gone()
+    public void A_lone_joiner_takes_over_when_the_host_is_gone_and_runs_the_computer_player()
     {
         var hub = new LoopbackHub();
         (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
         bool lost = false;
-        sessions[1].Match!.HostLost += () => lost = true;
+        string changing = string.Empty;
+        string changed = string.Empty;
+        LockstepSession joiner = sessions[1].Match!;
+        joiner.HostLost += () => lost = true;
+        joiner.HostChanging += (old, next, here) => changing = $"{old} -> {next} {here}";
+        joiner.HostChanged += next => changed = next;
         Play(hub, sessions, worlds, 50);
+        Assert.False(joiner.Submit(new PlayerCommand(0, 3, CommandType.Move, Array.Empty<int>(), FixVector2.FromInts(5, 5))));
         hub.Drop(1);
-        Play(hub, sessions[1..], worlds[1..], 50);
-        Assert.True(lost);
         int tick = worlds[1].Tick;
-        Play(hub, sessions[1..], worlds[1..], 50);
-        Assert.Equal(tick, worlds[1].Tick);
+        Play(hub, sessions[1..], worlds[1..], 100);
+
+        // As in the original: the only person left is promoted to host and plays on.
+        Assert.False(lost);
+        Assert.Equal("Host -> Player 2 True", changing);
+        Assert.Equal("Player 2", changed);
+        Assert.True(joiner.IsHost);
+        Assert.Equal(HostChange.None, joiner.Change);
+        Assert.True(worlds[1].Tick > tick + 50, $"stuck at {worlds[1].Tick}");
+        Assert.True(worlds[1].HasResigned(1), "the old host's player drops out");
+        Assert.True(joiner.Submit(new PlayerCommand(0, 3, CommandType.Move, Array.Empty<int>(), FixVector2.FromInts(5, 5))), "the new host gives the computer player's orders");
+    }
+
+    [Fact]
+    public void When_the_host_dies_the_next_person_takes_over_and_nobody_misses_a_turn()
+    {
+        var hub = new LoopbackHub { Delay = 3 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        var orders = new Random(9);
+        void Frame(int from)
+        {
+            hub.Pump();
+            for (int i = from; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                LockstepSession match = sessions[i].Match!;
+                if (orders.Next(6) == 0)
+                {
+                    int player = match.LocalPlayer;
+                    match.Submit(new PlayerCommand(0, player, CommandType.Move, UnitsOf(worlds[i], player), FixVector2.FromInts(orders.Next(1, 23), orders.Next(1, 23))));
+                }
+
+                match.TryStep(worlds[i]);
+            }
+        }
+
+        for (int frame = 0; frame < 200; frame++)
+        {
+            Frame(0);
+        }
+
+        // The host dies with turns on their way: player 3's computer gets them, player 2's not.
+        var notes = new List<string>();
+        sessions[1].Match!.HostChanging += (old, next, here) => notes.Add($"2: {old} gone, {next} takes over, here {here}");
+        sessions[2].Match!.HostChanging += (old, next, here) => notes.Add($"3: {old} gone, {next} takes over, here {here}");
+        hub.Crash(1, 2);
+        int dropped = worlds[1].Tick;
+        for (int frame = 0; frame < 400; frame++)
+        {
+            Frame(1);
+        }
+
+        Assert.Contains("2: Host gone, Player 2 takes over, here True", notes);
+        Assert.Contains("3: Host gone, Player 2 takes over, here False", notes);
+        Assert.True(sessions[1].Match!.IsHost);
+        Assert.False(sessions[2].Match!.IsHost);
+        Assert.True(sessions[1].Match!.TurnsHandedOver > 0, "the new host had missed turns the other had");
+        Assert.All(sessions[1..], session => Assert.Equal(HostChange.None, session.Match!.Change));
+        Assert.All(sessions[1..], session => Assert.False(session.Match!.Desynced));
+        Assert.True(worlds[1].Tick > dropped + 200, $"stuck at {worlds[1].Tick}");
+
+        // The one behind catches up with the other; then both must hold the same game.
+        int goal = Math.Max(worlds[1].Tick, worlds[2].Tick);
+        MultiplayerSession[] left = sessions[1..];
+        SimWorld[] leftWorlds = worlds[1..];
+        Assert.Equal(ChecksumAt(left, leftWorlds, 0, goal, hub), ChecksumAt(left, leftWorlds, 1, goal, hub));
+        Assert.True(worlds[1].HasResigned(1));
+        Assert.True(worlds[2].HasResigned(1));
+        Assert.False(worlds[2].HasResigned(3));
+        Assert.True(sessions[1].Match!.Submit(new PlayerCommand(0, 4, CommandType.Move, Array.Empty<int>(), FixVector2.FromInts(5, 5))), "the new host runs the computer player");
+    }
+
+    [Fact]
+    public void Direct_connections_find_the_new_host_on_the_old_hosts_port()
+    {
+        TcpTransport hostTransport = TcpTransport.Host(0);
+        using TcpTransport secondTransport = TcpTransport.Join("127.0.0.1", hostTransport.Port);
+        using TcpTransport thirdTransport = TcpTransport.Join("127.0.0.1", hostTransport.Port);
+        MatchSetup lobby = LobbyTests.NewLobby(hostTransport.LocalId);
+        var host = new MultiplayerSession(hostTransport, "Host", "t", lobby);
+        var second = new MultiplayerSession(secondTransport, "Second", "t");
+        var third = new MultiplayerSession(thirdTransport, "Third", "t");
+        Wait(() => second.Seated && third.Seated, host, second, third);
+        Assert.True(host.Start(5, 64));
+        Wait(() => second.Match is not null && third.Match is not null, host, second, third);
+
+        MultiplayerSession[] sessions = { host, second, third };
+        SimWorld[] worlds = { World(), World(), World() };
+        Steps(sessions, worlds, 100);
+        host.Dispose();
+
+        // The two left carry on: the first in player order hosts on the port the old host used.
+        MultiplayerSession[] left = { second, third };
+        SimWorld[] leftWorlds = worlds[1..];
+        int secondPlayer = second.Match!.LocalPlayer;
+        second.Match!.Submit(new PlayerCommand(0, secondPlayer, CommandType.Move, UnitsOf(leftWorlds[0], secondPlayer), FixVector2.FromInts(20, 20)));
+        Steps(left, leftWorlds, 300);
+        Assert.Equal(secondPlayer == 2, second.IsHost);
+        Assert.Equal(300, leftWorlds[0].Tick);
+        Assert.Equal(300, leftWorlds[1].Tick);
+        Assert.Equal(leftWorlds[0].ComputeChecksum(), leftWorlds[1].ComputeChecksum());
+        Assert.True(leftWorlds[0].HasResigned(1));
+    }
+
+    /// <summary>Runs direct-connection sessions until every world reaches a tick (10 s at most).</summary>
+    private static void Steps(MultiplayerSession[] sessions, SimWorld[] worlds, int tick)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (worlds.Any(world => world.Tick < tick) && clock.ElapsedMilliseconds < 10000)
+        {
+            for (int i = 0; i < sessions.Length; i++)
+            {
+                sessions[i].Poll();
+                if (worlds[i].Tick < tick)
+                {
+                    sessions[i].Match!.TryStep(worlds[i]);
+                }
+            }
+
+            Thread.Sleep(1);
+        }
     }
 
     [Fact]
