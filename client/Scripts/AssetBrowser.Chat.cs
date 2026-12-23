@@ -44,6 +44,7 @@ public partial class AssetBrowser
         _chat.OpenBox = OpenChatBox;
         _chat.CloseBox = CloseChatBox;
         _terrainView.Announced += line => _chat?.Add(string.Empty, line, new Color(1f, 0.85f, 0.35f));
+        _terrainView.Alerted += line => _chat?.Add(string.Empty, line, Colors.White, GameChat.AlertSeconds);
         _terrainView.GameStrings = id => _originalMenu?.TextOfString(id);
     }
 

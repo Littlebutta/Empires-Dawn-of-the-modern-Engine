@@ -37,6 +37,7 @@ public partial class TerrainView
         if (Lockstep is not null)
         {
             Lockstep.DesyncDetected -= OnDesync;
+            Lockstep.Drifted -= OnDrifted;
             Lockstep.PlayerLeft -= OnPlayerLeft;
             Lockstep.PlayerOutOfSync -= OnPlayerOutOfSync;
             Lockstep.HostLost -= OnHostLost;
@@ -55,6 +56,7 @@ public partial class TerrainView
         if (lockstep is not null)
         {
             lockstep.DesyncDetected += OnDesync;
+            lockstep.Drifted += OnDrifted;
             lockstep.PlayerLeft += OnPlayerLeft;
             lockstep.PlayerOutOfSync += OnPlayerOutOfSync;
             lockstep.HostLost += OnHostLost;
@@ -174,6 +176,7 @@ public partial class TerrainView
             GD.Print($"Checksum at tick {_world.Tick}: {_world.ComputeChecksum():X16}");
         }
 
+        WriteDriftLogWhenReached();
         return true;
     }
 
@@ -252,7 +255,7 @@ public partial class TerrainView
                 ? GameText(30621, "The host is not responding - please wait...")
                 : $"Waiting for {Lockstep.WaitingFor}...";
         }
-        else if (_netNote is not null && (_netNoteSeconds > 0 || Lockstep.Desynced))
+        else if (_netNote is not null && _netNoteSeconds > 0)
         {
             text = _netNote;
         }
@@ -373,9 +376,9 @@ public partial class TerrainView
 
     private void OnDesync(int turn, int player)
     {
-        _netNote = $"The games drifted apart at {turn * LockstepSession.TicksPerTurn * TickSeconds:0.0} s (player {player}). Please report this.";
-        _netNoteSeconds = 30;
-        GD.PushWarning($"Network match: desync at turn {turn}, player {player}.");
+        // The match goes on; the original's "The game is out-of-synch.  Log has been written."
+        // was shown and the log written as the drift was heard of (OnDrifted).
+        GD.PushWarning($"Network match: desync at turn {turn}, player {player}; nobody can tell whose game is wrong.");
     }
 
     private void OnPlayerLeft(int player)

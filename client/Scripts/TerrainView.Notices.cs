@@ -134,12 +134,7 @@ public partial class TerrainView
             return;
         }
 
-        string user = NameOfPlayer(player);
-        if (user.EndsWith(" (you)", StringComparison.Ordinal))
-        {
-            user = user[..^" (you)".Length];
-        }
-
+        string user = PlainNameOfPlayer(player);
         string text = TextCodes.Replace(GameText(7498, "[%s] has employed %s"), string.Empty);
         text = FillFirst(FillFirst(text, user), power.Name).Trim();
         _powerNotices.Add(new PowerNotice(text, player, tick + NoticeTicks));

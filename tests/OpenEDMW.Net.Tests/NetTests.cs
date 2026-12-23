@@ -568,6 +568,7 @@ public class LockstepTests
         worlds[1].AddToStockpile(2, ResourceKind.Gold, 1);
         var seen = new List<(int Turn, int Player)>();
         sessions[1].Match!.DesyncDetected += (turn, player) => seen.Add((turn, player));
+        List<DriftReport>[] reports = HearDrift(sessions);
         Play(hub, sessions, worlds, 200);
         Assert.True(sessions[0].Match!.Desynced);
         Assert.True(sessions[1].Match!.Desynced);
@@ -575,6 +576,37 @@ public class LockstepTests
         Assert.Equal(2, seen[0].Player);
         Assert.All(sessions, session => Assert.False(session.Match!.OutOfSync));
         Assert.True(worlds[1].Tick > 150, "the match goes on");
+
+        // Both are told which part of the game differs, and both count as out of synch.
+        Assert.All(reports, heard => Assert.Single(heard));
+        DriftReport host = reports[0][0];
+        DriftReport joiner = reports[1][0];
+        Assert.Equal(seen[0].Turn, host.Turn);
+        Assert.Equal(host.Turn, joiner.Turn);
+        Assert.True(host.NobodyCanTell && host.OwnDiffers && joiner.OwnDiffers);
+        Assert.Equal(host.OwnChecksum, host.AgreedChecksum);
+        Assert.NotEqual(joiner.OwnChecksum, joiner.AgreedChecksum);
+        DriftedGame differing = Assert.Single(joiner.Differing);
+        Assert.Equal(2, differing.Player);
+        Assert.Equal(joiner.OwnChecksum, differing.Checksum);
+        Assert.Equal(new[] { "stockpiles" }, differing.Parts.Select(DriftReport.PartName).ToArray());
+        Assert.Equal(new[] { "stockpiles" }, DriftReport.PartsThatDiffer(joiner.OwnParts, joiner.AgreedParts).Select(DriftReport.PartName).ToArray());
+        Assert.Equal(host.OwnUnits, joiner.OwnUnits);
+        Assert.Equal(worlds[0].UnitCount, host.OwnUnits.Count);
+    }
+
+    /// <summary>Notes every drift each computer hears of.</summary>
+    private static List<DriftReport>[] HearDrift(MultiplayerSession[] sessions)
+    {
+        var reports = new List<DriftReport>[sessions.Length];
+        for (int i = 0; i < sessions.Length; i++)
+        {
+            var heard = new List<DriftReport>();
+            reports[i] = heard;
+            sessions[i].Match!.Drifted += heard.Add;
+        }
+
+        return reports;
     }
 
     [Fact]
@@ -591,7 +623,17 @@ public class LockstepTests
         sessions[2].Match!.DroppedOutOfSync += () => dropped = true;
         int left = 0;
         sessions[1].Match!.PlayerLeft += player => left = player;
+        List<DriftReport>[] reports = HearDrift(sessions);
         Play(hub, sessions, worlds, 200);
+
+        // Every computer is told whose game differs where; only player 3's own counts as out of synch.
+        Assert.All(reports, heard => Assert.Single(heard));
+        Assert.All(reports, heard => Assert.False(heard[0].NobodyCanTell));
+        Assert.All(reports, heard => Assert.Equal(new[] { "stockpiles" }, Assert.Single(heard[0].Differing).Parts.Select(DriftReport.PartName).ToArray()));
+        Assert.All(reports, heard => Assert.Equal(3, heard[0].Differing[0].Player));
+        Assert.False(reports[0][0].OwnDiffers);
+        Assert.False(reports[1][0].OwnDiffers);
+        Assert.True(reports[2][0].OwnDiffers);
 
         // Player 3's computer is out; the others drop player 3 out on the same tick and play on.
         Assert.True(dropped);

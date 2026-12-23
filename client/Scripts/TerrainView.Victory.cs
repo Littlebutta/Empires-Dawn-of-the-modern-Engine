@@ -43,6 +43,13 @@ public partial class TerrainView
     private string NameOfPlayer(int player) =>
         PlayerNames?.Invoke(player) ?? (player >= 0 && player < _objects.Players.Count ? _objects.Players[player].Name : $"Player {player}");
 
+    /// <summary>The name of a player without the " (you)" the match's lists add to this computer's person.</summary>
+    private string PlainNameOfPlayer(int player)
+    {
+        string name = NameOfPlayer(player);
+        return name.EndsWith(" (you)", StringComparison.Ordinal) ? name[..^" (you)".Length] : name;
+    }
+
     private string GameText(int id, string fallback) => GameStrings?.Invoke(id) is { Length: > 0 } text ? text : fallback;
 
     /// <summary>Forgets what was told about the last match.</summary>

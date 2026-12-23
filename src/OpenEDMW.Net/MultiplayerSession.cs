@@ -9,7 +9,7 @@ namespace OpenEDMW.Net;
 public sealed class MultiplayerSession : IDisposable
 {
     /// <summary>Changes whenever the messages change; host and joiners must match.</summary>
-    public const int ProtocolVersion = 7;
+    public const int ProtocolVersion = 8;
 
     /// <summary>
     /// How often the host checks each joiner's connection in the lobby, in milliseconds. The

@@ -593,6 +593,7 @@ public partial class AssetBrowser
         _chatChoicePending = true;
         _chatHistorySeen = 0;
         _terrainView.UseNetwork(lockstep, remotePlayers);
+        _terrainView.NetworkBuildLabel = lockstep is null ? string.Empty : NetworkBuild;
         if (_fileSystem is not null)
         {
             // The nations are found through the object tables, so those come first.

@@ -17,12 +17,15 @@ namespace OpenEDMW.Client;
 public partial class GameChat : Control
 {
     private const double LineSeconds = 12.0;
+
+    /// <summary>How long a line the original shows for twice a message's usual time stays (such as "The game is out-of-synch.").</summary>
+    public const double AlertSeconds = LineSeconds * 2;
     private const int MostLines = 8;
 
     /// <summary>How many lines the chat log keeps.</summary>
     private const int MostHistory = 500;
 
-    private readonly List<(Label Label, double Age)> _lines = new();
+    private readonly List<(Label Label, double Age, double Seconds)> _lines = new();
     private readonly List<(string Text, Color Color)> _history = new();
     private VBoxContainer _box = null!;
     private LineEdit _entry = null!;
@@ -203,12 +206,12 @@ public partial class GameChat : Control
 
         for (int i = _lines.Count - 1; i >= 0; i--)
         {
-            (Label label, double age) = _lines[i];
+            (Label label, double age, double seconds) = _lines[i];
             age += delta;
-            _lines[i] = (label, age);
-            float fade = (float)Math.Clamp((LineSeconds - age) / 2.0, 0.0, 1.0);
+            _lines[i] = (label, age, seconds);
+            float fade = (float)Math.Clamp((seconds - age) / 2.0, 0.0, 1.0);
             label.Modulate = new Color(1f, 1f, 1f, Typing ? 1f : fade);
-            if (age > LineSeconds && !Typing)
+            if (age > seconds && !Typing)
             {
                 label.QueueFree();
                 _lines.RemoveAt(i);
@@ -216,8 +219,8 @@ public partial class GameChat : Control
         }
     }
 
-    /// <summary>Shows a line: who said it (empty for a notice) and what, in the speaker's colour.</summary>
-    public void Add(string speaker, string text, Color color)
+    /// <summary>Shows a line: who said it (empty for a notice) and what, in the speaker's colour, for a while (12 seconds unless said).</summary>
+    public void Add(string speaker, string text, Color color, double seconds = LineSeconds)
     {
         string line = speaker.Length > 0 ? $"{speaker}: {text}" : text;
         _history.Add((line, color));
@@ -237,7 +240,7 @@ public partial class GameChat : Control
         label.AddThemeConstantOverride("outline_size", 5);
         label.AddThemeFontSizeOverride("font_size", 17);
         _box.AddChild(label);
-        _lines.Add((label, 0));
+        _lines.Add((label, 0, seconds));
         while (_lines.Count > MostLines)
         {
             _lines[0].Label.QueueFree();
@@ -248,7 +251,7 @@ public partial class GameChat : Control
     /// <summary>Clears the chat, for a new match.</summary>
     public void Clear()
     {
-        foreach ((Label label, _) in _lines)
+        foreach ((Label label, _, _) in _lines)
         {
             label.QueueFree();
         }

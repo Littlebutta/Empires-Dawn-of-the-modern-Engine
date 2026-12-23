@@ -62,6 +62,12 @@ public sealed class LockstepSession
     /// <summary>The same before that computer has started the match: a big map can take a while to make.</summary>
     public const int DefaultStartLagBootMilliseconds = 180000;
 
+    /// <summary>The most part hashes a checksum may come with.</summary>
+    private const int MostChecksumParts = 256;
+
+    /// <summary>The most games a verdict may name.</summary>
+    private const int MostDriftedGames = 64;
+
     private readonly INetTransport _transport;
     private readonly Dictionary<ulong, HashSet<int>> _rights;
     private readonly Dictionary<ulong, string> _names = new();
@@ -69,10 +75,16 @@ public sealed class LockstepSession
     private readonly Dictionary<int, List<PlayerCommand>> _history = new();
     private readonly List<PlayerCommand> _pending = new();
     private readonly Dictionary<ulong, int> _acked = new();
-    private readonly Dictionary<int, ulong> _checksums = new();
 
-    /// <summary>Host: the checksums of a checked turn so far, by computer (its own too), until everyone's are in.</summary>
-    private readonly Dictionary<int, Dictionary<ulong, ulong>> _verdicts = new();
+    /// <summary>
+    /// This computer's game at each recent checked turn: its checksum, kept to compare if it
+    /// takes over as host, and the hash of each part of the game and of each unit, to say where
+    /// the games differ if they drift apart.
+    /// </summary>
+    private readonly Dictionary<int, CheckedGame> _checked = new();
+
+    /// <summary>Host: the checksums of a checked turn so far, with their parts, by computer (its own too), until everyone's are in.</summary>
+    private readonly Dictionary<int, Dictionary<ulong, (ulong Sum, ulong[] Parts)>> _verdicts = new();
     private readonly PacketWriter _writer = new();
     private readonly int _firstTurn;
     private int _highestBundle = -1;
@@ -172,6 +184,13 @@ public sealed class LockstepSession
     /// match goes on.
     /// </summary>
     public event Action<int, int>? DesyncDetected;
+
+    /// <summary>
+    /// Raised on every computer when the games drifted apart, before the computers out of step
+    /// leave: which parts of the game differ, and this computer's own state at that turn, for
+    /// the original's out-of-synch log.
+    /// </summary>
+    public event Action<DriftReport>? Drifted;
 
     /// <summary>Raised when a person's computer left the match: their player number.</summary>
     public event Action<int>? PlayerLeft;
@@ -397,13 +416,13 @@ public sealed class LockstepSession
                     ReceiveCommands(netEvent.Peer, ref reader);
                     return true;
                 case MessageType.TurnAck when IsHost:
-                    ReceiveAck(netEvent.Peer, reader.ReadInt32(), reader.ReadBool(), reader.ReadUInt64());
+                    ReceiveAck(netEvent.Peer, ref reader);
                     return true;
                 case MessageType.TurnBundle when !IsHost && netEvent.Peer == _transport.HostId:
                     ReceiveBundle(ref reader);
                     return true;
                 case MessageType.Desync when !IsHost:
-                    MarkDesync(reader.ReadInt32(), reader.ReadInt32());
+                    ReceiveDesync(ref reader);
                     return true;
                 case MessageType.Addresses when !IsHost && netEvent.Peer == _transport.HostId:
                     ReadAddresses(ref reader);
@@ -533,19 +552,12 @@ public sealed class LockstepSession
         }
 
         bool check = turn % ChecksumTurns == 0;
-        ulong checksum = check ? world.ComputeChecksum() : 0;
-        if (check)
-        {
-            // Every computer keeps its own, for comparing if it takes over as host.
-            _checksums[turn] = checksum;
-            _checksums.Remove(turn - (ChecksumTurns * (MaxLeadTurns + 4)));
-        }
-
+        CheckedGame? game = check ? CheckGame(turn, world) : null;
         if (IsHost)
         {
-            if (check)
+            if (game is not null)
             {
-                Collect(turn, _transport.LocalId, checksum);
+                Collect(turn, _transport.LocalId, game.Sum, (ulong[])game.Parts.Clone());
             }
         }
         else
@@ -554,7 +566,12 @@ public sealed class LockstepSession
             _writer.WriteByte((byte)MessageType.TurnAck);
             _writer.WriteInt32(turn);
             _writer.WriteBool(check);
-            _writer.WriteUInt64(checksum);
+            _writer.WriteUInt64(game?.Sum ?? 0);
+            if (game is not null)
+            {
+                WriteParts(game.Parts);
+            }
+
             _transport.Send(_transport.HostId, _writer.Written);
         }
 
@@ -704,8 +721,34 @@ public sealed class LockstepSession
         return commands;
     }
 
-    private void ReceiveAck(ulong peer, int turn, bool hasChecksum, ulong checksum)
+    /// <summary>
+    /// Every computer's own game at a checked turn: the checksum, with the hash of each part of
+    /// the game and of each unit, kept for a while (the oldest is reused).
+    /// </summary>
+    private CheckedGame CheckGame(int turn, SimWorld world)
     {
+        if (!_checked.Remove(turn - (ChecksumTurns * (MaxLeadTurns + 4)), out CheckedGame? game))
+        {
+            game = new CheckedGame();
+        }
+
+        if (game.Units.Length < world.UnitCount)
+        {
+            game.Units = new ulong[world.UnitCount + (world.UnitCount / 4) + 64];
+        }
+
+        game.UnitCount = world.UnitCount;
+        game.Sum = world.ComputeChecksum(game.Parts, game.Units);
+        _checked[turn] = game;
+        return game;
+    }
+
+    private void ReceiveAck(ulong peer, ref PacketReader reader)
+    {
+        int turn = reader.ReadInt32();
+        bool hasChecksum = reader.ReadBool();
+        ulong checksum = reader.ReadUInt64();
+        ulong[] parts = hasChecksum ? ReadParts(ref reader) : Array.Empty<ulong>();
         if (!_acked.TryGetValue(peer, out int acked))
         {
             return;
@@ -714,25 +757,25 @@ public sealed class LockstepSession
         _acked[peer] = Math.Max(acked, turn);
         if (hasChecksum)
         {
-            Collect(turn, peer, checksum);
+            Collect(turn, peer, checksum, parts);
         }
     }
 
-    /// <summary>Host: one computer's checksum of a checked turn; judged once every computer still in the match has sent its own.</summary>
-    private void Collect(int turn, ulong peer, ulong checksum)
+    /// <summary>Host: one computer's checksum of a checked turn, with its parts; judged once every computer still in the match has sent its own.</summary>
+    private void Collect(int turn, ulong peer, ulong checksum, ulong[] parts)
     {
         if (Desynced || Out)
         {
             return;
         }
 
-        if (!_verdicts.TryGetValue(turn, out Dictionary<ulong, ulong>? sums))
+        if (!_verdicts.TryGetValue(turn, out Dictionary<ulong, (ulong Sum, ulong[] Parts)>? sums))
         {
-            sums = new Dictionary<ulong, ulong>();
+            sums = new Dictionary<ulong, (ulong Sum, ulong[] Parts)>();
             _verdicts[turn] = sums;
         }
 
-        sums[peer] = checksum;
+        sums[peer] = (checksum, parts);
         JudgeReadyTurns();
     }
 
@@ -742,13 +785,13 @@ public sealed class LockstepSession
         while (!Desynced && !Out && _verdicts.Count > 0)
         {
             int turn = _verdicts.Keys.Min();
-            Dictionary<ulong, ulong> sums = _verdicts[turn];
+            Dictionary<ulong, (ulong Sum, ulong[] Parts)> sums = _verdicts[turn];
             if (!sums.ContainsKey(_transport.LocalId))
             {
-                if (_checksums.TryGetValue(turn, out ulong own))
+                if (_checked.TryGetValue(turn, out CheckedGame? own))
                 {
                     // A turn this computer started before it took over as host: it kept its checksum.
-                    sums[_transport.LocalId] = own;
+                    sums[_transport.LocalId] = (own.Sum, (ulong[])own.Parts.Clone());
                 }
                 else if (_lastStarted >= turn)
                 {
@@ -787,10 +830,10 @@ public sealed class LockstepSession
     /// computers, or as many on each side, nobody can tell whose game is wrong: everyone is told
     /// and the match goes on.
     /// </summary>
-    private void Judge(int turn, Dictionary<ulong, ulong> sums)
+    private void Judge(int turn, Dictionary<ulong, (ulong Sum, ulong[] Parts)> sums)
     {
         var counts = new Dictionary<ulong, int>();
-        foreach (ulong sum in sums.Values)
+        foreach ((ulong sum, _) in sums.Values)
         {
             counts[sum] = counts.GetValueOrDefault(sum) + 1;
         }
@@ -811,25 +854,44 @@ public sealed class LockstepSession
             }
         }
 
-        ulong ours = sums[_transport.LocalId];
-        if (most * 2 <= sums.Count)
+        (ulong ours, ulong[] ourParts) = sums[_transport.LocalId];
+        bool nobodyCanTell = most * 2 <= sums.Count;
+
+        // What the others are compared with: the game most computers had, or this host's own
+        // when nobody can tell.
+        ulong standard = nobodyCanTell ? ours : agreed;
+        ulong[] standardParts = ours == standard ? ourParts : sums.Values.First(entry => entry.Sum == standard).Parts;
+        var differing = new List<DriftedGame>();
+        foreach ((ulong peer, (ulong sum, ulong[] parts)) in sums)
         {
-            ulong differing = sums.First(pair => pair.Key != _transport.LocalId && pair.Value != ours).Key;
-            int player = PlayerOfPeer(differing);
+            if (sum != standard)
+            {
+                int player = peer == _transport.LocalId ? LocalPlayer : PlayerOfPeer(peer);
+                differing.Add(new DriftedGame(player, sum, DriftReport.PartsThatDiffer(parts, standardParts)));
+            }
+        }
+
+        differing.Sort((first, second) => first.Player.CompareTo(second.Player));
+        if (nobodyCanTell)
+        {
+            ulong different = sums.First(pair => pair.Key != _transport.LocalId && pair.Value.Sum != ours).Key;
+            int player = PlayerOfPeer(different);
             _writer.Clear();
             _writer.WriteByte((byte)MessageType.Desync);
             _writer.WriteInt32(turn);
             _writer.WriteInt32(player);
+            WriteDrift(standard, standardParts, differing);
             foreach (ulong other in _acked.Keys)
             {
                 _transport.Send(other, _writer.Written);
             }
 
+            ReportDrift(turn, nobodyCanTell: true, standard, standardParts, differing);
             MarkDesync(turn, player);
             return;
         }
 
-        var drifted = sums.Where(pair => pair.Value != agreed && pair.Key != _transport.LocalId).Select(pair => pair.Key).ToList();
+        var drifted = sums.Where(pair => pair.Value.Sum != agreed && pair.Key != _transport.LocalId).Select(pair => pair.Key).ToList();
         bool hostDrifted = ours != agreed;
         _writer.Clear();
         _writer.WriteByte((byte)MessageType.OutOfSync);
@@ -841,11 +903,13 @@ public sealed class LockstepSession
             _writer.WriteUInt64(peer);
         }
 
+        WriteDrift(agreed, standardParts, differing);
         foreach (ulong peer in _acked.Keys)
         {
             _transport.Send(peer, _writer.Written);
         }
 
+        ReportDrift(turn, nobodyCanTell: false, agreed, standardParts, differing);
         if (hostDrifted)
         {
             // This computer is the one out of step: it leaves, and the others hand the match to
@@ -865,6 +929,119 @@ public sealed class LockstepSession
         {
             RemovePeer(peer, outOfSync: true);
         }
+    }
+
+    /// <summary>The hash of each part of a game, after a checksum (<see cref="SimWorld.ChecksumPartNames"/>).</summary>
+    private void WriteParts(IReadOnlyList<ulong> parts)
+    {
+        _writer.WriteVarInt(parts.Count);
+        foreach (ulong part in parts)
+        {
+            _writer.WriteUInt64(part);
+        }
+    }
+
+    private static ulong[] ReadParts(ref PacketReader reader)
+    {
+        int count = reader.ReadVarInt();
+        if ((uint)count > MostChecksumParts)
+        {
+            throw new InvalidDataException("A checksum came with too many parts.");
+        }
+
+        var parts = new ulong[count];
+        for (int part = 0; part < count; part++)
+        {
+            parts[part] = reader.ReadUInt64();
+        }
+
+        return parts;
+    }
+
+    /// <summary>Host's verdict: the agreed checksum with its parts, and the games that differ in which parts.</summary>
+    private void WriteDrift(ulong agreed, ulong[] agreedParts, List<DriftedGame> differing)
+    {
+        _writer.WriteUInt64(agreed);
+        WriteParts(agreedParts);
+        _writer.WriteVarInt(differing.Count);
+        foreach (DriftedGame game in differing)
+        {
+            _writer.WriteInt32(game.Player);
+            _writer.WriteUInt64(game.Checksum);
+            _writer.WriteVarInt(game.Parts.Count);
+            foreach (int part in game.Parts)
+            {
+                _writer.WriteVarInt(part);
+            }
+        }
+    }
+
+    private static (ulong Agreed, ulong[] AgreedParts, List<DriftedGame> Differing) ReadDrift(ref PacketReader reader)
+    {
+        ulong agreed = reader.ReadUInt64();
+        ulong[] agreedParts = ReadParts(ref reader);
+        int count = reader.ReadVarInt();
+        if ((uint)count > MostDriftedGames)
+        {
+            throw new InvalidDataException("A verdict named too many games.");
+        }
+
+        var differing = new List<DriftedGame>(count);
+        for (int i = 0; i < count; i++)
+        {
+            int player = reader.ReadInt32();
+            ulong sum = reader.ReadUInt64();
+            int partCount = reader.ReadVarInt();
+            if ((uint)partCount > MostChecksumParts)
+            {
+                throw new InvalidDataException("A verdict named too many parts.");
+            }
+
+            var parts = new int[partCount];
+            for (int part = 0; part < partCount; part++)
+            {
+                parts[part] = reader.ReadVarInt();
+            }
+
+            differing.Add(new DriftedGame(player, sum, parts));
+        }
+
+        return (agreed, agreedParts, differing);
+    }
+
+    /// <summary>Tells this computer's side what the host found, with its own game at that turn.</summary>
+    private void ReportDrift(int turn, bool nobodyCanTell, ulong agreed, ulong[] agreedParts, List<DriftedGame> differing)
+    {
+        if (Drifted is null)
+        {
+            return;
+        }
+
+        bool known = _checked.TryGetValue(turn, out CheckedGame? own);
+        Drifted.Invoke(new DriftReport(
+            turn,
+            nobodyCanTell,
+            known,
+            own?.Sum ?? 0,
+            own is null ? Array.Empty<ulong>() : (ulong[])own.Parts.Clone(),
+            own is null ? Array.Empty<ulong>() : own.Units.AsSpan(0, own.UnitCount).ToArray(),
+            agreed,
+            agreedParts,
+            differing));
+    }
+
+    /// <summary>A joiner hears the games drifted apart and nobody can tell whose is wrong.</summary>
+    private void ReceiveDesync(ref PacketReader reader)
+    {
+        int turn = reader.ReadInt32();
+        int player = reader.ReadInt32();
+        (ulong agreed, ulong[] agreedParts, List<DriftedGame> differing) = ReadDrift(ref reader);
+        if (!Desynced)
+        {
+            ReportDrift(turn, nobodyCanTell: true, agreed, agreedParts, differing);
+        }
+
+        MarkDesync(turn, player);
     }
 
     /// <summary>
@@ -926,14 +1103,22 @@ public sealed class LockstepSession
     /// <summary>A joiner hears who was out of step: itself (it is out), others (they leave), and whether the host leaves too.</summary>
     private void ReceiveOutOfSync(ref PacketReader reader)
     {
-        reader.ReadInt32();
+        int turn = reader.ReadInt32();
         bool hostDrifted = reader.ReadBool();
         int count = reader.ReadVarInt();
+        if ((uint)count > MostDriftedGames)
+        {
+            throw new InvalidDataException("A verdict named too many games.");
+        }
+
         var drifted = new List<ulong>(count);
         for (int i = 0; i < count; i++)
         {
             drifted.Add(reader.ReadUInt64());
         }
+
+        (ulong agreed, ulong[] agreedParts, List<DriftedGame> differing) = ReadDrift(ref reader);
+        ReportDrift(turn, nobodyCanTell: false, agreed, agreedParts, differing);
 
         if (drifted.Contains(_transport.LocalId))
         {
@@ -1356,5 +1541,17 @@ public sealed class LockstepSession
         Change = HostChange.None;
         HostGone = true;
         HostLost?.Invoke();
+    }
+
+    /// <summary>This computer's own game at a checked turn.</summary>
+    private sealed class CheckedGame
+    {
+        public ulong Sum;
+
+        public ulong[] Parts { get; } = new ulong[SimWorld.ChecksumPartNames.Count];
+
+        public ulong[] Units { get; set; } = Array.Empty<ulong>();
+
+        public int UnitCount;
     }
 }

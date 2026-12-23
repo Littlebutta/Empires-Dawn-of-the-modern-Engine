@@ -1712,6 +1712,7 @@ public partial class AssetBrowser : Control
 
         ApplyRulesArgument();
         _terrainView.PrintChecksums = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--checksums");
+        _terrainView.DriftLogTick = int.TryParse(GetArgument("--drift-log-at="), out int driftLogTick) ? Math.Max(0, driftLogTick) : 0;
         string? replay = GetArgument("--replay=");
         if (replay is not null)
         {
