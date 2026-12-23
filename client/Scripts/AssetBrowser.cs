@@ -1756,20 +1756,42 @@ public partial class AssetBrowser : Control
                 globe: (GetArgument("--globe") is not null));
         if (skirmishRequested && GetArgument("--second-skirmish=") is { } second)
         {
-            // Check of leaving a match and starting another: tiles,players,seed,type,seconds[,globe].
+            // Check of leaving a match and starting another: tiles,players,seed,type,seconds[,globe][,xN].
+            // With xN it leaves and starts again N times, each after the same seconds (memory kept
+            // from match to match shows in --profile's memory figures at the start of each).
             string[] next = second.Split(',');
             if (next.Length >= 5 && int.TryParse(next[0], out int nextTiles) && int.TryParse(next[1], out int nextPlayers)
                 && int.TryParse(next[2], out int nextSeed) && Enum.TryParse(next[3], ignoreCase: true, out SkirmishMapType nextType)
                 && double.TryParse(next[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double after))
             {
-                bool nextGlobe = next.Length > 5 && next[5] == "globe";
-                GetTree().CreateTimer(after).Timeout += () =>
+                bool nextGlobe = Array.IndexOf(next, "globe", 5) >= 0;
+                int times = 1;
+                foreach (string extra in next[5..])
                 {
-                    LeaveMultiplayer();
-                    ShowMenu();
-                    _originalMenu?.ShowForm("Main Menu Screen");
-                    GD.Print($"Second skirmish: {StartSkirmish(nextGlobe ? SkirmishMap.GlobeSide(nextTiles) : nextTiles, nextPlayers, nextSeed, nextType, null, TestNations(), globe: nextGlobe)}");
-                };
+                    if (extra.StartsWith('x') && int.TryParse(extra[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count))
+                    {
+                        times = Math.Max(1, count);
+                    }
+                }
+
+                int started = 0;
+                void StartAgainLater()
+                {
+                    GetTree().CreateTimer(after).Timeout += () =>
+                    {
+                        LeaveMultiplayer();
+                        ShowMenu();
+                        _originalMenu?.ShowForm("Main Menu Screen");
+                        started++;
+                        GD.Print($"Second skirmish{(times > 1 ? $" ({started} of {times})" : string.Empty)}: {StartSkirmish(nextGlobe ? SkirmishMap.GlobeSide(nextTiles) : nextTiles, nextPlayers, nextSeed, nextType, null, TestNations(), globe: nextGlobe)}");
+                        if (started < times)
+                        {
+                            StartAgainLater();
+                        }
+                    };
+                }
+
+                StartAgainLater();
             }
         }
 

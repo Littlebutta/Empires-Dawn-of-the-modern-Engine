@@ -455,6 +455,12 @@ public partial class TerrainView
             return;
         }
 
+        if (_settlePending)
+        {
+            _settlePending = false;
+            GD.Print(SettleMemory());
+        }
+
         ProfileStart();
         PanWithKeys((float)delta);
         ProfileEnd("PanWithKeys");
@@ -810,25 +816,63 @@ public partial class TerrainView
 
         FocusOn(startTile.X, startTile.Y, 32f);
         StartPlaybackView();
-        long settled = SettleMemory();
-        return $"Skirmish started: {players.Count} players, {_playUnits.Count} units, {_world.ResourceNodeCount} resource nodes, {sent} computer citizens gathering (memory settled in {settled} ms).";
+        _settlePending = true;
+        return $"Skirmish started: {players.Count} players, {_playUnits.Count} units, {_world.ResourceNodeCount} resource nodes, {sent} computer citizens gathering.";
     }
 
+    /// <summary>Set when a match was built: the first frame of play clears what was left behind.</summary>
+    private bool _settlePending;
+
+    /// <summary>The most full collections one clean-up runs.</summary>
+    private const int MaxSettlePasses = 8;
+
     /// <summary>
-    /// Clears what building the match left behind, while the match has not yet started: one full
-    /// collection that also moves everything the match keeps into the oldest generation. Without
-    /// it, the first collection in play had all of that to move and paused the game for 40-60 ms
-    /// two to four seconds into the match (8 players on a 160 map, optimized build); with it, no
+    /// Clears what building the match left behind, before its first tick: one full collection
+    /// that also moves everything the match keeps into the oldest generation. Without it, the
+    /// first collection in play had all of that to move and paused the game for 40-60 ms two to
+    /// four seconds into the match (8 players on a 160 map, optimized build); with it, no
     /// collection came in the first 90 seconds.
+    /// <para>
+    /// It also lets go of the last match's pictures. That match's nodes are freed at the end of
+    /// the frame that built this one, which is why this waits for the next frame. What they drew
+    /// with goes only when the collector clears the C# side of each, and one collection clears one
+    /// link of a chain: Godot keeps a mesh's C# side while something else (the mesh set that drew
+    /// it) still holds the mesh, so the mesh can go only in the collection after the one that took
+    /// the set, its material in the next, the shader in the one after. With one collection at
+    /// loading, the models, materials and shaders of earlier matches stayed: five matches in a row
+    /// on a small map (128 tiles, 4 players) began with 102, 120, 120, 130 and 130 MB of video
+    /// memory and ever more Godot objects. So collections run until one frees no more Godot
+    /// objects: 102 MB and then 114 MB (the picture caches) at every start.
+    /// </para>
     /// </summary>
-    /// <returns>How long the collection took, in milliseconds.</returns>
-    private static long SettleMemory()
+    /// <returns>A line for the log: how long it took and what it freed.</returns>
+    private static string SettleMemory()
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-        GC.WaitForPendingFinalizers();
-        return clock.ElapsedMilliseconds;
+        double first = Performance.GetMonitor(Performance.Monitor.ObjectCount);
+        double objects = first;
+        int passes = 0;
+        while (passes < MaxSettlePasses)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: passes == 0);
+            GC.WaitForPendingFinalizers();
+            passes++;
+            double now = Performance.GetMonitor(Performance.Monitor.ObjectCount);
+            if (now >= objects)
+            {
+                break;
+            }
+
+            objects = now;
+        }
+
+        // The meshes and materials were let go on the collector's own thread, so the renderer only
+        // queued their removal. It is done here, not in the match's first call to the renderer (the
+        // first new building took 7.8 ms instead of about 1 ms in a second match on a small map).
+        RenderingServer.ForceSync();
+        HdModels.ForgetFreed();
+        return $"Memory settled in {clock.ElapsedMilliseconds} ms: {passes} collections freed {first - objects:N0} Godot objects.";
     }
 
     private bool SendToNearestNode(int unitId)
