@@ -3594,6 +3594,18 @@ public sealed partial class SimWorld
             return false;
         }
 
+        // A unit already on its way to that cell keeps it while nothing new stands on the rest of
+        // it. Chasers search again every half second, and after a still target (a building)
+        // across a big map each search found the same way again: 112 soldiers on a 240-cell map
+        // spent 4-5 ms on it in every tick of their walk.
+        List<FixVector2> current = _waypoints[unit];
+        if (group is null && !offGround && _waypointIndex[unit] < current.Count
+            && current[^1] == NavGrid.CellCenter(goalX, goalY)
+            && grid.IsWayOpen(_x[unit].FloorToInt(), _y[unit].FloorToInt(), current, _waypointIndex[unit], passMask))
+        {
+            return true;
+        }
+
         NavGrid.RouteGuide? guide = group?.GuideFor((region * 8) + GroundIndex(grid), grid, passMask, goalX, goalY);
         List<(int X, int Y)>? path = guide is not null
             ? guide.FindPath(startX, startY, goalX, goalY)

@@ -1083,10 +1083,17 @@ public sealed partial class NavGrid
             slowest = Math.Min(slowest, GetSpeedPermille(ux[i], uy[i]));
         }
 
-        int ax = ux[from];
-        int ay = uy[from];
-        int dx = ux[to] - ax;
-        int dy = uy[to] - ay;
+        return IsOpenLine(ux[from], uy[from], ux[to] - ux[from], uy[to] - uy[from], slowest, passMask);
+    }
+
+    /// <summary>
+    /// True when every cell within half a cell of the line from the centre of cell
+    /// (<paramref name="ax"/>, <paramref name="ay"/>) to the centre of the cell <paramref name="dx"/>
+    /// columns and <paramref name="dy"/> rows on (unwrapped) can be entered, and every cell the line
+    /// itself crosses is no slower than <paramref name="slowest"/> (0: any speed will do).
+    /// </summary>
+    private bool IsOpenLine(int ax, int ay, int dx, int dy, int slowest, int passMask)
+    {
         int reach = Math.Abs(dx) + Math.Abs(dy);
         if (reach == 0)
         {
@@ -1129,6 +1136,46 @@ public sealed partial class NavGrid
                     return false;
                 }
             }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// True when a unit in cell (<paramref name="x"/>, <paramref name="y"/>) can still walk its way:
+    /// its own cell is open to it, and so is every cell within half a cell of each straight stretch,
+    /// first to <paramref name="waypoints"/>[<paramref name="next"/>], then from waypoint to waypoint.
+    /// </summary>
+    /// <param name="x">The unit's column.</param>
+    /// <param name="y">The unit's row.</param>
+    /// <param name="waypoints">The way, in tiles.</param>
+    /// <param name="next">The waypoint the unit is walking to.</param>
+    /// <param name="passMask">The players whose gates open for the unit (bit n for player n).</param>
+    public bool IsWayOpen(int x, int y, List<FixVector2> waypoints, int next, int passMask = 0)
+    {
+        if (_gateCount == 0)
+        {
+            passMask = 0;
+        }
+
+        int ax = WrapX(x);
+        int ay = WrapY(y);
+        if (!CanEnter(ax, ay, passMask))
+        {
+            return false;
+        }
+
+        for (int i = next; i < waypoints.Count; i++)
+        {
+            int bx = WrapX(waypoints[i].X.FloorToInt());
+            int by = WrapY(waypoints[i].Y.FloorToInt());
+            if (!IsOpenLine(ax, ay, StepX(ax, bx), StepY(ay, by), 0, passMask))
+            {
+                return false;
+            }
+
+            ax = bx;
+            ay = by;
         }
 
         return true;

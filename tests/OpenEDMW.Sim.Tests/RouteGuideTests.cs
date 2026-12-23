@@ -312,4 +312,41 @@ public class RouteGuideTests
             Assert.True((dx * dx) + (dy * dy) < Fix64.FromInt(64), $"unit {unit} at {position.X.FloorToInt()},{position.Y.FloorToInt()}");
         }
     }
+
+    [Fact]
+    public void A_chaser_finds_a_new_way_when_a_wall_goes_up_across_its_way()
+    {
+        var walkable = new bool[80 * 50];
+        Array.Fill(walkable, true);
+        var world = new SimWorld(new NavGrid(80, 50, walkable));
+        int soldier = world.SpawnUnit(1, 5, NavGrid.CellCenter(5, 25), Fix64.FromInt(4), new UnitStats(100, 1, Fix64.FromInt(1), Fix64.FromInt(6), 10));
+        int target = world.SpawnUnit(2, 5, NavGrid.CellCenter(70, 25), Fix64.Zero, new UnitStats(100000, 0, Fix64.Zero, Fix64.FromInt(1), 1));
+        world.Step();
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { soldier }, FixVector2.Zero, target));
+        for (int i = 0; i < 20; i++)
+        {
+            world.Step();
+        }
+
+        // A wall across the whole way but for a gap at the bottom, well ahead of the soldier: it
+        // keeps the way it has only while nothing stands on it.
+        var wall = new List<(int X, int Y)>();
+        for (int y = 0; y < 44; y++)
+        {
+            wall.Add((40, y));
+        }
+
+        world.Grid.BlockCells(wall);
+        for (int i = 0; i < 60 * SimWorld.TicksPerSecond; i++)
+        {
+            world.Step();
+            FixVector2 at = world.GetPosition(soldier);
+            Assert.True(world.Grid.IsWalkable(at.X.FloorToInt(), at.Y.FloorToInt()), $"in the wall at {at.X.FloorToInt()},{at.Y.FloorToInt()} (tick {world.Tick})");
+        }
+
+        FixVector2 end = world.GetPosition(soldier);
+        Fix64 dx = end.X - world.GetPosition(target).X;
+        Fix64 dy = end.Y - world.GetPosition(target).Y;
+        Assert.True((dx * dx) + (dy * dy) < Fix64.FromInt(9), $"soldier at {end.X.FloorToInt()},{end.Y.FloorToInt()}");
+    }
 }
