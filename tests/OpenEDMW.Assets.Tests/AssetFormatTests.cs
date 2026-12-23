@@ -240,6 +240,24 @@ public sealed class AssetFormatTests
         Assert.True(everything.Exists("scenarios/c.scn"));
     }
 
+    [Fact]
+    public void GameFileSystem_ReadsThePatchesLooseTablesOverTheArchive()
+    {
+        using var temp = new TempDirectory();
+        temp.Write(Path.Combine("Data", "data.ssa"), TestArchives.BuildRass(
+            ("db\\dbobjects.dat", "disc"u8.ToArray()),
+            ("db\\dbgamevariant.dat", "variant"u8.ToArray())));
+        temp.Write(Path.Combine("Data", "db", "dbobjects.dat"), "patched"u8.ToArray());
+
+        Assert.True(InstallLocator.TryValidate(temp.Path, InstallSource.Explicit, out GameInstall? install, out _));
+
+        using GameFileSystem files = GameFileSystem.Mount(install);
+        Assert.Equal("patched", Encoding.ASCII.GetString(files.ReadAllBytes("db/dbobjects.dat")));
+        Assert.Equal("variant", Encoding.ASCII.GetString(files.ReadAllBytes("db/dbgamevariant.dat")));
+        Assert.True(files.TryGetFile("db/dbobjects.dat", out GameFile? table));
+        Assert.Equal("loose file", table.Source);
+    }
+
     private static byte[] TgaHeader(int width, int height, int depth, byte descriptor)
     {
         byte[] header = new byte[18];

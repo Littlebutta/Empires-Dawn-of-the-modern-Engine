@@ -29,6 +29,18 @@ public sealed record Production(int TypeId, string Name, string? Icon, int Slot,
     /// prerequisite, +148): a Barracks for a Tank Factory, an Armory for special units. 0 for none.
     /// </summary>
     public int RequiredTypeId { get; init; }
+
+    /// <summary>The key of its button, as a DirectInput code (the technology table's +200: B for a Barracks); 0 for none.</summary>
+    public int Key { get; init; }
+
+    /// <summary>
+    /// The number of its technology entry, 0 for none. The button's key is looked up by it when
+    /// the bar is drawn, so a key changed on the Customize Hotkeys screen counts at once.
+    /// </summary>
+    public int TechId { get; init; }
+
+    /// <summary>The key of its button now: the player's key for its entry, or <see cref="Key"/> without an entry.</summary>
+    public int KeyNow(Func<int, int> techKey) => TechId > 0 ? techKey(TechId) : Key;
 }
 
 /// <summary>An advance to the next epoch that a building can research, from the game's technology table.</summary>
@@ -134,6 +146,48 @@ public partial class TerrainView
     private readonly HashSet<(PlacedGroup Group, int Index)> _retired = new();
 
     private Nation? _humanNation;
+
+    /// <summary>The nation each nation-changing advance joins, by research id.</summary>
+    private readonly Dictionary<int, Nation> _advanceNations = new();
+
+    /// <summary>The nation-changing advance last seen for each player (see <see cref="WatchNations"/>).</summary>
+    private readonly Dictionary<int, int> _nationAdvanceSeen = new();
+
+    /// <summary>
+    /// Keeps <see cref="PlayerNations"/> up to date after an advance in the match made a player a
+    /// new nation (Korea joining France at World War I), for the diplomacy list, the herald and
+    /// the computer players' choices.
+    /// </summary>
+    private void WatchNations()
+    {
+        if (_world is null || PlayerNations is null || _advanceNations.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<int, Nation>? changed = null;
+        foreach ((int player, Nation old) in PlayerNations)
+        {
+            int advance = _world.GetNationAdvance(player);
+            if (advance < 0 || (_nationAdvanceSeen.TryGetValue(player, out int seen) && seen == advance))
+            {
+                continue;
+            }
+
+            _nationAdvanceSeen[player] = advance;
+            if (_advanceNations.TryGetValue(advance, out Nation? joined) && joined != old)
+            {
+                changed ??= new Dictionary<int, Nation>(PlayerNations);
+                changed[player] = joined;
+                GD.Print($"Player {player} is now {joined.Name} (was {old.Name}).");
+            }
+        }
+
+        if (changed is not null)
+        {
+            PlayerNations = changed;
+        }
+    }
 
     /// <summary>The wave file of a nation's epoch-up announcement (the game's "Q Epoch Up (...)" sounds).</summary>
     private static string AdvancedAnnouncement(Nation? nation) => HeraldPrefix(nation) + "_civadvanced.wav";
@@ -391,6 +445,16 @@ public partial class TerrainView
     /// </summary>
     private void DefineProductions(SimWorld world)
     {
+        // Names are per match too: kept from an earlier match, their types joined this one's
+        // technology groups, so a loaded game (or a computer that had played before) drifted.
+        _typeNames.Clear();
+        _mineShaftTypes.Clear();
+        _antiAircraftTowerTypes.Clear();
+        _siteWeaponOf.Clear();
+        _wonderTypes.Clear();
+        _missileBaseTypes.Clear();
+        _advanceNations.Clear();
+        _nationAdvanceSeen.Clear();
         _makes.Clear();
         _buildingFootprints.Clear();
         _researchAt.Clear();
@@ -457,7 +521,7 @@ public partial class TerrainView
             }
             else if (model.Flies)
             {
-                world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0);
+                world.DefineAircraft(item.TypeId, model.FuelSeconds is > 0 and < 10000 ? model.FuelSeconds : 0, FuelPercentForVariant(item.TypeId, model.FamilyId));
                 if (IsFalconModel(model))
                 {
                     // The Korean Falcon flies like a plane but never tires or lands.
@@ -526,8 +590,11 @@ public partial class TerrainView
                     }
                     if (research.Becomes is { } nation)
                     {
-                        // Joining a new nation trades the old nation's powers for the new one's.
+                        // Joining a new nation trades the old nation's powers for the new one's,
+                        // and its rule on houses.
                         world.DefineAdvancePowers(research.Id, nation.Powers);
+                        world.DefineAdvanceHousing(research.Id, NeedsNoHouses(nation));
+                        _advanceNations[research.Id] = nation;
                     }
 
                     if (research.NewTownCenter >= 0)
@@ -561,6 +628,7 @@ public partial class TerrainView
                     continue;
                 }
 
+                item = PricedForVariant(item, model);
                 bool moves = model.Speed > 0.01f && float.IsFinite(model.Speed) && model.FamilyId != BuildingFamily;
                 if (!makerMoves && !moves && _wallSets.ContainsKey(maker))
                 {
@@ -645,7 +713,7 @@ public partial class TerrainView
                     || model.Name.Contains("Settlement", StringComparison.OrdinalIgnoreCase);
                 world.DefineBuildingType(new BuildingType(
                     item.TypeId,
-                    model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints,
+                    HitPointsForVariant(model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints, item.TypeId, model.FamilyId),
                     Fix64.FromFloatData(Math.Max(wide, deep) / 2f),
                     Fix64.FromFloatData(model.LineOfSight),
                     maker,
@@ -661,7 +729,9 @@ public partial class TerrainView
                     Width = wide,
                     Depth = deep,
                     // A pillbox has a reach and a rate of fire but no weapon: those inside are its weapon.
-                    Weapon = (armed.Attack > 0 || FiresWithGarrison(armed)) && armed.AttackRange > 0f ? StatsFor(armed) : null,
+                    Weapon = (armed.Attack > 0 || FiresWithGarrison(armed)) && armed.AttackRange > 0f
+                        ? StatsFor(armed) with { AttackDamage = AttackForVariant(armed.Attack, item.TypeId, model.FamilyId) }
+                        : null,
                 });
                 _buildingFootprints[item.TypeId] = (wide, deep);
                 _typeNames.TryAdd(item.TypeId, item.Name);
@@ -694,6 +764,7 @@ public partial class TerrainView
                 if (model.Name.Contains("Missile Base", StringComparison.OrdinalIgnoreCase) || model.Name.Contains("Rocket Base", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineMissileBase(item.TypeId);
+                    _missileBaseTypes.Add(item.TypeId);
                 }
 
                 if (SiteUnitLookup?.Invoke(item.TypeId) is int becomes and > 0 && _resolveScenery(becomes) is { } weapon
@@ -707,6 +778,7 @@ public partial class TerrainView
                     }
 
                     world.DefineSiteBecomes(item.TypeId, becomes);
+                    _siteWeaponOf[item.TypeId] = becomes;
                     GD.Print($"Siege Craft: {item.Name} becomes {weapon.Name}");
                 }
 
@@ -715,20 +787,23 @@ public partial class TerrainView
                     world.DefineFortressType(item.TypeId);
                 }
 
+                if (model.Name.Contains(AntiAircraftTower, StringComparison.OrdinalIgnoreCase))
+                {
+                    // (Shown as "AA Flak Cannon".)
+                    _antiAircraftTowerTypes.Add(item.TypeId);
+                }
+
                 if (model.Name.Contains("Mine Shaft", StringComparison.OrdinalIgnoreCase))
                 {
-                    // The table gives the Mine Shaft 10 a payment (+416) and a work time for each unit
-                    // of gold (872 ms) and of stone (1250 ms), like a citizen's. Read as: it works at
-                    // that pace and pays ten at a time, so 10 gold every 8.7 s or 10 stone every 12.5 s.
+                    // (Shown as "Mining Camp".)
+                    _mineShaftTypes.Add(item.TypeId);
+                    // The game's program (0x6dd89c, types 264 and 1511) makes a unit of gold each time
+                    // the gold work time (+320: 872 ms) runs out, or of stone (+324: 1250 ms), takes it
+                    // from the mine and hands in the table's payment (+416: 10) at once.
                     IReadOnlyList<float> pace = model.WorkMilliseconds;
                     if (model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount) && pace.Count > 4 && pace[3] >= 1f && pace[4] >= 1f)
                     {
-                        int lot = (int)model.YieldAmount;
-                        world.DefineMiningCampType(
-                            item.TypeId,
-                            lot,
-                            Math.Max(1, Mathf.RoundToInt(pace[3] * lot * SimWorld.TicksPerSecond / 1000f)),
-                            Math.Max(1, Mathf.RoundToInt(pace[4] * lot * SimWorld.TicksPerSecond / 1000f)));
+                        world.DefineMineShaftWork(item.TypeId, (int)model.YieldAmount, Mathf.RoundToInt(pace[3]), Mathf.RoundToInt(pace[4]));
                     }
                     else
                     {
@@ -748,27 +823,27 @@ public partial class TerrainView
 
                 // Room for people from the game's table (houses 10); a wonder can win the match.
                 world.DefineHousing(item.TypeId, model.Housing);
+                if (model.KeepsOwnerIn)
+                {
+                    // While a player has one of these finished, they are not defeated (dbobjects +594).
+                    world.DefineKeepsOwnerIn(item.TypeId);
+                }
+
                 if (model.Name.Contains("Wonder", StringComparison.OrdinalIgnoreCase))
                 {
                     world.DefineWonder(item.TypeId);
+                    _wonderTypes.Add(item.TypeId);
                     DefineWonderPower(world, item.TypeId, model);
                 }
 
-                if (model.YieldKind == 1 && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
+                if (IsFoodWarehouse(item.TypeId) && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount))
                 {
-                    // England's food warehouse: the table gives 10 a payment (+416) and one work time
-                    // (1430 ms a unit, in the third work slot). Read like the Mine Shaft: it works at
-                    // that pace and pays ten at a time, every 14.3 s. With no work time, every 10 s.
-                    float unitTime = 0f;
-                    foreach (float slot in model.WorkMilliseconds)
-                    {
-                        unitTime = slot >= 1f && float.IsFinite(slot) && unitTime < 1f ? slot : unitTime;
-                    }
-
-                    int every = unitTime >= 1f
-                        ? Math.Max(1, Mathf.RoundToInt(unitTime * (int)model.YieldAmount * SimWorld.TicksPerSecond / 1000f))
-                        : IncomeIntervalSeconds * SimWorld.TicksPerSecond;
-                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, every));
+                    // England's food warehouse: the game's program (0x6dd82e) makes a unit of food each
+                    // time its work time runs out, the third one in the table (+316: 1430 ms), and hands
+                    // in the table's payment (+416: 10) at once. With no such time, 10 every 10 s.
+                    IReadOnlyList<float> pace = model.WorkMilliseconds;
+                    int unitTime = pace.Count > 2 && pace[2] >= 1f && float.IsFinite(pace[2]) ? Mathf.RoundToInt(pace[2]) : 0;
+                    world.DefineIncome(new BuildingIncome(item.TypeId, ResourceKind.Food, (int)model.YieldAmount, IncomeIntervalSeconds * SimWorld.TicksPerSecond, unitTime));
                 }
 
                 world.SetTypeEpochs(item.TypeId, item.FirstEpoch, item.LastEpoch);
@@ -895,7 +970,7 @@ public partial class TerrainView
             ClearLeftoversUnder(at, (Math.Max(ground.Wide, ground.Deep) * 0.5f) + 0.5f);
         }
 
-        if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+        if (!_runtimeGroups.Contains(group) && !HasItemCount(group))
         {
             _itemCounts.Add((group, group.Items.Count));
         }
@@ -1203,7 +1278,9 @@ public partial class TerrainView
         _researchAt.Clear();
         ResetWalls();
         ResetRoads();
+        ResetDecodeAhead();
         ClearHerds();
+        ResetHotkeys();
     }
 
     /// <summary>The buttons of the bar for what is selected: a building's units or a citizen's buildings.</summary>
@@ -1263,12 +1340,14 @@ public partial class TerrainView
                 }
 
                 bool running = _world.IsResearching(_humanPlayer, research.Id);
+                TrainCost price = PriceNow(_humanPlayer, research);
                 _hudButtons.Add(new HudButton(
-                    place, research.Icon, research.Name, $"{research.Name} ({CostText(research.Cost)})",
-                    (research.Effect is null ? !_world.IsAdvancing(_humanPlayer) : !running) && CanAfford(_humanPlayer, research.Cost), running ? 1 : 0,
+                    place, research.Icon, research.Name, $"{research.Name} ({CostText(price)})",
+                    (research.Effect is null ? !_world.IsAdvancing(_humanPlayer) : !running) && CanAfford(_humanPlayer, price), running ? 1 : 0,
                     _world.GetResearchInProgress(first) == research.Id ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
                 {
                     Help = research.Help,
+                    Key = TechKey(research.Id),
                 });
                 _hudActions.Add(('r', research.Id));
             }
@@ -1280,7 +1359,10 @@ public partial class TerrainView
             slot = slot > 0 ? slot : MoveButtonSlot;
             used.Add(slot);
             bool packed = _world.IsPacked(first);
-            _hudButtons.Add(new HudButton(slot, icon, "Move", packed ? "On the move" : "Move: click, then click where it should go (right click to cancel)", !packed, 0, _movingBuilding == first ? 1f : -1f));
+            _hudButtons.Add(new HudButton(slot, icon, "Move", packed ? "On the move" : "Move: click, then click where it should go (right click to cancel)", !packed, 0, _movingBuilding == first ? 1f : -1f)
+            {
+                Key = ActionKey(MoveActionName),
+            });
             _hudActions.Add(('v', first));
         }
 
@@ -1295,7 +1377,10 @@ public partial class TerrainView
             (string? icon, int slot) = ActionButtonLookup?.Invoke(ReplantActionName) ?? (null, 0);
             slot = slot > 0 ? slot : 41;
             used.Add(slot);
-            _hudButtons.Add(new HudButton(slot, icon, "Replant Farms", "Replant Farms that have been destroyed or removed.", true, 0, -1f));
+            _hudButtons.Add(new HudButton(slot, icon, "Replant Farms", "Replant Farms that have been destroyed or removed.", true, 0, -1f)
+            {
+                Key = ActionKey(ReplantActionName),
+            });
             _hudActions.Add(('p', first));
         }
 
@@ -1354,6 +1439,7 @@ public partial class TerrainView
                 trains && queued > 0 && _world.GetTrainQueueType(first, 0) == item.TypeId ? _world.GetTrainProgressPermille(first) / 1000f : -1f)
             {
                 Help = item.Help,
+                Key = item.KeyNow(TechKey),
             });
             _hudActions.Add((trains ? 't' : 'b', item.TypeId));
         }
@@ -2116,6 +2202,114 @@ public partial class TerrainView
     private const int WonderPlaneType = 979;
 
     /// <summary>What each modern nation's wonder does, by the nation in its name ("b  Wonder (USA)").</summary>
+    /// <summary>
+    /// England's and the United Kingdom's food warehouse ("Food Mining Camp" in the table): the game's
+    /// program picks them out by type, 1558 and 1559 (0x6dd816), to make food on their own.
+    /// </summary>
+    private static bool IsFoodWarehouse(int typeId) => typeId is 1558 or 1559;
+
+    /// <summary>The unit set an Action game charges more for: the variant table's +236, set 312 "Q Mobile Town Centers (All civs)" (China's Town Center).</summary>
+    private const int ActionDearSet = 312;
+
+    /// <summary>How many times the table's price an Action game charges for that set: the variant table's +232.</summary>
+    private const int ActionDearFactor = 2;
+
+    /// <summary>
+    /// What the game charges for an object in this match's variant. Pricing an object, the
+    /// game's program multiplies the price by the variant's factor when the object is in the
+    /// variant's unit set (0x67160e..0x671670): in an Action game China's Town Center costs twice
+    /// the table's 250 wood. Empire Builder names no set.
+    /// </summary>
+    private Production PricedForVariant(Production item, SceneryModel model)
+    {
+        if (Rules.Variant != GameVariant.Action || _unitSetTable is null || !_unitSetTable.Has(ActionDearSet)
+            || !_unitSetTable.Contains(ActionDearSet, model.FamilyId, item.TypeId))
+        {
+            return item;
+        }
+
+        TrainCost cost = item.Cost;
+        return item with
+        {
+            Cost = cost with
+            {
+                Wood = cost.Wood * ActionDearFactor,
+                Stone = cost.Stone * ActionDearFactor,
+                Food = cost.Food * ActionDearFactor,
+                Gold = cost.Gold * ActionDearFactor,
+            },
+        };
+    }
+
+    /// <summary>
+    /// The game type's hit point rule: the variant table keeps ten pairs of a factor and a unit set
+    /// from +108, and a type takes the factor of the first set that holds it (0x51d114). At the
+    /// start the game gives every player's types their base hit points plus base x factor
+    /// (0x593b6d -> 0x73b01e), and an upgrade to hit points counts from that same sum (0x66aaf6).
+    /// Action: towers (set 141 "Tournament - Towers Only") +100%, walls (144 "Tournament - Walls
+    /// Only") -40%. Empire Builder: walls and towers (42 "Q Walls &amp; Towers 1") and every other
+    /// building but the wonders (335 "Q Buildings Only w/o Wonders") +150%, which the lobby sums up
+    /// as "Walls &amp; Towers are stronger".
+    /// </summary>
+    private static readonly (int Set, int Percent)[] ActionHitPointSets = [(141, 100), (144, -40), (335, 0)];
+
+    private static readonly (int Set, int Percent)[] EmpireBuilderHitPointSets = [(42, 150), (144, 0), (335, 150)];
+
+    /// <summary>The towers whose attack the game type multiplies: the variant table's +280, set 402 "Q Towers w/o Mines &amp; AA Towers".</summary>
+    private const int VariantTowerSet = 402;
+
+    /// <summary>The units whose fuel tank an Action game stretches: the variant table's +288, set 7 "Q All Flying Units".</summary>
+    private const int ActionFlyingSet = 7;
+
+    /// <summary>An Action game's tank for those units, in percent of the table's (the variant table's +284: 1.5).</summary>
+    private const int ActionFuelPercent = 150;
+
+    /// <summary>A type's hit points in this match's game type (see <see cref="ActionHitPointSets"/>).</summary>
+    private int HitPointsForVariant(int hitPoints, int typeId, int familyId)
+    {
+        if (hitPoints <= 0 || _unitSetTable is null)
+        {
+            return hitPoints;
+        }
+
+        foreach ((int set, int percent) in Rules.Variant == GameVariant.Action ? ActionHitPointSets : EmpireBuilderHitPointSets)
+        {
+            if (_unitSetTable.Has(set) && _unitSetTable.Contains(set, familyId, typeId))
+            {
+                // base + base x factor, rounded, at least 1 (0x73b01e).
+                return Math.Max(1, (int)(((long)hitPoints * (100 + percent) + 50) / 100));
+            }
+        }
+
+        return hitPoints;
+    }
+
+    /// <summary>
+    /// A tower's attack in this match's game type: setting up a type's attributes, the game
+    /// multiplies the table's attack by the variant's +276 when the type is in its set +280
+    /// (0x71239b via 0x51d066): an Action game's towers hit half as hard again, an Empire
+    /// Builder's three times as hard ("Towers ... have a stronger attack"). The game keeps the
+    /// product as a fraction; our whole-number attack takes it rounded.
+    /// </summary>
+    private int AttackForVariant(int attack, int typeId, int familyId)
+    {
+        if (attack <= 0 || _unitSetTable is null || !_unitSetTable.Has(VariantTowerSet)
+            || !_unitSetTable.Contains(VariantTowerSet, familyId, typeId))
+        {
+            return attack;
+        }
+
+        int percent = Rules.Variant == GameVariant.Action ? 150 : 300;
+        return (int)(((long)attack * percent + 50) / 100);
+    }
+
+    /// <summary>How full, in percent of the table's, this match's game type fills a flying type's tank (0x7123e0 via 0x51d0bd).</summary>
+    private int FuelPercentForVariant(int typeId, int familyId) =>
+        Rules.Variant == GameVariant.Action && _unitSetTable is { } sets && sets.Has(ActionFlyingSet)
+            && sets.Contains(ActionFlyingSet, familyId, typeId)
+            ? ActionFuelPercent
+            : 100;
+
     private void DefineWonderPower(SimWorld world, int typeId, SceneryModel model)
     {
         WonderKind kind = model.Name switch
@@ -2133,9 +2327,22 @@ public partial class TerrainView
         }
 
         world.DefineWonderPower(typeId, kind);
+        if (kind == WonderKind.BrandenburgGate && model.YieldAmount >= 1f && float.IsFinite(model.YieldAmount)
+            && model.WorkMilliseconds.Count > 3 && model.WorkMilliseconds[3] >= 1f && float.IsFinite(model.WorkMilliseconds[3]))
+        {
+            // The game's program pays it like the food warehouse (special id 33, 0x6dd777): a unit of
+            // gold each time its gold work time (+320: 100 ms) runs out, handed in 10 (+416) at once.
+            world.DefineIncome(new BuildingIncome(
+                typeId,
+                ResourceKind.Gold,
+                (int)model.YieldAmount,
+                SimWorld.WonderGoldTicks,
+                Mathf.RoundToInt(model.WorkMilliseconds[3])));
+        }
+
         if (kind == WonderKind.LincolnMemorial && _resolveScenery?.Invoke(WonderPlaneType) is { } plane)
         {
-            world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0);
+            world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0, FuelPercentForVariant(WonderPlaneType, plane.FamilyId));
             world.DefineParatroopers(WonderPlaneType, SimWorld.WonderDropTroopsEach, ParatrooperOf(plane));
             world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
         }
@@ -2418,6 +2625,8 @@ public partial class TerrainView
     /// another nation) the look of the new type. What has no model in the install keeps its
     /// old look.
     /// </summary>
+    private readonly HashSet<PlacedGroup> _convertResized = new();
+
     private void ShowConvertedUnits()
     {
         if (_world is null)
@@ -2425,7 +2634,8 @@ public partial class TerrainView
             return;
         }
 
-        var resized = new HashSet<PlacedGroup>();
+        HashSet<PlacedGroup> resized = _convertResized;
+        resized.Clear();
         for (int id = 0; id < _playUnits.Count && id < _world.UnitCount; id++)
         {
             PlayUnit old = _playUnits[id];
@@ -2450,7 +2660,7 @@ public partial class TerrainView
                 continue;
             }
 
-            if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+            if (!_runtimeGroups.Contains(group) && !HasItemCount(group))
             {
                 _itemCounts.Add((group, group.Items.Count));
             }
@@ -2463,6 +2673,7 @@ public partial class TerrainView
             }
 
             old.Nodes.Clear();
+            old.NodeInstances.Clear();
             bool nowBuilding = old.Building;
             if (old.Building && _resolveScenery?.Invoke(typeId) is { } newModel && newModel.Speed > 0.01f && float.IsFinite(newModel.Speed) && newModel.FamilyId != BuildingFamily)
             {

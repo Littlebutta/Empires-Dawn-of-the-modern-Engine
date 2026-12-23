@@ -130,6 +130,9 @@ public sealed class UnitSetTable
     /// <summary>How many rows were read.</summary>
     public int Count => _rows.Count;
 
+    /// <summary>True when the table has a row for the set.</summary>
+    public bool Has(int set) => _rows.ContainsKey(set);
+
     /// <summary>Reads the table.</summary>
     /// <exception cref="InvalidDataException">The records are too short.</exception>
     public static UnitSetTable Read(byte[] data)
@@ -323,7 +326,15 @@ public sealed record Calamity(
     int ValueB,
     int ValueC,
     int PowerCost,
-    int ProjectileId);
+    int ProjectileId)
+{
+    /// <summary>
+    /// +208: while it lasts, every player sees how many seconds are left ("Night Operations: 59"
+    /// at the top left of the screen) when it is announced. Empires_DMW.exe keeps the byte at
+    /// +0x49 of the ability (0x4cf5e3) and lists the countdown when it is set (0x4954fc).
+    /// </summary>
+    public bool ShowsCountdown { get; init; }
+}
 
 /// <summary>Reads <c>db/dbcalamity.dat</c>.</summary>
 public static class CalamityTable
@@ -342,6 +353,7 @@ public static class CalamityTable
     private const int ValueCOffset = 192;
     private const int PowerOffset = 224;
     private const int ProjectileOffset = 240;
+    private const int CountdownOffset = 208;
 
     /// <summary>The rows by index; rows with no name are left out.</summary>
     /// <exception cref="InvalidDataException">The records are too short.</exception>
@@ -380,7 +392,10 @@ public static class CalamityTable
                 Math.Clamp(record.GetInt32(ValueBOffset), 0, 1000000),
                 Math.Clamp(record.GetInt32(ValueCOffset), 0, 1000000),
                 Math.Clamp(record.GetInt32(PowerOffset), 0, 100000),
-                record.GetInt32(ProjectileOffset));
+                record.GetInt32(ProjectileOffset))
+            {
+                ShowsCountdown = record.Data[CountdownOffset] != 0,
+            };
         }
 
         return rows;

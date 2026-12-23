@@ -256,7 +256,16 @@ public partial class TerrainView
         }
 
         float loudness = Loudness(unit.Current) * MoveSoundGain * gain;
-        int voice = Array.FindIndex(_moveVoiceEnds, end => end <= now);
+        int voice = -1;
+        for (int i = 0; i < _moveVoiceEnds.Length; i++)
+        {
+            if (_moveVoiceEnds[i] <= now)
+            {
+                voice = i;
+                break;
+            }
+        }
+
         if (loudness < 0.05f || voice < 0)
         {
             // Out of earshot or all voices busy: try again in a moment.
@@ -357,7 +366,7 @@ public partial class TerrainView
         bool known = sounds.Count > 0 && System.Linq.Enumerable.Any(sounds, name => Sounds?.Has(name) == true);
         if (known && !shooter.Building && !ship)
         {
-            // Soldiers with a weapon sound of their own are heard as they swing (PlayAttackSound).
+            // Soldiers with a weapon sound of their own are heard as the blow lands (PlayAttackSound).
             return;
         }
 
@@ -389,8 +398,10 @@ public partial class TerrainView
         }
 
         int started = _world.GetLastAttackTick(id);
-        if (started < 0 || started == unit.AttackSoundTick)
+        if (started < 0 || started == unit.AttackSoundTick || _world.Tick < started + GunfireOf(unit.Group.Model).Windup)
         {
+            // The weapon is heard as the blow lands or the shot leaves (the frame its sound is set
+            // on in the unit file), not as the swing begins.
             return;
         }
 

@@ -45,6 +45,10 @@ public partial class TerrainView
     private sealed class UnitFx
     {
         public int LastHitPoints = -1;
+
+        /// <summary>The effect list (of the unit's kind) that <see cref="Loops"/> and <see cref="Heard"/> number into.</summary>
+        public IReadOnlyList<UnitEffect>? Effects;
+
         public float HitWait;
         public float HealWait;
         public int FireTick = -1;
@@ -74,14 +78,25 @@ public partial class TerrainView
         }
 
         IReadOnlyList<UnitEffect> effects = unit.Group.Model.Effects;
+        if (_unitFx.TryGetValue(id, out UnitFx? fx) && !ReferenceEquals(fx.Effects, effects))
+        {
+            // The unit became another kind (a line upgrade, a settlement grown into a town
+            // centre): the old kind's loops end, and their places in its list mean nothing in
+            // the new one's (a looping effect's place past the end of the new list threw every
+            // frame once computer players bought upgrades).
+            StopUnitLoops(fx);
+            fx.Heard.Clear();
+            fx.Effects = effects;
+        }
+
         if (effects.Count == 0)
         {
             return;
         }
 
-        if (!_unitFx.TryGetValue(id, out UnitFx? fx))
+        if (fx is null)
         {
-            fx = new UnitFx { LastHitPoints = _world.GetHitPoints(id) };
+            fx = new UnitFx { LastHitPoints = _world.GetHitPoints(id), Effects = effects };
             _unitFx[id] = fx;
         }
 
@@ -156,7 +171,7 @@ public partial class TerrainView
             return;
         }
 
-        int windup = StatsFor(unit.Group.Model).AttackWindupTicks;
+        int windup = GunfireOf(unit.Group.Model).Windup;
         if (_world.Tick < started + windup)
         {
             return;

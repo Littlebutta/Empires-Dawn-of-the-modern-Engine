@@ -29,6 +29,9 @@ public partial class AssetBrowser
 
     private SkirmishLobby? _lobby;
     private SettingsMenu? _menuSettings;
+
+    /// <summary>The Customize Hotkeys screen while it is open over the main menu's settings.</summary>
+    private HotkeyMenu? _menuHotkeys;
     private MapTypePicker? _mapPicker;
     private Control _leftPanel = null!;
     private Control _menu = null!;
@@ -85,9 +88,16 @@ public partial class AssetBrowser
             {
                 _originalMenu?.ShowForm(saves.FormName, saves);
             }
-            else if (_menuSettings is not null)
+            else if (_postGame is { } summary && _originalMenu?.Form?.Name == PostGameStatistics.FormName)
             {
-                // Sliders and boxes keep their own state; nothing to show again.
+                // A player's box ticked or cleared, or the rows scrolled.
+                _originalMenu?.ShowForm(PostGameStatistics.FormName, summary);
+            }
+            else if (_menuSettings is not null || _menuHotkeys is not null)
+            {
+                // Sliders, boxes and the key lists keep their own state; only the numbers beside
+                // the sliders follow them.
+                _originalMenu?.RefreshHostedTexts();
             }
             else
             {
@@ -188,6 +198,7 @@ public partial class AssetBrowser
 
         _lobby ??= new SkirmishLobby { Strings = id => _originalMenu?.TextOfString(id) };
         _originalMenu.RestingNote = _netLobby?.HelpText ?? string.Empty;
+        _netLobby?.NoteTyping();
         if (!_originalMenu.ShowForm(SkirmishLobby.FormName, _netLobby is not null ? _netLobby : _lobby))
         {
             ShowSetup(true);
@@ -206,6 +217,11 @@ public partial class AssetBrowser
                 _mapPicker = null;
             }
         }
+        else
+        {
+            // A question the host has not answered yet stays over the lobby built again.
+            AskBootAgain();
+        }
     }
 
     private void OnOriginalMenuPressed(OpenEDMW.Assets.Ui.UiControl control)
@@ -221,8 +237,41 @@ public partial class AssetBrowser
             return;
         }
 
+        if (OnMultiplayerScreenPressed(control))
+        {
+            return;
+        }
+
+        if (OnNetSavePickerPressed(control))
+        {
+            return;
+        }
+
         if (OnMenuLoadScreenPressed(control))
         {
+            return;
+        }
+
+        if (OnPostGamePressed(control))
+        {
+            return;
+        }
+
+        if (_menuHotkeys is { } keys)
+        {
+            if (OnHotkeysPressed(keys, control, _originalMenu))
+            {
+                _menuHotkeys = null;
+                if (_menuSettings is not null)
+                {
+                    _originalMenu.ShowForm(SettingsMenu.FormName, _menuSettings);
+                }
+                else
+                {
+                    _originalMenu.ShowForm("Main Menu Screen");
+                }
+            }
+
             return;
         }
 
@@ -230,12 +279,16 @@ public partial class AssetBrowser
         {
             switch (control.Name)
             {
+                case SettingsMenu.HotkeysButton:
+                    _menuHotkeys = OpenHotkeys(_originalMenu, overGame: false);
+                    return;
                 case SettingsMenu.OkButton:
                     settings.Accept();
                     _menuSettings = null;
                     _originalMenu.ShowForm("Main Menu Screen");
                     return;
                 case SettingsMenu.CancelButton:
+                    settings.Cancel();
                     _menuSettings = null;
                     _originalMenu.ShowForm("Main Menu Screen");
                     return;
@@ -252,7 +305,7 @@ public partial class AssetBrowser
         switch (control.Name)
         {
             case "Game Settings Button":
-                _menuSettings = new SettingsMenu();
+                _menuSettings = new SettingsMenu(_originalMenu.TextOfString, number => _sounds.PlayTableSound(number));
                 if (!_originalMenu.ShowForm(SettingsMenu.FormName, _menuSettings))
                 {
                     _menuSettings = null;
@@ -276,7 +329,7 @@ public partial class AssetBrowser
                 ShowLobby();
                 break;
             case var multi when _netLobby is null && _originalMenu.Form?.Name == "Main Menu Screen" && multi.Contains("Multi", StringComparison.OrdinalIgnoreCase):
-                HostMultiplayer();
+                ShowMultiplayerScreen();
                 break;
             case NetworkLobby.InviteButton:
                 OpenInviteWindow(control.FontId);
@@ -306,8 +359,12 @@ public partial class AssetBrowser
             case SkirmishLobby.MapTypePicture:
                 if (_netLobby is not null)
                 {
-                    // Only the host picks the map.
-                    if (_net?.IsHost == true)
+                    // Only the host picks the map, or the saved game to continue.
+                    if (_net?.IsHost == true && _net.Setup.IsSavedGame)
+                    {
+                        ShowNetSavePicker();
+                    }
+                    else if (_net?.IsHost == true)
                     {
                         _mapPicker = new MapTypePicker(_netLobby.MapType, id => _originalMenu?.TextOfString(id));
                         ShowLobby();
@@ -347,8 +404,8 @@ public partial class AssetBrowser
             case "M-SS Cancel Button":
                 if (_netLobby is not null)
                 {
-                    LeaveMultiplayer();
-                    _originalMenu.ShowForm("Main Menu Screen");
+                    // Back to the Multiplayer screen, where the network game was made.
+                    ShowMultiplayerScreen();
                 }
                 else
                 {
@@ -529,9 +586,14 @@ public partial class AssetBrowser
         }
 
         _lastSkirmish = (tiles, players, seed, type, colors, nations, globe);
+        _hud?.ForgetQuestion();
         localPlayer = Math.Clamp(localPlayer, 1, Math.Max(1, players));
+        CloseChatBox();
         _chat?.Clear();
+        _chatChoicePending = true;
+        _chatHistorySeen = 0;
         _terrainView.UseNetwork(lockstep, remotePlayers);
+        _terrainView.NetworkBuildLabel = lockstep is null ? string.Empty : NetworkBuild;
         if (_fileSystem is not null)
         {
             // The nations are found through the object tables, so those come first.
@@ -791,13 +853,18 @@ public partial class AssetBrowser
 
         _terrainView.PlayerPowers = powers;
         _terrainView.PlayerNations = starting;
+        bool watchingRecording = lockstep is null && _replayOrders is not null && _resumeAt <= 0;
+        // A match the person only watches has no "you": the first seat is a computer like the rest.
+        bool watchingOnly = lockstep is null && _terrainView.Spectate;
+        // A saved game, on this computer or over the network, runs its orders up to where it was saved.
+        bool resuming = _resumeAt > 0 && _replayOrders is not null;
         var playerList = new List<ScenarioPlayer>();
         for (int player = 0; player <= players; player++)
         {
             // Player 0 is the world; the human is player 1 and the rest are computers.
             string name = player == 0 ? "World"
-                : names is not null && player <= names.Count ? (player == localPlayer ? $"{names[player - 1]} (you)" : names[player - 1])
-                : player == localPlayer ? "You" : $"Computer {player}";
+                : names is not null && player <= names.Count ? (player == localPlayer && !watchingRecording ? $"{names[player - 1]} (you)" : names[player - 1])
+                : player == localPlayer && !watchingOnly ? "You" : $"Computer {player}";
             Color color = player == 0
                 ? new Color(0.75f, 0.75f, 0.75f)
                 : colors is not null && player <= colors.Count
@@ -816,33 +883,36 @@ public partial class AssetBrowser
         _terrainView.TrainCostLookup = FindTrainCost;
         _terrainView.ObjectIdLookup = name => FindObject(name);
         _terrainView.ExactObjectLookup = FindExactObject;
+        _terrainView.DecodeAheadLookup = DecodeAhead;
         _terrainView.PropLookup = ResolveProp;
         _terrainView.EffectLookup = ResolveEffect;
         _terrainView.EffectFileLookup = ReadEffectFile;
         _terrainView.ShowObjects(new ScenarioObjectSet(playerList, placed), ResolveScenery, LoadTextureByName);
         (int startX, int startY) = map.Starts[Math.Min(localPlayer, map.Starts.Count) - 1];
-        _terrainView.PlayRecording(lockstep is null ? _replayOrders : null, lockstep is null ? _resumeAt : 0);
-        if (_terrainView.RecordTo is not null && lockstep is null && _replayOrders is null)
+        _terrainView.PlayRecording(lockstep is null || resuming ? _replayOrders : null, lockstep is null || resuming ? _resumeAt : 0, _replayEnd);
+        if (_terrainView.RecordTo is not null && _replayOrders is null)
         {
             _terrainView.RecordTo = TerrainView.NewRecordingPath();
-            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations, globe));
+            _terrainView.BeginRecording(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names));
         }
         else
         {
             _terrainView.EndRecording();
         }
 
-        // Every match on this computer keeps its orders so it can be saved; a loaded saved game
-        // keeps the orders it was saved with, and plays on from where it was saved.
-        if (lockstep is null && _resumeAt > 0 && _replayOrders is not null)
+        // Every match keeps its orders so it can be saved (a network match by its host, every
+        // computer keeping the same copy); a loaded saved game keeps the orders it was saved
+        // with, and plays on from where it was saved. The saved game says who were people.
+        var humans = new HashSet<int>(remotePlayers ?? new HashSet<int>()) { localPlayer };
+        if (resuming)
         {
-            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe), _replayOrders);
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names, humans), _replayOrders);
             _replayOrders = null;
             _resumeAt = 0;
         }
-        else if (lockstep is null && _replayOrders is null)
+        else if (_replayOrders is null)
         {
-            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe), null);
+            _terrainView.BeginOrderLog(RecordingSettings(tiles, players, seed, type, colors, nations, globe, localPlayer, names, humans), null);
         }
         else
         {
@@ -850,6 +920,7 @@ public partial class AssetBrowser
             _terrainView.EndOrderLog();
         }
 
+        _terrainView.DefaultStance = _stanceForCheck ?? GameSettings.DefaultStance;
         string summary = _terrainView.StartSkirmish(localPlayer, new Vector2(startX, startY));
         if (missing.Count > 0)
         {

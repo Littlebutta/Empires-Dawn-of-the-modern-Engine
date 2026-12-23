@@ -17,11 +17,11 @@ public partial class TerrainView
 {
     private const string ViewHelp = "   Drag to orbit, right-drag to pan, wheel to zoom.";
     private const string PlayHelp =
-        "   Drag to select, right-click to move or attack, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
+        "   Drag to select, right-click to move or attack, arrows to pan, middle-drag to rotate, wheel to zoom.";
 
     /// <summary>Object table speeds are small numbers; this turns them into tiles per second. Not checked against the game.</summary>
     private const string SkirmishHelp =
-        "   Drag to select your units, right-click to move, attack or gather, WASD or arrows to pan, middle-drag to rotate, wheel to zoom.";
+        "   Drag to select your units, right-click to move, attack or gather, arrows to pan, middle-drag to rotate, wheel to zoom.";
 
     // What every player starts a skirmish with: the "Normal" row of db/dbstartingresources.dat
     // (200 in each slot; its "Death Match" rows give 15000, with 2000 gold).
@@ -84,8 +84,11 @@ public partial class TerrainView
         /// <summary>What each drawn part of the model does on its own (a tank's turret turns, its wheels roll); null until the first frame is built.</summary>
         public MovingPart[]? PartKinds { get; set; }
 
-        /// <summary>For each drawn part, how fast it spins (propellers, radians per second); 0 for the rest.</summary>
-        public float[]? PartSpins { get; set; }
+        /// <summary>For each drawn part, how far a tread's texture slides per model unit driven ("tread_0.90"); 0 for the rest; null when the model has no treads.</summary>
+        public float[]? TreadSpeeds { get; set; }
+
+        /// <summary>For each drawn part, a wheel's radius in model units (see <see cref="WheelRadius"/>); 0 for the rest; null when the model has no wheels.</summary>
+        public float[]? WheelRadii { get; set; }
 
         /// <summary>True when the model has a turret that aims on its own.</summary>
         public bool HasTurret { get; set; }
@@ -109,14 +112,23 @@ public partial class TerrainView
         /// <summary>Where the turret is turning to, from straight ahead.</summary>
         public float TurretWanted { get; set; }
 
-        /// <summary>Roll of the wheels, in radians.</summary>
-        public float WheelSpin { get; set; }
+        /// <summary>Ground the wheels have rolled, in model units (each turns by this over its own radius).</summary>
+        public double WheelRoll { get; set; }
 
         /// <summary>Where a building that moves was last drawn (between two ticks), for what rides on it.</summary>
         public Vector2? DrawnSpot { get; set; }
 
-        /// <summary>Seconds the propellers have run, wrapped so the turn stays precise.</summary>
-        public float PropellerTurn { get; set; }
+        /// <summary>Ground the unit has driven, in model units (its treads roll with it).</summary>
+        public double TreadRoll { get; set; }
+
+        /// <summary>The step of its slide each tread part shows (-1: not set yet); null for a model with no treads.</summary>
+        public int[]? TreadPhases { get; set; }
+
+        /// <summary>The blend step the parts are shown at (of <see cref="ShownSteps"/>).</summary>
+        public int ShownStep { get; set; }
+
+        /// <summary>The number of blend steps when the parts were last shown.</summary>
+        public int ShownSteps { get; set; }
 
         /// <summary>The swing whose muzzle flash was last shown (its start tick); -1 before any.</summary>
         public int FlashTick { get; set; } = -1;
@@ -162,6 +174,9 @@ public partial class TerrainView
         /// <summary>One node per model part, used while the play test runs so each unit can animate on its own.</summary>
         public List<MeshInstance3D> Nodes { get; } = new();
 
+        /// <summary>The rendering server's instance of each of <see cref="Nodes"/>, which the poses are set on.</summary>
+        public List<Rid> NodeInstances { get; } = new();
+
         public int ShownFrame { get; set; } = -1;
 
         /// <summary>The keyframe pair on show; see <see cref="FrameMeshes"/>.</summary>
@@ -191,6 +206,12 @@ public partial class TerrainView
 
         /// <summary>True while the fog of war hides the unit from the human player.</summary>
         public bool FogHidden { get; set; }
+
+        /// <summary>
+        /// True while the unit is out of the camera's view: its model is hidden and neither posed
+        /// nor moved until it comes into view again.
+        /// </summary>
+        public bool OutOfView { get; set; }
 
         /// <summary>Ticks the unit has stood on the same spot (for checks of idle workers).</summary>
         public int StillTicks { get; set; }
@@ -270,11 +291,34 @@ public partial class TerrainView
     /// <summary>Extra speed for automated checks only (<c>--play-rate=</c>); 1 in play.</summary>
     public double CheckRate { get; set; } = 1.0;
 
+    /// <summary>For checks: from this match tick on, <see cref="CheckRate"/> becomes <see cref="LaterCheckRate"/> (0: never).</summary>
+    public int LaterRateTick { get; set; }
+
+    /// <inheritdoc cref="LaterRateTick"/>
+    public double LaterCheckRate { get; set; } = 1.0;
+
     /// <summary>Place of the current speed in <see cref="GameSpeeds"/>.</summary>
     public int GameSpeed
     {
         get => _gameSpeed;
         set => _gameSpeed = Math.Clamp(value, 0, GameSpeeds.Count - 1);
+    }
+
+    /// <summary>
+    /// The person's speed keys or button. A network match keeps the speed the host chose in the
+    /// lobby on every computer, as the original's lobby sets it ("Game Speed"): one computer
+    /// running faster or slower would only wait for, or keep catching up with, the others.
+    /// </summary>
+    private void ChangeSpeed(int by)
+    {
+        if (Lockstep is not null && !Replaying)
+        {
+            _netNote = "The host chose this match's speed in the lobby; it is the same for everyone.";
+            _netNoteSeconds = 4;
+            return;
+        }
+
+        GameSpeed += by;
     }
 
     /// <summary>True when each frame's parts are timed and printed every two seconds (the --profile check).</summary>
@@ -297,9 +341,29 @@ public partial class TerrainView
     {
         if (Profiling)
         {
-            _profileTotals[name] = _profileTotals.GetValueOrDefault(name) + _profileWatch.Elapsed.TotalMilliseconds;
+            double ms = _profileWatch.Elapsed.TotalMilliseconds;
+            _profileTotals[name] = _profileTotals.GetValueOrDefault(name) + ms;
+            _profileFrameMs += ms;
+            if (ms > _profileTopMs)
+            {
+                _profileTopMs = ms;
+                _profileTopPart = name;
+            }
         }
     }
+
+    // The slowest frame of each two-second line (a hitch shows there, not in the averages).
+    private double _profileFrameMs;
+    private double _profileTopMs;
+    private string _profileTopPart = "";
+    private double _profileWorstMs;
+    private string _profileWorstPart = "";
+
+    private long _profileAllocated;
+    private TimeSpan _profilePaused;
+    private TimeSpan _profileCompiling;
+    private long _profileCompiled;
+    private int[] _profileCollections = new int[3];
 
     /// <summary>Every two seconds of play, prints the frame rate and the parts that took longest per frame.</summary>
     private void ProfileFrame(double delta)
@@ -309,8 +373,26 @@ public partial class TerrainView
             return;
         }
 
+        if (_profileAllocated == 0)
+        {
+            // The first line counts from the first frame of play.
+            _profileAllocated = GC.GetTotalAllocatedBytes();
+            _profileCollections = new[] { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
+            _profilePaused = GC.GetTotalPauseDuration();
+            _profileCompiling = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
+            _profileCompiled = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
+        }
+
         _profileFrames++;
         _profileSeconds += delta;
+        if (_profileFrameMs > _profileWorstMs)
+        {
+            _profileWorstMs = _profileFrameMs;
+            _profileWorstPart = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{_profileTopPart} {_profileTopMs:0.0}");
+        }
+
+        _profileFrameMs = 0.0;
+        _profileTopMs = 0.0;
         if (_profileSeconds < 2.0)
         {
             return;
@@ -325,6 +407,41 @@ public partial class TerrainView
             text.Append(System.Globalization.CultureInfo.InvariantCulture, $" {parts[i].Key} {parts[i].Value / _profileFrames:0.00}");
         }
 
+        // Garbage made and collections run since the last line: a busy collector shows as stutter.
+        long allocated = GC.GetTotalAllocatedBytes();
+        int[] collections = { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
+        TimeSpan paused = GC.GetTotalPauseDuration();
+        // Code .NET compiled on this (the game's) thread the first time it ran: the game waits for it.
+        TimeSpan compiling = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
+        long compiled = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
+        if (_profileAllocated > 0)
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture,
+                $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]} pausing {(paused - _profilePaused).TotalMilliseconds:0.0} ms, compiling {(compiling - _profileCompiling).TotalMilliseconds:0.0} ms ({compiled - _profileCompiled} methods)");
+            if (collections[1] > _profileCollections[1])
+            {
+                // What the last older-generation collection had to keep (and so copy or mark).
+                GCMemoryInfo last = GC.GetGCMemoryInfo(GCKind.Any);
+                text.Append(System.Globalization.CultureInfo.InvariantCulture,
+                    $" (last: generation {last.Generation}{(last.Concurrent ? " in the background" : string.Empty)}, {last.PromotedBytes / 1048576.0:0.0} MB kept, heap {last.HeapSizeBytes / 1048576.0:0} MB)");
+            }
+        }
+
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $" | worst frame {_profileWorstMs:0.0} ms ({_profileWorstPart})");
+        text.Append(NetworkProfileText(_profileFrames));
+        // What the last frame sent to the graphics card (shadow passes included).
+        text.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $" | drawn {Performance.GetMonitor(Performance.Monitor.RenderTotalObjectsInFrame):0} objects, {Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame):0} draw calls, {Performance.GetMonitor(Performance.Monitor.RenderTotalPrimitivesInFrame) / 1000.0:0}k triangles");
+        // Memory, to tell a match that grows from one that leaks: the game's own (managed) heap,
+        // Godot's, and Godot's objects, nodes and resources.
+        text.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $" | memory: game {GC.GetTotalMemory(false) / 1048576.0:0} MB, Godot {Performance.GetMonitor(Performance.Monitor.MemoryStatic) / 1048576.0:0} MB, video {Performance.GetMonitor(Performance.Monitor.RenderVideoMemUsed) / 1048576.0:0} MB, {Performance.GetMonitor(Performance.Monitor.ObjectCount):0} objects, {Performance.GetMonitor(Performance.Monitor.ObjectNodeCount):0} nodes, {Performance.GetMonitor(Performance.Monitor.ObjectResourceCount):0} resources");
+        _profileWorstMs = 0.0;
+        _profileAllocated = allocated;
+        _profileCollections = collections;
+        _profilePaused = paused;
+        _profileCompiling = compiling;
+        _profileCompiled = compiled;
         GD.Print(text.ToString());
         _profileTotals.Clear();
         _profileFrames = 0;
@@ -339,6 +456,12 @@ public partial class TerrainView
             return;
         }
 
+        if (_settlePending)
+        {
+            _settlePending = false;
+            GD.Print(SettleMemory());
+        }
+
         ProfileStart();
         PanWithKeys((float)delta);
         ProfileEnd("PanWithKeys");
@@ -349,6 +472,13 @@ public partial class TerrainView
         // The simulation runs at its own fixed rate; drawing only interpolates between two ticks.
         // A paused match keeps drawing but takes no ticks.
         // In a network match the clock waits whenever this computer lacks the orders of the next turn.
+        if (LaterRateTick > 0 && _world is not null && _world.Tick >= LaterRateTick)
+        {
+            // (A check that hurries to late in a match, then watches it at another speed.)
+            CheckRate = LaterCheckRate;
+            LaterRateTick = 0;
+        }
+
         int catchUp = CatchUpTicks();
         if (catchUp > 0)
         {
@@ -357,12 +487,19 @@ public partial class TerrainView
         }
         else
         {
-            _tickAccumulator += Paused ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate;
+            _tickAccumulator += Paused || PlaybackHeld ? 0.0 : Math.Min(delta, 0.25) * NetworkRate() * CheckRate * PlaybackRate;
         }
 
         bool stalled = false;
         while (_tickAccumulator >= TickSeconds)
         {
+            if (PlaybackHeld)
+            {
+                // A playback paused, or at its end, between two ticks of one frame.
+                _tickAccumulator = Math.Min(_tickAccumulator, TickSeconds * 0.99);
+                break;
+            }
+
             ProfileStart();
             bool stepped = StepWorld();
             ProfileEnd("StepWorld");
@@ -382,6 +519,7 @@ public partial class TerrainView
             ProfileEnd("RunComputerPlayers");
             ProfileStart();
             StepTechTest();
+            StepTrainTest();
             StepEnigma();
             StepEnigmaTest();
             StepTrapTest();
@@ -426,11 +564,17 @@ public partial class TerrainView
             ProfileEnd("UpdateConstruction");
             ProfileStart();
             WatchEpoch();
+            WatchNations();
             ProfileEnd("WatchEpoch");
+            ProfileStart();
+            DecodeAheadForMakers();
+            ProfileEnd("DecodeAhead");
             WatchAttacks();
+            PrintEconomyReport();
         }
 
         FinishCatchingUp();
+        WritePendingSave();
         ProfileStart();
         UpdateWalls();
         ProfileEnd("UpdateWalls");
@@ -439,6 +583,7 @@ public partial class TerrainView
         ProfileEnd("UpdateRoads");
         ProfileStart();
         UpdateNetworkLabel(delta, stalled);
+        ProfileNetwork(stalled);
         ProfileEnd("UpdateNetworkLabel");
         ProfileStart();
         UpdateMatchEnd();
@@ -450,6 +595,8 @@ public partial class TerrainView
         // A paused match stands still: units hold their pose, effects and falling trees wait.
         double gameDelta = Paused ? 0.0 : delta;
         StepSceneryAnimations(gameDelta);
+        // What the camera sees, for leaving out units and effects out of view this frame.
+        UpdateViewPlanes();
         DrawUnits((float)(_tickAccumulator / TickSeconds), gameDelta);
         ProfileEnd("DrawUnits");
         ProfileStart();
@@ -598,6 +745,9 @@ public partial class TerrainView
     /// <summary>True during a match the person only watches.</summary>
     public bool Spectating => _world is not null && _humanPlayer == SimWorld.NeutralPlayer;
 
+    /// <summary>The behaviour the person's new soldiers start in (Game Settings' Default Unit Behavior); null sends none.</summary>
+    public UnitStance? DefaultStance { get; set; }
+
     public string StartSkirmish(int humanPlayer, Vector2 startTile)
     {
         StopPlay();
@@ -658,8 +808,73 @@ public partial class TerrainView
             }
         }
 
+        // The person's Default Unit Behavior (Game Settings): from now on their buildings' new
+        // soldiers start in it. As in the original, each person's computer sends its own as the
+        // match starts (a recorded or saved game plays back the order it was given with).
+        if (humanPlayer > SimWorld.NeutralPlayer && DefaultStance is UnitStance stance)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, humanPlayer, CommandType.SetDefaultStance, Array.Empty<int>(), FixVector2.Zero, (int)stance));
+        }
+
         FocusOn(startTile.X, startTile.Y, 32f);
+        StartPlaybackView();
+        _settlePending = true;
         return $"Skirmish started: {players.Count} players, {_playUnits.Count} units, {_world.ResourceNodeCount} resource nodes, {sent} computer citizens gathering.";
+    }
+
+    /// <summary>Set when a match was built: the first frame of play clears what was left behind.</summary>
+    private bool _settlePending;
+
+    /// <summary>The most full collections one clean-up runs.</summary>
+    private const int MaxSettlePasses = 8;
+
+    /// <summary>
+    /// Clears what building the match left behind, before its first tick: one full collection
+    /// that also moves everything the match keeps into the oldest generation. Without it, the
+    /// first collection in play had all of that to move and paused the game for 40-60 ms two to
+    /// four seconds into the match (8 players on a 160 map, optimized build); with it, no
+    /// collection came in the first 90 seconds.
+    /// <para>
+    /// It also lets go of the last match's pictures. That match's nodes are freed at the end of
+    /// the frame that built this one, which is why this waits for the next frame. What they drew
+    /// with goes only when the collector clears the C# side of each, and one collection clears one
+    /// link of a chain: Godot keeps a mesh's C# side while something else (the mesh set that drew
+    /// it) still holds the mesh, so the mesh can go only in the collection after the one that took
+    /// the set, its material in the next, the shader in the one after. With one collection at
+    /// loading, the models, materials and shaders of earlier matches stayed: five matches in a row
+    /// on a small map (128 tiles, 4 players) began with 102, 120, 120, 130 and 130 MB of video
+    /// memory and ever more Godot objects. So collections run until one frees no more Godot
+    /// objects: 102 MB and then 114 MB (the picture caches) at every start.
+    /// </para>
+    /// </summary>
+    /// <returns>A line for the log: how long it took and what it freed.</returns>
+    private static string SettleMemory()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        double first = Performance.GetMonitor(Performance.Monitor.ObjectCount);
+        double objects = first;
+        int passes = 0;
+        while (passes < MaxSettlePasses)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: passes == 0);
+            GC.WaitForPendingFinalizers();
+            passes++;
+            double now = Performance.GetMonitor(Performance.Monitor.ObjectCount);
+            if (now >= objects)
+            {
+                break;
+            }
+
+            objects = now;
+        }
+
+        // The meshes and materials were let go on the collector's own thread, so the renderer only
+        // queued their removal. It is done here, not in the match's first call to the renderer (the
+        // first new building took 7.8 ms instead of about 1 ms in a second match on a small map).
+        RenderingServer.ForceSync();
+        HdModels.ForgetFreed();
+        return $"Memory settled in {clock.ElapsedMilliseconds} ms: {passes} collections freed {first - objects:N0} Godot objects.";
     }
 
     private bool SendToNearestNode(int unitId)
@@ -880,6 +1095,9 @@ public partial class TerrainView
         {
             return;
         }
+
+        // A recording being written ends here, with the tick the match was left on.
+        EndRecording();
 
         // Put every unit back where the scenario placed it, drawn by the shared instanced meshes again.
         foreach (PlayUnit unit in _playUnits)
@@ -1106,11 +1324,14 @@ public partial class TerrainView
     /// <summary>Takes used-up trees and mines off the map.</summary>
     private void HideEmptyNodes()
     {
-        if (_world is null)
+        // Nodes only change when the world steps: a scan of every tree each frame cost 2% of a busy frame.
+        if (_world is null || (ReferenceEquals(_world, _emptyNodesWorld) && _world.Tick == _emptyNodesTick))
         {
             return;
         }
 
+        _emptyNodesWorld = _world;
+        _emptyNodesTick = _world.Tick;
         var hidden = new Transform3D(Basis.Identity.Scaled(Vector3.Zero), new Vector3(0f, -1000f, 0f));
         for (int node = 0; node < _nodeObjects.Count; node++)
         {
@@ -1141,6 +1362,9 @@ public partial class TerrainView
             }
         }
     }
+
+    private SimWorld? _emptyNodesWorld;
+    private int _emptyNodesTick = -1;
 
     /// <summary>Worked-out gold mines already drawn darkened.</summary>
     private readonly HashSet<int> _spentMinesShown = new();
@@ -1602,11 +1826,14 @@ public partial class TerrainView
             if (_textureLoader is not null)
             {
                 var names = new List<string>();
-                CollectParts(group.Model.Model, frame, group.Model.TextureName, LoaderFor(group.Model, _textureLoader), null, group.TeamColor, parts, next, names);
+                List<float>? radii = group.PartKinds is null ? new List<float>() : null;
+                CollectParts(group.Model.Model, frame, group.Model.TextureName, LoaderFor(group.Model, _textureLoader), null, group.TeamColor, parts, next, names, wheelRadii: radii);
                 if (group.PartKinds is null)
                 {
                     group.PartKinds = names.ConvertAll(PartKindOf).ToArray();
-                    group.PartSpins = names.ConvertAll(name => PartKindOf(name) == MovingPart.Orbital ? OrbitalSpin(name) : 0f).ToArray();
+                    float[] treads = names.ConvertAll(TreadSpeed).ToArray();
+                    group.TreadSpeeds = Array.Exists(treads, speed => speed != 0f) ? treads : null;
+                    group.WheelRadii = radii is not null && radii.Exists(radius => radius > 0f) ? radii.ToArray() : null;
                     group.HasTurret = Array.IndexOf(group.PartKinds, MovingPart.Turret) >= 0;
                 }
             }
@@ -1643,9 +1870,21 @@ public partial class TerrainView
                 unit.Nodes.Add(node);
             }
 
-            for (int i = 0; i < unit.Nodes.Count; i++)
+            if (unit.NodeInstances.Count != unit.Nodes.Count)
             {
-                unit.Nodes[i].Mesh = i < unit.ShownParts.Count ? unit.ShownParts[i].Mesh : null;
+                unit.NodeInstances.Clear();
+                foreach (MeshInstance3D node in unit.Nodes)
+                {
+                    unit.NodeInstances.Add(node.GetInstance());
+                }
+            }
+
+            // Straight to the rendering server: through the node, each change of mesh also
+            // rewired its signals and lists, which took twice as long (a unit changes its mesh
+            // at every keyframe). The node's own mesh stays unset.
+            for (int i = 0; i < unit.NodeInstances.Count; i++)
+            {
+                RenderingServer.InstanceSetBase(unit.NodeInstances[i], i < unit.ShownParts.Count ? DrawOf(unit.ShownParts[i].Mesh).Mesh : default);
             }
         }
 
@@ -1658,17 +1897,133 @@ public partial class TerrainView
         {
             unit.ShownBlend = amount;
             unit.ShownStepKey = key;
-            for (int i = 0; i < unit.Nodes.Count && i < unit.ShownParts.Count; i++)
+            unit.ShownStep = step;
+            unit.ShownSteps = steps;
+            float[]? treads = unit.Group.TreadSpeeds;
+            if (treads is not null && (unit.TreadPhases is null || unit.TreadPhases.Length < treads.Length))
             {
-                MeshInstance3D node = unit.Nodes[i];
-                ArrayMesh mesh = unit.ShownParts[i].Mesh;
-                for (int surface = 0; surface < mesh.GetSurfaceCount(); surface++)
+                unit.TreadPhases = new int[treads.Length];
+            }
+
+            for (int i = 0; i < unit.NodeInstances.Count && i < unit.ShownParts.Count; i++)
+            {
+                Rid instance = unit.NodeInstances[i];
+                MeshDraw draw = DrawOf(unit.ShownParts[i].Mesh);
+                Rid[] row;
+                if (treads is not null && i < treads.Length && treads[i] != 0f)
                 {
-                    Material? material = mesh.SurfaceGetMaterial(surface);
-                    node.SetSurfaceOverrideMaterial(surface, material is null || step == 0 ? null : BlendVariant(material, step, steps));
+                    // A tank's tracks keep the slide they have rolled to.
+                    int phase = TreadPhase(unit.TreadRoll, treads[i]);
+                    unit.TreadPhases![i] = phase;
+                    row = draw.TreadRow(this, step, steps, phase);
+                }
+                else
+                {
+                    row = draw.Row(this, step, steps);
+                }
+
+                for (int surface = 0; surface < row.Length; surface++)
+                {
+                    RenderingServer.InstanceSetSurfaceOverrideMaterial(instance, surface, row[surface]);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// What the rendering server needs to show a keyframe mesh: its id, and the materials its
+    /// surfaces show at each blend step, filled in as needed (asking the engine for the surfaces
+    /// and their materials every frame cost as much as setting them).
+    /// </summary>
+    private sealed class MeshDraw
+    {
+        public MeshDraw(ArrayMesh mesh)
+        {
+            Mesh = mesh.GetRid();
+            Plain = new Material?[mesh.GetSurfaceCount()];
+            for (int surface = 0; surface < Plain.Length; surface++)
+            {
+                Plain[surface] = mesh.SurfaceGetMaterial(surface);
+            }
+        }
+
+        public Rid Mesh { get; }
+
+        /// <summary>Each surface's own material.</summary>
+        public Material?[] Plain { get; }
+
+        /// <summary>For each blend step, each surface's material (an empty id: the surface's own); null until first needed.</summary>
+        private Rid[]?[] _rows = Array.Empty<Rid[]?>();
+
+        /// <summary>The blend copies the rows use, held so that their ids stay good.</summary>
+        private readonly List<Material> _held = new();
+
+        public Rid[] Row(TerrainView view, int step, int steps)
+        {
+            if (_rows.Length != steps + 1)
+            {
+                // (The HD look blends in more steps.)
+                _rows = new Rid[]?[steps + 1];
+            }
+
+            Rid[]? row = _rows[step];
+            if (row is null)
+            {
+                row = new Rid[Plain.Length];
+                for (int surface = 0; surface < Plain.Length; surface++)
+                {
+                    if (Plain[surface] is { } material && step > 0)
+                    {
+                        Material variant = view.BlendVariant(material, step, steps);
+                        _held.Add(variant);
+                        row[surface] = variant.GetRid();
+                    }
+                }
+
+                _rows[step] = row;
+            }
+
+            return row;
+        }
+
+        /// <summary>For each blend step and tread slide (see <see cref="TreadVariant"/>), each surface's material; filled in as needed, for tread parts only.</summary>
+        private Dictionary<int, Rid[]>? _treadRows;
+
+        public Rid[] TreadRow(TerrainView view, int step, int steps, int phase)
+        {
+            _treadRows ??= new Dictionary<int, Rid[]>();
+            int key = (steps * 4096 * TreadPhases) + (step * TreadPhases) + phase;
+            if (!_treadRows.TryGetValue(key, out Rid[]? row))
+            {
+                row = new Rid[Plain.Length];
+                for (int surface = 0; surface < Plain.Length; surface++)
+                {
+                    if (Plain[surface] is { } material && (step > 0 || phase > 0))
+                    {
+                        Material shown = view.TreadVariant(step > 0 ? view.BlendVariant(material, step, steps) : material, phase);
+                        _held.Add(shown);
+                        row[surface] = shown.GetRid();
+                    }
+                }
+
+                _treadRows[key] = row;
+            }
+
+            return row;
+        }
+    }
+
+    private readonly Dictionary<ArrayMesh, MeshDraw> _meshDraws = new();
+
+    private MeshDraw DrawOf(ArrayMesh mesh)
+    {
+        if (!_meshDraws.TryGetValue(mesh, out MeshDraw? draw))
+        {
+            draw = new MeshDraw(mesh);
+            _meshDraws[mesh] = draw;
+        }
+
+        return draw;
     }
 
     /// <summary>Shows the pose of a looping animation at a time, blended between its keyframes.</summary>
@@ -1753,6 +2108,12 @@ public partial class TerrainView
 
             if (!_world.IsAlive(id))
             {
+                if (unit.OutOfView)
+                {
+                    // Its fall and body are drawn wherever it died.
+                    ShowOutOfView(unit, false);
+                }
+
                 StopMoveSound(unit);
                 DrawDying(unit, id, delta);
                 continue;
@@ -1773,6 +2134,27 @@ public partial class TerrainView
                 continue;
             }
 
+            if (!aircraft && !InCameraView(NearCamera(ToWorld(unit.Current.X, unit.Current.Y, unit.ShownHeight)), ViewMargin))
+            {
+                // Out of the view: heard as before, but its pose and place wait until it is in
+                // view again (posing every walking unit of a big map was most of the drawing).
+                if (!unit.OutOfView)
+                {
+                    // Hidden, so that the model left where the unit went out of view is not
+                    // seen there when the camera comes by after the unit has gone on.
+                    ShowOutOfView(unit, true);
+                }
+
+                KeepSoundsOutOfView(unit, id, moving, fighting, hammering, delta);
+                continue;
+            }
+
+            if (unit.OutOfView)
+            {
+                // Shown again, posed and put in place below before the frame is drawn.
+                ShowOutOfView(unit, false);
+            }
+
             unit.WasMoving = moving || fighting;
             if (!moving && !aircraft)
             {
@@ -1782,6 +2164,8 @@ public partial class TerrainView
 
             Vector2 position = unit.Previous.Lerp(unit.Current, blend);
             Vector2 step = unit.Current - unit.Previous;
+            // Ground covered in one tick (a jump across a Globe map's edge is no drive).
+            float covered = step.Length() < 1f ? step.Length() : 0f;
             bool heavy = IsHeavyVehicle(unit.Group) && !aircraft;
             if (aircraft && _world.IsPlane(id))
             {
@@ -1797,8 +2181,6 @@ public partial class TerrainView
                 PlayMoveSound(unit, unit.Group.Model.MoveSounds, 1.6f);
 
                 unit.AnimationTime += delta;
-                // A whole number of turns at every spin rate passes in 100 s, so wrapping there shows no jump.
-                unit.PropellerTurn = (unit.PropellerTurn + (float)delta) % 100f;
                 if (IsUsable(unit.Group.Model.Walk, unit.Group.Model))
                 {
                     // The propellers turn.
@@ -1859,6 +2241,7 @@ public partial class TerrainView
                 position = unit.Smoothed;
             }
 
+            float yawBefore = unit.Yaw;
             if (step.LengthSquared() > 1e-8f)
             {
                 // Unit models face along their own +Y axis (measured from the walk cycles: feet on
@@ -1877,7 +2260,7 @@ public partial class TerrainView
                 {
                     // A vehicle turns at a steady rate instead of snapping.
                     float turn = Mathf.Wrap(wanted - unit.Yaw, -Mathf.Pi, Mathf.Pi);
-                    float most = VehicleTurnRate * (float)delta;
+                    float most = HullTurnRate(unit.Group.Model) * (float)delta;
                     unit.Yaw = Mathf.Wrap(unit.Yaw + Math.Clamp(turn, -most, most), -Mathf.Pi, Mathf.Pi);
                 }
                 else if (fighting)
@@ -1899,11 +2282,13 @@ public partial class TerrainView
             }
 
             TurnTurret(unit, id, moving, (float)delta);
+            // Wheels roll with the ground covered (not with "step", which a tank on the move turns
+            // into its heading) and while the vehicle swings round on the spot.
+            RollWheels(unit, moving ? covered : 0f, Mathf.Wrap(unit.Yaw - yawBefore, -Mathf.Pi, Mathf.Pi), delta);
             if (moving)
             {
                 PlayMoveSound(unit);
-                // Wheels roll with the ground covered (their radius in the models is about 0.11).
-                unit.WheelSpin = Mathf.Wrap(unit.WheelSpin + (step.Length() / Math.Max(0.01f, unit.Group.Scale) / 0.11f * (float)(delta / TickSeconds)), -Mathf.Pi, Mathf.Pi);
+                RollTreads(unit, covered, delta);
             }
 
             SceneryModel model = unit.Group.Model;
@@ -2178,11 +2563,7 @@ public partial class TerrainView
             unit.Dead = true;
             unit.Gone = true;
             _selected.Remove(id);
-            foreach (MeshInstance3D node in unit.Nodes)
-            {
-                node.Visible = false;
-            }
-
+            FreeUnitNodes(unit);
             return;
         }
 
@@ -2205,11 +2586,7 @@ public partial class TerrainView
         if ((unit.DeadFor > CorpseSeconds && !HasCarcassLeft(id)) || !IsUsable(model.Death, model))
         {
             unit.Gone = true;
-            foreach (MeshInstance3D node in unit.Nodes)
-            {
-                node.Visible = false;
-            }
-
+            FreeUnitNodes(unit);
             return;
         }
 
@@ -2218,6 +2595,23 @@ public partial class TerrainView
         int last = model.Death.FrameCount - 1;
         ShowFrame(unit, model.Death.FirstFrame + Math.Min(step, last), model.Death.FirstFrame + Math.Min(step + 1, last), (float)(fall - step));
         PlaceUnit(unit, unit.Current.X, unit.Current.Y, GroundHeight(unit.Current.X, unit.Current.Y), unit.Yaw);
+    }
+
+    /// <summary>
+    /// Takes the model of a unit that is gone for good (its body cleared away, its plane crashed
+    /// or flown off) out of the scene. Only hidden, the nodes of every unit ever killed stayed:
+    /// 4,700 nodes and 130 MB more of Godot's memory 35 minutes into an 8-player match.
+    /// </summary>
+    private static void FreeUnitNodes(PlayUnit unit)
+    {
+        foreach (MeshInstance3D node in unit.Nodes)
+        {
+            node.QueueFree();
+        }
+
+        unit.Nodes.Clear();
+        unit.NodeInstances.Clear();
+        unit.ShownKey = -1;
     }
 
     private static Transform3D Placement(float scale, float column, float row, float height, float yaw)
@@ -2249,10 +2643,7 @@ public partial class TerrainView
         if (share >= 1f)
         {
             unit.Gone = true;
-            foreach (MeshInstance3D node in unit.Nodes)
-            {
-                node.Visible = false;
-            }
+            FreeUnitNodes(unit);
 
             if (SeenAt(spot))
             {
@@ -2265,6 +2656,88 @@ public partial class TerrainView
         unit.Pitch = -0.7f * share;
         unit.Bank += 0.06f;
         PlaceUnit(unit, spot.X, spot.Y, height, unit.Yaw);
+    }
+
+    /// <summary>The camera's view as planes facing out, worked out once a frame for <see cref="InCameraView"/>.</summary>
+    private readonly Plane[] _viewPlanes = new Plane[6];
+
+    private int _viewPlaneCount;
+
+    /// <summary>
+    /// How far outside the view (in tiles) units are still posed: a unit's model and shadow
+    /// reach a little past its spot, and the camera may move on before the frame is drawn.
+    /// </summary>
+    private const float ViewMargin = 4f * GridSpacing;
+
+    private void UpdateViewPlanes()
+    {
+        _viewPlaneCount = 0;
+        if (_camera is null || !_camera.IsInsideTree())
+        {
+            return;
+        }
+
+        Godot.Collections.Array<Plane> planes = _camera.GetFrustum();
+        _viewPlaneCount = Math.Min(planes.Count, _viewPlanes.Length);
+        for (int i = 0; i < _viewPlaneCount; i++)
+        {
+            _viewPlanes[i] = planes[i];
+        }
+    }
+
+    /// <summary>True when a place is inside the camera's view or within <paramref name="margin"/> of it.</summary>
+    private bool InCameraView(Vector3 at, float margin)
+    {
+        for (int i = 0; i < _viewPlaneCount; i++)
+        {
+            if (_viewPlanes[i].DistanceTo(at) > margin)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Hides a unit's model as it goes out of the camera's view, or shows it again (unless the fog hides it).</summary>
+    private static void ShowOutOfView(PlayUnit unit, bool outOfView)
+    {
+        unit.OutOfView = outOfView;
+        foreach (MeshInstance3D node in unit.Nodes)
+        {
+            node.Visible = !outOfView && !unit.FogHidden;
+        }
+    }
+
+    /// <summary>
+    /// The sounds of a unit out of view, as <see cref="DrawUnits"/> plays them for one in view:
+    /// moving, working (to the beat of its work, whose time still runs) and fighting.
+    /// </summary>
+    private void KeepSoundsOutOfView(PlayUnit unit, int id, bool moving, bool fighting, bool hammering, double delta)
+    {
+        // Posed and put where it stands as soon as it is in view again.
+        unit.WasMoving = true;
+        if (moving)
+        {
+            PlayMoveSound(unit);
+            return;
+        }
+
+        StopMoveSound(unit);
+        SceneryModel model = unit.Group.Model;
+        if (hammering || _world!.IsHarvesting(id))
+        {
+            AnimationRange action = hammering ? model.Hammer : WorkAnimation(model, _world!.GetGatherNode(id));
+            if (IsUsable(action, model))
+            {
+                unit.AnimationTime += delta;
+                PlayWorkSound(unit, id, action);
+            }
+        }
+        else if (fighting && _world.GetTarget(id) >= 0)
+        {
+            PlayAttackSound(unit, id);
+        }
     }
 
     private void PlaceUnit(PlayUnit unit, float column, float row, float height, float yaw)
@@ -2287,16 +2760,14 @@ public partial class TerrainView
                 // Turrets turn about their own base; wheels roll about their axle (the model's X).
                 MovingPart.Turret => parts[i].Local * new Transform3D(TurretTurn(unit, parts[i].Local.Basis), Vector3.Zero),
                 // Models face the game's +Y, which is -Z here, so a wheel rolling forward turns backwards about +X.
-                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, -unit.WheelSpin), Vector3.Zero),
-                // Propellers spin on their hub about the part's own Z (the game's up, Y here): each
-                // propeller part is a flat disc or blade laid across its own Z, turned to face ahead.
-                MovingPart.Orbital => parts[i].Local * new Transform3D(
-                    new Basis(Vector3.Up, Mathf.Wrap(unit.PropellerTurn * (unit.Group.PartSpins is { } spins && i < spins.Length ? spins[i] : 0f), -Mathf.Pi, Mathf.Pi)),
-                    Vector3.Zero),
+                MovingPart.Wheel => parts[i].Local * new Transform3D(new Basis(Vector3.Right, -WheelTurn(unit, i)), Vector3.Zero),
+                // (Propellers and other "orbital" parts turn in the object shader; see PartMotionMaterial.)
                 _ => parts[i].Local,
             };
             unit.Nodes[i].Transform = placement * local;
         }
+
+        ShowTreads(unit);
     }
 
     private const float RingMeshRadius = 0.4f;
@@ -2596,6 +3067,9 @@ void fragment() {
 
     private static Vector2 ToVector(FixVector2 value) => new(value.X.ToFloat(), value.Y.ToFloat());
 
+    /// <summary>How much farther the camera is after holding [ for a second (about five turns of the wheel).</summary>
+    private const float KeyZoomPerSecond = 1.9f;
+
     private void PanWithKeys(float delta)
     {
         if (GetViewport().GuiGetFocusOwner() is LineEdit)
@@ -2604,27 +3078,36 @@ void fragment() {
         }
 
         var direction = Vector2.Zero;
-        if (Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.Up))
+        if (Input.IsKeyPressed(Key.Up))
         {
             direction.Y += 1f;
         }
 
-        if (Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.Down))
+        if (Input.IsKeyPressed(Key.Down))
         {
             direction.Y -= 1f;
         }
 
-        if (Input.IsKeyPressed(Key.D) || Input.IsKeyPressed(Key.Right))
+        if (Input.IsKeyPressed(Key.Right))
         {
             direction.X += 1f;
         }
 
-        if (Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.Left))
+        if (Input.IsKeyPressed(Key.Left))
         {
             direction.X -= 1f;
         }
 
-        // Arrow keys at the chosen speed (5 is the old speed).
+        // [ and ] zoom out and in while held, as the original's zoom keys do (EEUIEHotKeyZoom).
+        float zoom = (Input.IsPhysicalKeyPressed(Key.Bracketleft) ? 1f : 0f) - (Input.IsPhysicalKeyPressed(Key.Bracketright) ? 1f : 0f);
+        if (zoom != 0f)
+        {
+            _distance *= Mathf.Pow(KeyZoomPerSecond, zoom * delta);
+            UpdateCamera();
+        }
+
+        // Arrow keys at the chosen speed (5 is the old speed). The letters are the original's
+        // button and command keys, so they do not move the camera.
         float speed = GameSettings.KeyScrollSpeed / 5f;
 
         // The mouse at an edge of the window scrolls that way, as in the game.
@@ -3337,9 +3820,12 @@ void fragment() {
         foreach ((int owner, List<int> units) in byOwner)
         {
             // With Shift held the move waits until the units have done what they were told before.
+            // "Use Group Speed" keeps a group to its slowest, as a drawn arrow always does.
             Issue(facing >= 0 && !queued
                 ? new PlayerCommand(_world.Tick + 1, owner, CommandType.MoveFacing, units, target, facing)
-                : new PlayerCommand(_world.Tick + 1, owner, queued ? CommandType.QueueMove : CommandType.Move, units, target));
+                : queued
+                    ? new PlayerCommand(_world.Tick + 1, owner, CommandType.QueueMove, units, target)
+                    : new PlayerCommand(_world.Tick + 1, owner, CommandType.Move, units, target, GameSettings.UseGroupSpeed ? SimWorld.MoveAtGroupSpeed : -1));
         }
 
         if (byOwner.Count > 0 && ShowMoveArrows(tile))

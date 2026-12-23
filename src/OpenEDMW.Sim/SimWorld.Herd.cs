@@ -104,8 +104,12 @@ public sealed record HerdAnimal(int TypeId, HerdRole Role, HerdTrait Traits, int
 /// </summary>
 public sealed partial class SimWorld
 {
-    /// <summary>Food an Ox puts in the stockpile for each second it grazes.</summary>
-    public const int OxFoodPerSecond = 3;
+    /// <summary>
+    /// Food an Ox puts in the stockpile for each second it grazes: 60 a minute, about what two
+    /// citizens bring in. It was 3 (180 a minute from the first second, with nobody at work),
+    /// and a computer herd had 17 animals at two minutes against a nation's 7 to 9 citizens.
+    /// </summary>
+    public const int OxFoodPerSecond = 1;
 
     /// <summary>Seconds an Ox grazes one tile before it is bare.</summary>
     public const int OxSecondsPerTile = 10;
@@ -372,9 +376,37 @@ public sealed partial class SimWorld
 
     private static int BreedTicksOf(HerdAnimal animal) => animal.BreedSeconds * TicksPerSecond;
 
-    /// <summary>Ticks to an animal's next young: Fertile Herds takes a quarter off.</summary>
-    private int BreedTicksFor(int unit, HerdAnimal animal) =>
-        HasResearched(_owner[unit], HerdResearch.FertileHerds) ? BreedTicksOf(animal) * 3 / 4 : BreedTicksOf(animal);
+    /// <summary>
+    /// Animals of a herd that make its young come slower by their own number of breeding times
+    /// (my choice). Without it every pair bred on its own clock and a herd doubled about every
+    /// minute: a computer herd had 19 animals at two minutes and had wiped out two nations by
+    /// ten, while a Town Centre trains a citizen in 45 seconds. With it a herd tops out near
+    /// three young a minute, however large it grows.
+    /// </summary>
+    public const int HerdCrowding = 3;
+
+    /// <summary>Each herd player's animals, counted at the start of the tick's herd step.</summary>
+    private readonly Dictionary<int, int> _herdSize = new();
+
+    /// <summary>Ticks to an animal's next young: slower as the herd grows; Fertile Herds takes a quarter off.</summary>
+    private int BreedTicksFor(int unit, HerdAnimal animal)
+    {
+        int ticks = BreedTicksOf(animal) * (HerdCrowding + _herdSize.GetValueOrDefault(_owner[unit])) / HerdCrowding;
+        return HasResearched(_owner[unit], HerdResearch.FertileHerds) ? ticks * 3 / 4 : ticks;
+    }
+
+    /// <summary>Counts each herd player's animals for <see cref="BreedTicksFor"/>.</summary>
+    private void CountHerds()
+    {
+        _herdSize.Clear();
+        for (int unit = 0; unit < _alive.Count; unit++)
+        {
+            if (_alive[unit] && _herdPlayers.Contains(_owner[unit]) && _herdAnimals.ContainsKey(_typeId[unit]))
+            {
+                _herdSize[_owner[unit]] = _herdSize.GetValueOrDefault(_owner[unit]) + 1;
+            }
+        }
+    }
 
     private void Restat(int unit, UnitType type)
     {
@@ -408,6 +440,7 @@ public sealed partial class SimWorld
             _tileEaten = new int[Grid.Width * Grid.Height];
         }
 
+        CountHerds();
         int count = _alive.Count;
         for (int unit = 0; unit < count; unit++)
         {

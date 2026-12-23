@@ -521,7 +521,7 @@ public sealed partial class SimWorld
                 }
                 else
                 {
-                    _repathLeft[unit] = ChaseRepathTicks;
+                    _repathLeft[unit] = ChaseRepathWait(unit);
                     if (!TryPathTo(unit, at.X.FloorToInt(), at.Y.FloorToInt()))
                     {
                         _casts.Remove(unit);
@@ -1077,6 +1077,7 @@ public sealed partial class SimWorld
             {
                 _trainQueue[fuse.Target].Clear();
                 ChangeSides(fuse.Target, fuse.Owner);
+                NoteConversion(fuse.Owner);
                 for (int unit = 0; unit < _alive.Count; unit++)
                 {
                     if (_target[unit] == fuse.Target && AreAllies(_owner[unit], fuse.Owner))
@@ -1340,5 +1341,13 @@ public sealed partial class SimWorld
         }
 
         mix(_fallen.Count);
+        foreach (Fallen fallen in _fallen)
+        {
+            mix(fallen.Owner);
+            mix(fallen.TypeId);
+            mix(fallen.At.X.Raw);
+            mix(fallen.At.Y.Raw);
+            mix(fallen.Tick);
+        }
     }
 }

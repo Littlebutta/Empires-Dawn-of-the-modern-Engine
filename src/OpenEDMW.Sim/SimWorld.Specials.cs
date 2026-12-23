@@ -389,6 +389,49 @@ public sealed partial class SimWorld
     }
 
     /// <summary>
+    /// The Delete key (<see cref="CommandType.DeleteUnits"/>): each chosen unit or building of the
+    /// player's own dies where it stands, with nobody to thank for it, except the player's last
+    /// citizen (Empires_DMW.exe 0x6b5d66 refuses a citizen while the player's count of them,
+    /// player +0xf1c, is one). Units inside a building, a ship or a hangar are left alone.
+    /// </summary>
+    private void DeleteUnits(PlayerCommand command)
+    {
+        foreach (int unit in command.UnitIds)
+        {
+            if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _landedAt.ContainsKey(unit) || IsLastCitizen(unit))
+            {
+                continue;
+            }
+
+            _hitter = -1;
+            _hitPoints[unit] = 0;
+            Die(unit);
+        }
+    }
+
+    /// <summary>True for a citizen whose owner has no other citizen left.</summary>
+    private bool IsLastCitizen(int unit)
+    {
+        if (!IsCitizenUnit(unit))
+        {
+            return false;
+        }
+
+        for (int other = 0; other < _alive.Count; other++)
+        {
+            if (other != unit && _alive[other] && _owner[other] == _owner[unit] && IsCitizenUnit(other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>A unit that gathers and builds on land: a citizen of any nation (not a fishing boat).</summary>
+    private bool IsCitizenUnit(int unit) => _carryCapacity[unit] > 0 && !IsShip(unit) && !_buildingTypes.ContainsKey(_typeId[unit]);
+
+    /// <summary>
     /// Reissue Equipment, the Russian nation power: a quarter of the price of a fallen soldier
     /// or a destroyed weapon comes back (the nation power table's 0.25).
     /// </summary>

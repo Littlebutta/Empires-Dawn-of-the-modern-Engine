@@ -5,6 +5,7 @@ using Godot;
 using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Ui;
 using OpenEDMW.Assets.Vfs;
+using OpenEDMW.Sim;
 
 namespace OpenEDMW.Client;
 
@@ -16,6 +17,8 @@ public partial class AssetBrowser
 {
     private IReadOnlyList<AbilityInfo>? _abilityInfos;
     private IReadOnlyDictionary<int, Calamity>? _calamityRows;
+    private Dictionary<int, TechEntry>? _techById;
+    private Dictionary<string, int>? _powerEntries;
 
     /// <summary>
     /// What an object leaves where it comes down, from the object the table names at +820: a
@@ -51,8 +54,8 @@ public partial class AssetBrowser
             ? left.Id
             : 0;
 
-    /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>
-    private Calamity? FindCalamity(string namePrefix)
+    /// <summary>The rows of the game's ability table, read once.</summary>
+    private IReadOnlyDictionary<int, Calamity> CalamityRows()
     {
         if (_calamityRows is null)
         {
@@ -71,7 +74,69 @@ public partial class AssetBrowser
             }
         }
 
-        foreach (Calamity row in _calamityRows.Values.OrderBy(row => row.Index))
+        return _calamityRows;
+    }
+
+    /// <summary>
+    /// A power every player is told of when someone employs it, by its technology entry (a
+    /// Classified Project's research, an ability): the name people see and how many milliseconds
+    /// its countdown runs (0 for none). Null for a power the original keeps quiet about (the
+    /// entry's +266, the ability row's +208).
+    /// </summary>
+    private (string Name, int CountdownMilliseconds)? FindAnnouncedPower(int techId)
+    {
+        _techById ??= TechEntries().GroupBy(entry => entry.Id).ToDictionary(group => group.Key, group => group.First());
+        if (!_techById.TryGetValue(techId, out TechEntry? entry) || !entry.Announced)
+        {
+            return null;
+        }
+
+        string name = _gameMenu?.TextOfString(entry.NameStringId) is { Length: > 0 } text ? text : TechDisplayName(entry.Name);
+        int countdown = entry.CalamityId > 0 && CalamityRows().TryGetValue(entry.CalamityId, out Calamity? row) && row.ShowsCountdown
+            ? row.DurationMilliseconds
+            : 0;
+        return (name, countdown);
+    }
+
+    /// <summary>
+    /// The technology entry behind a nation power used from a button, for the player's nation,
+    /// by the name the game's table gives it, so that its notice follows the table like any other
+    /// power's: Korea's Martial Arts and Zen Master and England's Bombardment are not announced
+    /// there, the Monsoon, the Secret Service (the United Kingdom's Secret Agents) and the
+    /// Militia are. -1 when the table has none (Colonialism).
+    /// </summary>
+    private int FindPowerEntry(PowerKind power, Nation? nation)
+    {
+        bool modern = nation is not null && Nation.Modern.Contains(nation);
+        string? name = power switch
+        {
+            PowerKind.MartialArts => "Cal-Banzai Calamity (KOR)",
+            PowerKind.ZenMaster => "Cal-Fanaticism Calamity",
+            PowerKind.Monsoon => "CivPow-Meteorology",
+            PowerKind.SecretService => modern ? "CivPow-Field Report (Infiltration) - UK" : "CivPow-Field Report (Infiltration) - ENG",
+            PowerKind.Bombardment => "ACTION - Indirect fire (unpack)",
+            PowerKind.Militia => modern ? "CivPow-Militia (Bundeswere) - French" : "CivPow-Militia (Bundeswere) - Franks",
+            _ => null,
+        };
+        if (name is null)
+        {
+            return -1;
+        }
+
+        _powerEntries ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (!_powerEntries.TryGetValue(name, out int id))
+        {
+            id = TechEntries().FirstOrDefault(entry => entry.Name.Trim().Equals(name, StringComparison.OrdinalIgnoreCase))?.Id ?? -1;
+            _powerEntries[name] = id;
+        }
+
+        return id;
+    }
+
+    /// <summary>The first row of the game's ability table whose name starts with the given text; null when there is none.</summary>
+    private Calamity? FindCalamity(string namePrefix)
+    {
+        foreach (Calamity row in CalamityRows().Values.OrderBy(row => row.Index))
         {
             if (row.Name.StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase))
             {

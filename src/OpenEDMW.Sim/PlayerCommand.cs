@@ -3,7 +3,12 @@ namespace OpenEDMW.Sim;
 /// <summary>What a command asks units to do.</summary>
 public enum CommandType
 {
-    /// <summary>Walk to a point.</summary>
+    /// <summary>
+    /// Walk to a point. <c>TargetUnitId</c> <see cref="SimWorld.MoveAtGroupSpeed"/> keeps a group
+    /// to the pace of its slowest, as the original does for players who tick "Use Group Speed"
+    /// (the move message's flag, msg 0x4d +0x1f, settings +0x763 "Formation Movement");
+    /// any other value lets each walk at its own speed.
+    /// </summary>
     Move = 1,
 
     /// <summary>Stop where they are.</summary>
@@ -201,6 +206,30 @@ public enum CommandType
     MoveFacing = 42,
 
     /// <summary>
+    /// The player gives up: the menu's Resign, and what the host sends for a person whose
+    /// computer has dropped out of a network match. As in the original (Empires_DMW.exe
+    /// 0x506d54), they are defeated at once and the match goes on without them; they can watch.
+    /// </summary>
+    Resign = 43,
+
+    /// <summary>
+    /// The Delete key: the chosen units and buildings of the player's own die where they stand
+    /// (the client sends the first chosen unit for Delete, all of them for Shift+Delete). As in
+    /// the original (Empires_DMW.exe EEMKillUnit, 0x502892 with the check 0x6b5d66), a
+    /// player's last citizen is kept.
+    /// </summary>
+    DeleteUnits = 44,
+
+    /// <summary>
+    /// The player's "Default Unit Behavior" (Game Settings, Interface tab): <c>TargetUnitId</c>
+    /// is the <see cref="UnitStance"/> (Aggressive, Stand Ground, Guard or Scout) their buildings'
+    /// new soldiers start in from then on. As in the original (Empires_DMW.exe
+    /// EEMDefaultUnitBehavior, handler 0x50d507), each person's computer sends its setting as the
+    /// match starts; computer players send none and keep each type's own behaviour.
+    /// </summary>
+    SetDefaultStance = 45,
+
+    /// <summary>
     /// Herd animals breed by themselves, or stop: <c>TargetUnitId</c> 1 turns it on for the units,
     /// 0 off. Auto-breeding grazers, birds and sea animals go to a mate of their kind close by;
     /// wolves and bears hunt small animals to feed their young.
@@ -211,17 +240,89 @@ public enum CommandType
     HerdStampede = 61,
 
     /// <summary>
-    /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
-    /// is switched on or off for the player who typed it.
+    /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Some are
+    /// switched on or off for the player who typed it, the rest happen once. For
+    /// <see cref="CheatCode.DestroyPlayer"/>, <c>Target.X</c> is the number typed after the words
+    /// and <c>UnitIds</c> the units the typing player had picked out.
     /// </summary>
     Cheat = 100,
 }
 
-/// <summary>The cheats a player can switch on from the chat.</summary>
+/// <summary>
+/// The cheats a player can use from the chat. Besides "/gooch", these are the original's own:
+/// Empires_DMW.exe matches the typed words (its text table, strings 30622 to 30670) to a number
+/// (0x58007c) and carries each out in 0x57fe29. The client knows which words are which.
+/// </summary>
 public enum CheatCode
 {
     /// <summary>"/gooch": stockpiles never run out, and building, training and research take one tick.</summary>
     Gooch = 1,
+
+    /// <summary>
+    /// Switched on or off: building, training, research and repairs are done at once and abilities
+    /// rest only a second (the original's player flag +0xf45, which those timers check).
+    /// </summary>
+    KungFu = 2,
+
+    /// <summary>Switched on or off: the player sees the whole map (the original's player flag +0x481).</summary>
+    SeeAll = 3,
+
+    /// <summary>1000 food.</summary>
+    Food = 10,
+
+    /// <summary>1000 wood.</summary>
+    Wood = 11,
+
+    /// <summary>1000 stone.</summary>
+    Stone = 12,
+
+    /// <summary>1000 gold.</summary>
+    Gold = 13,
+
+    /// <summary>100,000 each of food, wood, stone and gold.</summary>
+    Riches = 14,
+
+    /// <summary>The gold stockpile goes to nothing.</summary>
+    NoGold = 15,
+
+    /// <summary>The wood stockpile goes to nothing.</summary>
+    NoWood = 16,
+
+    /// <summary>The food stockpile goes to nothing.</summary>
+    NoFood = 17,
+
+    /// <summary>The stone stockpile goes to nothing.</summary>
+    NoStone = 18,
+
+    /// <summary>Food, wood, stone and gold all go to nothing.</summary>
+    NoStockpiles = 19,
+
+    /// <summary>The player wins at once; everyone not on its side is out.</summary>
+    Win = 20,
+
+    /// <summary>The player is out at once.</summary>
+    Lose = 21,
+
+    /// <summary>Every aircraft of the player has a full tank; one on its way home for fuel goes back out.</summary>
+    Refuel = 22,
+
+    /// <summary>Every unit and building of the player that holds Power is full.</summary>
+    FullPower = 23,
+
+    /// <summary>Every unit and finished building of the player is back to full hit points.</summary>
+    Heal = 24,
+
+    /// <summary>
+    /// 100,000 of each resource, <see cref="SeeAll"/> and <see cref="KungFu"/> switched, then
+    /// <see cref="FullPower"/> and <see cref="Heal"/>.
+    /// </summary>
+    Everything = 25,
+
+    /// <summary>
+    /// Everything the player numbered <c>Target.X</c> owns is destroyed. A number 10 higher means
+    /// the same player, but the units the typing player has picked out are spared.
+    /// </summary>
+    DestroyPlayer = 26,
 }
 
 /// <summary>
@@ -551,7 +652,21 @@ public enum InnovationKind
 /// <param name="Kind">What sort of effect.</param>
 /// <param name="Group">For gather rates the <see cref="GatherGroup"/>; for innovations the <see cref="InnovationKind"/>.</param>
 /// <param name="Percent">The size of a rate increase in percent.</param>
-public sealed record ResearchEffect(ResearchEffectKind Kind, int Group, int Percent);
+public sealed record ResearchEffect(ResearchEffectKind Kind, int Group, int Percent)
+{
+    /// <summary>
+    /// For a classified project, how long its effect lasts, in ticks: the game's ability table
+    /// row of the project (+140, milliseconds). 0 leaves the simulation's own number.
+    /// </summary>
+    public int Ticks { get; init; }
+
+    /// <summary>
+    /// For a classified project aimed at a place, how far its effect reaches, in tiles: the
+    /// same row's +172 (the radius Empires_DMW.exe 0x4cf5e3 keeps at +0x20 and marks the ground
+    /// with, 0x4cf48c). 0 leaves the simulation's own number.
+    /// </summary>
+    public Fix64 Radius { get; init; }
+}
 
 /// <summary>
 /// The farm plots that a granary plants around itself once it is finished. Plots are resource
@@ -692,8 +807,13 @@ public readonly record struct BuildingType(
 /// <param name="TypeId">The building type.</param>
 /// <param name="Kind">What it makes.</param>
 /// <param name="Amount">How much each time.</param>
-/// <param name="IntervalTicks">Ticks between payments.</param>
-public readonly record struct BuildingIncome(int TypeId, ResourceKind Kind, int Amount, int IntervalTicks);
+/// <param name="IntervalTicks">Ticks between payments, when <paramref name="MillisecondsPerUnit"/> is 0.</param>
+/// <param name="MillisecondsPerUnit">
+/// The object table's work time for one unit; when set, the building works like the game's
+/// producing buildings (<see cref="SimWorld.BuildingWorkTicks"/>) and pays <paramref name="Amount"/>
+/// once it has made that many.
+/// </param>
+public readonly record struct BuildingIncome(int TypeId, ResourceKind Kind, int Amount, int IntervalTicks, int MillisecondsPerUnit = 0);
 
 /// <summary>The things players stockpile.</summary>
 public enum ResourceKind

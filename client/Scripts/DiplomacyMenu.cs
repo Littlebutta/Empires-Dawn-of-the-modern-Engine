@@ -9,9 +9,10 @@ namespace OpenEDMW.Client;
 
 /// <summary>
 /// The game's own "Alliance and Tribute" window ("Diplomacy Screen"), opened from the button
-/// beside the small map: one row per other player with its name, nation, attitude, an "Ally"
-/// box and buttons that add tribute. OK sends the changes as orders, so they reach every
-/// computer of a network match on the same tick.
+/// beside the small map: one row per other player with a "Chat" box (the players ticked there
+/// get the chat box's "Custom" lines), its name, nation, attitude, an "Ally" box and buttons that
+/// add tribute. OK sends the changes as orders, so they reach every computer of a network match
+/// on the same tick, and keeps the Chat ticks.
 /// </summary>
 public sealed class DiplomacyMenu : IMenuFormHost
 {
@@ -28,6 +29,9 @@ public sealed class DiplomacyMenu : IMenuFormHost
 
     /// <summary>What one click adds or takes away with Shift held.</summary>
     public const int TributeShiftStep = 500;
+
+    /// <summary>The boxes of the Chat column, one per row: who gets "Custom" chat lines.</summary>
+    private const string CustomChatPrefix = "D Custom Chat Checkbox ";
 
     /// <summary>The colour swatch put before each player's name.</summary>
     private const string SwatchPrefix = "D Player Colour ";
@@ -81,6 +85,12 @@ public sealed class DiplomacyMenu : IMenuFormHost
 
         _others = others;
     }
+
+    /// <summary>
+    /// The players ticked in the Chat column, who get the chat box's "Custom" lines: filled with
+    /// the ticks kept from before when the window opens, read back when OK is pressed.
+    /// </summary>
+    public SortedSet<int> CustomChat { get; } = new();
 
     /// <summary>The orders the window's changes stand for, to be issued when OK is pressed.</summary>
     public IEnumerable<PlayerCommand> Orders(int tick)
@@ -245,11 +255,11 @@ public sealed class DiplomacyMenu : IMenuFormHost
     public bool Shows(UiControl control)
     {
         string name = control.Name;
-        if (name.Contains("Iron", StringComparison.Ordinal) || name.Contains("Chat", StringComparison.Ordinal)
+        if (name.Contains("Iron", StringComparison.Ordinal)
             || name.StartsWith("D Current Relationship Label", StringComparison.Ordinal)
             || name.Contains("Status Bitmap", StringComparison.Ordinal) || name == "D Tool Tips")
         {
-            // No iron, no chat targets and no network status pictures in OpenEDMW's matches.
+            // No iron and no network status pictures in OpenEDMW's matches.
             return false;
         }
 
@@ -315,8 +325,9 @@ public sealed class DiplomacyMenu : IMenuFormHost
             return $"{_nationOf(player)} ({Standing(player)})";
         }
 
-        if (name.StartsWith("D Allied Check Box", StringComparison.Ordinal))
+        if (name.StartsWith("D Allied Check Box", StringComparison.Ordinal) || name.StartsWith(CustomChatPrefix, StringComparison.Ordinal))
         {
+            // The boxes have no words of their own (the Chat boxes' caption in the table is a stray "Arial").
             return string.Empty;
         }
 
@@ -348,6 +359,11 @@ public sealed class DiplomacyMenu : IMenuFormHost
     /// <inheritdoc/>
     public bool? CheckedOf(UiControl control)
     {
+        if (control.Name.StartsWith(CustomChatPrefix, StringComparison.Ordinal))
+        {
+            return PlayerOfRow(control.Name[CustomChatPrefix.Length..]) is int chatter ? CustomChat.Contains(chatter) : null;
+        }
+
         const string Prefix = "D Allied Check Box ";
         if (!control.Name.StartsWith(Prefix, StringComparison.Ordinal) || PlayerOfRow(control.Name[Prefix.Length..]) is not int player)
         {
@@ -360,6 +376,20 @@ public sealed class DiplomacyMenu : IMenuFormHost
     /// <inheritdoc/>
     public void Toggled(UiControl control, bool ticked)
     {
+        if (control.Name.StartsWith(CustomChatPrefix, StringComparison.Ordinal) && PlayerOfRow(control.Name[CustomChatPrefix.Length..]) is int chatter)
+        {
+            if (ticked)
+            {
+                CustomChat.Add(chatter);
+            }
+            else
+            {
+                CustomChat.Remove(chatter);
+            }
+
+            return;
+        }
+
         const string Prefix = "D Allied Check Box ";
         if (control.Name.StartsWith(Prefix, StringComparison.Ordinal) && PlayerOfRow(control.Name[Prefix.Length..]) is int player)
         {

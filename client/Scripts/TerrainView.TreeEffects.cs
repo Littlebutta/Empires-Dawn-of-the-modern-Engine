@@ -67,8 +67,17 @@ public partial class TerrainView
             return;
         }
 
-        var worked = new HashSet<int>();
-        for (int unit = 0; unit < _playUnits.Count; unit++)
+        // Who chops where only changes when the world steps; the chips' timers run every frame.
+        HashSet<int> worked = _chopWorked;
+        bool stepped = !ReferenceEquals(_world, _chopWorld) || _world.Tick != _chopTick;
+        _chopWorld = _world;
+        _chopTick = _world.Tick;
+        if (stepped)
+        {
+            worked.Clear();
+        }
+
+        for (int unit = 0; stepped && unit < _playUnits.Count; unit++)
         {
             if (!_world.IsAlive(unit) || _world.IsMoving(unit))
             {
@@ -99,7 +108,7 @@ public partial class TerrainView
                 left += ChopEverySeconds;
                 SceneryModel model = _nodeObjects[node].Group.Model;
                 FixVector2 at = _world.GetNodePosition(node);
-                if (TreeEffect(model, "treechop") is { } chop && SeenAt(new Vector2(at.X.ToFloat(), at.Y.ToFloat())))
+                if (TreeEffect(model, "treechop") is { } chop && SeenAt(new Vector2(at.X.ToFloat(), at.Y.ToFloat())) && NearView(NodeSpot(node)))
                 {
                     PlayEffect(chop.Name, NodeSpot(node), Basis.Identity, Math.Max(0.1f, chop.Scale) * _nodeObjects[node].Group.Scale);
                 }
@@ -108,12 +117,23 @@ public partial class TerrainView
             _chopTimers[node] = left;
         }
 
-        foreach (int node in new List<int>(_chopTimers.Keys))
+        _chopGone.Clear();
+        foreach (int node in _chopTimers.Keys)
         {
             if (!worked.Contains(node))
             {
-                _chopTimers.Remove(node);
+                _chopGone.Add(node);
             }
         }
+
+        foreach (int node in _chopGone)
+        {
+            _chopTimers.Remove(node);
+        }
     }
+
+    private readonly HashSet<int> _chopWorked = new();
+    private readonly List<int> _chopGone = new();
+    private SimWorld? _chopWorld;
+    private int _chopTick = -1;
 }

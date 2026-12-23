@@ -114,8 +114,9 @@ public sealed partial class SimWorld
                 break;
             case ResearchEffectKind.Project:
                 // Each Classified Project of an epoch is bought once, as in the original; some
-                // purchases give more than one use (the third value of the effect).
-                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + Math.Max(1, effect.Percent);
+                // purchases give more than one use (the third value of the effect), and Empire
+                // Builder doubles them.
+                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + (Math.Max(1, effect.Percent) * ResearchUsesFactor);
                 break;
             case ResearchEffectKind.Ballistics:
                 GrantBallistics(player);
@@ -138,8 +139,9 @@ public sealed partial class SimWorld
             case ResearchEffectKind.Innovation:
                 // An innovation is bought once and held until it is given to a unit type (Devin:
                 // armoury upgrades cannot be bought over and over); only then may it be bought
-                // again, for another type, since a type takes one innovation for good.
-                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + 1;
+                // again, for another type, since a type takes one innovation for good. Empire
+                // Builder gives two for one purchase.
+                _innovationsHeld[(player, research.Id)] = GetInnovationsHeld(player, research.Id) + ResearchUsesFactor;
                 break;
         }
     }

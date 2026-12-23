@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace OpenEDMW.Sim;
 
@@ -25,6 +26,10 @@ public sealed partial class SimWorld
     private readonly SortedDictionary<int, byte[]> _fog = new();
     private readonly SortedSet<int> _fogRevealed = new();
     private int _fogTick = -1;
+
+    // Scratch rows for UpdateFog, kept between updates (not game state).
+    private int[] _fogColumns = Array.Empty<int>();
+    private Fix64[] _fogAcross = Array.Empty<Fix64>();
 
     /// <summary>Whether the fog is used at all; when false every tile counts as seen.</summary>
     public bool FogEnabled { get; set; } = true;
@@ -59,8 +64,8 @@ public sealed partial class SimWorld
         FogVersion++;
     }
 
-    /// <summary>True when a player sees the whole map: a revealed start, or "/gooch" switched on.</summary>
-    private bool SeesAll(int player) => _fogRevealed.Contains(player) || HasCheat(player, CheatCode.Gooch) || HoldsWonder(player, WonderKind.TrafalgarSquare);
+    /// <summary>True when a player sees the whole map: a revealed start, "/gooch" or the see-all cheat switched on, or Trafalgar Square.</summary>
+    private bool SeesAll(int player) => _fogRevealed.Contains(player) || HasCheat(player, CheatCode.Gooch) || HasCheat(player, CheatCode.SeeAll) || HoldsWonder(player, WonderKind.TrafalgarSquare);
 
     /// <summary>What a player knows of a tile: <see cref="FogUnexplored"/>, <see cref="FogExplored"/> or <see cref="FogVisible"/>.</summary>
     public byte GetFog(int player, int x, int y)
@@ -143,6 +148,37 @@ public sealed partial class SimWorld
         UpdateFog();
     }
 
+    /// <summary>
+    /// Turns every tile seen now into an explored one. Done many tiles at a time: seen (2) becomes
+    /// explored (1) and the rest stay, exactly the smaller of the tile and explored. Tile by tile,
+    /// this was most of the fog's cost on a big map (every player's whole map, five times a second).
+    /// </summary>
+    internal static void DimSeenTiles(byte[] map)
+    {
+        Span<byte> tiles = map;
+        int i = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            var explored = new Vector<byte>(FogExplored);
+            for (; i <= tiles.Length - Vector<byte>.Count; i += Vector<byte>.Count)
+            {
+                var some = new Vector<byte>(tiles.Slice(i, Vector<byte>.Count));
+                if (Vector.GreaterThanAny(some, explored))
+                {
+                    Vector.Min(some, explored).CopyTo(tiles.Slice(i, Vector<byte>.Count));
+                }
+            }
+        }
+
+        for (; i < tiles.Length; i++)
+        {
+            if (tiles[i] == FogVisible)
+            {
+                tiles[i] = FogExplored;
+            }
+        }
+    }
+
     /// <summary>Works the fog out again: what was seen becomes explored, then every unit marks what it sees.</summary>
     private void UpdateFog()
     {
@@ -150,13 +186,7 @@ public sealed partial class SimWorld
         int height = Grid.Height;
         foreach (byte[] map in _fog.Values)
         {
-            for (int i = 0; i < map.Length; i++)
-            {
-                if (map[i] == FogVisible)
-                {
-                    map[i] = FogExplored;
-                }
-            }
+            DimSeenTiles(map);
         }
 
         Fix64 half = Fix64.FromRatio(1, 2);
@@ -180,6 +210,26 @@ public sealed partial class SimWorld
             Fix64 sightSquared = sight * sight;
             int centreX = _x[unit].FloorToInt();
             int centreY = _y[unit].FloorToInt();
+
+            // Each column's place and squared distance across, worked out once for all the rows
+            // (the same sums as before, done once a column instead of once a tile).
+            int span = (2 * reach) + 1;
+            if (_fogColumns.Length < span)
+            {
+                _fogColumns = new int[span * 2];
+                _fogAcross = new Fix64[span * 2];
+            }
+
+            for (int dx = -reach; dx <= reach; dx++)
+            {
+                int x = Grid.WrapX(centreX + dx);
+                _fogColumns[dx + reach] = (uint)x < (uint)width ? x : -1;
+
+                // Distance from the unit to the centre of the tile (the short way round on a globe).
+                Fix64 offsetX = Fix64.FromInt(centreX + dx) + half - _x[unit];
+                _fogAcross[dx + reach] = offsetX * offsetX;
+            }
+
             for (int dy = -reach; dy <= reach; dy++)
             {
                 int y = Grid.WrapY(centreY + dy);
@@ -188,20 +238,20 @@ public sealed partial class SimWorld
                     continue;
                 }
 
-                for (int dx = -reach; dx <= reach; dx++)
+                Fix64 offsetY = Fix64.FromInt(centreY + dy) + half - _y[unit];
+                Fix64 down = offsetY * offsetY;
+                if (down > sightSquared)
                 {
-                    int x = Grid.WrapX(centreX + dx);
-                    if ((uint)x >= (uint)width)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    // Distance from the unit to the centre of the tile (the short way round on a globe).
-                    Fix64 offsetX = Fix64.FromInt(centreX + dx) + half - _x[unit];
-                    Fix64 offsetY = Fix64.FromInt(centreY + dy) + half - _y[unit];
-                    if ((offsetX * offsetX) + (offsetY * offsetY) <= sightSquared)
+                int row = y * width;
+                for (int column = 0; column < span; column++)
+                {
+                    int x = _fogColumns[column];
+                    if (x >= 0 && _fogAcross[column] + down <= sightSquared)
                     {
-                        map[(y * width) + x] = FogVisible;
+                        map[row + x] = FogVisible;
                     }
                 }
             }

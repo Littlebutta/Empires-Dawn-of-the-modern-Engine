@@ -64,6 +64,18 @@ public ref struct PacketReader
     /// <summary>Reads a text.</summary>
     public string ReadString() => Encoding.UTF8.GetString(Take(ReadUInt16()));
 
+    /// <summary>Reads a block of bytes written by <c>WriteBytes</c>.</summary>
+    public byte[] ReadBytes()
+    {
+        uint count = ReadVarUInt();
+        if (count > (uint)Remaining)
+        {
+            throw new InvalidDataException("The network message ended too soon.");
+        }
+
+        return Take((int)count).ToArray();
+    }
+
     private ReadOnlySpan<byte> Take(int count)
     {
         if (count < 0 || _position + count > _data.Length)

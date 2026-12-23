@@ -46,4 +46,33 @@ public interface INetTransport : IDisposable
 
     /// <summary>Takes the oldest event; false when there is none.</summary>
     bool TryReceive(out NetEvent netEvent);
+
+    /// <summary>
+    /// Where a computer of the match can be reached, as this computer sees it: on the host, a
+    /// joiner's network address. Null where the transport finds computers by itself (Steam) or
+    /// does not know. The host hands these out so that the others can find a new host if it leaves.
+    /// </summary>
+    string? AddressOf(ulong peer);
+
+    /// <summary>
+    /// Makes this computer the host from now on, when the host left a match (the original's host
+    /// migration): the others come to it. False when it cannot take them in.
+    /// </summary>
+    bool BecomeHost();
+
+    /// <summary>
+    /// Turns to a new host after the old one left: <paramref name="address"/> is where the old
+    /// host saw it, for transports that connect by address. A <see cref="NetEventKind.Connected"/>
+    /// event for <paramref name="host"/> follows once it answers, a
+    /// <see cref="NetEventKind.Disconnected"/> one if it never does. False when it cannot be tried.
+    /// </summary>
+    bool FollowHost(ulong host, string? address);
+
+    /// <summary>
+    /// Takes no more new connections: a host that is out of the match stops answering, so that
+    /// whoever takes over can have its port and nobody comes to it by mistake.
+    /// </summary>
+    void StopListening()
+    {
+    }
 }

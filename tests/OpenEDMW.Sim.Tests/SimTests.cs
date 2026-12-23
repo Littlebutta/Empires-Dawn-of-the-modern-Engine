@@ -25,6 +25,169 @@ public class SimTests
     }
 
     [Fact]
+    public void Fix64_square_root_matches_the_bit_by_bit_root_everywhere()
+    {
+        // The root is found from a double and then put right; it must give exactly what the
+        // old bit-by-bit loop gave for every input, or saved games and network matches drift.
+        var random = new Random(1234);
+        var raws = new List<long> { 1, 2, 3, 4, 5, long.MaxValue, long.MaxValue - 1, 1L << 32, (1L << 32) - 1, (1L << 32) + 1 };
+        for (int shift = 0; shift < 63; shift++)
+        {
+            raws.Add(1L << shift);
+            raws.Add((1L << shift) + 1);
+            raws.Add(Math.Max(1L, (1L << shift) - 1));
+        }
+
+        for (long whole = 1; whole < 3000; whole += 7)
+        {
+            // Exact squares of whole and fixed-point numbers, and their neighbours.
+            long raw = Fix64.FromInt((int)whole).Raw;
+            long square = (Fix64.FromRaw(raw) * Fix64.FromRaw(raw)).Raw;
+            raws.Add(square);
+            raws.Add(square - 1);
+            raws.Add(square + 1);
+            long small = whole * whole;
+            raws.Add(small);
+            raws.Add(small - 1);
+            raws.Add(small + 1);
+        }
+
+        for (int i = 0; i < 200_000; i++)
+        {
+            long raw = random.NextInt64(1, long.MaxValue);
+            raws.Add(raw >> random.Next(0, 62));
+        }
+
+        foreach (long raw in raws)
+        {
+            Fix64 value = Fix64.FromRaw(raw);
+            Assert.Equal(SqrtBitByBit(value), Fix64.Sqrt(value));
+        }
+    }
+
+    /// <summary>The square root as the simulation first worked it out, one bit at a time.</summary>
+    private static Fix64 SqrtBitByBit(Fix64 value)
+    {
+        if (value.Raw <= 0)
+        {
+            return Fix64.Zero;
+        }
+
+        UInt128 number = (UInt128)(ulong)value.Raw << 32;
+        UInt128 result = 0;
+        UInt128 bit = (UInt128)1 << 94;
+        while (bit > number)
+        {
+            bit >>= 2;
+        }
+
+        while (bit != 0)
+        {
+            if (number >= result + bit)
+            {
+                number -= result + bit;
+                result = (result >> 1) + bit;
+            }
+            else
+            {
+                result >>= 1;
+            }
+
+            bit >>= 2;
+        }
+
+        return Fix64.FromRaw((long)(ulong)result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NavGrid_regions_are_the_pieces_the_plain_flood_fill_finds(bool wraps)
+    {
+        // The same cells must share a region number as the plain flood fill puts together, also
+        // after buildings close cells and moving ones open them again. (The numbers themselves
+        // may differ: they are only ever compared with each other.)
+        var random = new Random(wraps ? 7 : 3);
+        foreach ((int width, int height) in new[] { (1, 1), (1, 9), (9, 1), (2, 2), (17, 13), (64, 48) })
+        {
+            var cells = new bool[width * height];
+            for (int i = 0; i < cells.Length; i++)
+            {
+                cells[i] = random.Next(100) < 58;
+            }
+
+            var grid = new NavGrid(width, height, cells, wraps: wraps);
+            for (int round = 0; round < 12; round++)
+            {
+                AssertRegions(grid);
+                var change = new List<(int X, int Y)>();
+                for (int n = random.Next(1, 8); n > 0; n--)
+                {
+                    change.Add((random.Next(-1, width + 1), random.Next(-1, height + 1)));
+                }
+
+                if (round % 3 == 2)
+                {
+                    grid.OpenCells(change);
+                }
+                else
+                {
+                    grid.BlockCells(change);
+                }
+            }
+        }
+
+        static void AssertRegions(NavGrid grid)
+        {
+            var expected = new int[grid.Width * grid.Height];
+            Array.Fill(expected, -1);
+            int next = 0;
+            for (int seed = 0; seed < expected.Length; seed++)
+            {
+                if (!grid.IsWalkable(seed % grid.Width, seed / grid.Width) || expected[seed] >= 0)
+                {
+                    continue;
+                }
+
+                expected[seed] = next;
+                var stack = new Stack<int>();
+                stack.Push(seed);
+                while (stack.Count > 0)
+                {
+                    int cell = stack.Pop();
+                    int x = cell % grid.Width;
+                    int y = cell / grid.Width;
+                    foreach ((int dx, int dy) in new[] { (1, 0), (0, 1), (-1, 0), (0, -1) })
+                    {
+                        int nx = grid.WrapX(x + dx);
+                        int ny = grid.WrapY(y + dy);
+                        if (grid.IsWalkable(nx, ny) && expected[(ny * grid.Width) + nx] < 0)
+                        {
+                            expected[(ny * grid.Width) + nx] = next;
+                            stack.Push((ny * grid.Width) + nx);
+                        }
+                    }
+                }
+
+                next++;
+            }
+
+            var forward = new Dictionary<int, int>();
+            var backward = new Dictionary<int, int>();
+            for (int cell = 0; cell < expected.Length; cell++)
+            {
+                int region = grid.GetRegion(cell % grid.Width, cell / grid.Width);
+                Assert.Equal(expected[cell] < 0, region < 0);
+                if (region >= 0)
+                {
+                    Assert.Equal(expected[cell], forward.TryAdd(region, expected[cell]) ? expected[cell] : forward[region]);
+                    Assert.Equal(region, backward.TryAdd(expected[cell], region) ? region : backward[expected[cell]]);
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void NavGrid_paths_go_around_walls_without_cutting_corners()
     {
         NavGrid grid = Grid(
@@ -313,6 +476,47 @@ public class SimTests
             Assert.Equal(0, builder.Objects.Count(o => o.Kind == MapObjectKind.Scout && o.Player == player));
             Assert.Equal(SkirmishMap.ActionCitizensPerPlayer, action.Objects.Count(o => o.Kind == MapObjectKind.Citizen && o.Player == player));
             Assert.Equal(1, action.Objects.Count(o => o.Kind == MapObjectKind.Scout && o.Player == player));
+        }
+    }
+
+    [Theory]
+    [InlineData(80, 2)]
+    [InlineData(128, 4)]
+    [InlineData(160, 6)]
+    [InlineData(240, 8)]
+    public void Every_player_gets_gold_mines_in_rings_round_its_own_town(int tiles, int players)
+    {
+        // As the game's Plains scripts lay them: a ring of gold 12 to 15 tiles out, and more
+        // further out, each nearer its own town than any other.
+        for (int seed = 1; seed <= 6; seed++)
+        {
+            SkirmishMap map = SkirmishMap.Generate(seed, tiles, players);
+            int[] own = new int[players];
+            foreach (MapObject mine in map.Objects.Where(o => o.Kind == MapObjectKind.GoldMine))
+            {
+                int x = mine.X.FloorToInt();
+                int y = mine.Y.FloorToInt();
+                int nearest = 0;
+                long best = long.MaxValue;
+                for (int player = 0; player < players; player++)
+                {
+                    long dx = x - map.Starts[player].X;
+                    long dy = y - map.Starts[player].Y;
+                    if ((dx * dx) + (dy * dy) < best)
+                    {
+                        best = (dx * dx) + (dy * dy);
+                        nearest = player;
+                    }
+                }
+
+                if (best <= 16 * 16)
+                {
+                    own[nearest]++;
+                }
+            }
+
+            // The town's own mine at 7 to 9 tiles and the first ring at 12 to 15/16.
+            Assert.All(own, count => Assert.True(count >= 2, $"seed {seed}: {string.Join(",", own)} near mines"));
         }
     }
 

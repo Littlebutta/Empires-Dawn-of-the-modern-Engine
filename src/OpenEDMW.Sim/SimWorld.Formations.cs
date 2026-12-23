@@ -68,6 +68,12 @@ public sealed partial class SimWorld
     public bool KeepsPace(int unitId) => _pace.ContainsKey(unitId);
 
     /// <summary>
+    /// The <see cref="PlayerCommand.TargetUnitId"/> of a <see cref="CommandType.Move"/> whose group
+    /// walks at the pace of its slowest: the Interface tab's "Use Group Speed" (off at first).
+    /// </summary>
+    public const int MoveAtGroupSpeed = 1;
+
+    /// <summary>
     /// Packs a direction for <see cref="CommandType.MoveFacing"/>: each part in thousandths,
     /// from -1000 to 1000.
     /// </summary>

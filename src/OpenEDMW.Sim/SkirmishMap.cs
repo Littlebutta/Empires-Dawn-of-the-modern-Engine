@@ -393,6 +393,8 @@ public sealed partial class SkirmishMap
         }
 
         map.ScatterResources(random, forestShare);
+        // After everything else, from its own numbers, so that the rest of each map is as it was.
+        map.PlaceMineRings(new SimRandom(seed ^ 0x7A3C51E9));
         map.PlaceFish(new SimRandom(seed ^ 0x2F15A0C3));
         map.Paint(new SimRandom(seed ^ 0x68E31DA4));
         return map;

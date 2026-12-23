@@ -146,8 +146,8 @@ public sealed partial class SimWorld
             ? new TrainPrice(0, 0, MilitiaFood * GetBoost(player, BoostKind.MilitiaPrice, -1) / 100, MilitiaGold * GetBoost(player, BoostKind.MilitiaPrice, -1) / 100)
             : default;
 
-    /// <summary>Uses the powers added here; false when the power is not one of them.</summary>
-    private bool UseMorePowers(PlayerCommand command, PowerKind power, ref bool rested)
+    /// <summary>Uses the powers added here; false when the power is not one of them. <paramref name="used"/> tells whether it did something.</summary>
+    private bool UseMorePowers(PlayerCommand command, PowerKind power, ref bool rested, ref bool used)
     {
         int player = command.PlayerId;
         switch (power)
@@ -163,6 +163,7 @@ public sealed partial class SimWorld
                         _stockpiles[player][(int)ResourceKind.Gold] -= SecretServiceGold;
                         _fogLights.Add(new FogLight(player, command.Target, SecretServiceRadius, Tick + SecretServiceTicks));
                         _fogTick = -1;
+                        used = true;
                         break;
                     }
                 }
@@ -194,10 +195,12 @@ public sealed partial class SimWorld
                         _attackRange[unit] = _attackRange[unit] * Fix64.FromRatio(BombardRangePercent, 100);
                         _waypoints[unit].Clear();
                         _waypointIndex[unit] = 0;
+                        used = true;
                     }
                     else if (!digIn)
                     {
                         StopBombarding(unit);
+                        used = true;
                     }
                 }
 
@@ -205,7 +208,7 @@ public sealed partial class SimWorld
             }
 
             case PowerKind.Colonialism:
-                Colonise(player, command.UnitIds, command.Target);
+                used = Colonise(player, command.UnitIds, command.Target);
                 return true;
             case PowerKind.Militia:
                 foreach (int unit in command.UnitIds)
@@ -223,6 +226,7 @@ public sealed partial class SimWorld
                     }
 
                     BecomeType(unit, soldier);
+                    used = true;
                 }
 
                 return true;
@@ -429,7 +433,7 @@ public sealed partial class SimWorld
                 return;
             }
 
-            _repathLeft[monk] = ChaseRepathTicks;
+            _repathLeft[monk] = ChaseRepathWait(monk);
             if (!TryPathTo(monk, _x[target].FloorToInt(), _y[target].FloorToInt()))
             {
                 _target[monk] = -1;
@@ -447,6 +451,7 @@ public sealed partial class SimWorld
         {
             _convertProgress.Remove(monk);
             ChangeSides(target, owner);
+            NoteConversion(owner);
             _target[monk] = -1;
             for (int unit = 0; unit < _alive.Count; unit++)
             {
@@ -599,6 +604,11 @@ public sealed partial class SimWorld
     private void MixMorePowerState(Action<long> mix)
     {
         mix(_surveyed.Count);
+        foreach (int player in _surveyed)
+        {
+            mix(player);
+        }
+
         foreach ((int gun, Fix64 range) in _bombarding)
         {
             mix(gun);

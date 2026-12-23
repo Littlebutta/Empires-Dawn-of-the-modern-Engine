@@ -22,6 +22,12 @@ public partial class TerrainView
     /// <summary>The line between the match settings and the orders.</summary>
     public const string RecordingOrders = "orders";
 
+    /// <summary>
+    /// The first word of the last line of a recording, before the tick the recorded match was
+    /// left on: the playback ends there.
+    /// </summary>
+    public const string RecordingEnded = "ended";
+
     private StreamWriter? _recorder;
     private List<(int At, PlayerCommand Command)>? _replay;
     private int _replayNext;
@@ -58,7 +64,7 @@ public partial class TerrainView
 
         try
         {
-            _recorder = new StreamWriter(RecordTo, false) { AutoFlush = true };
+            _recorder = new StreamWriter(CreateRecordingFile()) { AutoFlush = true };
             _recorder.WriteLine(RecordingMagic);
             foreach (string line in settings)
             {
@@ -74,19 +80,60 @@ public partial class TerrainView
         }
     }
 
-    /// <summary>Closes the recording, if one is being written.</summary>
+    /// <summary>
+    /// Makes the file of <see cref="RecordTo"/>, never over another recording: two matches
+    /// started in the same second (two copies of the game on one computer) get "Match ... (2)".
+    /// </summary>
+    private FileStream CreateRecordingFile()
+    {
+        string path = RecordTo!;
+        for (int copy = 2; ; copy++)
+        {
+            try
+            {
+                var file = new FileStream(path, FileMode.CreateNew, System.IO.FileAccess.Write, FileShare.Read);
+                RecordTo = path;
+                return file;
+            }
+            catch (IOException) when (File.Exists(path) && copy < 100)
+            {
+                path = Path.Combine(Path.GetDirectoryName(RecordTo!) ?? string.Empty, $"{Path.GetFileNameWithoutExtension(RecordTo!)} ({copy}){Path.GetExtension(RecordTo!)}");
+            }
+        }
+    }
+
+    /// <summary>Closes the recording, if one is being written, with the tick the match is left on.</summary>
     public void EndRecording()
     {
+        if (_recorder is not null && _world is not null)
+        {
+            try
+            {
+                _recorder.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{RecordingEnded} {_world.Tick}"));
+            }
+            catch (IOException error)
+            {
+                GD.PrintErr($"Recording: cannot finish {RecordTo}: {error.Message}");
+            }
+        }
+
         _recorder?.Dispose();
         _recorder = null;
     }
 
-    /// <summary>Plays the orders of a recorded game in the next match instead of letting anyone give orders; null ends that.</summary>
-    public void PlayRecording(List<(int At, PlayerCommand Command)>? orders, int resumeAt = 0)
+    /// <summary>
+    /// Plays the orders of a recorded game in the next match instead of letting anyone give
+    /// orders; null ends that. A playback ends at <paramref name="endTick"/>, where the recorded
+    /// match was left.
+    /// </summary>
+    public void PlayRecording(List<(int At, PlayerCommand Command)>? orders, int resumeAt = 0, int endTick = int.MaxValue)
     {
         _replay = orders;
         _replayNext = 0;
         _resumeAt = orders is null ? 0 : resumeAt;
+        _playbackEnd = endTick;
+        _playbackComplete = false;
+        PlaybackAsking = false;
     }
 
     /// <summary>Notes an order in the recording and in the match's own log (for saving), with the tick it was given on.</summary>
@@ -170,5 +217,7 @@ public partial class TerrainView
             _world.Enqueue(_replay[_replayNext].Command);
             _replayNext++;
         }
+
+        CheckPlaybackEnd();
     }
 }

@@ -18,9 +18,13 @@ public enum MovingPart
     Wheel,
 
     /// <summary>
-    /// A propeller ("orbital_cw_350_1", "orbital_ccw_700_02"): spins on its hub without end, clockwise or counter-clockwise, at the speed its name gives.
+    /// A part that turns on its own upright axis without end ("orbital_cw_350_1", "orbital_ccw_700_02"):
+    /// a propeller, a windmill's sails, a clock's hands; it turns in the object shader (see <see cref="TerrainView.OrbitalSpin"/>).
     /// </summary>
     Orbital,
+
+    /// <summary>A tank's tracks ("tread_0.90"): the texture rolls on as the unit drives (see <see cref="TerrainView.TreadSpeed"/>).</summary>
+    Tread,
 }
 
 /// <summary>
@@ -43,6 +47,11 @@ public partial class TerrainView
         if (name.StartsWith("orbital", StringComparison.OrdinalIgnoreCase))
         {
             return MovingPart.Orbital;
+        }
+
+        if (name.StartsWith("tread_", StringComparison.OrdinalIgnoreCase))
+        {
+            return MovingPart.Tread;
         }
 
         return name.StartsWith("wheel", StringComparison.OrdinalIgnoreCase)
@@ -69,30 +78,6 @@ public partial class TerrainView
             - (m.M12 * ((m.M21 * m.M33) - (m.M23 * m.M31)))
             + (m.M13 * ((m.M21 * m.M32) - (m.M22 * m.M31)));
         return turn < 0f;
-    }
-
-    /// <summary>
-    /// How fast an "orbital" part (a propeller) spins, in radians per second, signed by its
-    /// direction: the name carries "cw" or "ccw" and a number (350 or 700 in the game's planes).
-    /// The number is read as hundredths of a turn per second (my reading: 3.5 and 7 turns a
-    /// second read as a blur of blades at the game's frame rates without strobing).
-    /// </summary>
-    private static float OrbitalSpin(string name)
-    {
-        string[] pieces = name.Split('_');
-        bool counter = Array.Exists(pieces, piece => piece.Equals("ccw", StringComparison.OrdinalIgnoreCase));
-        float turns = 3.5f;
-        foreach (string piece in pieces)
-        {
-            if (int.TryParse(piece, out int number) && number >= 50)
-            {
-                turns = number / 100f;
-                break;
-            }
-        }
-
-        // Clockwise as seen down the part's own axis: a negative turn.
-        return (counter ? 1f : -1f) * turns * Mathf.Tau;
     }
 
     /// <summary>
@@ -142,6 +127,14 @@ public partial class TerrainView
 
     /// <summary>How fast a vehicle's hull turns, in radians per second.</summary>
     private const float VehicleTurnRate = 3f;
+
+    /// <summary>
+    /// How fast a vehicle's hull is drawn turning: at least <see cref="VehicleTurnRate"/>, and as
+    /// fast as the simulation swings it round (an Action game turns 8 times faster), so the drawn
+    /// hull does not lag behind a tank that has already turned and driven off.
+    /// </summary>
+    private float HullTurnRate(SceneryModel model) =>
+        MathF.Max(VehicleTurnRate, model.TurnRate * (Rules.Variant == GameVariant.Action ? SimWorld.ActionTurnFactor : 1));
 
     /// <summary>Tanks, guns and other wheeled or turreted units.</summary>
     private static bool IsHeavyVehicle(PlacedGroup group) =>
@@ -266,6 +259,13 @@ public partial class TerrainView
         return false;
     }
 
+    /// <summary>
+    /// The unit set "Q Invalid Units For Default Unit Behavior": citizens, priests and prophets,
+    /// transports, carriers, the drummer, the surgeon, the falcon and the wolf, the Katyusha and
+    /// the Cho-ku-nu. Their new units keep their own behaviour.
+    /// </summary>
+    private const int NoDefaultBehaviourSet = 414;
+
     /// <summary>Power one Arrow Barrage costs (dbcalamity "Q Chokunu Arrow Barrage" +224).</summary>
     private const int ArrowBarragePower = 60;
 
@@ -286,6 +286,13 @@ public partial class TerrainView
                 8 => UnitStance.Passive,
                 _ => UnitStance.Aggressive,
             });
+
+            // The player's Default Unit Behavior is for the units with the behaviour button, but
+            // not those of the set "Invalid Units For Default Unit Behavior" (Empires_DMW.exe 0x702b39).
+            if (model.SetsBehaviour && (_unitSetTable is null || !_unitSetTable.Has(NoDefaultBehaviourSet) || !_unitSetTable.Contains(NoDefaultBehaviourSet, model.FamilyId, typeId)))
+            {
+                world.DefineTakesDefaultStance(typeId);
+            }
         }
 
         if (!model.Flies && model.Magazine > 1 && model.RefillSeconds > 0f)
@@ -327,10 +334,11 @@ public partial class TerrainView
         else if (IsCannon(model))
         {
             // A turret turns at the table's traverse (tanks 0.87 rad/s, a battleship's 3.5); a gun
-            // without one is swung round whole, at half the pace its carriage turns on the move.
+            // without one is swung round whole, so it turns no faster than the piece itself can
+            // (the table's "Max Ang Vel": a field cannon 1.75 rad/s, a trebuchet 0.35).
             bool turret = HasTurretPart(model.Model);
             float rate = turret && model.GunTraverse > 0.05f ? model.GunTraverse
-                : !turret && model.TurnRate > 0.05f ? model.TurnRate / 2f
+                : !turret && model.TurnRate > 0.05f ? model.TurnRate
                 : turret ? TurretAimRate : GunAimRate;
             world.DefineAimingGun(typeId, rate, AimTolerance);
         }

@@ -76,6 +76,11 @@ public partial class AssetBrowser : Control
 
     public override void _Ready()
     {
+        if (GetArgument("--no-warm-up") is null)
+        {
+            CodeWarmUp.Start();
+        }
+
         BuildInterface();
         BuildMenu();
         GameSettings.Load();
@@ -98,6 +103,31 @@ public partial class AssetBrowser : Control
 
         // Automated checks go straight to what they test; "--menu" keeps the menu up for them.
         bool automated = GetArgument("--select=") is not null || GetArgument("--screenshot=") is not null || GetArgument("--skirmish=") is not null;
+        _automated = automated;
+        if (double.TryParse(GetArgument("--autosave-seconds="), NumberStyles.Float, CultureInfo.InvariantCulture, out double autosaveSeconds))
+        {
+            _autosaveSecondsForCheck = autosaveSeconds;
+        }
+
+        if (int.TryParse(GetArgument("--default-stance="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int stanceForCheck)
+            && GameSettings.IsDefaultStanceChoice(stanceForCheck))
+        {
+            // Automated checks: the Default Unit Behavior to start matches with (0 Aggressive, 1 Stand Ground, 2 Guard, 3 Scout).
+            _stanceForCheck = (OpenEDMW.Sim.UnitStance)stanceForCheck;
+        }
+
+        if (GetArgument("--group-speed=") is { } groupSpeed)
+        {
+            // Automated checks: "Use Group Speed" for this run only (saved only if the settings screen's OK is pressed).
+            GameSettings.UseGroupSpeed = groupSpeed == "1";
+        }
+
+        if (GetArgument("--show-blood=") is { } showBlood)
+        {
+            // Automated checks: "Show Red Blood" for this run only (saved only if the settings screen's OK is pressed).
+            GameSettings.ShowBlood = showBlood == "1";
+        }
+
         _menu.Visible = !automated || GetArgument("--menu-form=") is not null || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--menu");
         if (!automated || Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--startup-logo"))
         {
@@ -129,12 +159,20 @@ public partial class AssetBrowser : Control
             }
             else if (form == SettingsMenu.FormName)
             {
-                _menuSettings = new SettingsMenu();
+                _menuSettings = new SettingsMenu(_originalMenu.TextOfString, number => _sounds.PlayTableSound(number));
                 _originalMenu.ShowForm(form, _menuSettings);
             }
             else if (form == RecordingList.FormName)
             {
                 ShowReplays();
+            }
+            else if (form == HotkeyMenu.FormName)
+            {
+                _menuHotkeys = OpenHotkeys(_originalMenu, overGame: false);
+                if (_menuHotkeys is not null && GetArgument("--hotkey-script=") is { } script)
+                {
+                    RunHotkeyScript(_menuHotkeys, script);
+                }
             }
             else
             {
@@ -166,6 +204,7 @@ public partial class AssetBrowser : Control
         UpdateMenuMusic();
         PollNetwork();
         StepSaveTest();
+        StepAutosave(delta);
         HdTextures.Poll();
         HdModels.Poll();
         if (_fileSystem is not null)
@@ -176,6 +215,8 @@ public partial class AssetBrowser : Control
 
     public override void _ExitTree()
     {
+        // A match being recorded when the program closes still gets the line that ends its recording.
+        _terrainView?.EndRecording();
         HdTextures.StopWorkers();
         LeaveMultiplayer();
         SteamService.Stop();
@@ -373,6 +414,7 @@ public partial class AssetBrowser : Control
         _objectsById = null;
         _graphics = null;
         _textureCache.Clear();
+        ForgetDecodedAhead();
         HdTextures.Clear();
         HdModels.Clear();
         _fileSystem?.Dispose();
@@ -669,6 +711,23 @@ public partial class AssetBrowser : Control
             bomber ? Math.Max(0, item.BombsPerPass) : 0);
     }
 
+    private int _behaviourActionKey = -1;
+
+    /// <summary>
+    /// True when one of the object's action buttons is "ACTION - Set Unit Behavior", which the
+    /// original checks (Empires_DMW.exe 0x6feb29: an action whose entry is of kind 29) before new
+    /// units take their player's default behaviour.
+    /// </summary>
+    private bool HasBehaviourButton(GameObject item)
+    {
+        if (_behaviourActionKey < 0)
+        {
+            _behaviourActionKey = TechEntries().FirstOrDefault(entry => entry.Name.Trim() == "ACTION - Set Unit Behavior")?.Key ?? 0;
+        }
+
+        return _behaviourActionKey > 0 && item.ActionKeys.Contains(_behaviourActionKey);
+    }
+
     /// <summary>Follows object type, graphic entry and unit definition to the model.</summary>
     /// <summary>
     /// Added to an object type's id for its winter looks: the same object with frosted pictures
@@ -730,6 +789,7 @@ public partial class AssetBrowser : Control
                 AnimationRange farm = default;
                 AnimationRange swim = default;
                 IReadOnlyList<string> attackSounds = Array.Empty<string>();
+                int blowFrame = -1;
                 IReadOnlyList<string> moveSounds = Array.Empty<string>();
                 IReadOnlyList<UnitEffect> effects = Array.Empty<UnitEffect>();
                 if (graphic.UnitFileName.Length > 0
@@ -745,6 +805,7 @@ public partial class AssetBrowser : Control
                     attack = unit.Attack;
                     death = unit.Death;
                     attackSounds = unit.AttackSounds.ToArray();
+                    blowFrame = unit.AttackBlowFrame;
                     moveSounds = unit.MoveSounds.ToArray();
                     effects = unit.Effects;
                     if (item.FamilyId == CitizenFamilyId)
@@ -774,6 +835,7 @@ public partial class AssetBrowser : Control
                         item.HitPoints, item.Attack, item.AttackRange, item.LineOfSight, attack, death, item.FamilyId, carryWalk, chop, mine, forage, hammer)
                     {
                         AttackSounds = attackSounds,
+                        AttackBlowFrame = blowFrame,
                         MoveSounds = moveSounds,
                         Effects = effects,
                         ReloadSeconds = item.ReloadSeconds,
@@ -787,11 +849,13 @@ public partial class AssetBrowser : Control
                         FootprintX = item.FootprintX,
                         FootprintY = item.FootprintY,
                         Housing = item.Housing,
+                        KeepsOwnerIn = item.KeepsOwnerIn,
                         PopulationCost = item.PopulationCost,
                         Capacity = item.Capacity,
                         HealRate = item.HealRate,
                         ConvertPower = item.ConvertPower,
                         DefaultBehaviour = item.DefaultBehaviour,
+                        SetsBehaviour = HasBehaviourButton(item),
                         Magazine = item.ShotsPerAttack,
                         RefillSeconds = item.RefillSeconds,
                         DamageType = item.DamageType,
@@ -989,18 +1053,39 @@ public partial class AssetBrowser : Control
             return cached;
         }
 
+        // Unpacked ahead on the worker when the match saw it coming; else here and now.
+        Image? original = _decodedAhead.TryRemove(name, out Image? ready) ? ready : DecodeTexture(_fileSystem, name);
         Texture2D? result = null;
+        if (original is not null)
+        {
+            ImageTexture texture = ImageTexture.CreateFromImage(original);
+            // World textures get an enlarged copy for the HD look (made on this computer from the install).
+            HdTextures.Track(name, texture, original);
+            result = texture;
+        }
+
+        _textureCache[name] = result;
+        return result;
+    }
+
+    /// <summary>
+    /// A texture's picture with its mipmaps, read and unpacked from the install; null when the
+    /// install has none of that name. Touches nothing but its arguments, so the decode-ahead
+    /// worker can call it too.
+    /// </summary>
+    private static Image? DecodeTexture(GameFileSystem fileSystem, string name)
+    {
         bool winter = SnowArt.TryParse(name, out string source, out SnowLook look);
         foreach (string candidate in new[] { $"textures/{source}.sst", $"textures/{source}.tga", $"models/{source}.tga" })
         {
-            if (!_fileSystem.TryGetFile(candidate, out GameFile? file))
+            if (!fileSystem.TryGetFile(candidate, out GameFile? file))
             {
                 continue;
             }
 
             try
             {
-                byte[] data = _fileSystem.ReadAllBytes(file);
+                byte[] data = fileSystem.ReadAllBytes(file);
                 DecodedImage image = candidate.EndsWith(".sst", StringComparison.Ordinal)
                     ? SstTexture.Read(data).Image
                     : TgaDecoder.Decode(data);
@@ -1012,12 +1097,7 @@ public partial class AssetBrowser : Control
                 }
 
                 original.GenerateMipmaps();
-                ImageTexture texture = ImageTexture.CreateFromImage(original);
-                // World textures get an enlarged copy for the HD look (made on this computer from the install).
-                HdTextures.Track(name, texture, original);
-
-                result = texture;
-                break;
+                return original;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
@@ -1025,8 +1105,81 @@ public partial class AssetBrowser : Control
             }
         }
 
-        _textureCache[name] = result;
-        return result;
+        return null;
+    }
+
+    // Decode-ahead: pictures a match will soon want (what its players can make now) are read and
+    // unpacked on a worker thread, so the first building or soldier of a kind does not stop a
+    // frame for it (10-15 ms each, for the archive's unpacking and the picture's decoding).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Image?> _decodedAhead = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _aheadQueue = new();
+    private readonly HashSet<string> _aheadAsked = new(StringComparer.OrdinalIgnoreCase);
+    private int _aheadRunning;
+    private int _aheadGeneration;
+
+    /// <summary>Queues pictures to be unpacked on the worker thread (each name once), and starts it when idle.</summary>
+    private void DecodeAhead(IEnumerable<string> names)
+    {
+        if (_fileSystem is null)
+        {
+            return;
+        }
+
+        foreach (string name in names)
+        {
+            if (!string.IsNullOrWhiteSpace(name) && !_textureCache.ContainsKey(name) && _aheadAsked.Add(name))
+            {
+                _aheadQueue.Enqueue(name);
+            }
+        }
+
+        if (!_aheadQueue.IsEmpty && System.Threading.Interlocked.CompareExchange(ref _aheadRunning, 1, 0) == 0)
+        {
+            GameFileSystem fileSystem = _fileSystem;
+            int generation = _aheadGeneration;
+            System.Threading.Tasks.Task.Run(() => DecodeQueued(fileSystem, generation));
+        }
+    }
+
+    /// <summary>The worker: unpacks queued pictures until the queue is empty.</summary>
+    private void DecodeQueued(GameFileSystem fileSystem, int generation)
+    {
+        while (true)
+        {
+            while (_aheadQueue.TryDequeue(out string? name))
+            {
+                try
+                {
+                    Image? image = DecodeTexture(fileSystem, name);
+                    if (System.Threading.Volatile.Read(ref _aheadGeneration) == generation)
+                    {
+                        // (Not one from an install that has been closed since.)
+                        _decodedAhead[name] = image;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // The install was closed under it, or a picture is broken: the main thread
+                    // will try again itself when it needs it.
+                    GD.PushWarning($"Texture '{name}' could not be unpacked ahead: {ex.Message}");
+                }
+            }
+
+            System.Threading.Interlocked.Exchange(ref _aheadRunning, 0);
+            if (_aheadQueue.IsEmpty || System.Threading.Interlocked.CompareExchange(ref _aheadRunning, 1, 0) != 0)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Forgets pictures unpacked ahead and the names asked for (a new install, or the end of a match).</summary>
+    private void ForgetDecodedAhead()
+    {
+        System.Threading.Interlocked.Increment(ref _aheadGeneration);
+        _aheadQueue.Clear();
+        _aheadAsked.Clear();
+        _decodedAhead.Clear();
     }
 
     private void ShowObjects(byte[] data)
@@ -1295,6 +1448,104 @@ public partial class AssetBrowser : Control
         config.Save(SettingsPath);
     }
 
+    /// <summary>
+    /// For the checks: presses keys as the player does, such as "Ctrl+Shift+B" (the modifiers held,
+    /// then the key by Godot's name), sending the press and the release through the window's input.
+    /// </summary>
+    private static void PressKeysForCheck(string keys)
+    {
+        if (keys.StartsWith("Click:", StringComparison.Ordinal) && keys["Click:".Length..].Split(',') is [string clickX, string clickY]
+            && float.TryParse(clickX, NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+            && float.TryParse(clickY, NumberStyles.Float, CultureInfo.InvariantCulture, out float y))
+        {
+            // A left click at a place of the window, in pixels.
+            var at = new Vector2(x, y);
+            Input.ParseInputEvent(new InputEventMouseMotion { Position = at, GlobalPosition = at });
+            foreach (bool down in new[] { true, false })
+            {
+                Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = down, Position = at, GlobalPosition = at });
+            }
+
+            return;
+        }
+
+        if (keys.StartsWith("Text:", StringComparison.Ordinal))
+        {
+            // Words typed letter by letter, as a keyboard sends them to the box being typed in.
+            foreach (char letter in keys["Text:".Length..])
+            {
+                foreach (bool down in new[] { true, false })
+                {
+                    Input.ParseInputEvent(new InputEventKey { Unicode = letter, Pressed = down });
+                }
+            }
+
+            return;
+        }
+
+        string[] parts = keys.Split('+', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            return;
+        }
+
+        Key key = OS.FindKeycodeFromString(parts[^1]);
+        if (key == Key.None && parts[^1] == ",")
+        {
+            key = Key.Comma;
+        }
+
+        bool Has(string name) => Array.Exists(parts, part => part.Equals(name, StringComparison.OrdinalIgnoreCase));
+        bool control = Has("Ctrl");
+        bool shift = Has("Shift");
+        bool alt = Has("Alt");
+        var held = new List<Key>();
+        held.AddRange(control ? new[] { Key.Ctrl } : Array.Empty<Key>());
+        held.AddRange(shift ? new[] { Key.Shift } : Array.Empty<Key>());
+        held.AddRange(alt ? new[] { Key.Alt } : Array.Empty<Key>());
+
+        // The keys held go down first and come up last, so the game sees them held as the key is pressed.
+        foreach (Key modifier in held)
+        {
+            Input.ParseInputEvent(new InputEventKey { Keycode = modifier, PhysicalKeycode = modifier, Pressed = true });
+        }
+
+        foreach (bool pressed in new[] { true, false })
+        {
+            Input.ParseInputEvent(new InputEventKey
+            {
+                Keycode = key,
+                PhysicalKeycode = key,
+                Pressed = pressed,
+                CtrlPressed = control,
+                ShiftPressed = shift,
+                AltPressed = alt,
+            });
+        }
+
+        // The keys held are let go a frame later, after the press has been handled.
+        Callable.From(() =>
+        {
+            foreach (Key modifier in held)
+            {
+                Input.ParseInputEvent(new InputEventKey { Keycode = modifier, PhysicalKeycode = modifier, Pressed = false });
+            }
+        }).CallDeferred();
+    }
+
+    /// <summary>For the settings checks: the sound bus's level now and the Test Sound Volume button's last sound, while the settings screen is or was open.</summary>
+    private static string VolumeForCheck(SettingsMenu? settings)
+    {
+        if (settings is null)
+        {
+            return string.Empty;
+        }
+
+        int bus = AudioServer.GetBusIndex(GameSettings.SoundBus);
+        string level = bus < 0 ? "no sound bus" : AudioServer.IsBusMute(bus) ? "sounds muted" : $"sounds at {Mathf.DbToLinear(AudioServer.GetBusVolumeDb(bus)) * 10f:0.#} of 10";
+        return $" ({level}{(settings.LastTestSound >= 0 ? $", test sound {settings.LastTestSound}" : string.Empty)})";
+    }
+
     private static string? GetArgument(string prefix)
     {
         foreach (string argument in OS.GetCmdlineUserArgs())
@@ -1357,6 +1608,99 @@ public partial class AssetBrowser : Control
         _terrainView.Rules = rules;
     }
 
+    /// <summary>
+    /// Drives the Customize Hotkeys screen for an automated check, one step after another, and
+    /// prints the set on show after each: "tab:10" (a nation), "group:5", "pick:Longbowman",
+    /// "key:Shift+F4" (a key press), "answer:0" (the question's first answer), "reset", "apply",
+    /// "ok" (keeps the keys and closes) and "cancel".
+    /// </summary>
+    private void RunHotkeyScript(HotkeyMenu screen, string script)
+    {
+        if (_originalMenu is null)
+        {
+            return;
+        }
+
+        foreach (string step in script.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int colon = step.IndexOf(':');
+            string verb = colon < 0 ? step : step[..colon];
+            string value = colon < 0 ? string.Empty : step[(colon + 1)..];
+            switch (verb)
+            {
+                case "tab" when int.TryParse(value, out int nation):
+                    screen.ShowNation(nation);
+                    _originalMenu.ShowForm(HotkeyMenu.FormName, screen);
+                    break;
+                case "group" when int.TryParse(value, out int group):
+                    screen.PickGroup(group);
+                    break;
+                case "pick":
+                    if (!screen.PickCommand(value))
+                    {
+                        GD.Print($"Hotkey check: no command '{value}' in the set on show");
+                    }
+
+                    break;
+                case "key":
+                    screen.KeyPressed(KeyEventFor(value));
+                    break;
+                case "answer" when int.TryParse(value, out int answer):
+                    _originalMenu.AnswerQuestion(answer);
+                    break;
+                case "reset":
+                    screen.AskReset();
+                    break;
+                case "apply":
+                    UseHotkeys(screen.Edited);
+                    break;
+                case "ok":
+                    UseHotkeys(screen.Edited);
+                    _menuHotkeys = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    break;
+                case "cancel":
+                    _menuHotkeys = null;
+                    _originalMenu.ShowForm("Main Menu Screen");
+                    break;
+                default:
+                    GD.Print($"Hotkey check: step '{step}' not understood");
+                    continue;
+            }
+
+            string question = _originalMenu.QuestionText is { } asked ? $" | asks: {asked.Replace('\n', ' ')}" : string.Empty;
+            GD.Print($"Hotkey check: {step} -> {screen.Describe()}{question}");
+        }
+    }
+
+    /// <summary>A key press such as "Shift+F4" or "S", as the keyboard sends it.</summary>
+    private static InputEventKey KeyEventFor(string text)
+    {
+        var key = new InputEventKey { Pressed = true };
+        foreach (string part in text.Split('+'))
+        {
+            switch (part.ToLowerInvariant())
+            {
+                case "shift":
+                    key.ShiftPressed = true;
+                    break;
+                case "ctrl":
+                    key.CtrlPressed = true;
+                    break;
+                case "alt":
+                    key.AltPressed = true;
+                    break;
+                default:
+                    Key code = part == "," ? Key.Comma : OS.FindKeycodeFromString(part);
+                    key.Keycode = code;
+                    key.PhysicalKeycode = code;
+                    break;
+            }
+        }
+
+        return key;
+    }
+
     private async void RunAutomationIfRequested()
     {
         string? select = GetArgument("--select=");
@@ -1373,6 +1717,7 @@ public partial class AssetBrowser : Control
 
         ApplyRulesArgument();
         _terrainView.PrintChecksums = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--checksums");
+        _terrainView.DriftLogTick = int.TryParse(GetArgument("--drift-log-at="), out int driftLogTick) ? Math.Max(0, driftLogTick) : 0;
         string? replay = GetArgument("--replay=");
         if (replay is not null)
         {
@@ -1386,6 +1731,7 @@ public partial class AssetBrowser : Control
         }
 
         _sounds.LogPlays = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--sound-log");
+        _terrainView.EconomyReportEvery = int.TryParse(GetArgument("--economy-report="), out int economyEvery) ? economyEvery : 0;
         _terrainView.Profiling = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--profile");
         _terrainView.Spectate = Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--spectate");
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--action"))
@@ -1410,20 +1756,42 @@ public partial class AssetBrowser : Control
                 globe: (GetArgument("--globe") is not null));
         if (skirmishRequested && GetArgument("--second-skirmish=") is { } second)
         {
-            // Check of leaving a match and starting another: tiles,players,seed,type,seconds[,globe].
+            // Check of leaving a match and starting another: tiles,players,seed,type,seconds[,globe][,xN].
+            // With xN it leaves and starts again N times, each after the same seconds (memory kept
+            // from match to match shows in --profile's memory figures at the start of each).
             string[] next = second.Split(',');
             if (next.Length >= 5 && int.TryParse(next[0], out int nextTiles) && int.TryParse(next[1], out int nextPlayers)
                 && int.TryParse(next[2], out int nextSeed) && Enum.TryParse(next[3], ignoreCase: true, out SkirmishMapType nextType)
                 && double.TryParse(next[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double after))
             {
-                bool nextGlobe = next.Length > 5 && next[5] == "globe";
-                GetTree().CreateTimer(after).Timeout += () =>
+                bool nextGlobe = Array.IndexOf(next, "globe", 5) >= 0;
+                int times = 1;
+                foreach (string extra in next[5..])
                 {
-                    LeaveMultiplayer();
-                    ShowMenu();
-                    _originalMenu?.ShowForm("Main Menu Screen");
-                    GD.Print($"Second skirmish: {StartSkirmish(nextGlobe ? SkirmishMap.GlobeSide(nextTiles) : nextTiles, nextPlayers, nextSeed, nextType, null, TestNations(), globe: nextGlobe)}");
-                };
+                    if (extra.StartsWith('x') && int.TryParse(extra[1..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count))
+                    {
+                        times = Math.Max(1, count);
+                    }
+                }
+
+                int started = 0;
+                void StartAgainLater()
+                {
+                    GetTree().CreateTimer(after).Timeout += () =>
+                    {
+                        LeaveMultiplayer();
+                        ShowMenu();
+                        _originalMenu?.ShowForm("Main Menu Screen");
+                        started++;
+                        GD.Print($"Second skirmish{(times > 1 ? $" ({started} of {times})" : string.Empty)}: {StartSkirmish(nextGlobe ? SkirmishMap.GlobeSide(nextTiles) : nextTiles, nextPlayers, nextSeed, nextType, null, TestNations(), globe: nextGlobe)}");
+                        if (started < times)
+                        {
+                            StartAgainLater();
+                        }
+                    };
+                }
+
+                StartAgainLater();
             }
         }
 
@@ -1496,10 +1864,11 @@ public partial class AssetBrowser : Control
             GD.Print(_terrainView.RunShipTest(shipCount, shipView));
         }
 
-        string? trainTest = GetArgument("--play-train=");
-        if (trainTest is not null && int.TryParse(trainTest, NumberStyles.Integer, CultureInfo.InvariantCulture, out int trainCount))
+        // "--play-train=N" trains N at the first town centre; "--play-train=N,Barracks" at the first finished Barracks.
+        string[] trainTest = (GetArgument("--play-train=") ?? string.Empty).Split(',', 2);
+        if (int.TryParse(trainTest[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int trainCount))
         {
-            GD.Print(_terrainView.RunTrainTest(1, trainCount));
+            GD.Print(_terrainView.RunTrainTest(1, trainCount, trainTest.Length > 1 ? trainTest[1] : null));
         }
 
         string[] fight = (GetArgument("--play-fight=") ?? string.Empty).Split(',');
@@ -1511,6 +1880,20 @@ public partial class AssetBrowser : Control
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--game-menu"))
         {
             OpenGameMenu();
+            foreach (string press in (GetArgument("--game-menu-press=") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                // Buttons of the in-game windows by name, one after another; "Name=N" moves a slider.
+                if (press.Split('=') is [string sliderName, string sliderValue] && int.TryParse(sliderValue, out int value))
+                {
+                    bool slid = _gameMenu?.SlideForCheck(sliderName, value) == true;
+                    GD.Print($"Game menu check: {sliderName} {(slid ? $"moved to {value}" : "not on show")}{VolumeForCheck(_settings)}");
+                    continue;
+                }
+
+                SettingsMenu? settingsBefore = _settings;
+                bool pressed = _gameMenu?.PressForCheck(press) == true;
+                GD.Print($"Game menu check: {press} {(pressed ? "pressed" : "not on show")}, now {_gameMenu?.Form?.Name ?? "no window"}{(_gameMenu?.Visible == true ? string.Empty : " (closed)")}{VolumeForCheck(settingsBefore)}");
+            }
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--diplomacy"))
@@ -1531,9 +1914,23 @@ public partial class AssetBrowser : Control
             _terrainView.CheckRate = rate;
         }
 
+        if (GetArgument("--rate-at=")?.Split(',') is [string laterTick, string laterRate]
+            && int.TryParse(laterTick, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rateTick)
+            && double.TryParse(laterRate, NumberStyles.Float, CultureInfo.InvariantCulture, out double later) && later > 0)
+        {
+            // tick,rate: the play rate changes to rate at that tick (late-match checks at normal speed).
+            _terrainView.LaterRateTick = rateTick;
+            _terrainView.LaterCheckRate = later;
+        }
+
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--nation-choice"))
         {
             GD.Print(_terrainView.RunNationChoiceTest());
+            if (GetArgument("--nation-choice-press=") is { Length: > 0 } nationPress)
+            {
+                // Once the window is laid out: a click "outside" or "inside" it, or a press of its control of that name.
+                GetTree().CreateTimer(0.5).Timeout += () => PressNationChoiceForCheck(nationPress);
+            }
         }
 
         if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--no-fog"))
@@ -1719,6 +2116,46 @@ public partial class AssetBrowser : Control
             }
         }
 
+        // "--post-game=frame[,page[,graph]]" leaves the match for the Post Game Statistics at that
+        // frame, on a page (1 Summary ... 7 Miscellaneous) and a timeline graph (0 the population);
+        // "--post-game=frame,cycle" then shows each page in turn, ten frames apart (5 frames after
+        // each tenth, for "--burst-every=10" pictures), then the timeline's next graphs.
+        string[] postGame = (GetArgument("--post-game=") ?? string.Empty).Split(',');
+        int postGameAt = postGame.Length >= 1 && int.TryParse(postGame[0], out int leaveAt) ? leaveAt : -1;
+        bool postGameCycle = postGame.Length > 1 && postGame[1] == "cycle";
+
+        // "--pause-at=frame" pauses the match there as the menu's Pause button does ("GAME PAUSED");
+        // "--resign-at=frame" resigns there as the menu's Resign button does.
+        int pauseAt = int.TryParse(GetArgument("--pause-at="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pausing) ? pausing : -1;
+        int resignAt = int.TryParse(GetArgument("--resign-at="), NumberStyles.Integer, CultureInfo.InvariantCulture, out int resigning) ? resigning : -1;
+
+        // "--playback-press=name[:value]@frame;..." uses a playback control at a frame, as a click
+        // on it does (toggle, restart, pause, slow, play, fast, fog, loop, player:N), or answers
+        // the question on show (answer:0 for the first answer).
+        var playbackPresses = new List<(int Frame, string Name, int Value)>();
+        foreach (string part in (GetArgument("--playback-press=") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] at = part.Split('@');
+            string[] named = at[0].Split(':');
+            if (at.Length == 2 && int.TryParse(at[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int pressFrame))
+            {
+                playbackPresses.Add((pressFrame, named[0], named.Length > 1 && int.TryParse(named[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0));
+            }
+        }
+
+        // "--key-press=Ctrl+B@20;H@40;Shift+Tab@60;..." presses keys over the match at those frames,
+        // as the player does (Godot's key names: B, Tab, Comma, Home, Space, F3...), and prints what
+        // they did.
+        var keyPresses = new List<(int Frame, string Keys)>();
+        foreach (string part in (GetArgument("--key-press=") ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int split = part.LastIndexOf('@');
+            if (split > 0 && int.TryParse(part[(split + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int keyFrame))
+            {
+                keyPresses.Add((keyFrame, part[..split]));
+            }
+        }
+
         var frameWatch = new System.Diagnostics.Stopwatch();
         double longest = 0;
         double usual = 0;
@@ -1764,10 +2201,154 @@ public partial class AssetBrowser : Control
                 GD.Print(_terrainView.TestEffect(effectTest[0], effectColumn, effectRow, effectScale, effectDistance));
             }
 
+            if (i == pauseAt)
+            {
+                PausedHere = true;
+                _terrainView.Paused = true;
+            }
+
+            if (i == resignAt)
+            {
+                _terrainView.Resign();
+            }
+
+            foreach ((int keyFrame, string keys) in keyPresses)
+            {
+                if (keyFrame == i)
+                {
+                    if (keys.StartsWith("Radio:", StringComparison.Ordinal))
+                    {
+                        // A click on one of the chat box's radio buttons, by its control's name.
+                        _chatMenu?.SlideForCheck(keys["Radio:".Length..], 1);
+                    }
+                    else if (keys.StartsWith("Menu:", StringComparison.Ordinal) && keys["Menu:".Length..].Split('=') is [string boxName, string boxValue]
+                        && int.TryParse(boxValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ticked))
+                    {
+                        // A box, slider or drop-down of the in-game window on show or, in the menus, of the form on show, set as a click does.
+                        if (_gameMenu?.Visible == true)
+                        {
+                            _gameMenu.SlideForCheck(boxName, ticked);
+                        }
+                        else if (_menu.Visible)
+                        {
+                            _originalMenu?.SlideForCheck(boxName, ticked);
+                        }
+                    }
+                    else if (keys.StartsWith("Answer:", StringComparison.Ordinal) && int.TryParse(keys["Answer:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int answer))
+                    {
+                        // An answer of the question over the menus or over the match, by its place in the row (0 first).
+                        if (_originalMenu?.Asking != true && _hud?.Asking == true)
+                        {
+                            string overMatch = _hud.QuestionText?.Replace('\n', ' ') ?? "no question";
+                            GD.Print($"Answer check: frame {i}, '{overMatch}', answer {answer}: {_hud.Answer(answer)}");
+                            continue;
+                        }
+
+                        string asked = _originalMenu?.QuestionText?.Replace('\n', ' ') ?? "no question";
+                        GD.Print($"Answer check: frame {i}, '{asked}', answer {answer}: {_originalMenu?.AnswerQuestion(answer) == true}");
+                        continue;
+                    }
+                    else if (keys.StartsWith("Press:", StringComparison.Ordinal))
+                    {
+                        // A button of the in-game window on show or, in the menus, of the form on show, by its control's name.
+                        string pressed = keys["Press:".Length..];
+                        if (_gameMenu?.Visible == true)
+                        {
+                            _gameMenu.PressForCheck(pressed);
+                        }
+                        else if (_menu.Visible)
+                        {
+                            _originalMenu?.PressForCheck(pressed);
+                        }
+                    }
+                    else if (keys == "MultiplayerScreen")
+                    {
+                        // What the Multiplayer screen shows and where the keyboard is.
+                        GD.Print($"Multiplayer screen check: frame {i}, {MultiplayerScreenStateForCheck()}");
+                        continue;
+                    }
+                    else if (keys == "LobbyChat")
+                    {
+                        // What the network lobby's chat box and typing line hold.
+                        GD.Print($"Lobby chat check: frame {i}, {_netLobby?.ChatStateForCheck() ?? "no network lobby"}");
+                        continue;
+                    }
+                    else
+                    {
+                        PressKeysForCheck(keys);
+                    }
+
+                    GD.Print($"Key check: frame {i}, tick {_terrainView.MatchTick}, {keys}: {_terrainView.KeyCheckState()}{(_gameMenu?.Visible == true ? ", a window is open" : string.Empty)}");
+                }
+            }
+
+            foreach ((int pressFrame, string name, int value) in playbackPresses)
+            {
+                if (pressFrame != i)
+                {
+                    continue;
+                }
+
+                if (name == "answer")
+                {
+                    GD.Print($"Playback check: frame {i}, answer {value}: {(_hud?.Answer(value) == true ? "given" : "no question")}");
+                }
+                else if (Enum.TryParse(name, ignoreCase: true, out PlaybackControl control))
+                {
+                    _terrainView.HudPlaybackPress(control, value);
+                    PlaybackSettings set = _terrainView.Playback;
+                    GD.Print($"Playback check: frame {i}, tick {_terrainView.MatchTick}, {control}{(value != 0 ? $" {value}" : string.Empty)}: speed {set.Speed}, paused {set.Paused}, fog {set.ShowFog}, loop {set.Loop}, panel {set.ControlsShown}, watching {_terrainView.HudPlayback?.Watched}");
+                }
+            }
+
+            if (i == postGameAt)
+            {
+                LeaveForPostGame();
+                if (_postGame is { } summary && _originalMenu is not null)
+                {
+                    if (!postGameCycle && postGame.Length > 1 && int.TryParse(postGame[1], out int page))
+                    {
+                        summary.ShowPage((PostGameStatistics.Page)page);
+                    }
+
+                    int graphs = postGame.Length > 2 && int.TryParse(postGame[2], out int graph) ? graph : 0;
+                    for (int g = 0; g < graphs; g++)
+                    {
+                        summary.Pressed(new OpenEDMW.Assets.Ui.UiControl(0, 0, PostGameStatistics.NextGraphButton, 25, 1, default, 0, 0, 0, default, 0, default, 0, -1, -1));
+                    }
+
+                    _originalMenu.ShowForm(PostGameStatistics.FormName, summary);
+                    GD.Print($"Post game: page {summary.CurrentPage}, graph {summary.Graph}");
+                }
+            }
+            else if (postGameCycle && i > postGameAt && (i - postGameAt) % 10 == 5 && _postGame is { } cycled && _originalMenu is not null)
+            {
+                int step = (i - postGameAt) / 10;
+                if (step < 7)
+                {
+                    cycled.ShowPage((PostGameStatistics.Page)(step + 1));
+                }
+                else
+                {
+                    cycled.ShowPage(PostGameStatistics.Page.Timeline);
+                    cycled.Pressed(new OpenEDMW.Assets.Ui.UiControl(0, 0, PostGameStatistics.NextGraphButton, 25, 1, default, 0, 0, 0, default, 0, default, 0, -1, -1));
+                }
+
+                _originalMenu.ShowForm(PostGameStatistics.FormName, cycled);
+                GD.Print($"Post game frame {i}: page {cycled.CurrentPage}, graph {cycled.Graph}");
+            }
+
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (statsEvery > 0 && i > 0 && i % statsEvery == 0)
             {
                 GD.Print(RenderStats(i));
+            }
+
+            if (screenshot is not null && postGameCycle && i > postGameAt && (i - postGameAt) % 10 == 9)
+            {
+                // A picture of each page the post-game cycle showed.
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                GetViewport().GetTexture().GetImage().SavePng(screenshot.Replace(".png", $"_page{(i - postGameAt) / 10}.png", StringComparison.OrdinalIgnoreCase));
             }
 
             if (screenshot is not null && burstEvery > 0 && i > 0 && i % burstEvery == 0)

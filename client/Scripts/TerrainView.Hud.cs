@@ -61,6 +61,12 @@ public sealed record HudButton(int Slot, string? Icon, string Name, string Tip, 
 
     /// <summary>True while the selected units use this action on their own (Autoattack): the button shows a circle.</summary>
     public bool Auto { get; init; }
+
+    /// <summary>
+    /// The key that presses the button (with Shift too, as a Shift click), as a DirectInput code from
+    /// the button's technology entry (+200); 0 for none.
+    /// </summary>
+    public int Key { get; init; }
 }
 
 /// <summary>What the in-game bar needs to know about the match it is drawn over.</summary>
@@ -173,6 +179,12 @@ public interface IHudSource
 
     /// <summary>Sends the aircraft at a place of <see cref="HudHangar"/> down the runway.</summary>
     void HudLaunch(int place);
+
+    /// <summary>The controls of a recorded game being played back; null in a match.</summary>
+    HudPlayback? HudPlayback { get; }
+
+    /// <summary>The person used one of the playback controls; <paramref name="value"/> is the player picked to watch.</summary>
+    void HudPlaybackPress(PlaybackControl control, int value);
 }
 
 /// <summary>The match as the in-game bar sees it.</summary>
@@ -234,7 +246,22 @@ public partial class TerrainView : IHudSource
     }
 
     /// <inheritdoc />
-    public int HudEpoch => _world is null || _humanPlayer < 0 ? 0 : _world.GetEpoch(_humanPlayer);
+    public int HudEpoch => _world is null ? 0 : _humanPlayer > SimWorld.NeutralPlayer ? _world.GetEpoch(_humanPlayer) : SpectatedEpoch();
+
+    /// <summary>
+    /// What a spectator's title shows: the furthest age any player has reached (there is no own
+    /// player, and epoch 0 would name the game's unused "Prehistoric" age).
+    /// </summary>
+    private int SpectatedEpoch()
+    {
+        int furthest = FirstEpoch;
+        for (int player = 0; player < 20; player++)
+        {
+            furthest = Math.Max(furthest, _world!.GetEpoch(player));
+        }
+
+        return furthest;
+    }
 
     /// <inheritdoc/>
     public int HudAdvancePermille => _world is null || _humanPlayer <= 0 ? -1 : _world.GetAdvanceProgressPermille(_humanPlayer);
@@ -243,7 +270,7 @@ public partial class TerrainView : IHudSource
     public string HudSpeed => GameSpeeds[_gameSpeed].Name;
 
     /// <inheritdoc />
-    public void HudNextSpeed() => GameSpeed = (_gameSpeed + 1) % GameSpeeds.Count;
+    public void HudNextSpeed() => ChangeSpeed(_gameSpeed + 1 < GameSpeeds.Count ? 1 : -_gameSpeed);
 
     /// <inheritdoc />
     public double HudSeconds => _world is null ? 0.0 : _world.Tick / (double)SimWorld.TicksPerSecond;
@@ -400,15 +427,31 @@ public partial class TerrainView : IHudSource
             ReadOnlySpan<byte> map = _humanPlayer > 0 && ShowFog ? _world.GetFogMap(_humanPlayer) : ReadOnlySpan<byte>.Empty;
             // Redrawn when the fog changes, and at least every few seconds for used-up resources.
             int version = _world.FogVersion + (_world.Tick / 100 * 100000);
-            if (_hudFogPicture is not null && _hudFogVersion == version)
+            // The fog moves with every step of every unit: redrawn at most four times a second
+            // (rebuilt and sent to the graphics card every frame, it took 15% of a busy frame).
+            // On a slow computer (a few frames a second) also only every fourth frame.
+            ulong now = Time.GetTicksMsec();
+            ulong frame = Engine.GetProcessFrames();
+            if (_hudFogPicture is not null && (_hudFogVersion == version || now - _hudFogDrawnAt < HudFogEveryMs || frame - _hudFogFrame < 4))
             {
                 return _hudFogPicture;
             }
 
             _hudFogVersion = version;
+            _hudFogDrawnAt = now;
+            _hudFogFrame = frame;
             int side = Math.Max(1, _terrain.GridSize - 1);
             int width = _world.Grid.Width;
-            var pixels = new byte[side * side * 4];
+            if (_hudFogPixels is null || _hudFogPixels.Length != side * side * 4)
+            {
+                _hudFogPixels = new byte[side * side * 4];
+            }
+            else
+            {
+                Array.Clear(_hudFogPixels);
+            }
+
+            byte[] pixels = _hudFogPixels;
 
             static byte FogAt(ReadOnlySpan<byte> map, int width, int column, int row)
             {
@@ -488,20 +531,30 @@ public partial class TerrainView : IHudSource
                 }
             }
 
-            Image image = Image.CreateFromData(side, side, false, Image.Format.Rgba8, pixels);
-            if (_hudFogPicture is null || _hudFogPicture.GetWidth() != side)
+            if (_hudFogImage is null || _hudFogPicture is null || _hudFogSide != side)
             {
-                _hudFogPicture = ImageTexture.CreateFromImage(image);
+                _hudFogImage = Image.CreateFromData(side, side, false, Image.Format.Rgba8, pixels);
+                _hudFogPicture = ImageTexture.CreateFromImage(_hudFogImage);
+                _hudFogSide = side;
             }
             else
             {
-                _hudFogPicture.Update(image);
+                _hudFogImage.SetData(side, side, false, Image.Format.Rgba8, pixels);
+                _hudFogPicture.Update(_hudFogImage);
             }
 
             return _hudFogPicture;
         }
     }
 
+    /// <summary>Least time between two redraws of the small map's fog, in milliseconds of real time.</summary>
+    private const ulong HudFogEveryMs = 250;
+
+    private ulong _hudFogDrawnAt;
+    private ulong _hudFogFrame;
+    private int _hudFogSide;
+    private byte[]? _hudFogPixels;
+    private Image? _hudFogImage;
     private ImageTexture? _hudFogPicture;
     private int _hudFogVersion = -1;
 
@@ -578,6 +631,17 @@ public partial class TerrainView : IHudSource
                 : Colors.White);
     }
 
+    /// <summary>
+    /// Who Enter first opens the chat for in a match: a player on a team talks to the allies, any
+    /// other to everyone, as the original sets each player's choice at the start (0x586b1f).
+    /// </summary>
+    public OpenEDMW.Net.ChatTo FirstChatTo =>
+        _world is not null && _humanPlayer > SimWorld.NeutralPlayer && _world.GetTeam(_humanPlayer) > 0 ? OpenEDMW.Net.ChatTo.Allies : OpenEDMW.Net.ChatTo.All;
+
+    /// <summary>Whether the player at this computer sees a chat line, by who it is for (one who only watches sees every line).</summary>
+    public bool ChatReachesHere(OpenEDMW.Net.ChatLine line) =>
+        _world is null || _humanPlayer <= SimWorld.NeutralPlayer || line.Reaches(_world, _humanPlayer);
+
     /// <summary>Gives a player's name as the lobby had it; null names them by number.</summary>
     public Func<int, string?>? PlayerNames { get; set; }
 
@@ -629,20 +693,26 @@ public partial class TerrainView : IHudSource
         _world.GetFlares(_humanPlayer, _flareList);
         AddAlarmPings(into);
         int fresh = -1;
+        Vector2 freshAt = default;
         foreach ((int player, FixVector2 at, int age) in _flareList)
         {
             Color color = _objects is not null && player < _objects.Players.Count
                 ? new Color(_objects.Players[player].Red, _objects.Players[player].Green, _objects.Players[player].Blue)
                 : Colors.White;
             into.Add((ToVector(at), color, age / (float)SimWorld.TicksPerSecond));
-            fresh = Math.Max(fresh, _world.Tick - age);
+            if (_world.Tick - age > fresh)
+            {
+                fresh = _world.Tick - age;
+                freshAt = ToVector(at);
+            }
         }
 
         if (fresh > _flaresHeard)
         {
-            // Each new flare is heard once.
+            // Each new flare is heard once, and Space can go to it.
             _flaresHeard = fresh;
             Sounds?.Play("game-flare");
+            NoteEvent(freshAt);
         }
     }
 

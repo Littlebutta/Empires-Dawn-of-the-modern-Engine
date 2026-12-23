@@ -187,7 +187,7 @@ public partial class TerrainView
                 break;
             }
 
-            if (!_runtimeGroups.Contains(group) && !_itemCounts.Exists(entry => ReferenceEquals(entry.Group, group)))
+            if (!_runtimeGroups.Contains(group) && !HasItemCount(group))
             {
                 _itemCounts.Add((group, group.Items.Count));
             }

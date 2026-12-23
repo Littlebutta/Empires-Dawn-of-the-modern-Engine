@@ -74,6 +74,33 @@ public class RulesTests
     }
 
     [Fact]
+    public void Joining_a_nation_without_houses_gives_room_up_to_the_limit()
+    {
+        const int ToFrance = 4300;
+        const int ToEngland = 4301;
+        SimWorld world = World(out int hall);
+        world.ApplyRules(new MatchRules(PopulationLimit: 25), 2);
+        world.DefineResearch(new ResearchType(ToFrance, new[] { Hall }, 8, 9, 0, 0, 0, 0, 10));
+        world.DefineResearch(new ResearchType(ToEngland, new[] { Hall }, 9, 10, 0, 0, 0, 0, 10));
+        world.DefineAdvancePowers(ToFrance, CivPowers.None);
+        world.DefineAdvanceHousing(ToFrance, true);
+        world.DefineAdvancePowers(ToEngland, CivPowers.None);
+        world.DefineAdvanceHousing(ToEngland, false);
+        Assert.Equal(world.BasePopulationCapacity + 10, world.GetPopulationCapacity(1));
+        Assert.Equal(-1, world.GetNationAdvance(1));
+
+        world.GrantAdvance(1, ToFrance);
+        Assert.Equal(25, world.GetPopulationCapacity(1));
+        Assert.Equal(ToFrance, world.GetNationAdvance(1));
+        Train(world, hall, 26);
+        Assert.Equal(25, world.GetPopulation(1));
+
+        world.GrantAdvance(1, ToEngland);
+        Assert.Equal(Math.Min(25, world.BasePopulationCapacity + 10), world.GetPopulationCapacity(1));
+        Assert.Equal(ToEngland, world.GetNationAdvance(1));
+    }
+
+    [Fact]
     public void Deathmatch_reveal_teams_and_the_last_epoch_come_from_the_rules()
     {
         SimWorld world = World(out _);
@@ -156,6 +183,120 @@ public class RulesTests
     }
 
     [Fact]
+    public void With_the_tables_marks_a_player_is_out_once_no_marked_building_stands_and_leftovers_do_not_hold_the_match_up()
+    {
+        const int Camp = 102;
+        const int Library = 103;
+        SimWorld world = World(out _);
+        world.DefineBuildingType(new BuildingType(Camp, 100, Fix64.FromInt(1), Fix64.FromInt(2), Worker, 0, 0, 0, 0, 10, 0, 0, false));
+        world.DefineBuildingType(new BuildingType(Library, 100, Fix64.FromInt(1), Fix64.FromInt(2), Worker, 0, 0, 0, 0, 10, 0, 0, false));
+        world.DefineUnitType(new UnitType(8, new UnitStats(60, 5, Fix64.Zero, Fix64.FromInt(4), 20), Fix64.FromInt(2), 0, 0, Camp, 0, 0, 0, 0, 1));
+        world.DefineKeepsOwnerIn(Hall);
+        world.DefineKeepsOwnerIn(Library);
+        var weak = new UnitStats(50, 0, Fix64.Zero, Fix64.FromInt(4), 1);
+
+        // Player 2 has a marked hall, an unmarked camp that makes soldiers, a house and a worker;
+        // player 3 has a hall and a marked library that makes nothing.
+        int theirHall = world.SpawnUnit(2, Hall, NavGrid.CellCenter(5, 5), Fix64.Zero, weak);
+        int camp = world.SpawnUnit(2, Camp, NavGrid.CellCenter(5, 25), Fix64.Zero, weak);
+        int worker = world.SpawnUnit(2, Worker, NavGrid.CellCenter(25, 5), Fix64.Zero, new UnitStats(40, 2, Fix64.Zero, Fix64.FromInt(4), 20));
+        int thirdHall = world.SpawnUnit(3, Hall, NavGrid.CellCenter(25, 25), Fix64.Zero, weak);
+        world.SpawnUnit(3, Library, NavGrid.CellCenter(28, 20), Fix64.Zero, weak);
+        world.ApplyRules(new MatchRules(), 3);
+        world.Step();
+        Assert.False(world.IsDefeated(2));
+        Assert.False(world.IsDefeated(3));
+
+        void Raze(int target)
+        {
+            int raider = world.SpawnUnit(1, Worker, world.GetPosition(target) + new FixVector2(Fix64.FromInt(2), Fix64.Zero), Fix64.Zero, new UnitStats(400, 100, Fix64.FromInt(3), Fix64.FromInt(4), 5));
+            world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { raider }, default, target));
+            for (int tick = 0; tick < SimWorld.TicksPerSecond * 6 && world.IsAlive(target); tick++)
+            {
+                world.Step();
+            }
+
+            for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+            {
+                world.Step();
+            }
+        }
+
+        // The camp makes units but carries no mark: losing the hall puts player 2 out.
+        Raze(theirHall);
+        Assert.True(world.IsDefeated(2));
+        Assert.True(world.IsAlive(camp));
+        Assert.True(world.IsAlive(worker));
+
+        // The library makes nothing, but its mark keeps player 3 in.
+        Raze(thirdHall);
+        Assert.False(world.IsDefeated(3));
+        Assert.False(world.IsOver);
+    }
+
+    [Fact]
+    public void Player_2s_leftovers_do_not_keep_player_1_from_winning()
+    {
+        SimWorld world = World(out _);
+        world.DefineKeepsOwnerIn(Hall);
+        int theirHall = world.SpawnUnit(2, Hall, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(50, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        int theirHouse = world.SpawnUnit(2, House, NavGrid.CellCenter(25, 8), Fix64.Zero, new UnitStats(100, 0, Fix64.Zero, Fix64.FromInt(2), 1));
+        world.ApplyRules(new MatchRules(), 2);
+        world.Step();
+        int raider = world.SpawnUnit(1, Worker, NavGrid.CellCenter(7, 5), Fix64.Zero, new UnitStats(400, 100, Fix64.FromInt(3), Fix64.FromInt(4), 5));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Attack, new[] { raider }, default, theirHall));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 8; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsAlive(theirHall));
+        Assert.True(world.IsAlive(theirHouse));
+        Assert.True(world.IsOver);
+        Assert.Equal(new[] { 1 }, world.Victors);
+        Assert.True(world.IsDefeated(2));
+    }
+
+    [Fact]
+    public void A_player_who_resigns_is_out_at_once_gives_no_more_orders_and_the_match_goes_on_for_the_rest()
+    {
+        SimWorld world = World(out int hall);
+        int second = world.SpawnUnit(2, Hall, NavGrid.CellCenter(5, 5), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.SpawnUnit(3, Hall, NavGrid.CellCenter(25, 25), Fix64.Zero, new UnitStats(500, 0, Fix64.Zero, Fix64.FromInt(4), 1));
+        world.ApplyRules(new MatchRules(), 3);
+        world.Step();
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Resign, Array.Empty<int>(), FixVector2.Zero));
+        world.Step();
+        Assert.True(world.IsDefeated(2));
+        Assert.True(world.HasResigned(2));
+        Assert.False(world.HasResigned(3));
+        Assert.True(world.IsAlive(second));
+
+        // Their orders are no longer carried out.
+        world.Enqueue(new PlayerCommand(world.Tick, 2, CommandType.Train, new[] { second }, FixVector2.Zero, Worker));
+        world.Step();
+        Assert.Equal(0, world.GetTrainQueueLength(second));
+
+        // Players 1 and 3 still fight it out; when 3 gives up too, 1 wins.
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.False(world.IsOver);
+        world.Enqueue(new PlayerCommand(world.Tick, 3, CommandType.Resign, Array.Empty<int>(), FixVector2.Zero));
+        for (int tick = 0; tick < SimWorld.TicksPerSecond * 2; tick++)
+        {
+            world.Step();
+        }
+
+        Assert.True(world.IsOver);
+        Assert.Equal(new[] { 1 }, world.Victors);
+        Assert.False(world.IsDefeated(1));
+        Assert.True(world.IsAlive(hall));
+    }
+
+    [Fact]
     public void A_type_that_needs_a_building_waits_until_one_is_finished()
     {
         SimWorld world = World(out int hall);
@@ -201,8 +342,9 @@ public class RulesTests
         int second = world.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(8, 5), Fix64.FromInt(2), 1000);
         world.AddDropSite(1, NavGrid.CellCenter(15, 15), Fix64.FromInt(3));
         world.ApplyRules(new MatchRules(), 2);
-        // Empire Builder's sites hold 2.86 times the table's amount.
-        Assert.Equal(2860, world.GetNodeAmount(mine));
+        // Empire Builder's mines hold 7 times the table's amount, give or take up to 5000.
+        Assert.InRange(world.GetNodeAmount(mine), 2000, 12000);
+        Assert.InRange(world.GetNodeAmount(second), 2000, 12000);
         Assert.Equal(6, world.GatherersPerSite);
 
         var miners = new int[8];
@@ -229,10 +371,10 @@ public class RulesTests
         world.Step();
         Assert.Equal(6, world.GetGatherersAt(mine));
 
-        // Action lets sixteen work one site.
+        // Action lets twenty work one site (the variant table's number; the lobby says 16).
         SimWorld action = World(out _);
         action.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
-        Assert.Equal(16, action.GatherersPerSite);
+        Assert.Equal(20, action.GatherersPerSite);
     }
 
     [Fact]
@@ -270,12 +412,12 @@ public class RulesTests
         Assert.Equal(8, atFirst);
         Assert.Equal(2, atSecond);
 
-        // In an Action game sixteen work a site whoever they are.
+        // In an Action game twenty work a site whoever they are.
         SimWorld action = World(out _);
         action.SetCivPowers(1, CivPowers.MiningGuild);
         int gold = action.AddResourceNode(ResourceKind.Gold, NavGrid.CellCenter(5, 5), Fix64.FromInt(2), 1000);
         action.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
-        Assert.Equal(16, action.GatherersAllowedAt(gold, 1));
+        Assert.Equal(20, action.GatherersAllowedAt(gold, 1));
     }
 
     [Fact]

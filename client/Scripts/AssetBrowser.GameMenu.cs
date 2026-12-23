@@ -17,12 +17,36 @@ public partial class AssetBrowser
 {
     private OriginalMenu? _gameMenu;
     private GameMenu? _gameMenuHost;
-    private bool _pausedByPlayer;
+    /// <summary>True while the player here has paused the match with the menu's Pause button; the match shows "GAME PAUSED".</summary>
+    private bool PausedHere
+    {
+        get => _terrainView.PausedByPlayer;
+        set => _terrainView.PausedByPlayer = value;
+    }
     private (int Tiles, int Players, int Seed, SkirmishMapType Type, IReadOnlyList<Color>? Colors, IReadOnlyList<int>? Nations, bool Globe)? _lastSkirmish;
 
     /// <summary>Escape opens the in-game menu during a match and closes it again.</summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
     {
+        // Escape leaves the Multiplayer screen for the main menu, as its Main Menu button does.
+        if (inputEvent is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _mpMenu is not null && _menu.Visible
+            && _originalMenu?.Form?.Name == MultiplayerMenu.FormName)
+        {
+            CloseMultiplayerScreen();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (inputEvent is InputEventKey { Pressed: true, Echo: false } other && other.Keycode != Key.Escape)
+        {
+            if (_gameMenu is not null && !_gameMenu.Visible && !_menu.Visible && _terrainView.MatchRunning && UseMatchKey(other))
+            {
+                GetViewport().SetInputAsHandled();
+            }
+
+            return;
+        }
+
         if (inputEvent is not InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } || _gameMenu is null)
         {
             return;
@@ -66,8 +90,16 @@ public partial class AssetBrowser
         menu.SetAnchorsPreset(LayoutPreset.FullRect);
         AddChild(menu);
         menu.ControlPressed += OnGameMenuPressed;
+        menu.ClickedOutside += CloseGameMenu;
         menu.HostedChange += () =>
         {
+            if (_settings is not null)
+            {
+                // The numbers beside the settings sliders follow them.
+                _gameMenu?.RefreshHostedTexts();
+                return;
+            }
+
             // A saved game picked from the list: show its name or its details.
             if (_gameSaves is { } saves)
             {
@@ -83,6 +115,7 @@ public partial class AssetBrowser
         };
         _gameMenu = menu;
         BuildHud(menu);
+        BuildChatBox(install, fileSystem);
     }
 
     private void OpenGameMenu()
@@ -93,7 +126,8 @@ public partial class AssetBrowser
             return;
         }
 
-        _gameMenuHost = new GameMenu(_pausedByPlayer, _lastSkirmish?.Type, _lastSkirmish?.Tiles ?? 0);
+        bool paused = _net?.Match is { } match ? match.Pausing : PausedHere;
+        _gameMenuHost = new GameMenu(paused, _lastSkirmish?.Type, _lastSkirmish?.Tiles ?? 0, _originalMenu?.TextOfString(30666) is { Length: > 0 } unpause ? unpause : "Unpause Game");
         if (!_gameMenu.ShowFormOverGame(GameMenu.FormName, _gameMenuHost))
         {
             return;
@@ -101,13 +135,338 @@ public partial class AssetBrowser
 
         _gameMenu.Visible = true;
 
-        // A network match goes on behind the menu; only the host's pause stops everyone.
-        _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
+        // A network match goes on behind the menu; its Pause button stops everyone (see PauseNetworkMatch).
+        _terrainView.Paused = _net?.Match is null || PausedHere;
     }
 
     private DiplomacyMenu? _diplomacy;
 
     /// <summary>Opens the game's "Alliance and Tribute" window over the match.</summary>
+    /// <summary>
+    /// The original's fixed keys of a match that open windows or keep the game (registered at
+    /// Empires_DMW.exe 0x763xxx): F9 Quick Save, Shift+F9 loads the last quick save, F10 the
+    /// options menu, F11 the clock, Page Up the chat log. True when the key was one of them.
+    /// </summary>
+    private bool UseMatchKey(InputEventKey key)
+    {
+        if (key.AltPressed)
+        {
+            return false;
+        }
+
+        switch (key.Keycode)
+        {
+            case Key.F9 when key.CtrlPressed && !key.ShiftPressed:
+                LoadLastSave(GameSettings.LastAutoSave, "Autosave load");
+                return true;
+            case Key.F9 when !key.CtrlPressed:
+                if (key.ShiftPressed)
+                {
+                    LoadLastSave(GameSettings.LastQuickSave, "Quick load");
+                }
+                else
+                {
+                    QuickSave();
+                }
+
+                return true;
+            case Key.F10 when !key.CtrlPressed && !key.ShiftPressed:
+                OpenGameMenu();
+                return true;
+            case Key.F11 when !key.CtrlPressed && !key.ShiftPressed:
+                GameHud.ClockShown = !GameHud.ClockShown;
+                _hud?.QueueRedraw();
+                return true;
+            case Key.Pageup when !key.CtrlPressed && !key.ShiftPressed:
+                OpenChatLog();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// F9: the match is saved at once as "Quick Save" with the date and time, in the original's
+    /// form ("Quick Save 2026.12.22 - 06h.30m.15s"; 0x759ad1 with string 30680). The file is
+    /// kept as the last quick save, also for later sessions (the original's "Last Quick Save").
+    /// </summary>
+    private void QuickSave()
+    {
+        string? path = _terrainView.SaveGame(StampedSaveName(QuickSaveText, "Quick Save"), out string problem);
+        if (path is not null)
+        {
+            GameSettings.LastQuickSave = path;
+            GameSettings.Save();
+        }
+        else
+        {
+            _terrainView.ShowSavedNote(problem);
+        }
+
+        GD.Print(path is not null ? $"Quick save: {path}" : $"Quick save: {problem}");
+    }
+
+    /// <summary>
+    /// Shift+F9 and Ctrl+F9: the last quick save or autosave is loaded, if it is still there.
+    /// The original allows it in single player only (string 30664).
+    /// </summary>
+    private void LoadLastSave(string path, string what)
+    {
+        if (_net?.Match is not null)
+        {
+            _terrainView.ShowSavedNote(_gameMenu?.TextOfString(SinglePlayerLoadText) is { Length: > 0 } text ? text : "Quick load is for single player games only.");
+            return;
+        }
+
+        if (path.Length == 0 || !System.IO.File.Exists(path))
+        {
+            GD.Print($"{what}: no saved game");
+            return;
+        }
+
+        GD.Print($"{what}: {path}");
+        LoadSavedGame(path);
+    }
+
+    /// <summary>A save name of a word from the game's strings and the date and time, as the original writes it ("%s %4d.%02d.%02d - %02dh.%02dm.%02ds").</summary>
+    private string StampedSaveName(int stringId, string fallback)
+    {
+        string title = _gameMenu?.TextOfString(stringId) is { Length: > 0 } text ? text : fallback;
+        return $"{title} {DateTime.Now.ToString("yyyy.MM.dd - HH'h'.mm'm'.ss's'", System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>"Quick Save" in the game's strings.</summary>
+    private const int QuickSaveText = 30680;
+
+    /// <summary>"AutoSave" in the game's strings, the first word of every autosave's name.</summary>
+    private const int AutoSaveText = 30679;
+
+    /// <summary>"Quick load is for single player games only."</summary>
+    private const int SinglePlayerLoadText = 30664;
+
+    /// <summary>True for automated checks (a match or file named on the command line), which never autosave unless asked.</summary>
+    private bool _automated;
+
+    /// <summary>Seconds of unpaused play since the last autosave, or since the match began.</summary>
+    private double _autosaveSeconds;
+
+    /// <summary>The match the autosave clock counts for; a new match starts it again.</summary>
+    private object? _autosaveMatch;
+
+    /// <summary>Seconds between autosaves given by <c>--autosave-seconds=N</c> for checks; automated runs otherwise never autosave.</summary>
+    private double? _autosaveSecondsForCheck;
+
+    /// <summary>The Default Unit Behavior an automated check starts matches with (--default-stance=N), over the saved setting.</summary>
+    private OpenEDMW.Sim.UnitStance? _stanceForCheck;
+
+    /// <summary>
+    /// The original's autosave (main loop 0x5b1fb2): while a match is played and not paused, the
+    /// time adds up, and past the chosen minutes the match is saved as "AutoSave" with the date
+    /// and time (0x5b0aa4). Before it is written, the oldest "AutoSave" files go until one fewer
+    /// than "Autosaves to Keep" are left (0x5a9abf), so the new one makes the number. Matches
+    /// that cannot be saved (network matches, recorded games) are not autosaved.
+    /// </summary>
+    private void StepAutosave(double delta)
+    {
+        object? match = _terrainView.CurrentMatch;
+        if (!ReferenceEquals(match, _autosaveMatch))
+        {
+            _autosaveMatch = match;
+            _autosaveSeconds = 0;
+        }
+
+        double every = _autosaveSecondsForCheck ?? (_automated ? 0 : GameSettings.AutosaveMinutes * 60.0);
+        if (match is null || every <= 0 || !_terrainView.CanSave || _terrainView.Paused || _terrainView.CatchingUp || _terrainView.MatchEndedHere)
+        {
+            return;
+        }
+
+        _autosaveSeconds += delta;
+        if (_autosaveSeconds < every)
+        {
+            return;
+        }
+
+        _autosaveSeconds = 0;
+        Autosave();
+    }
+
+    /// <summary>Writes an autosave now, after clearing out the oldest ones.</summary>
+    private void Autosave()
+    {
+        string title = _gameMenu?.TextOfString(AutoSaveText) is { Length: > 0 } text ? text : "AutoSave";
+        int removed = RemoveOldAutosaves(title, GameSettings.AutosavesToKeep - 1);
+        string? path = _terrainView.SaveGame(StampedSaveName(AutoSaveText, "AutoSave"), out string problem);
+        if (path is not null)
+        {
+            GameSettings.LastAutoSave = path;
+            GameSettings.Save();
+        }
+
+        GD.Print(path is not null ? $"Autosave: {path} (older ones removed: {removed})" : $"Autosave: {problem}");
+    }
+
+    /// <summary>Deletes the oldest autosaves (files named "AutoSave ...") until at most <paramref name="keep"/> are left; returns how many went.</summary>
+    private static int RemoveOldAutosaves(string title, int keep)
+    {
+        var files = new List<System.IO.FileInfo>();
+        try
+        {
+            foreach (string file in System.IO.Directory.GetFiles(TerrainView.SaveFolder(), title + " *" + TerrainView.SaveExtension))
+            {
+                files.Add(new System.IO.FileInfo(file));
+            }
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
+
+        files.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+        int removed = 0;
+        for (int i = 0; i < files.Count - Math.Max(0, keep); i++)
+        {
+            try
+            {
+                files[i].Delete();
+                removed++;
+            }
+            catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+            {
+                GD.PrintErr($"Autosave: could not remove {files[i].Name}: {error.Message}");
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>The chat log while it is open over the match.</summary>
+    private ChatLogMenu? _chatLog;
+
+    /// <summary>Page Up: the chat log window over the match (paused in single player, as the other windows).</summary>
+    private void OpenChatLog()
+    {
+        if (_gameMenu is null || _gameMenu.Visible || !_terrainView.MatchRunning || _chat is null)
+        {
+            return;
+        }
+
+        var log = new ChatLogMenu(_chat.History);
+        if (_gameMenu.ShowFormOverGame(ChatLogMenu.FormName, log))
+        {
+            _chatLog = log;
+            _gameMenu.Visible = true;
+            _terrainView.Paused = _net?.Match is null || PausedHere;
+            GD.Print($"Chat log: {log.LineCount} lines");
+        }
+    }
+
+    /// <summary>The Civilization Transition window while it is open over the match.</summary>
+    private NationChoiceMenu? _nationForm;
+
+    /// <summary>The game's nation table, read once.</summary>
+    private IReadOnlyList<CivilizationRow>? _civilizations;
+
+    private IReadOnlyList<CivilizationRow> Civilizations()
+    {
+        if (_civilizations is not null)
+        {
+            return _civilizations;
+        }
+
+        _civilizations = Array.Empty<CivilizationRow>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbphoenixcivtable.dat", out GameFile? file))
+        {
+            try
+            {
+                _civilizations = CivilizationTable.Read(_fileSystem.ReadAllBytes(file));
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+            {
+                GD.PushWarning($"The nation table could not be read: {exception.Message}");
+            }
+        }
+
+        return _civilizations;
+    }
+
+    /// <summary>A nation's row of the nation table, or null.</summary>
+    private CivilizationRow? CivilizationOf(Nation? nation) =>
+        nation is not null && nation.MusicIndex >= 0 && nation.MusicIndex < Civilizations().Count ? Civilizations()[nation.MusicIndex] : null;
+
+    /// <summary>
+    /// The town centre's advance to World War I: the original's Civilization Transition window
+    /// over the match (paused in single player, as the other windows). The choices are shown in
+    /// the technology table's order, as the original lists the epoch's advances.
+    /// </summary>
+    private bool OpenNationChoiceForm(int building, IReadOnlyList<NationChoice> offered)
+    {
+        if (_gameMenu is null || _gameMenu.TextOfString(30146) is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        if (_gameMenu.Visible || !_terrainView.MatchRunning || offered.Count == 0)
+        {
+            return true;
+        }
+
+        var order = new Dictionary<int, int>();
+        IReadOnlyList<TechEntry> entries = TechEntries();
+        for (int index = entries.Count - 1; index >= 0; index--)
+        {
+            order[entries[index].Id] = index;
+        }
+
+        var choices = new List<NationChoice>(offered);
+        choices.Sort((a, b) => order.GetValueOrDefault(a.Research.Id, int.MaxValue).CompareTo(order.GetValueOrDefault(b.Research.Id, int.MaxValue)));
+        var names = choices.ConvertAll(choice =>
+            CivilizationOf(choice.Research.Becomes) is { NameStringId: > 0 } row && _gameMenu.TextOfString(row.NameStringId) is { Length: > 0 } name
+                ? name
+                : choice.Research.Becomes?.Name ?? choice.Research.Name);
+        int transition = CivilizationOf(_terrainView.HumanNation)?.TransitionTextStringId ?? 0;
+        var form = new NationChoiceMenu(
+            building,
+            EpochName(choices[0].Research.FromEpoch + 1),
+            transition > 0 ? _gameMenu.TextOfString(transition) : string.Empty,
+            choices,
+            names);
+        if (!_gameMenu.ShowFormOverGame(NationChoiceMenu.FormName, form))
+        {
+            return false;
+        }
+
+        _nationForm = form;
+        _gameMenu.ClosesOnClickOutside = true;
+        _gameMenu.Visible = true;
+        _terrainView.Paused = _net?.Match is null || PausedHere;
+        GD.Print($"Nation choice window: '{form.Title}', {form.Text.Length} letters of text, choices {string.Join(", ", form.Names)}");
+        return true;
+    }
+
+    /// <summary>Automated check of the Civilization Transition window: a click outside or inside it, or a press of one of its controls.</summary>
+    private void PressNationChoiceForCheck(string press)
+    {
+        if (press is "outside" or "inside")
+        {
+            // Where the form's 4:3 area lies in the window, as OriginalMenu lays it out.
+            Vector2 size = GetViewport().GetVisibleRect().Size;
+            float height = Mathf.Min(size.Y, size.X * 3f / 4f);
+            var area = new Rect2((size.X - (height * 4f / 3f)) / 2f, (size.Y - height) / 2f, height * 4f / 3f, height);
+            Vector2 at = press == "outside" ? new Vector2(8f, 8f) : area.Position + (new Vector2(0.27f, 0.70f) * area.Size);
+            GetViewport().PushInput(new InputEventMouseMotion { Position = at, GlobalPosition = at });
+            GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, Position = at, GlobalPosition = at });
+            GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = at, GlobalPosition = at });
+        }
+        else
+        {
+            _gameMenu?.PressForCheck(press);
+        }
+
+        GetTree().CreateTimer(1.0).Timeout += () =>
+            GD.Print($"Nation choice check: {press}: window {(_nationForm is null ? "closed" : "open")}; {_terrainView.NationChoiceCheck()}");
+    }
+
     private void OpenDiplomacy()
     {
         if (_gameMenu is null || _gameMenu.Visible || !_terrainView.MatchRunning || _terrainView.DiplomacyHost() is not { } host)
@@ -116,12 +475,13 @@ public partial class AssetBrowser
         }
 
         _diplomacy = host;
+        host.CustomChat.UnionWith(_customChat);
         if (_gameMenu.ShowFormOverGame(DiplomacyMenu.FormName, host))
         {
             // See-through while the mouse is away from it, so the match shows behind the long player list.
             _gameMenu.FadeWhenMouseAway = true;
             _gameMenu.Visible = true;
-            _terrainView.Paused = _net?.Match is null || _pausedByPlayer;
+            _terrainView.Paused = _net?.Match is null || PausedHere;
         }
         else
         {
@@ -131,17 +491,24 @@ public partial class AssetBrowser
 
     private SettingsMenu? _settings;
 
+    /// <summary>The Customize Hotkeys screen while it is open over the in-game settings.</summary>
+    private HotkeyMenu? _gameHotkeys;
+
     private void CloseGameMenu()
     {
         _gameSaves = null;
         _diplomacy = null;
+        _settings?.Cancel();
         _settings = null;
+        _gameHotkeys = null;
+        _chatLog = null;
+        _nationForm = null;
         if (_gameMenu is not null)
         {
             _gameMenu.Visible = false;
         }
 
-        _terrainView.Paused = _pausedByPlayer;
+        _terrainView.Paused = PausedHere;
     }
 
     private void OnGameMenuPressed(UiControl control)
@@ -152,16 +519,60 @@ public partial class AssetBrowser
             return;
         }
 
+        if (_chatLog is not null)
+        {
+            if (control.Name == ChatLogMenu.CloseButton)
+            {
+                CloseGameMenu();
+            }
+
+            return;
+        }
+
+        if (_nationForm is { } nations)
+        {
+            // A nation's button sends its advance and closes the window (Empires_DMW.exe 0x758a45).
+            if (nations.ChoiceOf(control) is { } picked)
+            {
+                CloseGameMenu();
+                _terrainView.ChooseNation(nations.Building, picked);
+            }
+
+            return;
+        }
+
+        if (_gameHotkeys is { } keys && _gameMenu is not null)
+        {
+            if (OnHotkeysPressed(keys, control, _gameMenu))
+            {
+                _gameHotkeys = null;
+                if (_settings is not null)
+                {
+                    _gameMenu.ShowFormOverGame(SettingsMenu.FormName, _settings);
+                }
+                else
+                {
+                    OpenGameMenu();
+                }
+            }
+
+            return;
+        }
+
         if (_settings is { } settings && _gameMenu is not null)
         {
             switch (control.Name)
             {
+                case SettingsMenu.HotkeysButton:
+                    _gameHotkeys = OpenHotkeys(_gameMenu, overGame: true);
+                    break;
                 case SettingsMenu.OkButton:
                     settings.Accept();
                     _settings = null;
                     OpenGameMenu();
                     break;
                 case SettingsMenu.CancelButton:
+                    settings.Cancel();
                     _settings = null;
                     OpenGameMenu();
                     break;
@@ -183,6 +594,8 @@ public partial class AssetBrowser
             {
                 case DiplomacyMenu.OkButton:
                     _terrainView.IssueAll(diplomacy.Orders(_terrainView.NextTick));
+                    _customChat.Clear();
+                    _customChat.UnionWith(diplomacy.CustomChat);
                     CloseGameMenu();
                     break;
                 case DiplomacyMenu.CancelButton:
@@ -206,7 +619,7 @@ public partial class AssetBrowser
         switch (control.Name)
         {
             case "IGO Game Settings Button" when _gameMenu is not null:
-                _settings = new SettingsMenu();
+                _settings = new SettingsMenu(_gameMenu.TextOfString, number => _sounds.PlayTableSound(number));
                 if (!_gameMenu.ShowFormOverGame(SettingsMenu.FormName, _settings))
                 {
                     _settings = null;
@@ -222,28 +635,43 @@ public partial class AssetBrowser
             case "IGO Play Saved Game Button":
                 ShowLoadScreenInGame();
                 break;
-            case "IGO Pause-unpause Button" when _net?.Match is not null && !_net.IsHost:
-                _gameMenu?.SetNote("Only the host can pause a network game.");
+            case "IGO Pause-unpause Button" when _net?.Match is not null:
+                // As in the original: anyone pauses (four times each) or unpauses, for everyone.
+                if (_terrainView.PauseNetworkMatch())
+                {
+                    CloseGameMenu();
+                }
+                else
+                {
+                    _gameMenu?.SetNote(_originalMenu?.TextOfString(10071) is { Length: > 0 } limit ? limit : "You can't pause the game, you are over the pause limit");
+                }
+
                 break;
             case "IGO Restart Game Button" when _net?.Match is not null:
                 _gameMenu?.SetNote("A network game cannot be restarted; leave it and host a new one.");
                 break;
             case "IGO Pause-unpause Button":
-                _pausedByPlayer = !_pausedByPlayer;
+                PausedHere = !PausedHere;
                 CloseGameMenu();
                 break;
             case "IGO Restart Game Button" when _confirming != control.Name:
                 _confirming = control.Name;
                 _gameMenu?.SetNote("Restart this game? Everything in it so far is lost. Press Restart Game again to restart.");
                 break;
-            case "IGO Quit this Game Button" when _confirming != control.Name:
+            case "IGO Resign Button" when _terrainView.MatchEndedHere:
+                _gameMenu?.SetNote("This game is already over for you. Quit to see its statistics.");
+                break;
             case "IGO Resign Button" when _confirming != control.Name:
                 _confirming = control.Name;
-                _gameMenu?.SetNote("Leave this game for the main menu? Press the button again to leave.");
+                _gameMenu?.SetNote("Give up this game? You are defeated and can watch the rest. Press Resign again to resign.");
+                break;
+            case "IGO Quit this Game Button" when _confirming != control.Name && !_terrainView.MatchEndedHere:
+                _confirming = control.Name;
+                _gameMenu?.SetNote("Leave this game for its statistics? Press the button again to leave.");
                 break;
             case "IGO Restart Game Button":
                 _confirming = null;
-                _pausedByPlayer = false;
+                PausedHere = false;
                 CloseGameMenu();
                 if (_lastSkirmish is { } last)
                 {
@@ -251,15 +679,21 @@ public partial class AssetBrowser
                 }
 
                 break;
-            case "IGO Quit this Game Button":
             case "IGO Resign Button":
+                // As in the original, resigning defeats the player on every computer and the match
+                // goes on: the defeat picture shows, and Quit then leads to the statistics.
                 _confirming = null;
-                // Resigning ends the match as a loss; until there is a score screen both lead to the main menu.
-                _pausedByPlayer = false;
+                PausedHere = false;
                 CloseGameMenu();
-                LeaveMultiplayer();
-                ShowMenu();
-                _originalMenu?.ShowForm("Main Menu Screen");
+                _terrainView.Resign();
+                break;
+            case "IGO Quit this Game Button":
+                _confirming = null;
+                // The Post Game Statistics come next, as in the original, and "Exit Summary" leads
+                // on to the main menu.
+                PausedHere = false;
+                CloseGameMenu();
+                LeaveForPostGame();
                 break;
             default:
                 _gameMenu?.SetNote("This part of the game is not available in OpenEDMW yet.");
@@ -269,6 +703,57 @@ public partial class AssetBrowser
 
     /// <summary>The in-game menu button pressed once and waiting for a second press to confirm, if any.</summary>
     private string? _confirming;
+
+    /// <summary>The Post Game Statistics screen on show, if it is.</summary>
+    private PostGameStatistics? _postGame;
+
+    /// <summary>
+    /// Leaves the match for the Post Game Statistics screen, its figures taken before the match
+    /// goes; the main menu when there is no match to show.
+    /// </summary>
+    private void LeaveForPostGame()
+    {
+        _hud?.ForgetQuestion();
+        PostGameStatistics? summary = _terrainView.PostGameHost(LoadTextureByName);
+        LeaveMultiplayer();
+        ShowMenu();
+        if (summary is not null && _originalMenu?.ShowForm(PostGameStatistics.FormName, summary) == true)
+        {
+            _postGame = summary;
+            return;
+        }
+
+        _postGame = null;
+        _originalMenu?.ShowForm("Main Menu Screen");
+    }
+
+    /// <summary>A button of the Post Game Statistics screen was pressed; false when the screen is not on show.</summary>
+    private bool OnPostGamePressed(OpenEDMW.Assets.Ui.UiControl control)
+    {
+        if (_postGame is not { } summary || _originalMenu is null)
+        {
+            return false;
+        }
+
+        if (_originalMenu.Form?.Name != PostGameStatistics.FormName)
+        {
+            // Another screen took its place without "Exit Summary".
+            _postGame = null;
+            return false;
+        }
+
+        if (control.Name == PostGameStatistics.ExitButton)
+        {
+            _postGame = null;
+            _originalMenu.ShowForm("Main Menu Screen");
+        }
+        else if (summary.Pressed(control))
+        {
+            _originalMenu.ShowForm(PostGameStatistics.FormName, summary);
+        }
+
+        return true;
+    }
 
     private GameHud? _hud;
     private Control _margin = null!;
@@ -283,6 +768,10 @@ public partial class AssetBrowser
         _abilityInfos = null;
         _calamityRows = null;
         _techByKey = null;
+        _techById = null;
+        _globalHotkeys = null;
+        _hotkeys = null;
+        _powerEntries = null;
         _gameButtons = null;
         if (_hud is not null)
         {
@@ -307,6 +796,7 @@ public partial class AssetBrowser
             }
         };
         hud.DiplomacyPressed += OpenDiplomacy;
+        hud.KeyText = name => _terrainView.KeyText(name);
         _terrainView.AttachHud(hud);
         _terrainView.ButtonLookup = FindButton;
         _terrainView.ActionButtonLookup = FindActionButton;
@@ -315,13 +805,28 @@ public partial class AssetBrowser
         _terrainView.ResearchLookup = FindResearches;
         _terrainView.AbilityLookup = FindAbilities;
         _terrainView.CalamityLookup = FindCalamity;
+        _terrainView.AnnouncedPowerLookup = FindAnnouncedPower;
+        _terrainView.PowerEntryLookup = FindPowerEntry;
+        _terrainView.TechKeyLookup = FindTechKey;
+        _terrainView.ActionKeyLookup = FindActionKey;
+        _terrainView.GlobalHotkeys = GlobalHotkeys();
+        _terrainView.Hotkeys = Hotkeys();
+        _terrainView.DiplomacyRequested -= OpenDiplomacy;
+        _terrainView.DiplomacyRequested += OpenDiplomacy;
+        _terrainView.NationChoiceForm = OpenNationChoiceForm;
+        _terrainView.WindowOpen = () => _gameMenu?.Visible == true;
         _terrainView.AftermathLookup = FindAftermath;
         _terrainView.LeftoverLookup = FindLeftover;
         _terrainView.EpochChanged -= OnEpochChanged;
         _terrainView.EpochChanged += OnEpochChanged;
         _terrainView.NationChanged -= OnNationChanged;
         _terrainView.NationChanged += OnNationChanged;
+        _terrainView.PlaybackComplete -= OnPlaybackComplete;
+        _terrainView.PlaybackComplete += OnPlaybackComplete;
+        _terrainView.PlaybackRestartPressed -= OnPlaybackRestartPressed;
+        _terrainView.PlaybackRestartPressed += OnPlaybackRestartPressed;
         hud.EpochName = EpochName;
+        hud.GameText = id => _originalMenu?.TextOfString(id);
         _hud = hud;
     }
 
@@ -494,6 +999,8 @@ public partial class AssetBrowser
                 Help = HelpOf(entry),
                 IsWall = entry.Kind == TechKind.Wall,
                 RequiredTypeId = RequiredBuildingOf(entry),
+                Key = entry.HotkeyKey,
+                TechId = entry.Id,
             });
         }
 
@@ -767,6 +1274,21 @@ public partial class AssetBrowser
     };
 
     /// <summary>
+    /// Projects whose effect lasts as long as their ability table row says (+140). Collapse Mine
+    /// (a powder keg there), War Drums and Slash and Burn are left out: what their rows hold
+    /// does not match what the simulation does for them yet.
+    /// </summary>
+    private static readonly HashSet<ProjectKind> TableTimedProjects = new()
+    {
+        ProjectKind.Embargo, ProjectKind.NightOperations, ProjectKind.KiHap, ProjectKind.Fireworks, ProjectKind.Rage,
+        ProjectKind.Typhoon, ProjectKind.ChannelStorm, ProjectKind.UnitEspionage, ProjectKind.BuildingEspionage,
+        ProjectKind.Heroism, ProjectKind.Buddhism,
+    };
+
+    /// <summary>Of those, the ones aimed at a place that reach as far as the row says (+172); the rows of the others hold 0.</summary>
+    private static readonly HashSet<ProjectKind> TableReachedProjects = new() { ProjectKind.KiHap, ProjectKind.Fireworks, ProjectKind.Typhoon, ProjectKind.ChannelStorm };
+
+    /// <summary>
     /// The economy technologies ("Tech-Gold Gather Rate +20% - Mid - ENG") and armoury
     /// innovations ("IMP-+50% Attack - Mid - CHI") a building type offers. Their effect is read
     /// from the entry's name; entries whose effect is not modelled yet are left out.
@@ -818,8 +1340,18 @@ public partial class AssetBrowser
             else if (entry.Kind == TechKind.Project && ProjectName.Match(entry.Name) is { Success: true } project
                 && ProjectKinds.TryGetValue(project.Groups["what"].Value.Trim(), out ProjectKind projectKind))
             {
-                // The third value is the uses one purchase gives.
+                // The third value is the uses one purchase gives. How long the effect lasts and
+                // how far it reaches come from the project's row of the ability table, for the
+                // effects whose meaning there is clear (storms, Ki Hap, Fireworks, the timed ones).
                 effect = new ResearchEffect(ResearchEffectKind.Project, (int)projectKind, Math.Clamp(entry.UsesPerPurchase, 1, 9));
+                if (entry.CalamityId > 0 && CalamityRows().TryGetValue(entry.CalamityId, out Calamity? ability) && TableTimedProjects.Contains(projectKind))
+                {
+                    effect = effect with
+                    {
+                        Ticks = Math.Max(0, (int)Math.Min(int.MaxValue / 2, (long)ability.DurationMilliseconds * SimWorld.TicksPerSecond / 1000)),
+                        Radius = TableReachedProjects.Contains(projectKind) && ability.Radius > 0f ? Fix64.FromFloatData(ability.Radius) : Fix64.Zero,
+                    };
+                }
             }
             else if (entry.Name.StartsWith("IMP-Ballistics", StringComparison.Ordinal))
             {
@@ -1129,6 +1661,173 @@ public partial class AssetBrowser
     private string HelpOf(TechEntry entry) =>
         entry.HelpStringId > 0 && _gameMenu?.TextOfString(entry.HelpStringId) is { Length: > 0 } text ? text : string.Empty;
 
+    /// <summary>
+    /// The key of a technology entry's button by the entry's number (a DirectInput code), for the
+    /// nation of the player here as their keys have it; 0 for none.
+    /// </summary>
+    private int FindTechKey(int techId)
+    {
+        _techById ??= TechEntries().GroupBy(entry => entry.Id).ToDictionary(group => group.Key, group => group.First());
+        return _techById.TryGetValue(techId, out TechEntry? entry) ? KeyOf(entry) : 0;
+    }
+
+    /// <summary>The key of a technology entry's button found by the entry's name, as <see cref="FindActionButton"/> finds its picture; 0 for none.</summary>
+    private int FindActionKey(string name)
+    {
+        bool loose = name.StartsWith('~');
+        string wanted = loose ? name[1..] : name;
+        foreach (TechEntry entry in TechEntries())
+        {
+            if ((loose ? entry.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase) : entry.Name == wanted) && entry.HotkeyKey > 0
+                && KeyOf(entry) is > 0 and var key)
+            {
+                return key;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// The key of an entry's button for the player here: the key their profile gives the command
+    /// the entry stands for in their nation (none when their nation has no such command, as the
+    /// original's 0x7778fd finds none), or the table's own key without the tables for a profile.
+    /// </summary>
+    private int KeyOf(TechEntry entry)
+    {
+        if (Hotkeys() is not { } keys)
+        {
+            return entry.HotkeyKey;
+        }
+
+        return keys.TryGetKey(_terrainView.HumanCivilization, entry, out HotkeyBinding key) ? key.Key : 0;
+    }
+
+    /// <summary>The DirectInput code of F2, which switches the graphics here and so is not anyone's key.</summary>
+    private const int GraphicsKey = 60;
+
+    private HotkeyProfile? _hotkeys;
+
+    /// <summary>
+    /// The player's keys: the tables' keys with the changes kept in the settings (the Customize
+    /// Hotkeys screen); null without the technology table.
+    /// </summary>
+    private HotkeyProfile? Hotkeys()
+    {
+        if (_hotkeys is not null)
+        {
+            return _hotkeys;
+        }
+
+        IReadOnlyList<TechEntry> techs = TechEntries();
+        if (techs.Count == 0)
+        {
+            return null;
+        }
+
+        _hotkeys = HotkeyProfile.Build(techs, GlobalHotkeys(), new[] { new HotkeyBinding(GraphicsKey) });
+        foreach ((int nation, int group, string name, int value) in GameSettings.CustomKeys)
+        {
+            _hotkeys.Restore(nation, group, name, value);
+        }
+
+        return _hotkeys;
+    }
+
+    /// <summary>Opens the Customize Hotkeys screen on a menu; null when the tables are missing.</summary>
+    private HotkeyMenu? OpenHotkeys(OriginalMenu menu, bool overGame)
+    {
+        if (Hotkeys() is not { } keys)
+        {
+            menu.SetNote("The game's key tables could not be read.");
+            return null;
+        }
+
+        var screen = new HotkeyMenu(keys, menu, id => menu.TextOfString(id), id => _sounds.PlayTableSound(id));
+        if (overGame && HotkeyMenu.HasTab(_terrainView.HumanCivilization))
+        {
+            // In a match the screen opens on the player's own nation.
+            screen.ShowNation(_terrainView.HumanCivilization);
+        }
+
+        bool shown = overGame ? menu.ShowFormOverGame(HotkeyMenu.FormName, screen) : menu.ShowForm(HotkeyMenu.FormName, screen);
+        return shown ? screen : null;
+    }
+
+    /// <summary>
+    /// A button of the Customize Hotkeys screen: Apply Changes keeps the keys, OK keeps them and
+    /// closes, Cancel closes, a tab shows its nation. True when the screen closes.
+    /// </summary>
+    private bool OnHotkeysPressed(HotkeyMenu keys, UiControl control, OriginalMenu menu)
+    {
+        if (menu.Asking)
+        {
+            return false;
+        }
+
+        switch (control.Name)
+        {
+            case HotkeyMenu.OkButton:
+                UseHotkeys(keys.Edited);
+                return true;
+            case HotkeyMenu.ApplyButton:
+                UseHotkeys(keys.Edited);
+                return false;
+            case HotkeyMenu.CancelButton:
+                return true;
+            default:
+                if (keys.Pressed(control))
+                {
+                    if (menu == _gameMenu)
+                    {
+                        menu.ShowFormOverGame(HotkeyMenu.FormName, keys);
+                    }
+                    else
+                    {
+                        menu.ShowForm(HotkeyMenu.FormName, keys);
+                    }
+                }
+
+                return false;
+        }
+    }
+
+    /// <summary>Puts edited keys in place for the menus and the match, and keeps them in the settings.</summary>
+    private void UseHotkeys(HotkeyProfile edited)
+    {
+        _hotkeys = edited.Copy();
+        _terrainView.Hotkeys = _hotkeys;
+        GameSettings.CustomKeys = _hotkeys.Changes();
+        GameSettings.Save();
+        GD.Print($"Hot keys: {GameSettings.CustomKeys.Count} changed from the tables' keys.");
+    }
+
+    private IReadOnlyList<UiHotkey>? _globalHotkeys;
+
+    /// <summary>The keys that work everywhere in a match, from <c>db/dbuihotkey.dat</c>; empty when the table cannot be read.</summary>
+    private IReadOnlyList<UiHotkey> GlobalHotkeys()
+    {
+        if (_globalHotkeys is not null)
+        {
+            return _globalHotkeys;
+        }
+
+        _globalHotkeys = Array.Empty<UiHotkey>();
+        if (_fileSystem is not null && _fileSystem.TryGetFile("db/dbuihotkey.dat", out GameFile? file))
+        {
+            try
+            {
+                _globalHotkeys = HotkeyTable.Read(_fileSystem.ReadAllBytes(file));
+            }
+            catch (Exception exception) when (exception is System.IO.IOException or System.IO.InvalidDataException)
+            {
+                GD.PushWarning($"The hot key table could not be read: {exception.Message}");
+            }
+        }
+
+        return _globalHotkeys;
+    }
+
     private (string? Icon, int Slot) FindActionButton(string name)
     {
         // A name that starts with "~" is looked for anywhere in the entry names (the nation powers,
@@ -1224,13 +1923,18 @@ public sealed class GameMenu : IMenuFormHost
     private readonly bool _paused;
     private readonly SkirmishMapType? _mapType;
     private readonly int _tiles;
+    private readonly string _unpause;
 
-    /// <summary>Creates the host for a match on a map of a type and size; a null type hides the map summary.</summary>
-    public GameMenu(bool paused, SkirmishMapType? mapType, int tiles)
+    /// <summary>
+    /// Creates the host for a match on a map of a type and size; a null type hides the map
+    /// summary. While the match is paused the Pause button reads <paramref name="unpause"/>.
+    /// </summary>
+    public GameMenu(bool paused, SkirmishMapType? mapType, int tiles, string unpause = "Unpause Game")
     {
         _paused = paused;
         _mapType = mapType;
         _tiles = tiles;
+        _unpause = unpause;
     }
 
     /// <inheritdoc/>
@@ -1244,7 +1948,8 @@ public sealed class GameMenu : IMenuFormHost
     /// <inheritdoc/>
     public string? TextOf(UiControl control) => control.Name switch
     {
-        "IGO Pause-unpause Button" when _paused => "Resume Game",
+        // "Unpause Game" (string 30666) while the match is paused.
+        "IGO Pause-unpause Button" when _paused => _unpause,
         "IGO Map Type text label" when _mapType is { } type => MapTypePicker.TitleOf(type),
         "IGO Map Size text label" => $"{_tiles} x {_tiles}",
         _ => null,

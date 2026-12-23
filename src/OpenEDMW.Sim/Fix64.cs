@@ -69,6 +69,11 @@ public readonly struct Fix64 : IEquatable<Fix64>, IComparable<Fix64>
     public static Fix64 Max(Fix64 a, Fix64 b) => a.Raw > b.Raw ? a : b;
 
     /// <summary>The square root, rounded down to the nearest representable value. Negative input gives 0.</summary>
+    /// <remarks>
+    /// The whole-number root of raw x 2^32, found from the processor's double-precision root and
+    /// then put right by whole-number checks, so it is exact and the same on every computer. It
+    /// gives the same answers as the bit-by-bit loop it replaces (see the tests), several times faster.
+    /// </remarks>
     public static Fix64 Sqrt(Fix64 value)
     {
         if (value.Raw <= 0)
@@ -78,29 +83,20 @@ public readonly struct Fix64 : IEquatable<Fix64>, IComparable<Fix64>
 
         // sqrt(raw / 2^32) * 2^32 = sqrt(raw * 2^32)
         UInt128 number = (UInt128)(ulong)value.Raw << FractionBits;
-        UInt128 result = 0;
-        UInt128 bit = (UInt128)1 << 94;
-        while (bit > number)
+
+        // A double holds 53 bits, so this is within a step or two of the true root (at most 2^47.5).
+        ulong root = (ulong)Math.Sqrt((double)number);
+        while ((UInt128)root * root > number)
         {
-            bit >>= 2;
+            root--;
         }
 
-        while (bit != 0)
+        while ((UInt128)(root + 1) * (root + 1) <= number)
         {
-            if (number >= result + bit)
-            {
-                number -= result + bit;
-                result = (result >> 1) + bit;
-            }
-            else
-            {
-                result >>= 1;
-            }
-
-            bit >>= 2;
+            root++;
         }
 
-        return new Fix64((long)(ulong)result);
+        return new Fix64((long)root);
     }
 
     /// <summary>Adds two values.</summary>

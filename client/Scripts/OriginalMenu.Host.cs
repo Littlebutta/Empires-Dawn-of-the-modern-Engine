@@ -92,6 +92,44 @@ public interface IMenuFormHost
     /// scrolled: the first row on show, the rows on show and the rows there are. False for none.
     /// </summary>
     bool ScrollBar(IReadOnlyList<UiControl> controls, out UiRect area, out int position, out int visible, out int total);
+
+    /// <summary>
+    /// A control the host draws itself in the control's place (a bar of figures, a line graph),
+    /// in the form's font for it; null builds the form's own control.
+    /// </summary>
+    Control? Custom(UiControl control, Font font) => null;
+
+    /// <summary>False leaves one of the form's background pictures out (a victory or a defeat picture).</summary>
+    bool ShowsBackground(UiBackground background) => true;
+
+    /// <summary>
+    /// The words that show while the mouse rests on a picture button, or in the help box while
+    /// it rests on a text button (instead of the button's own tip); null or empty for none.
+    /// </summary>
+    string? TooltipOf(UiControl control) => null;
+
+    /// <summary>True for a button drawn held down, lit like a pressed one: the open tab of a form whose tabs are buttons.</summary>
+    bool IsHeld(UiControl control) => false;
+
+    /// <summary>
+    /// The colour of a caption's words instead of the form's, as the original's colour codes
+    /// ("/r0/g255/b0") give them; null keeps the form's. The lobby's ping column uses it.
+    /// </summary>
+    Color? TextColorOf(UiControl control) => null;
+
+    /// <summary>
+    /// True for a control with "Test" in its name that the form really uses (the Game Settings
+    /// screen's Test Sound Volume button); other such controls are the designers' left-overs and
+    /// stay out.
+    /// </summary>
+    bool KeepsTestControl(UiControl control) => false;
+}
+
+/// <summary>A control drawn by a host that writes text: the menu sets its font size to the window's size.</summary>
+public interface IMenuTextSize
+{
+    /// <summary>The size of its text in pixels.</summary>
+    int FontSize { get; set; }
 }
 
 /// <summary>The controls of a hosted form: drop-downs, check boxes, colour buttons and sliders.</summary>
@@ -103,8 +141,25 @@ public partial class OriginalMenu
     private const int ComboKind = 36;
     private const int BitmapKind = 0;
     private const int PictureButtonKind = 1025;
+
+    /// <summary>
+    /// A technology's button (the Civilization Transition window's choices): Empires_DMW.exe fills
+    /// one with a technology at 0x76e871, which sets the technology's picture and the order its
+    /// click sends. Drawn as a picture button with the picture the host names.
+    /// </summary>
+    private const int TechButtonKind = 1000;
     private const int ListBoxKind = 22;
     private const int OldListBoxKind = 9;
+
+    /// <summary>
+    /// A radio button: one of a group of which one is chosen (the chat box's "Allies", "All",
+    /// "Enemies" and "Custom"). The host says which is chosen through <see cref="IMenuFormHost.CheckedOf"/>
+    /// and hears a click through <see cref="IMenuFormHost.Toggled"/>.
+    /// </summary>
+    private const int RadioButtonKind = 11;
+
+    /// <summary>Marks a check box whose words take the form's font size (the radio buttons).</summary>
+    private const string SizedMeta = "openedmw_sized";
 
     private IMenuFormHost? _host;
     private PopupMenu? _popup;
@@ -122,6 +177,40 @@ public partial class OriginalMenu
     public bool FadeWhenMouseAway { get; set; }
 
     private const float AwayAlpha = 0.35f;
+
+    /// <summary>
+    /// When set, a press of the left or right mouse button outside the form's own rectangle raises
+    /// <see cref="ClickedOutside"/>: the Civilization Transition window closes so (its
+    /// EEUIECSEEscape click events, Empires_DMW.exe 0x417a39, close the form when the form's
+    /// rectangle does not contain the click). Cleared each time a form is shown.
+    /// </summary>
+    public bool ClosesOnClickOutside { get; set; }
+
+    /// <summary>The mouse was pressed outside the form while <see cref="ClosesOnClickOutside"/> is set.</summary>
+    public event Action? ClickedOutside;
+
+    /// <summary>
+    /// A press that no control of the form took: the menu itself catches it (it covers the whole
+    /// window and stops the mouse; its pictures and words let presses through).
+    /// </summary>
+    public override void _GuiInput(InputEvent inputEvent) => OnBackdropInput(inputEvent);
+
+    /// <summary>A press on the game around a form shown over it.</summary>
+    private void OnBackdropInput(InputEvent inputEvent)
+    {
+        if (!ClosesOnClickOutside || _form is null || _form.Rect.IsEmpty || _area.Size.X <= 0f || _area.Size.Y <= 0f
+            || inputEvent is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left or MouseButton.Right } click)
+        {
+            return;
+        }
+
+        Vector2 at = (click.GlobalPosition - _area.GlobalPosition) / _area.Size;
+        if (at.X < _form.Rect.Left || at.X > _form.Rect.Right || at.Y < _form.Rect.Top || at.Y > _form.Rect.Bottom)
+        {
+            AcceptEvent();
+            ClickedOutside?.Invoke();
+        }
+    }
 
     public override void _Process(double delta)
     {
@@ -240,6 +329,7 @@ public partial class OriginalMenu
                 }
 
                 Place(combo, control.Rect, font);
+                _combos[control.Name] = (control, combo);
                 return true;
             }
 
@@ -260,11 +350,50 @@ public partial class OriginalMenu
                     HostedChange?.Invoke();
                 };
                 Place(box, control.Rect, font);
+                _checks[control.Name] = box;
+                _hostedChecks.Add((control, box));
+                return true;
+            }
+
+            case RadioButtonKind:
+            {
+                bool? chosen = host.CheckedOf(control);
+                if (chosen is null)
+                {
+                    return true;
+                }
+
+                // Never takes the keyboard: the chat box's text keeps it while a choice is clicked.
+                var radio = new CheckBox { Text = text, ButtonPressed = chosen.Value, ClipText = true, FocusMode = FocusModeEnum.None, MouseDefaultCursorShape = CursorShape.PointingHand };
+                radio.AddThemeFontOverride("font", FontFor(font));
+                radio.SetMeta(SizedMeta, true);
+                StyleCheckBox(radio);
+                _radioOff ??= RadioTexture(false);
+                _radioOn ??= RadioTexture(true);
+                radio.AddThemeIconOverride("unchecked", _radioOff);
+                radio.AddThemeIconOverride("checked", _radioOn);
+                radio.Toggled += on =>
+                {
+                    if (!on)
+                    {
+                        // A choice is cleared only by choosing another one.
+                        radio.SetPressedNoSignal(true);
+                        return;
+                    }
+
+                    host.Toggled(control, true);
+                    ControlPressed?.Invoke(control);
+                    RefreshHostedChecks();
+                };
+                Place(radio, control.Rect, font);
+                _checks[control.Name] = radio;
+                _hostedChecks.Add((control, radio));
                 return true;
             }
 
             case BitmapKind:
             case PictureButtonKind:
+            case TechButtonKind:
             {
                 string? name = host.PictureOf(control, out bool dimmed);
                 Texture2D? texture = name is null ? null : PictureTexture(name);
@@ -280,6 +409,7 @@ public partial class OriginalMenu
                     StretchMode = TextureButton.StretchModeEnum.KeepAspectCentered,
                     Modulate = dimmed ? new Color(0.45f, 0.45f, 0.45f) : Colors.White,
                     MouseDefaultCursorShape = dimmed ? CursorShape.Arrow : CursorShape.PointingHand,
+                    TooltipText = host.TooltipOf(control) ?? string.Empty,
                 };
                 if (host.TakesRightClick(control))
                 {
@@ -367,6 +497,7 @@ public partial class OriginalMenu
                 slider.MouseEntered += () => SetNote(tip);
                 slider.MouseExited += () => SetNote(string.Empty);
                 Place(slider, control.Rect, font);
+                _sliders[control.Name] = slider;
                 return true;
             }
 
@@ -456,6 +587,53 @@ public partial class OriginalMenu
         _tickOn ??= TickTexture(true);
         box.AddThemeIconOverride("unchecked", _tickOff);
         box.AddThemeIconOverride("checked", _tickOn);
+    }
+
+    private static Texture2D? _radioOff;
+    private static Texture2D? _radioOn;
+
+    /// <summary>A 16-pixel gold ring, empty or with a gold dot: the mark of a radio button.</summary>
+    private static Texture2D RadioTexture(bool on)
+    {
+        const int Size = 16;
+        var image = Image.CreateEmpty(Size, Size, false, Image.Format.Rgba8);
+        var gold = new Color(0.82f, 0.68f, 0.2f);
+        var dark = new Color(0.06f, 0.05f, 0.035f, 0.9f);
+        var centre = new Vector2((Size - 1) / 2f, (Size - 1) / 2f);
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                float distance = new Vector2(x, y).DistanceTo(centre);
+                Color pixel = distance > 7.6f ? Colors.Transparent
+                    : distance > 6f ? gold
+                    : on && distance < 3.6f ? gold.Lightened(0.25f)
+                    : dark;
+                image.SetPixel(x, y, pixel);
+            }
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    /// <summary>
+    /// Asks the host again which check boxes and radio buttons are ticked and shows that, without
+    /// raising their clicks (the chat box's Tab moves its choice this way).
+    /// </summary>
+    public void RefreshHostedChecks()
+    {
+        if (_host is null)
+        {
+            return;
+        }
+
+        foreach ((UiControl control, CheckBox box) in _hostedChecks)
+        {
+            if (IsInstanceValid(box) && _host.CheckedOf(control) is bool ticked)
+            {
+                box.SetPressedNoSignal(ticked);
+            }
+        }
     }
 
     /// <summary>A 16-pixel gold box, empty or with a gold cross-hatched mark.</summary>

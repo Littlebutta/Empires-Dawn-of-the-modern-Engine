@@ -55,7 +55,7 @@ public partial class TerrainView
                 && item.FromEpoch == _world.GetEpoch(player)
                 && !_world.HasResearched(player, item.Id) && !_world.IsResearching(player, item.Id)
                 && ComputerWouldUse((ProjectKind)effect.Group) && (effect.Group != (int)ProjectKind.Buddhism || HasMonks(player))
-                && CanPay(player, Add(item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve)));
+                && CanPayKeeping(player, item.Cost with { Wood = item.Cost.Wood * 2, Stone = item.Cost.Stone * 2, Food = item.Cost.Food * 2, Gold = item.Cost.Gold * 2 }, reserve));
             if (buy is not null)
             {
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Research, new[] { id }, FixVector2.Zero, buy.Id));
@@ -104,7 +104,7 @@ public partial class TerrainView
 
         (int crowd, int crowdSize) = BiggestKnownCrowd(player, buildings: false, enemies: true);
         (int own, int ownSize) = BiggestKnownCrowd(player, buildings: false, enemies: false);
-        bool fighting = threatened || (crowd >= 0 && own >= 0 && _playUnits[crowd].Current.DistanceTo(_playUnits[own].Current) < CrowdRadius * 3f);
+        bool fighting = threatened || (crowd >= 0 && own >= 0 && MapDistance(_playUnits[crowd].Current, _playUnits[own].Current) < CrowdRadius * 3f);
         FixVector2 home = ComputerHome(player);
         switch (kind)
         {
@@ -229,7 +229,7 @@ public partial class TerrainView
             int count = 0;
             foreach (int other in members)
             {
-                count += _playUnits[id].Current.DistanceSquaredTo(_playUnits[other].Current) <= reach ? 1 : 0;
+                count += MapDistanceSquared(_playUnits[id].Current, _playUnits[other].Current) <= reach ? 1 : 0;
             }
 
             if (count > bestCount)

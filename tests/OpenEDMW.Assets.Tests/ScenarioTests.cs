@@ -63,6 +63,28 @@ public class ScenarioTests
     }
 
     [Fact]
+    public void Scenario_reads_the_version_from_its_header()
+    {
+        // Some campaign chapters were saved as version 2.21: their blocks carry 2, 21.
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(0);
+        WriteText(writer, "Richard_Ch4A.scn");
+        WriteText(writer, "No game description provided.");
+        writer.Write(2);
+        writer.Write(21);
+        WriteText(writer, "England England unused");
+        WriteChunk(writer, 1, new byte[] { 1, 2, 3 }, minorVersion: 21);
+        WriteChunk(writer, 3, new byte[12], minorVersion: 21);
+
+        ScenarioFile scenario = ScenarioFile.Read(stream.ToArray());
+
+        Assert.Equal(2, scenario.MajorVersion);
+        Assert.Equal(21, scenario.MinorVersion);
+        Assert.Equal(new[] { 1, 3 }, scenario.Chunks.Select(chunk => chunk.Type));
+    }
+
+    [Fact]
     public void Scenario_without_blocks_is_rejected()
     {
         Assert.Throws<InvalidDataException>(() => ScenarioFile.Read(new byte[200]));
@@ -133,11 +155,85 @@ public class ScenarioTests
         Assert.Equal(new[] { 828, 831 }, upgrade.UpgradeSources);
     }
 
+    [Fact]
+    public void TechTreeTable_reads_which_powers_are_announced_to_every_player()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(1);
+        WriteTechEntry(writer, "Epoch Middle", 8, 2, -1, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>());
+        WriteTechEntry(writer, "1Shot-Nightfall - Mid - FRA", 3015, 8, 0, 300, 0, 0, 160, 43200, Array.Empty<int>(), Array.Empty<int>(), announced: true);
+
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(stream.ToArray());
+
+        Assert.False(entries[0].Announced);
+        Assert.True(entries[1].Announced);
+    }
+
+    [Fact]
+    public void TechTreeTable_reads_the_key_of_each_button_and_its_set()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(3);
+        WriteTechEntry(writer, "Epoch Middle", 8, 2, -1, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), hotkey: (0, 0));
+        // The Knight of the stable's set (6): K, DirectInput code 37.
+        WriteTechEntry(writer, "Cav06 - Knight (English)", 1521, 1, 810, 0, 0, 85, 65, 45000, new[] { 806 }, Array.Empty<int>(), hotkey: (37, 6));
+        // Out of the ranges the game takes (set 18 and up, codes 256 and up): no key.
+        WriteTechEntry(writer, "Broken", 1522, 1, 811, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), hotkey: (37, 18));
+        WriteTechEntry(writer, "Broken too", 1523, 1, 812, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), hotkey: (300, 2));
+
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(stream.ToArray());
+
+        Assert.Equal((0, -1), (entries[0].HotkeyKey, entries[0].HotkeyGroup));
+        Assert.Equal((37, 6), (entries[1].HotkeyKey, entries[1].HotkeyGroup));
+        Assert.Equal((0, -1), (entries[2].HotkeyKey, entries[2].HotkeyGroup));
+        Assert.Equal((0, -1), (entries[3].HotkeyKey, entries[3].HotkeyGroup));
+    }
+
+    [Fact]
+    public void TechTreeTable_reads_which_nations_have_an_entry_and_whose_key_it_uses()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(2);
+        WriteTechEntry(writer, "Epoch Middle", 8, 2, -1, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>());
+        // England (byte 322) and China (315); the Barracks' key comes from entry 14900, and the
+        // screen names it with string 1038.
+        WriteTechEntry(writer, "b  Barracks (English)", 1600, 1, 820, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(),
+            hotkey: (48, 2), nations: new[] { 10, 3 }, shares: 14900, hotkeyName: 1038);
+        // Byte 312: every nation.
+        WriteTechEntry(writer, "HOTKEY - Wall", 1601, 0, 0, 0, 0, 0, 0, 1000, Array.Empty<int>(), Array.Empty<int>(), allNations: true);
+
+        IReadOnlyList<TechEntry> entries = TechTreeTable.Read(stream.ToArray());
+
+        Assert.Equal((1 << 10) | (1 << 3), entries[1].NationMask);
+        Assert.True(entries[1].IsFor(10));
+        Assert.False(entries[1].IsFor(5));
+        Assert.Equal((14900, 1038), (entries[1].HotkeyShares, entries[1].HotkeyNameStringId));
+        Assert.Equal(0b1111_1111_1000, entries[2].NationMask);
+        Assert.False(entries[2].IsFor(1) || entries[2].IsFor(2) || entries[2].IsFor(12));
+        Assert.Equal(-1, entries[2].HotkeyShares);
+        Assert.Equal(0, entries[0].NationMask);
+    }
+
     private static void WriteTechEntry(
         BinaryWriter writer, string name, int id, int kind, int objectId, int wood, int stone, int food, int gold, int time, int[] builtBy, int[] extra,
-        int prerequisite = 0, int[]? sources = null)
+        int prerequisite = 0, int[]? sources = null, bool announced = false, (int Key, int Group)? hotkey = null,
+        int[]? nations = null, bool allNations = false, int shares = -1, int hotkeyName = 0)
     {
         var record = new byte[436];
+        BitConverter.TryWriteBytes(record.AsSpan(224), shares);
+        BitConverter.TryWriteBytes(record.AsSpan(228), hotkeyName);
+        record[312] = allNations ? (byte)1 : (byte)0;
+        foreach (int nation in nations ?? Array.Empty<int>())
+        {
+            record[312 + nation] = 1;
+        }
+
+        record[266] = announced ? (byte)1 : (byte)0;
+        BitConverter.TryWriteBytes(record.AsSpan(200), hotkey?.Key ?? 0);
+        BitConverter.TryWriteBytes(record.AsSpan(220), hotkey?.Group ?? -1);
         BitConverter.TryWriteBytes(record.AsSpan(148), prerequisite);
         for (int i = 0; sources is not null && i < sources.Length; i++)
         {
@@ -193,6 +289,75 @@ public class ScenarioTests
         Assert.Equal(new GameObject(1, "Test Tank", 2, 2775, 120, 5f, 6f, 0.7f, 0.88f, 5440, 896), tank with { Armour = Array.Empty<int>(), AreaEffects = Array.Empty<int>() });
         Assert.False(tank.IsStationary);
         Assert.Throws<InvalidDataException>(() => GameObjectTable.Read(new byte[4 + 300]));
+    }
+
+    [Fact]
+    public void GameObjectTable_reads_the_action_button_keys()
+    {
+        // A soldier's nine action slots at +368: Stop, an empty slot, Set Unit Behavior.
+        var data = new byte[4 + GameObjectTable.RecordSize];
+        BitConverter.TryWriteBytes(data, 1);
+        Span<byte> record = data.AsSpan(4, GameObjectTable.RecordSize);
+        Encoding.Latin1.GetBytes("Test Soldier", record);
+        BitConverter.TryWriteBytes(record[116..], 7);
+        for (int slot = 0; slot < 9; slot++)
+        {
+            BitConverter.TryWriteBytes(record[(368 + (slot * 4))..], slot switch { 0 => 1700, 2 => 1703, _ => -1 });
+        }
+
+        GameObject soldier = Assert.Single(GameObjectTable.Read(data));
+        Assert.Equal(new[] { 1700, 1703 }, soldier.ActionKeys);
+    }
+
+    [Fact]
+    public void GameObjectTable_reads_the_fastest_turn_not_how_quickly_it_is_reached()
+    {
+        // A tank's row: +156 "Ang Accel" 200 degrees a second squared, +160 "Max Ang Vel" 100
+        // degrees a second, +164 the turret's traverse 50 degrees a second.
+        var data = new byte[4 + (GameObjectTable.RecordSize * 2)];
+        BitConverter.TryWriteBytes(data, 2);
+        Span<byte> record = data.AsSpan(4 + GameObjectTable.RecordSize, GameObjectTable.RecordSize);
+        Encoding.Latin1.GetBytes("Test Tank", record);
+        BitConverter.TryWriteBytes(record[116..], 1);
+        BitConverter.TryWriteBytes(record[156..], 3.491f);
+        BitConverter.TryWriteBytes(record[160..], 1.745f);
+        BitConverter.TryWriteBytes(record[164..], 0.873f);
+
+        GameObject tank = Assert.Single(GameObjectTable.Read(data));
+        Assert.Equal(1.745f, tank.TurnRate);
+        Assert.Equal(0.873f, tank.GunTraverse);
+    }
+
+    [Fact]
+    public void UnitDefinition_lands_the_blow_on_the_first_weapon_sound_inside_the_attack()
+    {
+        // A spearman's file: the attack runs over frames 20 to 30 and its sword sounds are set on
+        // frames 26 and 28; a footstep on frame 12 belongs to the walk.
+        var slots = new AnimationRange[UnitDefinition.AnimationSlotCount];
+        slots[0] = new AnimationRange(20, 30, 182);
+        var spearman = new UnitDefinition("Spearman", "men_xcspearman_06", string.Empty, string.Empty)
+        {
+            Animations = slots,
+            Sounds = new[]
+            {
+                new UnitSound("sword 2", 0, 28),
+                new UnitSound("sword 1", 0, 26),
+                new UnitSound("footstep", 0, 12),
+                new UnitSound("vc_infantryman1_c1", 2, 0),
+            },
+        };
+        Assert.Equal(26, spearman.AttackBlowFrame);
+
+        // A longbowman's firing sounds play on the firing itself (kind 1), not on a frame, and its
+        // kind 0 sound sits in its second attack: the arrow leaves as the swing begins.
+        var longbow = spearman with
+        {
+            Sounds = new[] { new UnitSound("Gun-Arrow 1", 1, 20), new UnitSound("gun-arrow 1", 0, 31) },
+        };
+        Assert.Equal(-1, longbow.AttackBlowFrame);
+
+        // No attack at all.
+        Assert.Equal(-1, (spearman with { Animations = Array.Empty<AnimationRange>() }).AttackBlowFrame);
     }
 
     [Fact]
@@ -283,6 +448,9 @@ public class ScenarioTests
 
         Calamity row = Assert.Single(rows).Value;
         Assert.Equal(new Calamity(1, "Test Barrage", 32, 0.5f, 0f, 2f, 9f, 7500, 6f, 366, 20, 300, 0, 1000, 100, 1569), row);
+        Assert.False(row.ShowsCountdown);
+        record[208] = 1;
+        Assert.True(Assert.Single(CalamityTable.Read(data)).Value.ShowsCountdown);
         Assert.Throws<InvalidDataException>(() => CalamityTable.Read(new byte[4 + 200]));
     }
 
@@ -444,10 +612,18 @@ public class ScenarioTests
         writer.Write(angle);
     }
 
-    private static void WriteChunk(BinaryWriter writer, int type, byte[] payload)
+    private static void WriteText(BinaryWriter writer, string text)
+    {
+        // Texts in scenario headers: a length that counts two closing zero bytes, then the bytes.
+        writer.Write(text.Length + 2);
+        writer.Write(Encoding.Latin1.GetBytes(text));
+        writer.Write((short)0);
+    }
+
+    private static void WriteChunk(BinaryWriter writer, int type, byte[] payload, int minorVersion = 22)
     {
         writer.Write(2);
-        writer.Write(22);
+        writer.Write(minorVersion);
         writer.Write(type);
         writer.Write(payload.Length);
         writer.Write(payload);

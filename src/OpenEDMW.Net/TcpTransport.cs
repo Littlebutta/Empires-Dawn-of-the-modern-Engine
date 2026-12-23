@@ -8,8 +8,9 @@ namespace OpenEDMW.Net;
 /// <summary>
 /// A direct connection by address, for a local network or two game windows on one computer.
 /// Each message is sent as a 4-byte length and the bytes. On connecting, the joiner sends its
-/// id and the host answers with its own. Sockets are read on background threads; events wait
-/// in a queue until <see cref="TryReceive"/>.
+/// id and the host answers with its own; the ids stay the same when a joiner later turns to a new
+/// host (<see cref="FollowHost"/>), which listens on the same port. Sockets are read on background
+/// threads; events wait in a queue until <see cref="TryReceive"/>.
 /// </summary>
 public sealed class TcpTransport : INetTransport
 {
@@ -18,26 +19,38 @@ public sealed class TcpTransport : INetTransport
 
     private const int MaxMessage = 64 * 1024 * 1024;
 
+    /// <summary>How long a joiner keeps trying to reach a new host before it gives up on it.</summary>
+    private const int FollowMilliseconds = 12000;
+
     private readonly ConcurrentQueue<NetEvent> _events = new();
     private readonly ConcurrentDictionary<ulong, Peer> _peers = new();
-    private readonly TcpListener? _listener;
+    private readonly ConcurrentDictionary<ulong, string> _addresses = new();
     private readonly CancellationTokenSource _stop = new();
+    private readonly int _port;
+    private volatile TcpListener? _listener;
     private ulong _hostId;
 
-    private TcpTransport(ulong localId, TcpListener? listener)
+    /// <summary>
+    /// True once this computer took over as host (<see cref="BecomeHost"/>), even while the port
+    /// is not free yet: it is the host from then on, and the others keep looking for it.
+    /// </summary>
+    private volatile bool _tookOver;
+
+    private TcpTransport(ulong localId, TcpListener? listener, int port)
     {
         LocalId = localId;
         _listener = listener;
+        _port = port;
     }
 
     /// <inheritdoc/>
     public ulong LocalId { get; }
 
     /// <inheritdoc/>
-    public ulong HostId => _listener is not null ? LocalId : Interlocked.Read(ref _hostId);
+    public ulong HostId => IsHost ? LocalId : Interlocked.Read(ref _hostId);
 
     /// <inheritdoc/>
-    public bool IsHost => _listener is not null;
+    public bool IsHost => _listener is not null || _tookOver;
 
     /// <summary>The port the host listens on.</summary>
     public int Port => _listener is not null ? ((IPEndPoint)_listener.LocalEndpoint).Port : 0;
@@ -47,7 +60,7 @@ public sealed class TcpTransport : INetTransport
     {
         var listener = new TcpListener(IPAddress.Any, port);
         listener.Start();
-        var transport = new TcpTransport(NewId(), listener);
+        var transport = new TcpTransport(NewId(), listener, ((IPEndPoint)listener.LocalEndpoint).Port);
         _ = Task.Run(transport.AcceptLoop);
         return transport;
     }
@@ -55,9 +68,97 @@ public sealed class TcpTransport : INetTransport
     /// <summary>Starts connecting to a host; a <see cref="NetEventKind.Connected"/> event follows once it answers.</summary>
     public static TcpTransport Join(string address, int port = DefaultPort)
     {
-        var transport = new TcpTransport(NewId(), null);
+        var transport = new TcpTransport(NewId(), null, port);
         _ = Task.Run(() => transport.ConnectLoop(address, port));
         return transport;
+    }
+
+    /// <inheritdoc/>
+    public string? AddressOf(ulong peer) => _addresses.TryGetValue(peer, out string? address) ? address : null;
+
+    /// <inheritdoc/>
+    /// <remarks>Listens on the port the old host used, where the others look for it.</remarks>
+    public bool BecomeHost()
+    {
+        if (_listener is not null)
+        {
+            return true;
+        }
+
+        _tookOver = true;
+
+        if (TryListen())
+        {
+            _ = Task.Run(AcceptLoop);
+            return true;
+        }
+
+        // The old host's program may hold the port a little longer (both on one computer): keep
+        // trying while the others keep looking for this one.
+        _ = Task.Run(ListenSoon);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public void StopListening()
+    {
+        try
+        {
+            _listener?.Stop();
+        }
+        catch (SocketException)
+        {
+        }
+    }
+
+    private bool TryListen()
+    {
+        try
+        {
+            var listener = new TcpListener(IPAddress.Any, _port);
+            listener.Start();
+            _listener = listener;
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
+    private async Task ListenSoon()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!_stop.IsCancellationRequested && clock.ElapsedMilliseconds < FollowMilliseconds)
+        {
+            try
+            {
+                await Task.Delay(400, _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (TryListen())
+            {
+                await AcceptLoop().ConfigureAwait(false);
+                return;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public bool FollowHost(ulong host, string? address)
+    {
+        if (IsHost || string.IsNullOrWhiteSpace(address) || _stop.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        Interlocked.Exchange(ref _hostId, 0);
+        _ = Task.Run(() => FollowLoop(address, host));
+        return true;
     }
 
     /// <inheritdoc/>
@@ -86,7 +187,8 @@ public sealed class TcpTransport : INetTransport
     {
         if (_peers.TryRemove(peer, out Peer? gone))
         {
-            gone.Close();
+            // What was already sent to it still goes out (a refusal says why); then the line closes.
+            gone.CloseAfterSending();
         }
     }
 
@@ -136,6 +238,55 @@ public sealed class TcpTransport : INetTransport
         }
     }
 
+    /// <summary>Keeps trying a new host for a while: it may not be listening yet when the old one leaves.</summary>
+    private async Task FollowLoop(string address, ulong host)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!_stop.IsCancellationRequested && clock.ElapsedMilliseconds < FollowMilliseconds)
+        {
+            var client = new TcpClient { NoDelay = true };
+            try
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                attempt.CancelAfter(3000);
+                await client.ConnectAsync(address, _port, attempt.Token).ConfigureAwait(false);
+                NetworkStream stream = client.GetStream();
+                var id = new byte[8];
+                BinaryPrimitives.WriteUInt64LittleEndian(id, LocalId);
+                await stream.WriteAsync(id, attempt.Token).ConfigureAwait(false);
+                var answer = new byte[8];
+                await stream.ReadExactlyAsync(answer, attempt.Token).ConfigureAwait(false);
+                if (BinaryPrimitives.ReadUInt64LittleEndian(answer) == host)
+                {
+                    Start(host, client, isHost: true);
+                    return;
+                }
+
+                // Someone else answers there: not the game this computer is in.
+                client.Dispose();
+                break;
+            }
+            catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or EndOfStreamException)
+            {
+                client.Dispose();
+            }
+
+            try
+            {
+                await Task.Delay(400, _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        if (!_stop.IsCancellationRequested)
+        {
+            _events.Enqueue(new NetEvent(NetEventKind.Disconnected, host, Array.Empty<byte>()));
+        }
+    }
+
     private async Task Greet(TcpClient client)
     {
         try
@@ -180,6 +331,12 @@ public sealed class TcpTransport : INetTransport
     {
         var peer = new Peer(client);
         _peers[id] = peer;
+        if (client.Client.RemoteEndPoint is IPEndPoint remote)
+        {
+            IPAddress seen = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address;
+            _addresses[id] = seen.ToString();
+        }
+
         if (isHost)
         {
             // Known as the host only once messages to it can be sent.
@@ -230,6 +387,13 @@ public sealed class TcpTransport : INetTransport
             {
                 stream.Write(frame);
             }
+
+            if (!_peers.ContainsKey(id))
+            {
+                // Dropped after its last messages (see Peer.CloseAfterSending): everything is
+                // sent, so the other side may hear at once that the line is closing.
+                peer.Client.Client.Shutdown(SocketShutdown.Send);
+            }
         }
         catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
         {
@@ -260,6 +424,16 @@ public sealed class TcpTransport : INetTransport
         {
             Outbox.CompleteAdding();
             Client.Dispose();
+        }
+
+        /// <summary>
+        /// Takes no more messages; the write loop sends those queued, and the line closes a little
+        /// later (also when the other side stopped reading).
+        /// </summary>
+        public void CloseAfterSending()
+        {
+            Outbox.CompleteAdding();
+            _ = Task.Delay(TimeSpan.FromSeconds(3)).ContinueWith(_ => Client.Dispose(), TaskScheduler.Default);
         }
     }
 }

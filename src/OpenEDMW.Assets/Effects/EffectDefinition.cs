@@ -16,7 +16,11 @@ namespace OpenEDMW.Assets.Effects;
 /// and its curve at +68/+88/+108; +152 speed of what an emitter sends out and +160 its spread;
 /// +172/+176 size at birth and death, curve +188; +192/+196 opacity at birth and death, curve +208;
 /// +212 spin; +244 drag; +252 fall (negative rises); +268 delay and +276 life in milliseconds, +280
-/// extra random life; +292..+312 colour at birth and at death (RGB floats). The tail varies in length
+/// extra random life; +292..+312 colour at birth and at death (RGB floats). Then come single fields
+/// the game reads one by one (Empires_DMW.exe 0x553d33 for version 26, 0x55467a for 27, 0x554fd7 for
+/// 28): the byte at +384 (+385 in version 28, which has one more byte before it) marks a node as
+/// blood, which the game leaves out while "Show Red Blood" is off (<see cref="EffectNode.Blood"/>).
+/// The tail varies in length
 /// (records of 18 bytes for some textured nodes) and ends with the number of child nodes, which
 /// follow in depth-first order. The meanings are mine, checked against effects whose look is known
 /// (the nuke's mushroom cloud, a fountain, rings of ground dust); the game's own names are not in the
@@ -28,6 +32,9 @@ public sealed class EffectDefinition
     private const uint Magic = 0x52545345; // "ESTR"
     private const int LongestText = 128;
     private const int MaxChildren = 200;
+
+    /// <summary>Where the blood mark of a node lies after its four texts (one byte later from version 28).</summary>
+    private const int BloodAt = 384;
 
     private EffectDefinition(IReadOnlyList<EffectPart> parts, EffectNode? root)
     {
@@ -49,6 +56,8 @@ public sealed class EffectDefinition
             throw new InvalidDataException("Not an effect definition: the file does not start with ESTR.");
         }
 
+        int version = BinaryPrimitives.ReadInt32LittleEndian(data[4..]);
+        int bloodAt = version >= 28 ? BloodAt + 1 : BloodAt;
         var found = new List<(int Start, int BodyStart, string[] Texts)>();
         int offset = 8;
         while (offset < data.Length)
@@ -73,7 +82,9 @@ public sealed class EffectDefinition
             string[] texts = found[i].Texts;
             float turn = body.Length >= 4 ? Float(body, 0) : 0f;
             parts.Add(new EffectPart(texts[0], texts[1], texts[3], turn));
-            nodes.Add((ReadNode(body, texts), ChildCount(body)));
+            EffectNode node = ReadNode(body, texts);
+            node.Blood = body.Length > bloodAt + 4 && body[bloodAt] != 0;
+            nodes.Add((node, ChildCount(body)));
         }
 
         return new EffectDefinition(parts, BuildTree(nodes));
@@ -281,6 +292,15 @@ public sealed class EffectNode
 
     /// <summary>Sound in <c>sounds/</c> the node plays when it starts (such as "game-fire 3"); empty for none.</summary>
     public string SoundName { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Blood (a pool of blood, a red splash where a soldier is hit, the blood of the Korean fire ox
+    /// and of the bio cow's blast): the game starts neither the node nor what it sends out while its
+    /// "Show Red Blood" setting is off (Empires_DMW.exe 0x5277e1 and its neighbours check the
+    /// effect's +0x23d byte against the setting, live +0x750, on at first). Ten nodes of five
+    /// effects carry the mark in the install.
+    /// </summary>
+    public bool Blood { get; set; }
 
     /// <summary>True when the node draws something.</summary>
     public bool Draws => TextureName.Length > 0 || ModelName.Length > 0;

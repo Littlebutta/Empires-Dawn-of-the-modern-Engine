@@ -58,6 +58,13 @@ public sealed partial class GameHud : Control
     private readonly List<(string? Icon, string Name, float Health, float Fuel)> _hangar = new();
     private readonly List<(Rect2 Area, string Tip)> _hangarAreas = new();
     private Rect2 _speedArea;
+
+    /// <summary>
+    /// Whether the clock box (match time and speed) shows; F11 turns it on and off for the rest of
+    /// the session, as the original's game clock key does (EEUIEMGToggleGameClock, 0x759f10). The
+    /// original starts with it off; ours starts on, since the speed is changed there too.
+    /// </summary>
+    public static bool ClockShown { get; set; } = true;
     private Vector2 _pointer = new(-1f, -1f);
     private bool _draggingMap;
 
@@ -120,6 +127,7 @@ public sealed partial class GameHud : Control
 
     public override void _Process(double delta)
     {
+        _size = Size;
         bool show = Source?.HudActive ?? false;
         if (Visible != show)
         {
@@ -154,6 +162,16 @@ public sealed partial class GameHud : Control
     /// <summary>Separates a button's short tip from its help text in the tooltip string.</summary>
     private const char HelpMark = '\u001f';
 
+    /// <summary>Separates a tip from the key that does the same, which is shown after it in green as the game does ("(B)").</summary>
+    private const char KeyMark = '\u001e';
+
+    /// <summary>The key of one of the game's commands that work everywhere, as the game writes it ("(Tab)"); empty when it has none.</summary>
+    public Func<string, string>? KeyText { get; set; }
+
+    /// <summary>A tip with the key of a command of the key table after it.</summary>
+    private string WithKey(string tip, string commandName) =>
+        KeyText?.Invoke(commandName) is { Length: > 0 } key ? $"{tip}{KeyMark}{key}" : tip;
+
     private static readonly System.Text.RegularExpressions.Regex HelpCode = new(
         @"/t\[(?<texture>[^\]]*)\]|/co(?<preset>\d+)|/fb|/fn|/r(?<r>\d+)/g(?<g>\d+)/b(?<b>\d+)|\\n|\n|/[a-z]+\d*(\[\])?",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -185,9 +203,17 @@ public sealed partial class GameHud : Control
 
         Font bold = _fontFor(null);
         text.AddThemeColorOverride("default_color", new Color(0.95f, 0.92f, 0.85f));
+        string[] keyed = parts[0].Split(KeyMark, 2);
         text.PushColor(new Color(1f, 0.86f, 0.45f));
-        text.AddText(parts[0]);
+        text.AddText(keyed[0]);
         text.Pop();
+        if (keyed.Length > 1)
+        {
+            // The key in green, as the game's tips write it (/r0/g255/b0/hotkey).
+            text.PushColor(new Color(0f, 1f, 0f));
+            text.AddText(" " + keyed[1]);
+            text.Pop();
+        }
         if (parts.Length > 1)
         {
             text.Newline();
@@ -305,12 +331,24 @@ public sealed partial class GameHud : Control
 
     public override string _GetTooltip(Vector2 atPosition)
     {
+        if (_question is not null)
+        {
+            return string.Empty;
+        }
+
+        if (PlaybackTip(atPosition) is { } playbackTip)
+        {
+            return playbackTip;
+        }
+
         foreach ((Rect2 area, int index) in _buttonAreas)
         {
             if (area.HasPoint(atPosition) && index < _buttons.Count)
             {
                 HudButton button = _buttons[index];
-                return button.Help.Length > 0 ? $"{button.Tip}{HelpMark}{button.Help}" : button.Tip;
+                string tip = button.Key > 0 ? $"{button.Tip}{KeyMark}{DirectInputKeys.Text(button.Key)}" : button.Tip;
+                // The long description only with "Advanced Help" ticked (Basic Help leaves it out).
+                return button.Help.Length > 0 && GameSettings.AdvancedHelp ? $"{tip}{HelpMark}{button.Help}" : tip;
             }
         }
 
@@ -348,9 +386,9 @@ public sealed partial class GameHud : Control
             return "Game speed: click for the next speed, or press + and -";
         }
 
-        return _idleArea.HasPoint(atPosition) ? "Select a citizen with nothing to do"
-            : _allyArea.HasPoint(atPosition) ? "Alliance and Tribute"
-            : _flareArea.HasPoint(atPosition) ? "Fire a flare: click the map or the small map"
+        return _idleArea.HasPoint(atPosition) ? WithKey("Select a citizen with nothing to do", "Citizen Select")
+            : _allyArea.HasPoint(atPosition) ? WithKey("Alliance and Tribute", "Alliances & Tribute screen")
+            : _flareArea.HasPoint(atPosition) ? WithKey("Fire a flare: click the map or the small map", "Flare")
             : string.Empty;
     }
 
@@ -379,6 +417,17 @@ public sealed partial class GameHud : Control
         }
 
         AcceptEvent();
+        if (_question is not null)
+        {
+            // A question over the match takes the clicks until it is answered.
+            if (button.ButtonIndex == MouseButton.Left && button.Pressed)
+            {
+                PressQuestion(button.Position);
+            }
+
+            return;
+        }
+
         if (button.ButtonIndex == MouseButton.Right && button.Pressed && _mapArea.HasPoint(button.Position))
         {
             // A right-click on the small map orders the selected units there, as on the map itself.
@@ -407,6 +456,11 @@ public sealed partial class GameHud : Control
         if (!button.Pressed)
         {
             _draggingMap = false;
+            return;
+        }
+
+        if (PressPlayback(button.Position))
+        {
             return;
         }
 
@@ -506,6 +560,7 @@ public sealed partial class GameHud : Control
             return;
         }
 
+        _size = Size;
         _solid.Clear();
         _buttonAreas.Clear();
         _unitAreas.Clear();
@@ -519,13 +574,18 @@ public sealed partial class GameHud : Control
         DrawButtons(source);
         DrawMap(source);
         DrawSideButtons(source);
+        _clockBox = default;
         DrawClock(source);
         DrawStored(source);
+        DrawPlayback(source);
+        DrawQuestion();
     }
 
     /// <summary>
-    /// Researched innovations waiting to be given out, as the game's manual places them: icons at
-    /// the top left of the screen, with how many there are. The size and spacing are mine.
+    /// Researched innovations and projects waiting to be used, where the game form puts them: the
+    /// "SRMOneTimeUse Button 001" to "032" places, eight along the top left, then eight along the
+    /// top right, then a second row of each, with how many there are. Past 32 the rows go on
+    /// down. (The power countdowns start just under the second row.)
     /// </summary>
     private void DrawStored(IHudSource source)
     {
@@ -534,7 +594,7 @@ public sealed partial class GameHud : Control
         for (int i = 0; i < stored.Count; i++)
         {
             HudButton item = stored[i];
-            var area = new Rect2(8f, 8f + (i * (size + 6f)), size, size);
+            Rect2 area = StoredArea(i) ?? new Rect2(8f, 8f + (i * (size + 6f)), size, size);
             bool chosen = item.Progress >= 0f;
             bool hover = area.HasPoint(_pointer);
             DrawRect(area, new Color(0.08f, 0.07f, 0.06f, 0.85f));
@@ -564,8 +624,30 @@ public sealed partial class GameHud : Control
         }
     }
 
+    /// <summary>The place of the stored item at <paramref name="index"/>, from the game form; null without the form.</summary>
+    private Rect2? StoredArea(int index)
+    {
+        int row = index / 16;
+        int column = index % 16;
+        if (Find($"SRMOneTimeUse Button {((row % 2) * 16) + column + 1:000}") is not { } slot)
+        {
+            return null;
+        }
+
+        // The first eight of a row hang from the left edge, the other eight from the right.
+        Rect2 area = Place(slot.Rect, column < 8 ? Side.Left : Side.Right);
+        float rows = (row / 2) * 2 * (slot.Rect.Bottom - slot.Rect.Top) * Unit;
+        return new Rect2(area.Position + new Vector2(0f, rows), area.Size);
+    }
+
     /// <summary>The height in pixels that one whole form height takes: the window's, or less on a screen narrower than 4:3.</summary>
-    private float Unit => Mathf.Min(Size.Y, Size.X * 3f / 4f);
+    private float Unit => Mathf.Min(_size.Y, _size.X * 3f / 4f);
+
+    /// <summary>
+    /// The bar's size, read from the engine once a frame: every placed control asks for it, and
+    /// each read crosses into the engine (5% of a busy frame went on reading it).
+    /// </summary>
+    private Vector2 _size;
 
     /// <summary>Where the bottom bar is cut on a wide screen, as a share of the form's width.</summary>
     private const float BarCut = 0.648f;
@@ -592,10 +674,10 @@ public sealed partial class GameHud : Control
         float left = side switch
         {
             Side.Left => rect.Left * wide,
-            Side.Right => Size.X - ((1f - rect.Left) * wide),
-            _ => (Size.X / 2f) + ((rect.Left - 0.5f) * wide),
+            Side.Right => _size.X - ((1f - rect.Left) * wide),
+            _ => (_size.X / 2f) + ((rect.Left - 0.5f) * wide),
         };
-        float top = rect.Top < 0.5f ? rect.Top * unit : Size.Y - ((1f - rect.Top) * unit);
+        float top = rect.Top < 0.5f ? rect.Top * unit : _size.Y - ((1f - rect.Top) * unit);
         return new Rect2(left, top, (rect.Right - rect.Left) * wide, (rect.Bottom - rect.Top) * unit);
     }
 
@@ -846,12 +928,7 @@ public sealed partial class GameHud : Control
             size = Math.Max(7, Mathf.FloorToInt(size * area.Size.X / width));
         }
 
-        HorizontalAlignment align = (alignment ?? control.Alignment) switch
-        {
-            2 => HorizontalAlignment.Center,
-            3 => HorizontalAlignment.Right,
-            _ => HorizontalAlignment.Left,
-        };
+        HorizontalAlignment align = OriginalMenu.Across(alignment ?? control.Alignment);
         Color ink = color ?? new Color(control.TextColor.Red / 255f, control.TextColor.Green / 255f, control.TextColor.Blue / 255f);
         if (ink.R + ink.G + ink.B < 0.2f)
         {
@@ -1252,6 +1329,13 @@ public sealed partial class GameHud : Control
         }
     }
 
+    private readonly List<Vector2> _dotPoints = new();
+    private readonly List<Color> _dotColors = new();
+    private readonly List<int> _dotIndices = new();
+    private int[] _dotIndexArray = Array.Empty<int>();
+    private Vector2[] _dotPointArray = Array.Empty<Vector2>();
+    private Color[] _dotColorArray = Array.Empty<Color>();
+
     private void DrawMap(IHudSource source)
     {
         UiControl? control = Find("SRMMiniMap");
@@ -1293,6 +1377,11 @@ public sealed partial class GameHud : Control
         _dots.Clear();
         source.HudDots(_dots);
         float dot = Mathf.Max(2f, _mapArea.Size.X / 70f);
+        // All the dots go to the engine in one call: one call a dot took a tenth of a busy frame
+        // with 800 units on the map.
+        _dotPoints.Clear();
+        _dotColors.Clear();
+        _dotIndices.Clear();
         foreach ((Vector2 tile, Color color, bool building) in _dots)
         {
             float size = building ? dot * 1.8f : dot;
@@ -1302,7 +1391,42 @@ public sealed partial class GameHud : Control
                 continue;
             }
 
-            DrawRect(new Rect2(at - new Vector2(size / 2f, size / 2f), new Vector2(size, size)), color);
+            int first = _dotPoints.Count;
+            Vector2 corner = at - new Vector2(size / 2f, size / 2f);
+            _dotPoints.Add(corner);
+            _dotPoints.Add(corner + new Vector2(size, 0f));
+            _dotPoints.Add(corner + new Vector2(size, size));
+            _dotPoints.Add(corner + new Vector2(0f, size));
+            for (int corners = 0; corners < 4; corners++)
+            {
+                _dotColors.Add(color);
+            }
+
+            _dotIndices.Add(first);
+            _dotIndices.Add(first + 1);
+            _dotIndices.Add(first + 2);
+            _dotIndices.Add(first);
+            _dotIndices.Add(first + 2);
+            _dotIndices.Add(first + 3);
+        }
+
+        if (_dotIndices.Count > 0)
+        {
+            // Arrays kept from frame to frame (new ones each frame were a twelfth of all garbage):
+            // grown when needed, with the unused end drawn as empty triangles.
+            if (_dotIndexArray.Length < _dotIndices.Count)
+            {
+                int size = Math.Max(_dotIndices.Count, _dotIndexArray.Length * 2);
+                _dotIndexArray = new int[size];
+                _dotPointArray = new Vector2[size / 6 * 4];
+                _dotColorArray = new Color[size / 6 * 4];
+            }
+
+            _dotIndices.CopyTo(_dotIndexArray);
+            Array.Clear(_dotIndexArray, _dotIndices.Count, _dotIndexArray.Length - _dotIndices.Count);
+            _dotPoints.CopyTo(_dotPointArray);
+            _dotColors.CopyTo(_dotColorArray);
+            RenderingServer.CanvasItemAddTriangleArray(GetCanvasItem(), _dotIndexArray, _dotPointArray, _dotColorArray);
         }
 
         Vector2 camera = MapPoint(source, source.HudCameraTile);
@@ -1393,6 +1517,12 @@ public sealed partial class GameHud : Control
             DrawText(title, epoch, Colors.White, 2);
         }
 
+        if (!ClockShown)
+        {
+            _speedArea = default;
+            return;
+        }
+
         // The clock and the speed under it sit in a small copy of the epoch bar's frame, in the
         // nation's own art (wood, bamboo, painted beams).
         Rect2 clockPlace = Place(clock.Rect);
@@ -1422,6 +1552,7 @@ public sealed partial class GameHud : Control
         Line(_speedArea, $"Speed: {source.HudSpeed}", _speedArea.HasPoint(_pointer) ? Colors.Yellow : Colors.White, -box.Size.Y * 0.05f);
         _solid.Add(_speedArea);
         _solid.Add(box);
+        _clockBox = box;
     }
 
     /// <summary>Draws a framed piece of art into a box of another size: corners and edges keep their thickness, the middle stretches.</summary>

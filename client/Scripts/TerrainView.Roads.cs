@@ -36,7 +36,8 @@ varying vec2 ground_uv;
 " + FogShaderCode + @"
 void vertex() {
     fog_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-    ground_uv = VERTEX.xz * texture_scale;
+    // UV is the map position (a square's mesh sits round its own middle), so the stones run on unbroken.
+    ground_uv = UV * texture_scale;
 }
 
 void fragment() {
@@ -59,10 +60,42 @@ void fragment() {
     private readonly Dictionary<int, HashSet<(int X, int Y)>> _roadCells = new();
     private readonly List<List<Vector2>> _roadLines = new();
     private readonly HashSet<int> _roadDone = new();
-    private MeshInstance3D? _roadNode;
     private ShaderMaterial? _roadMaterial;
     private bool _roadsDirty;
     private int _roadCheckTick = -1;
+
+    /// <summary>
+    /// The roads are drawn in squares of the map this many tiles a side, each square a mesh of
+    /// its own, so that a new road sends only the squares it crosses to the engine again (one
+    /// mesh of every road took 2-7 ms to send again for each new road late in a match). On a
+    /// Globe the squares are the pieces the ground is cut into, so each moves with its ground.
+    /// </summary>
+    private const int RoadSquareTiles = 32;
+
+    /// <summary>
+    /// The strips of road in one square of the map: four corners a quad, each with its place
+    /// across the road, drawn by one mesh placed at the square's middle.
+    /// </summary>
+    private sealed class RoadSquare
+    {
+        public required Vector3 Origin { get; init; }
+
+        public List<Vector3> Corners { get; } = new();
+
+        public List<float> Across { get; } = new();
+
+        public MeshInstance3D? Node { get; set; }
+
+        public bool Changed { get; set; }
+    }
+
+    /// <summary>
+    /// The squares with roads. The strips of the lines before <see cref="_roadLinesBuilt"/> are
+    /// in them; a new line only adds its own strips (the whole network was laid again, a vertex
+    /// at a time, for every new road: 8-13 ms late in a match).
+    /// </summary>
+    private readonly Dictionary<(int X, int Y), RoadSquare> _roadSquares = new();
+    private int _roadLinesBuilt;
 
     /// <summary>Cells under farm plots: roads keep off them (Devin: a road under a field looks wrong).</summary>
     private readonly HashSet<(int X, int Y)> _farmCells = new();
@@ -78,12 +111,16 @@ void fragment() {
         _roadCheckTick = -1;
         _farmCells.Clear();
         _farmCellsPlots = -1;
-        if (_roadNode is not null && IsInstanceValid(_roadNode))
+        foreach (RoadSquare square in _roadSquares.Values)
         {
-            _roadNode.QueueFree();
+            if (square.Node is not null && IsInstanceValid(square.Node))
+            {
+                square.Node.QueueFree();
+            }
         }
 
-        _roadNode = null;
+        _roadSquares.Clear();
+        _roadLinesBuilt = 0;
     }
 
     /// <summary>Lays roads to the buildings finished since the last look, a few at a time.</summary>
@@ -105,6 +142,7 @@ void fragment() {
         {
             // New fields: roads already laid under them are cut back there.
             MarkFarmCells();
+            ForgetRoadStrips();
             _roadsDirty = _roadLines.Count > 0;
         }
 
@@ -177,14 +215,22 @@ void fragment() {
             {
                 for (int x = left; x <= right; x++)
                 {
-                    _farmCells.Add((x, y));
+                    _farmCells.Add((_world.Grid.WrapX(x), _world.Grid.WrapY(y)));
                 }
             }
         }
     }
 
-    private bool IsUnderField(Vector2 at) =>
-        _farmCells.Count > 0 && _farmCells.Contains(((int)MathF.Floor(at.X), (int)MathF.Floor(at.Y)));
+    private bool IsUnderField(Vector2 at)
+    {
+        if (_farmCells.Count == 0)
+        {
+            return false;
+        }
+
+        Vector2 home = WrapTile(at);
+        return _farmCells.Contains(((int)MathF.Floor(home.X), (int)MathF.Floor(home.Y)));
+    }
 
     private static bool IsRoadHub(PlayUnit unit) =>
         Array.Exists(RoadHubNames, name => unit.Group.Model.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
@@ -203,7 +249,8 @@ void fragment() {
                 continue;
             }
 
-            float distance = unit.Current.DistanceSquaredTo(from);
+            // On a Globe the town centre may be just across the map's edge.
+            float distance = TileStep(from, unit.Current).LengthSquared();
             if (distance < best)
             {
                 best = distance;
@@ -223,6 +270,7 @@ void fragment() {
         PlayUnit unit = _playUnits[id];
         ScenarioObject item = unit.Group.Items[unit.Index];
         var centre = new Vector2(item.X, item.Y);
+        toward = NearTile(toward, centre);
         var model = unit.Group.Model.Model;
         Vector2? best = null;
         if (model.Frames.Count > 0)
@@ -272,6 +320,12 @@ void fragment() {
             return false;
         }
 
+        // On a Globe the road is laid in one piece from its start, past the map's edge if that is
+        // the short way (cells are known by their place on the map itself).
+        to = NearTile(to, from);
+        start = NearCell(grid, start, from);
+        goal = NearCell(grid, goal, to);
+
         if (!_roadCells.TryGetValue(owner, out HashSet<(int X, int Y)>? roads))
         {
             roads = new HashSet<(int X, int Y)>();
@@ -289,7 +343,7 @@ void fragment() {
         foreach ((int x, int y) in cells)
         {
             line.Add(new Vector2(x + 0.5f, y + 0.5f));
-            if (roads.Contains((x, y)))
+            if (roads.Contains((grid.WrapX(x), grid.WrapY(y))))
             {
                 break;
             }
@@ -302,11 +356,19 @@ void fragment() {
 
         foreach ((int x, int y) in cells)
         {
-            roads.Add((x, y));
+            roads.Add((grid.WrapX(x), grid.WrapY(y)));
         }
 
         _roadLines.Add(Smooth(line));
         return true;
+    }
+
+    /// <summary>The copy of a cell nearest a point, round a Globe; the cell itself otherwise.</summary>
+    private static (int X, int Y) NearCell(NavGrid grid, (int X, int Y) cell, Vector2 near)
+    {
+        int x = (int)MathF.Floor(near.X);
+        int y = (int)MathF.Floor(near.Y);
+        return (x + grid.StepX(x, cell.X), y + grid.StepY(y, cell.Y));
     }
 
     private static bool NearestOpenCell(NavGrid grid, Vector2 point, out (int X, int Y) cell)
@@ -369,7 +431,8 @@ void fragment() {
                 }
 
                 // Fields are crossed only when there is no other way round.
-                int step = (diagonal ? 14 : 10) * (roads.Contains(next) ? 1 : 3) * (fields.Contains(next) ? 40 : 1);
+                (int X, int Y) here = (grid.WrapX(next.X), grid.WrapY(next.Y));
+                int step = (diagonal ? 14 : 10) * (roads.Contains(here) ? 1 : 3) * (fields.Contains(here) ? 40 : 1);
                 int total = cost[current] + step;
                 if (cost.TryGetValue(next, out int known) && known <= total)
                 {
@@ -431,12 +494,10 @@ void fragment() {
             _roadMaterial.SetShaderParameter("road_texture", texture);
         }
 
-        var surface = new SurfaceTool();
-        surface.Begin(Mesh.PrimitiveType.Triangles);
-        bool any = false;
-        foreach (List<Vector2> line in _roadLines)
+        for (; _roadLinesBuilt < _roadLines.Count; _roadLinesBuilt++)
         {
             // Evenly spaced points along the line, so the strip follows the ground closely.
+            List<Vector2> line = _roadLines[_roadLinesBuilt];
             var points = new List<Vector2>();
             for (int i = 0; i < line.Count - 1; i++)
             {
@@ -452,23 +513,125 @@ void fragment() {
             points.Add(line[^1]);
             foreach (List<Vector2> run in OffTheFields(points))
             {
-                any |= AddRoadStrip(surface, run);
+                AddRoadStrip(run);
             }
         }
 
-        if (_roadNode is null || !IsInstanceValid(_roadNode))
+        foreach (RoadSquare square in _roadSquares.Values)
         {
-            _roadNode = new MeshInstance3D
+            if (!square.Changed)
             {
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-                MaterialOverride = _roadMaterial,
-            };
-            _viewport.AddChild(_roadNode);
-            _runtimeNodes.Add(_roadNode);
+                continue;
+            }
+
+            square.Changed = false;
+            if (square.Node is null || !IsInstanceValid(square.Node))
+            {
+                square.Node = new MeshInstance3D
+                {
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                    MaterialOverride = _roadMaterial,
+                    Position = square.Origin,
+                };
+                _viewport.AddChild(square.Node);
+                _runtimeNodes.Add(square.Node);
+            }
+
+            square.Node.Mesh = square.Corners.Count > 0 ? RoadMesh(square) : null;
+        }
+    }
+
+    /// <summary>
+    /// The square a piece of road with its middle at a world point is drawn in, made when new.
+    /// On a Globe the point may lie past the map's edge (a road crossing it): <paramref name="shift"/>
+    /// is then the step that brings it onto the map's own copy, where its square is.
+    /// </summary>
+    private RoadSquare RoadSquareAt(Vector3 middle, out Vector3 shift)
+    {
+        (int, int) key;
+        Vector3 origin;
+        float size = GlobeSize;
+        if (size > 0f)
+        {
+            float step = size / GlobePieces;
+            float x = Mathf.PosMod(middle.X, size);
+            float z = Mathf.PosMod(-middle.Z, size);
+            shift = new Vector3(x - middle.X, 0f, -z - middle.Z);
+            key = (Math.Clamp((int)MathF.Floor(x / step), 0, GlobePieces - 1), Math.Clamp((int)MathF.Floor(z / step), 0, GlobePieces - 1));
+            origin = new Vector3((key.Item1 + 0.5f) * step, 0f, -(key.Item2 + 0.5f) * step);
+        }
+        else
+        {
+            shift = Vector3.Zero;
+            float side = RoadSquareTiles * GridSpacing;
+            key = ((int)MathF.Floor(middle.X / side), (int)MathF.Floor(-middle.Z / side));
+            origin = new Vector3((key.Item1 + 0.5f) * side, 0f, -(key.Item2 + 0.5f) * side);
         }
 
-        _roadNode.Mesh = any ? surface.Commit() : null;
+        if (!_roadSquares.TryGetValue(key, out RoadSquare? square))
+        {
+            square = new RoadSquare { Origin = origin };
+            _roadSquares[key] = square;
+        }
+
+        return square;
     }
+
+    /// <summary>Drops the worked-out strips, so the next build lays every line again.</summary>
+    private void ForgetRoadStrips()
+    {
+        foreach (RoadSquare square in _roadSquares.Values)
+        {
+            square.Corners.Clear();
+            square.Across.Clear();
+            square.Changed = true;
+        }
+
+        _roadLinesBuilt = 0;
+    }
+
+    /// <summary>
+    /// One mesh of every strip in a square, handed to the engine in a single call, around the
+    /// square's middle (a Globe map moves each square to the copy of it nearest the camera). UV
+    /// keeps each corner's map position for the stones' picture.
+    /// </summary>
+    private static ArrayMesh RoadMesh(RoadSquare square)
+    {
+        List<Vector3> corners = square.Corners;
+        int quads = corners.Count / 4;
+        var vertices = new Vector3[quads * 6];
+        var normals = new Vector3[quads * 6];
+        var ground = new Vector2[quads * 6];
+        var across = new Vector2[quads * 6];
+        Array.Fill(normals, Vector3.Up);
+
+        // Each quad a, b, c, d is the triangles a-b-c and a-c-d.
+        for (int quad = 0, i = 0; quad < quads; quad++)
+        {
+            int first = quad * 4;
+            foreach (int corner in QuadCorners)
+            {
+                Vector3 at = corners[first + corner];
+                vertices[i] = at - square.Origin;
+                ground[i] = new Vector2(at.X, at.Z);
+                across[i] = new Vector2(square.Across[first + corner], 0f);
+                i++;
+            }
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.TexUV] = ground;
+        arrays[(int)Mesh.ArrayType.TexUV2] = across;
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    /// <summary>The corners of a quad in the order its two triangles use them.</summary>
+    private static readonly int[] QuadCorners = { 0, 1, 2, 0, 2, 3 };
 
     /// <summary>The pieces of a road that lie off the farm fields.</summary>
     private List<List<Vector2>> OffTheFields(List<Vector2> points)
@@ -495,13 +658,12 @@ void fragment() {
         return runs;
     }
 
-    /// <summary>Adds one strip of road along evenly spaced points; false when it is too short to draw.</summary>
-    private bool AddRoadStrip(SurfaceTool surface, List<Vector2> points)
+    /// <summary>Adds one strip of road along evenly spaced points (none when it is too short to draw).</summary>
+    private void AddRoadStrip(List<Vector2> points)
     {
-        bool any = false;
         if (points.Count < 2)
         {
-            return false;
+            return;
         }
 
         // Three rows across (edge, middle, edge) so a road bends with the ground under it too.
@@ -524,31 +686,25 @@ void fragment() {
         {
             (Vector3 l0, Vector3 m0, Vector3 r0) = rows[i];
             (Vector3 l1, Vector3 m1, Vector3 r1) = rows[i + 1];
-            AddRoadQuad(surface, l0, m0, m1, l1, -1f, 0f);
-            AddRoadQuad(surface, m0, r0, r1, m1, 0f, 1f);
-            any = true;
+            AddRoadQuad(l0, m0, m1, l1, -1f, 0f);
+            AddRoadQuad(m0, r0, r1, m1, 0f, 1f);
         }
-
-        return any;
     }
 
     private Vector3 RoadPoint(Vector2 at) => ToWorld(at.X, at.Y, GroundHeight(at.X, at.Y) + 0.04f);
 
-    /// <summary>Two triangles from a to b to c to d; <paramref name="acrossA"/> and <paramref name="acrossB"/> are the across values at the a/d and b/c sides.</summary>
-    private static void AddRoadQuad(SurfaceTool surface, Vector3 a, Vector3 b, Vector3 c, Vector3 d, float acrossA, float acrossB)
+    /// <summary>A quad a, b, c, d; <paramref name="acrossA"/> and <paramref name="acrossB"/> are the across values at the a/d and b/c sides.</summary>
+    private void AddRoadQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float acrossA, float acrossB)
     {
-        void Point(Vector3 at, float across)
-        {
-            surface.SetNormal(Vector3.Up);
-            surface.SetUV2(new Vector2(across, 0f));
-            surface.AddVertex(at);
-        }
-
-        Point(a, acrossA);
-        Point(b, acrossB);
-        Point(c, acrossB);
-        Point(a, acrossA);
-        Point(c, acrossB);
-        Point(d, acrossA);
+        RoadSquare square = RoadSquareAt((a + c) * 0.5f, out Vector3 shift);
+        square.Changed = true;
+        square.Corners.Add(a + shift);
+        square.Corners.Add(b + shift);
+        square.Corners.Add(c + shift);
+        square.Corners.Add(d + shift);
+        square.Across.Add(acrossA);
+        square.Across.Add(acrossB);
+        square.Across.Add(acrossB);
+        square.Across.Add(acrossA);
     }
 }

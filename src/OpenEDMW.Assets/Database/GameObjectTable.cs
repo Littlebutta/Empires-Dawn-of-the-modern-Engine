@@ -67,6 +67,16 @@ public sealed record GameObject(
     public int Housing { get; init; }
 
     /// <summary>
+    /// +594: a building that keeps its owner in the game. Empires_DMW.exe copies it to the class
+    /// (+0x332, constructor 0x6fdcdd) and counts each player's finished ones (0x5c95a8); a player
+    /// with none left is defeated (0x59654e). Town centres, settlements, the Capitol, barracks,
+    /// stables, docks, workshops and factories, airports, temples, fortresses, armories,
+    /// universities, wonders, England's food warehouse, France's pillbox and Germany's missile
+    /// base have it; houses, walls, towers, farms and markets do not.
+    /// </summary>
+    public bool KeepsOwnerIn { get; init; }
+
+    /// <summary>
     /// +428: on gatherers, how much they carry back at once (30 for every nation's citizen and
     /// fishing boat, 10 for the base citizen); on trees (2) and animals or fish (5) the field holds
     /// another small number, probably how many may gather at once.
@@ -135,6 +145,12 @@ public sealed record GameObject(
     /// <summary>+924: row of the behaviour table the unit starts in (1 Stand Ground, 2 Guard, 5 Aggressive, 8 No Fight No Flee).</summary>
     public int DefaultBehaviour { get; init; }
 
+    /// <summary>
+    /// +368..+400: the keys (technology table +104) of the unit's nine action buttons, such as
+    /// "ACTION - Stop" or "ACTION - Set Unit Behavior"; empty slots are left out.
+    /// </summary>
+    public IReadOnlyList<int> ActionKeys { get; init; } = Array.Empty<int>();
+
     /// <summary>+764..+792: rows of the area effect table the object spreads around it (healing, morale, speed); empty for none.</summary>
     public IReadOnlyList<int> AreaEffects { get; init; } = Array.Empty<int>();
 
@@ -197,7 +213,12 @@ public sealed record GameObject(
     /// <summary>+152: acceleration (infantry 2, cavalry 4, tanks 0.8, ships 0.3), in the units of the speed field per second.</summary>
     public float Acceleration { get; init; }
 
-    /// <summary>+156: how fast the unit turns, in radians a second.</summary>
+    /// <summary>
+    /// +160: the fastest the unit turns, in radians a second ("Max Ang Vel" in the original's
+    /// out-of-sync dump, unit attributes +0xf8 = class +0x10c = this field, 0x7130e2). Tanks 1.75,
+    /// a trebuchet 0.35, infantry 14. The field before it (+156) is "Ang Accel", how quickly the
+    /// unit gets up to that turning pace.
+    /// </summary>
     public float TurnRate { get; init; }
 
     /// <summary>+164: how fast its gun turns, in radians a second (tanks 0.87, anti-aircraft guns 5.2).</summary>
@@ -227,6 +248,8 @@ public static class GameObjectTable
 
     private const int FamilyOffset = 104;
     private const int IdOffset = 116;
+    private const int ActionKeysOffset = 368;
+    private const int ActionSlots = 9;
     private const int HitPointsOffset = 120;
     private const int AttackRangeOffset = 132;
     private const int LineOfSightOffset = 136;
@@ -249,6 +272,7 @@ public static class GameObjectTable
     private const int FootprintXOffset = 520;
     private const int FootprintYOffset = 524;
     private const int HousingOffset = 644;
+    private const int KeepsOwnerInOffset = 594;
     private const int ResourceRoleOffset = 408;
     private const int CarryOffset = 428;
     private const int WorkTimesOffset = 308;
@@ -302,6 +326,7 @@ public static class GameObjectTable
                 FootprintX = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintXOffset..]),
                 FootprintY = BinaryPrimitives.ReadSingleLittleEndian(bytes[FootprintYOffset..]),
                 Housing = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[HousingOffset..])),
+                KeepsOwnerIn = bytes[KeepsOwnerInOffset] != 0,
                 ResourceRole = BinaryPrimitives.ReadInt32LittleEndian(bytes[ResourceRoleOffset..]),
                 CarryCapacity = FloatOrInt(bytes[CarryOffset..]),
                 WorkMilliseconds = ReadWorkTimes(bytes),
@@ -319,6 +344,7 @@ public static class GameObjectTable
                 HealRate = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[484..]), 0, 10000),
                 ConvertPower = Math.Max(0, BinaryPrimitives.ReadInt32LittleEndian(bytes[796..])),
                 DefaultBehaviour = BinaryPrimitives.ReadInt32LittleEndian(bytes[924..]),
+                ActionKeys = ReadActionKeys(bytes),
                 AreaEffects = ReadAreaEffects(bytes),
                 SpecialUnitRow = Math.Clamp(BinaryPrimitives.ReadInt32LittleEndian(bytes[1092..]), 0, 10000),
                 LifeStealShare = Share(BinaryPrimitives.ReadSingleLittleEndian(bytes[784..])),
@@ -334,7 +360,7 @@ public static class GameObjectTable
                 PowerRecharge = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[168..])), 0f, 1000f),
                 Acceleration = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[152..])), 0f, 1000f),
                 ObjectKind = BinaryPrimitives.ReadInt32LittleEndian(bytes[292..]),
-                TurnRate = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[156..])), 0f, 1000f),
+                TurnRate = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[160..])), 0f, 1000f),
                 GunTraverse = Math.Clamp(Sane(BinaryPrimitives.ReadSingleLittleEndian(bytes[164..])), 0f, 1000f),
                 DamageType = BinaryPrimitives.ReadInt32LittleEndian(bytes[DamageTypeOffset..]),
                 Armour = new[]
@@ -380,6 +406,21 @@ public static class GameObjectTable
         }
 
         return any ? times : Array.Empty<float>();
+    }
+
+    private static int[] ReadActionKeys(ReadOnlySpan<byte> bytes)
+    {
+        var keys = new List<int>(ActionSlots);
+        for (int slot = 0; slot < ActionSlots; slot++)
+        {
+            int key = BinaryPrimitives.ReadInt32LittleEndian(bytes[(ActionKeysOffset + (slot * 4))..]);
+            if (key > 0)
+            {
+                keys.Add(key);
+            }
+        }
+
+        return keys.Count == 0 ? Array.Empty<int>() : keys.ToArray();
     }
 
     /// <summary>A float field that holds a small distance or share; anything else (an int in that slot) reads as 0.</summary>

@@ -74,7 +74,7 @@ public sealed partial class SimWorld
         _facingX[unit] = turned.x;
         _facingY[unit] = turned.y;
         // It stands while it turns, so it picks up pace again from a standstill.
-        _pacePermille.Remove(unit);
+        ForgetPace(unit);
         return true;
     }
 

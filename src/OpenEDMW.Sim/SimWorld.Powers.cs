@@ -43,11 +43,32 @@ public sealed partial class SimWorld
 
     private readonly SortedDictionary<int, CivPowers> _advancePowers = new();
 
+    /// <summary>
+    /// Whether the nation an advance joins needs no houses (France and Germany): England becoming
+    /// Germany, or Korea becoming France, then has room up to the limit; its old houses, turned
+    /// into the new nation's, give none.
+    /// </summary>
+    public void DefineAdvanceHousing(int researchId, bool noHouses) => _advanceNoHouses[researchId] = noHouses;
+
+    private readonly SortedDictionary<int, bool> _advanceNoHouses = new();
+
+    /// <summary>The last advance that made each player a new nation.</summary>
+    private readonly SortedDictionary<int, int> _joinedBy = new();
+
+    /// <summary>The last advance that made a player a new nation, or -1 while it is still its starting nation.</summary>
+    public int GetNationAdvance(int player) => _joinedBy.TryGetValue(player, out int researchId) ? researchId : -1;
+
     private void TakeAdvancePowers(int player, int researchId)
     {
         if (_advancePowers.TryGetValue(researchId, out CivPowers powers))
         {
             SetCivPowers(player, powers);
+            _joinedBy[player] = researchId;
+        }
+
+        if (_advanceNoHouses.TryGetValue(researchId, out bool noHouses))
+        {
+            SetNoHousesNeeded(player, noHouses);
         }
     }
 
@@ -57,10 +78,30 @@ public sealed partial class SimWorld
     /// nothing here: the game's own table already gives those nations' citizens and fishing boats
     /// shorter work times and a longer view, so adding them again would count them twice.
     /// </summary>
-    public void SetCivPowers(int player, CivPowers powers) => _civPowers[player] = powers;
+    public void SetCivPowers(int player, CivPowers powers)
+    {
+        _civPowers[player] = powers;
+        if (player >= 0)
+        {
+            if (player >= _civPowersByPlayer.Length)
+            {
+                Array.Resize(ref _civPowersByPlayer, player + 1);
+            }
+
+            _civPowersByPlayer[player] = powers;
+        }
+    }
 
     /// <summary>The powers a player's nation has.</summary>
-    public CivPowers GetCivPowers(int player) => _civPowers.TryGetValue(player, out CivPowers powers) ? powers : CivPowers.None;
+    public CivPowers GetCivPowers(int player) =>
+        (uint)player < (uint)_civPowersByPlayer.Length ? _civPowersByPlayer[player]
+        : player < 0 && _civPowers.TryGetValue(player, out CivPowers powers) ? powers : CivPowers.None;
+
+    /// <summary>
+    /// <see cref="_civPowers"/> by player number, read for every unit in every tick (looking each
+    /// one up in the sorted table was most of the powers step).
+    /// </summary>
+    private CivPowers[] _civPowersByPlayer = Array.Empty<CivPowers>();
 
     /// <summary>Whether a player's nation has a power.</summary>
     public bool HasPower(int player, CivPowers power) => (GetCivPowers(player) & power) != 0;
@@ -69,7 +110,7 @@ public sealed partial class SimWorld
     public void DefineDefensiveType(int typeId) => _defensiveTypes.Add(typeId);
 
     /// <summary>Marks a building type as a mining camp, for Welsh Mining Camps.</summary>
-    public void DefineMiningCampType(int typeId) => _miningCampTypes.Add(typeId);
+    public void DefineMiningCampType(int typeId) => MarkMiningCampType(typeId);
 
     /// <summary>
     /// Marks a building type as a mining camp that pays <paramref name="amount"/> at a time:
@@ -78,14 +119,51 @@ public sealed partial class SimWorld
     /// </summary>
     public void DefineMiningCampType(int typeId, int amount, int goldEveryTicks, int stoneEveryTicks)
     {
-        _miningCampTypes.Add(typeId);
+        MarkMiningCampType(typeId);
         if (amount > 0 && goldEveryTicks > 0 && stoneEveryTicks > 0)
         {
             _miningCampRates[typeId] = (amount, goldEveryTicks, stoneEveryTicks);
         }
     }
 
+    /// <summary>
+    /// Marks a building type as a mine shaft that works as the game's program has it: one unit of
+    /// gold every <paramref name="goldMillisecondsPerUnit"/> of work, or of stone every
+    /// <paramref name="stoneMillisecondsPerUnit"/> (the object table's work times), handed in
+    /// <paramref name="amount"/> at a time (<see cref="BuildingWorkTicks"/>).
+    /// </summary>
+    public void DefineMineShaftWork(int typeId, int amount, int goldMillisecondsPerUnit, int stoneMillisecondsPerUnit)
+    {
+        MarkMiningCampType(typeId);
+        if (amount > 0 && goldMillisecondsPerUnit > 0 && stoneMillisecondsPerUnit > 0)
+        {
+            _miningCampRates[typeId] = (amount, 0, 0);
+            _mineShaftWork[typeId] = (goldMillisecondsPerUnit, stoneMillisecondsPerUnit);
+        }
+    }
+
+    private void MarkMiningCampType(int typeId)
+    {
+        _miningCampTypes.Add(typeId);
+        if (typeId >= 0)
+        {
+            if (typeId >= _miningCampTypeFlags.Length)
+            {
+                Array.Resize(ref _miningCampTypeFlags, typeId + 1);
+            }
+
+            _miningCampTypeFlags[typeId] = true;
+        }
+    }
+
+    /// <summary>Whether a type is a mining camp (<see cref="_miningCampTypes"/> by type number, read for every unit in every tick).</summary>
+    private bool IsMiningCampType(int typeId) =>
+        (uint)typeId < (uint)_miningCampTypeFlags.Length ? _miningCampTypeFlags[typeId] : typeId < 0 && _miningCampTypes.Contains(typeId);
+
+    private bool[] _miningCampTypeFlags = Array.Empty<bool>();
+
     private readonly SortedDictionary<int, (int Amount, int GoldEvery, int StoneEvery)> _miningCampRates = new();
+    private readonly SortedDictionary<int, (int GoldMs, int StoneMs)> _mineShaftWork = new();
 
     /// <summary>Ticks until an ability can be used again; 0 when ready.</summary>
     public int GetPowerRest(int player, PowerKind power) =>
@@ -111,7 +189,7 @@ public sealed partial class SimWorld
             {
                 Fix64 dx = DeltaX(storm.Centre.X, _x[unitId]);
                 Fix64 dy = DeltaY(storm.Centre.Y, _y[unitId]);
-                if ((dx * dx) + (dy * dy) <= MonsoonRadius * MonsoonRadius)
+                if ((dx * dx) + (dy * dy) <= storm.Radius * storm.Radius)
                 {
                     return true;
                 }
@@ -136,6 +214,14 @@ public sealed partial class SimWorld
     /// <summary>Whether an ability rests after use (the others are limited by their price or are switched on and off).</summary>
     public static bool PowerRests(PowerKind power) => power is PowerKind.MartialArts or PowerKind.ZenMaster or PowerKind.Monsoon or PowerKind.SecretService;
 
+    /// <summary>A nation power used from a button that did something, for the notice every player gets.</summary>
+    public readonly record struct PowerUse(int Player, PowerKind Kind, int Tick);
+
+    private readonly List<PowerUse> _powerUses = new();
+
+    /// <summary>Every nation power used from a button so far that did something, oldest first.</summary>
+    public IReadOnlyList<PowerUse> PowerUses => _powerUses;
+
     private void UsePower(PlayerCommand command)
     {
         int player = command.PlayerId;
@@ -153,7 +239,8 @@ public sealed partial class SimWorld
 
         // Each caster pays from its own Power; one with none shares the player's rest (rested).
         bool rested = false;
-        if (UseMorePowers(command, power, ref rested))
+        bool used = false;
+        if (UseMorePowers(command, power, ref rested, ref used))
         {
         }
         else
@@ -168,6 +255,7 @@ public sealed partial class SimWorld
                     {
                         _drillUntil[unit] = Tick + DrillTicks;
                         _tiredUntil[unit] = Tick + DrillTicks + TiredTicks;
+                        used = true;
                     }
                 }
 
@@ -189,6 +277,7 @@ public sealed partial class SimWorld
                             _toughUntil[other] = Tick + ZenTicks;
                         }
 
+                        used = true;
                         break;
                     }
                 }
@@ -208,6 +297,7 @@ public sealed partial class SimWorld
                             ? command.Target
                             : new FixVector2(from.X + (gap.X * MonsoonCastRange / length), from.Y + (gap.Y * MonsoonCastRange / length));
                         _storms.Add(new Storm(player, at, Tick + MonsoonTicks, Naval: false, Rain: true));
+                        used = true;
                         break;
                     }
                 }
@@ -218,7 +308,12 @@ public sealed partial class SimWorld
 
         if (rested && PowerRests(power))
         {
-            _powerReadyAt[(player, (int)power)] = Tick + PowerRestTicks;
+            _powerReadyAt[(player, (int)power)] = Tick + RestTicks(player, PowerRestTicks);
+        }
+
+        if (used)
+        {
+            _powerUses.Add(new PowerUse(player, power, Tick));
         }
     }
 
@@ -339,23 +434,23 @@ public sealed partial class SimWorld
 
             int owner = _owner[unit];
             CivPowers powers = GetCivPowers(owner);
-            if (powers == CivPowers.None && !_miningCampTypes.Contains(_typeId[unit]))
+            if (powers == CivPowers.None && !IsMiningCampType(_typeId[unit]))
             {
                 continue;
             }
 
-            bool building = _buildingTypes.ContainsKey(_typeId[unit]);
+            bool building = IsBuildingType(_typeId[unit]);
             if (building && _buildLeft[unit] > 0)
             {
                 // English buildings go up on their own once a worker has started them (Devin: like the
                 // Protoss); the workers do not help. Planners speed up the work in hand.
                 bool started = _buildLeft[unit] < _buildTotal[unit];
-                if ((powers & CivPowers.MasonsGuild) != 0 && started && !_risingGates.Contains(unit) && (Tick + unit) % MasonsGuildEvery == 0)
+                if ((powers & CivPowers.MasonsGuild) != 0 && started && (Tick + unit) % MasonsGuildEvery == 0 && !_risingGates.Contains(unit))
                 {
                     AdvanceBuild(unit);
                 }
 
-                if ((powers & CivPowers.PlannedCities) != 0 && started && HasBuilderAt(unit) && (Tick + unit) % PlannedCitiesEvery == 0 && _buildLeft[unit] > 0)
+                if ((powers & CivPowers.PlannedCities) != 0 && started && (Tick + unit) % PlannedCitiesEvery == 0 && _buildLeft[unit] > 0 && HasBuilderAt(unit))
                 {
                     AdvanceBuild(unit);
                 }
@@ -366,15 +461,21 @@ public sealed partial class SimWorld
             // A mine shaft works for whoever owns one: only the citizens the game's table allows can
             // build it (England's, and the United Kingdom's own kind), and it stays at work when
             // England becomes another nation.
-            if (building && _miningCampTypes.Contains(_typeId[unit]))
+            if (building && IsMiningCampType(_typeId[unit]))
             {
                 if (_miningCampRates.TryGetValue(_typeId[unit], out (int Amount, int GoldEvery, int StoneEvery) rate))
                 {
                     // The camp works the mine it stands on: at the gold pace on gold, at the stone pace on stone.
                     int node = MineOf(unit);
-                    int every = node >= 0 && (ResourceKind)_nodeKind[node] == ResourceKind.Gold
-                        ? Math.Max(1, rate.GoldEvery * 100 / (100 + GetBoost(owner, BoostKind.CampGold, _typeId[unit])))
-                        : rate.StoneEvery;
+                    bool onGold = node >= 0 && (ResourceKind)_nodeKind[node] == ResourceKind.Gold;
+                    int every = _mineShaftWork.TryGetValue(_typeId[unit], out (int GoldMs, int StoneMs) work)
+                        ? BuildingWorkTicks(onGold ? work.GoldMs : work.StoneMs, onGold ? ResourceKind.Gold : ResourceKind.Stone, rate.Amount)
+                        : onGold ? rate.GoldEvery : rate.StoneEvery;
+                    if (onGold)
+                    {
+                        every = Math.Max(1, every * 100 / (100 + GetBoost(owner, BoostKind.CampGold, _typeId[unit])));
+                    }
+
                     if (node >= 0 && (Tick + 1) % every == 0)
                     {
                         TakeFromMine(unit, node, rate.Amount);
@@ -429,14 +530,26 @@ public sealed partial class SimWorld
     }
 
     /// <summary>The nearest gold or stone mine with something left under or beside a camp; -1 for none.</summary>
+    /// <remarks>
+    /// Every mine shaft asks this in every tick, so it looks only at the gold and stone spots (in
+    /// id order, as before): going through all of a big map's 4,000 spots for each shaft was most
+    /// of the powers step late in a match.
+    /// </remarks>
     private int MineOf(int camp)
     {
+        for (; _mineNodesSeen < _nodeKind.Count; _mineNodesSeen++)
+        {
+            if ((ResourceKind)_nodeKind[_mineNodesSeen] is ResourceKind.Gold or ResourceKind.Stone)
+            {
+                _mineNodes.Add(_mineNodesSeen);
+            }
+        }
+
         int found = -1;
         Fix64 best = (MiningCampReach + _radius[camp]) * (MiningCampReach + _radius[camp]);
-        for (int node = 0; node < _nodeKind.Count; node++)
+        foreach (int node in _mineNodes)
         {
-            var kind = (ResourceKind)_nodeKind[node];
-            if (_nodeAmount[node] <= 0 || kind is not (ResourceKind.Gold or ResourceKind.Stone) || IsNodeBlocked(node))
+            if (_nodeAmount[node] <= 0)
             {
                 continue;
             }
@@ -444,7 +557,7 @@ public sealed partial class SimWorld
             Fix64 dx = DeltaX(_x[camp], _nodeX[node]);
             Fix64 dy = DeltaY(_y[camp], _nodeY[node]);
             Fix64 squared = (dx * dx) + (dy * dy);
-            if (squared <= best)
+            if (squared <= best && !IsNodeBlocked(node))
             {
                 best = squared;
                 found = node;
@@ -454,6 +567,10 @@ public sealed partial class SimWorld
         return found;
     }
 
+    /// <summary>The gold and stone spots in id order (spots never change kind), and how many spots have been looked at for it.</summary>
+    private readonly List<int> _mineNodes = new();
+    private int _mineNodesSeen;
+
     /// <summary>What follows a death: Bondservants, Reissue Equipment, crews and the Garde Nationale.</summary>
     private void OnKilled(int unit)
     {
@@ -462,6 +579,7 @@ public sealed partial class SimWorld
         OnWonderOwnerLost(unit);
         int killer = _hitter;
         int victimOwner = _owner[unit];
+        NoteDeath(unit, killer);
         OnHerdKill(killer, unit);
         if (killer >= 0 && killer < _owner.Count && _carryCapacity[unit] > 0 && HasPower(_owner[killer], CivPowers.Bondservants))
         {

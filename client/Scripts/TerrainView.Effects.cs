@@ -27,6 +27,13 @@ public partial class TerrainView
     /// <summary>How far from the view centre, in tiles, repeating effects still start (one-off effects always do).</summary>
     private const float EffectReach = 70f;
 
+    /// <summary>
+    /// Out of view, a puff that sends out nothing is stepped once in this many frames, with the time
+    /// it waited (a power of two). A late match with eight players had 2,000 puffs alive, three in
+    /// four out of view, and stepping each of them every frame was its largest cost.
+    /// </summary>
+    private const int UnseenStepEvery = 4;
+
     /// <summary>Reads an effect by its name (no folder or extension); null when the install has none. Set by the host.</summary>
     public Func<string, EffectDefinition?>? EffectFileLookup { get; set; }
 
@@ -80,6 +87,18 @@ public partial class TerrainView
 
         /// <summary>The loop that started it (0 for none); a copy that lives for ever dies with its loop.</summary>
         public int Loop { get; init; }
+
+        /// <summary>
+        /// True when its last step found it out of the camera's view and it sends out nothing of its
+        /// own (a puff of smoke, a spark): it is then stepped only every <see cref="UnseenStepEvery"/> frames.
+        /// </summary>
+        public bool Unseen { get; set; }
+
+        /// <summary>Time it has not been stepped for while it waited its turn out of view.</summary>
+        public float Owed { get; set; }
+
+        /// <summary>Which of the <see cref="UnseenStepEvery"/> frames it is stepped on while unseen.</summary>
+        public int Slot { get; init; }
     }
 
     private sealed class EffectSprite
@@ -89,6 +108,24 @@ public partial class TerrainView
         public required StandardMaterial3D Material { get; init; }
 
         public bool InUse { get; set; }
+
+        /// <summary>What <see cref="Node"/>'s visibility was last set to (each set crosses into the engine).</summary>
+        public bool Shown { get; set; }
+
+        /// <summary>True when the picture is laid over by its alpha (darkens at night); false when added (glows, fire).</summary>
+        public bool Mixed { get; set; }
+
+        /// <summary>The colour last given to the material, so an unchanged one is not sent again.</summary>
+        public Color Tint { get; set; }
+
+        public void Show(bool shown)
+        {
+            if (Shown != shown)
+            {
+                Shown = shown;
+                Node.Visible = shown;
+            }
+        }
     }
 
     private sealed class EffectModel
@@ -98,6 +135,18 @@ public partial class TerrainView
         public required string Key { get; init; }
 
         public bool InUse { get; set; }
+
+        /// <summary>What <see cref="Node"/>'s visibility was last set to (each set crosses into the engine).</summary>
+        public bool Shown { get; set; }
+
+        public void Show(bool shown)
+        {
+            if (Shown != shown)
+            {
+                Shown = shown;
+                Node.Visible = shown;
+            }
+        }
     }
 
     /// <summary>An effect that starts again and again at one place until stopped.</summary>
@@ -133,7 +182,14 @@ public partial class TerrainView
 
     private readonly List<EffectCopy> _effectCopies = new();
     private readonly List<EffectCopy> _effectBorn = new();
+    private readonly List<EffectCopy> _effectBornSwap = new();
     private readonly List<EffectSprite> _effectSprites = new();
+
+    /// <summary>Pictures not in use, ready to be taken (a scan of all 1,400 for a free one took 9% of a busy frame).</summary>
+    private readonly Stack<EffectSprite> _freeSprites = new();
+
+    /// <summary>Effect models not in use, by model and picture.</summary>
+    private readonly Dictionary<string, Stack<EffectModel>> _freeModels = new(StringComparer.Ordinal);
     private readonly List<EffectModel> _effectModels = new();
     private readonly Dictionary<string, EffectDefinition?> _effectFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<(ArrayMesh Mesh, Transform3D Local)>?> _effectModelMeshes = new(StringComparer.OrdinalIgnoreCase);
@@ -142,9 +198,15 @@ public partial class TerrainView
     private Node3D? _effectRoot;
     private int _nextEffectLoop = 1;
     private float _effectClock;
+    private int _effectFrame;
+    private int _nextEffectSlot;
 
     /// <summary>Effects started since the match began, by name; for the automated checks.</summary>
     private readonly Dictionary<string, int> _effectsPlayed = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Blood nodes not started because "Show Red Blood" is off, and blood nodes started, for the checks.</summary>
+    private int _bloodLeftOut;
+    private int _bloodShown;
 
     /// <summary>The effect file by name, read once; null when the install has none.</summary>
     private EffectDefinition? EffectFile(string name)
@@ -172,7 +234,37 @@ public partial class TerrainView
 
         _effectsPlayed[name] = _effectsPlayed.TryGetValue(name, out int count) ? count + 1 : 1;
         bool towering = Array.IndexOf(NukeEffects, name.ToLowerInvariant()) >= 0;
+        if (!towering && !NearView(at) && IsBrief(effect.Root))
+        {
+            // Out of sight and gone before the camera could get there (a puff of dust, falling
+            // leaves, a muzzle flash): every woodcutter and gun of a big match made thousands of
+            // these, which took the effects 18 ms a frame with 16 players.
+            return true;
+        }
+
         Spawn(effect.Root, at, facing.Orthonormalized(), scale, Vector3.Zero, 0, lifeShare, towering: towering);
+        return true;
+    }
+
+    /// <summary>Longest an effect may run, in milliseconds, to be left out when it plays out of view.</summary>
+    private const int BriefEffectMs = 10_000;
+
+    /// <summary>True when no part of an effect lives longer than <see cref="BriefEffectMs"/> (nor for ever).</summary>
+    private static bool IsBrief(EffectNode node)
+    {
+        if (node.LifeMs <= 0 || node.LifeMs + node.ExtraLifeMs > BriefEffectMs)
+        {
+            return false;
+        }
+
+        foreach (EffectNode child in node.Children)
+        {
+            if (!IsBrief(child))
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -266,11 +358,24 @@ public partial class TerrainView
     /// <summary>Starts one copy of a node and, through its bursts, its children.</summary>
     private void Spawn(EffectNode node, Vector3 parentAt, Basis parentFrame, float scale, Vector3 velocity, int loop, float lifeShare = 1f, bool still = false, bool towering = false)
     {
+        if (node.Blood && !GameSettings.ShowBlood)
+        {
+            // "Show Red Blood" off: as in the original, a node marked as blood is not started, so
+            // neither is anything it would send out.
+            _bloodLeftOut++;
+            return;
+        }
+
         // Lasting loops (chimney smoke, fires, wakes) stop at the cap; a one-off blast (a shell, the
         // atomic bomb's mushroom cloud) may go past it, so that a busy map never swallows it.
         if (_effectCopies.Count + _effectBorn.Count >= (loop > 0 ? MaxEffectCopies : MaxEffectCopies * 2))
         {
             return;
+        }
+
+        if (node.Blood)
+        {
+            _bloodShown++;
         }
 
         Basis frame = parentFrame * new Basis(Vector3.Up, node.Turn) * new Basis(Vector3.Right, node.Tilt) * new Basis(Vector3.Back, node.Roll);
@@ -304,6 +409,7 @@ public partial class TerrainView
             Still = still,
             Towering = towering,
             Loop = loop,
+            Slot = _nextEffectSlot++ & (UnseenStepEvery - 1),
             Seed = (float)_effectRandom.NextDouble(),
             // The ground pictures under buildings are "Grass Tuft Base" nodes; the USA wonder's picture
             // is spelt "Gounding", so it is known by its node as well as by its name.
@@ -398,10 +504,25 @@ public partial class TerrainView
         }
 
         Vector3 camera = _camera?.GlobalPosition ?? Vector3.Zero;
+        _effectFrame++;
         for (int i = 0; i < _effectCopies.Count; i++)
         {
             EffectCopy copy = _effectCopies[i];
-            if (!StepCopy(copy, delta, camera))
+            float step = delta;
+            if (copy.Unseen)
+            {
+                // Hidden, it only has to be in the right place by the time it comes into view again.
+                copy.Owed += delta;
+                if (((_effectFrame + copy.Slot) & (UnseenStepEvery - 1)) != 0)
+                {
+                    continue;
+                }
+
+                step = copy.Owed;
+                copy.Owed = 0f;
+            }
+
+            if (!StepCopy(copy, step, camera))
             {
                 Release(copy);
                 _effectCopies[i] = _effectCopies[^1];
@@ -414,7 +535,9 @@ public partial class TerrainView
         // their first step happens now so that a burst at age 0 is seen at once.
         while (_effectBorn.Count > 0)
         {
-            var born = new List<EffectCopy>(_effectBorn);
+            List<EffectCopy> born = _effectBornSwap;
+            born.Clear();
+            born.AddRange(_effectBorn);
             _effectBorn.Clear();
             foreach (EffectCopy copy in born)
             {
@@ -586,6 +709,29 @@ public partial class TerrainView
         EffectNode node = copy.Node;
         float size = node.SizeCurve > 0 ? Mathf.Lerp(node.SizeStart, node.SizeEnd, Curve(node.SizeCurve, share)) : node.SizeStart;
         size *= copy.Scale * TowerReach(copy.Towering, node);
+        Vector3 at = copy.Position;
+
+        // Out of the camera's view (past its own size and a margin): hidden, and nothing is sent
+        // to the renderer for it until it is in view again (placing every puff of smoke and every
+        // fire on the map each frame was the largest cost of a late match at normal speed).
+        // A prop's model reaches some way past its scale.
+        bool model = node.ModelName.Length > 0;
+        float reach = Math.Abs(model ? Math.Max(size, copy.Scale) * 4f : size) + ViewMargin;
+        if (!InCameraView(NearCamera(at), reach))
+        {
+            copy.Sprite?.Show(false);
+            copy.Model?.Show(false);
+            copy.Unseen = node.Children.Count == 0;
+            return;
+        }
+
+        copy.Unseen = false;
+        if (model)
+        {
+            DrawEffectModel(copy, at, size, share);
+            return;
+        }
+
         float opacity = node.OpacityCurve switch
         {
             0 => node.OpacityStart,
@@ -593,24 +739,9 @@ public partial class TerrainView
             4 => share < 0.5f ? Mathf.Lerp(node.OpacityStart, node.OpacityEnd, share * 2f) : Mathf.Lerp(node.OpacityEnd, 0f, (share - 0.5f) * 2f),
             _ => Mathf.Lerp(node.OpacityStart, node.OpacityEnd, Curve(node.OpacityCurve, share)),
         };
-        var start = new Color(node.ColorStart.R, node.ColorStart.G, node.ColorStart.B);
-        var end = new Color(node.ColorEnd.R, node.ColorEnd.G, node.ColorEnd.B);
-        Color color = start.Lerp(end, share);
-        Vector3 at = copy.Position;
-
-        if (node.ModelName.Length > 0)
-        {
-            DrawEffectModel(copy, at, size, share);
-            return;
-        }
-
         if (size <= 0.001f || opacity <= 0.002f)
         {
-            if (copy.Sprite is not null)
-            {
-                copy.Sprite.Node.Visible = false;
-            }
-
+            copy.Sprite?.Show(false);
             return;
         }
 
@@ -635,16 +766,27 @@ public partial class TerrainView
             // Pictures without an alpha channel (fire, glows, the bright smoke) are black where they are
             // clear and are added to what is behind them; the rest, and dark marks on white (the
             // scorch, given an alpha from its darkness), are laid over by their alpha.
-            material.BlendMode = alpha || marks ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add;
+            copy.Sprite.Mixed = alpha || marks;
+            material.BlendMode = copy.Sprite.Mixed ? BaseMaterial3D.BlendModeEnum.Mix : BaseMaterial3D.BlendModeEnum.Add;
             material.BillboardMode = copy.Flat ? BaseMaterial3D.BillboardModeEnum.Disabled : BaseMaterial3D.BillboardModeEnum.Enabled;
+            material.RenderPriority = 0;
+            copy.Sprite.Tint = new Color(-1f, -1f, -1f, -1f);
         }
 
         MeshInstance3D sprite = copy.Sprite.Node;
-        sprite.Visible = true;
+        copy.Sprite.Show(true);
         // Pictures laid over by their alpha are lit things (stone, dust, smoke) and darken at
         // night; added ones are glows and fire, which keep their brightness.
-        Color shade = copy.Sprite.Material.BlendMode == BaseMaterial3D.BlendModeEnum.Mix ? _pictureShade : Colors.White;
-        copy.Sprite.Material.AlbedoColor = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
+        Color shade = copy.Sprite.Mixed ? _pictureShade : Colors.White;
+        var start = new Color(node.ColorStart.R, node.ColorStart.G, node.ColorStart.B);
+        var end = new Color(node.ColorEnd.R, node.ColorEnd.G, node.ColorEnd.B);
+        Color color = start.Lerp(end, share);
+        var tint = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
+        if (tint != copy.Sprite.Tint)
+        {
+            copy.Sprite.Tint = tint;
+            copy.Sprite.Material.AlbedoColor = tint;
+        }
         if (copy.Flat)
         {
             // On the ground, turned as the effect is, tilted to the slope it lies on (a crater on
@@ -661,7 +803,6 @@ public partial class TerrainView
             float ground = GroundHeight(at.X / GridSpacing, -at.Z / GridSpacing);
             var lifted = new Vector3(at.X, Math.Max(at.Y, ground + (size * 0.35f)), at.Z);
             sprite.Transform = new Transform3D(Basis.FromScale(new Vector3(size, size, 1f)), lifted);
-            copy.Sprite.Material.RenderPriority = 0;
         }
     }
 
@@ -681,19 +822,16 @@ public partial class TerrainView
         float tumble = copy.Velocity.LengthSquared() > 0.01f ? copy.Age * (2f + (copy.Seed * 4f)) : 0f;
         Basis basis = copy.Frame * new Basis(new Vector3(1f, copy.Seed, 0.3f).Normalized(), tumble) * new Basis(Vector3.Up, node.Spin * copy.Age);
         float modelScale = Math.Max(0.01f, size > 0f ? size : copy.Scale);
-        copy.Model.Node.Visible = true;
+        copy.Model.Show(true);
         copy.Model.Node.Transform = new Transform3D(basis.Scaled(Vector3.One * modelScale), at);
     }
 
     private EffectSprite? TakeSprite()
     {
-        foreach (EffectSprite free in _effectSprites)
+        if (_freeSprites.TryPop(out EffectSprite? free))
         {
-            if (!free.InUse)
-            {
-                free.InUse = true;
-                return free;
-            }
+            free.InUse = true;
+            return free;
         }
 
         if (_effectSprites.Count >= MaxEffectSprites)
@@ -730,13 +868,10 @@ public partial class TerrainView
     private EffectModel? TakeEffectModel(string modelName, string textureName)
     {
         string key = modelName + "|" + textureName;
-        foreach (EffectModel free in _effectModels)
+        if (_freeModels.TryGetValue(key, out Stack<EffectModel>? spare) && spare.TryPop(out EffectModel? free))
         {
-            if (!free.InUse && free.Key == key)
-            {
-                free.InUse = true;
-                return free;
-            }
+            free.InUse = true;
+            return free;
         }
 
         if (_effectModels.Count >= MaxEffectModels)
@@ -789,19 +924,27 @@ public partial class TerrainView
         }
     }
 
-    private static void Release(EffectCopy copy)
+    private void Release(EffectCopy copy)
     {
         if (copy.Sprite is not null)
         {
-            copy.Sprite.Node.Visible = false;
+            copy.Sprite.Show(false);
             copy.Sprite.InUse = false;
+            _freeSprites.Push(copy.Sprite);
             copy.Sprite = null;
         }
 
         if (copy.Model is not null)
         {
-            copy.Model.Node.Visible = false;
+            copy.Model.Show(false);
             copy.Model.InUse = false;
+            if (!_freeModels.TryGetValue(copy.Model.Key, out Stack<EffectModel>? spare))
+            {
+                spare = new Stack<EffectModel>();
+                _freeModels[copy.Model.Key] = spare;
+            }
+
+            spare.Push(copy.Model);
             copy.Model = null;
         }
     }
@@ -826,6 +969,8 @@ public partial class TerrainView
         _effectBorn.Clear();
         _effectLoops.Clear();
         _effectsPlayed.Clear();
+        _bloodLeftOut = 0;
+        _bloodShown = 0;
     }
 
     /// <summary>One line on the effects played so far, for the automated checks.</summary>
@@ -847,6 +992,7 @@ public partial class TerrainView
         }
 
         names.Sort(StringComparer.OrdinalIgnoreCase);
-        return $"Effects: {_effectCopies.Count} live copies, {sprites} pictures, {_effectLoops.Count} loops; played {string.Join(", ", names)}";
+        string blood = _bloodLeftOut + _bloodShown > 0 ? $"; blood parts {(GameSettings.ShowBlood ? "shown" : "left out")} {_bloodShown + _bloodLeftOut}" : string.Empty;
+        return $"Effects: {_effectCopies.Count} live copies, {sprites} pictures, {_effectLoops.Count} loops{blood}; played {string.Join(", ", names)}";
     }
 }

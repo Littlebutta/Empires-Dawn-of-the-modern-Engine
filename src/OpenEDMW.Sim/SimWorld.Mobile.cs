@@ -186,6 +186,11 @@ public sealed partial class SimWorld
         {
             mix(unit);
             mix(cells.Count);
+            foreach ((int x, int y) in cells)
+            {
+                mix(x);
+                mix(y);
+            }
         }
     }
 }

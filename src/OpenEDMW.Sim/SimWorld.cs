@@ -16,6 +16,9 @@ public sealed partial class SimWorld
     private const int TargetSearchRadius = 12;
     private const int ChaseRepathTicks = 10;
 
+    /// <summary>Units on one piece of ground from which a move order measures the way back from its goal once (<see cref="NavGrid.RouteGuide"/>).</summary>
+    private const int GuidedGroup = 8;
+
     /// <summary>Ticks a unit stands before its first swing after closing in (0.2 s).</summary>
     private const int EngageDelayTicks = 4;
 
@@ -23,7 +26,7 @@ public sealed partial class SimWorld
     private static readonly Fix64 SwingSlack = Fix64.FromRatio(1, 2);
     private const int AcquireIntervalTicks = 4;
 
-    private const int ResourceKindCount = 5;
+    internal const int ResourceKindCount = 5;
     /// <summary>How far, in tiles, a builder looks for another unfinished building when its own is done.</summary>
     private static readonly Fix64 NextSiteRange = Fix64.FromInt(20);
 
@@ -200,7 +203,25 @@ public sealed partial class SimWorld
     public void DefineUnitType(UnitType type) => _unitTypes[type.TypeId] = type;
 
     /// <summary>Tells the world about a kind of building that units can put up.</summary>
-    public void DefineBuildingType(BuildingType type) => _buildingTypes[type.TypeId] = type;
+    public void DefineBuildingType(BuildingType type)
+    {
+        _buildingTypes[type.TypeId] = type;
+        if (type.TypeId >= 0)
+        {
+            if (type.TypeId >= _isBuildingType.Length)
+            {
+                Array.Resize(ref _isBuildingType, type.TypeId + 1);
+            }
+
+            _isBuildingType[type.TypeId] = true;
+        }
+    }
+
+    /// <summary>Whether a type is a building (<see cref="_buildingTypes"/> by type number, for checks made for every unit in every tick).</summary>
+    private bool IsBuildingType(int typeId) =>
+        (uint)typeId < (uint)_isBuildingType.Length ? _isBuildingType[typeId] : typeId < 0 && _buildingTypes.ContainsKey(typeId);
+
+    private bool[] _isBuildingType = Array.Empty<bool>();
 
     /// <summary>Other unit types (besides the one the building type names) that may put it up, by building type.</summary>
     private readonly SortedDictionary<int, SortedSet<int>> _otherBuilders = new();
@@ -225,7 +246,7 @@ public sealed partial class SimWorld
     /// </summary>
     public void DefineIncome(BuildingIncome income)
     {
-        if (income.IntervalTicks > 0 && income.Amount > 0)
+        if ((income.IntervalTicks > 0 || income.MillisecondsPerUnit > 0) && income.Amount > 0)
         {
             _incomes[income.TypeId] = income;
         }
@@ -268,6 +289,7 @@ public sealed partial class SimWorld
         }
 
         _epochs[player] = epoch;
+        NoteEpoch(player, epoch);
     }
 
     /// <summary>The research a building is working on (the head of its queue), or 0.</summary>
@@ -426,6 +448,47 @@ public sealed partial class SimWorld
     public bool NeedsRepair(int unitId) =>
         IsAlive(unitId) && _buildLeft[unitId] == 0 && _hitPoints[unitId] < _maxHitPoints[unitId] && _buildingTypes.ContainsKey(_typeId[unitId]);
 
+    /// <summary>
+    /// True when a unit can walk to the side of a building of a type put down at a point: the
+    /// ground the unit moves on joins at least one cell around the footprint. (A site up a cliff
+    /// or across a river from its builders could never be started.)
+    /// </summary>
+    public bool CanReachSite(int unit, int buildingType, FixVector2 at)
+    {
+        NavGrid grid = GridOf(unit);
+        int fromX = _x[unit].FloorToInt();
+        int fromY = _y[unit].FloorToInt();
+        if (!grid.IsWalkable(fromX, fromY) && !grid.TryFindNearestWalkable(fromX, fromY, 2, out fromX, out fromY))
+        {
+            return false;
+        }
+
+        int region = grid.GetRegion(fromX, fromY);
+        int wide = 1;
+        int deep = 1;
+        if (_buildingTypes.TryGetValue(buildingType, out BuildingType type))
+        {
+            wide = type.CellsWide;
+            deep = type.CellsDeep;
+        }
+
+        int left = (at.X - Fix64.FromRatio(wide, 2) + Fix64.Half).FloorToInt();
+        int top = (at.Y - Fix64.FromRatio(deep, 2) + Fix64.Half).FloorToInt();
+        for (int y = top - 1; y <= top + deep; y++)
+        {
+            for (int x = left - 1; x <= left + wide; x++)
+            {
+                bool edge = y == top - 1 || y == top + deep || x == left - 1 || x == left + wide;
+                if (edge && grid.GetRegion(x, y) == region)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The building a unit is on its way to or working on (building or repairing it), or -1.</summary>
     public int GetBuildJob(int unitId) => _buildJob[unitId];
 
@@ -434,7 +497,7 @@ public sealed partial class SimWorld
     {
         int job = _buildJob[unitId];
         return job >= 0 && _alive[job] && (_buildLeft[job] > 0 || NeedsRepair(job)) && !IsMoving(unitId)
-            && AtBuildSite(unitId, job);
+            && (AtBuildSite(unitId, job) || (_walkTried[unitId] && GapToFootprint(unitId, job) <= BuildStandOffAfterWalk));
     }
 
     /// <summary>
@@ -907,6 +970,7 @@ public sealed partial class SimWorld
     /// <summary>Advances the game by one tick.</summary>
     public void Step()
     {
+        NoteStartingStock();
         TopUpCheaters();
         StepPrerequisites();
         StepSiteCounts();
@@ -951,24 +1015,95 @@ public sealed partial class SimWorld
         StepGates();
         SettleArrivedBuildings();
         JudgeMatch();
+        StepStatistics();
         Tick++;
     }
+
+    /// <summary>
+    /// What each of the hashes <see cref="ComputeChecksum(ulong[], ulong[])"/> gives for parts of the game
+    /// covers, in order: when two computers' games drift apart, the parts that differ say where
+    /// to look.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ChecksumPartNames = new[]
+    {
+        "clock and ages",
+        "shots in flight",
+        "classified projects",
+        "walls and gates",
+        "nation powers",
+        "cheats, teams and rules",
+        "aircraft",
+        "stances and aim",
+        "order queues",
+        "missiles",
+        "herds",
+        "weapons",
+        "paratroopers, healers and wonders",
+        "units: places and facing",
+        "units: health and weapons",
+        "units: targets and paths",
+        "units: training and building",
+        "units: gathering",
+        "resources on the map",
+        "research",
+        "moving buildings, traps and submarines",
+        "momentum, ships and abilities",
+        "formations and ground",
+        "fires",
+        "stockpiles",
+    };
 
     /// <summary>
     /// A hash of the whole game state. Two computers compare it to notice at once when their
     /// games have drifted apart.
     /// </summary>
-    public ulong ComputeChecksum()
+    public ulong ComputeChecksum() => ComputeChecksum(null);
+
+    /// <summary>
+    /// As <see cref="ComputeChecksum()"/> (the same value), and when <paramref name="parts"/> is
+    /// given (as long as <see cref="ChecksumPartNames"/>), the hash of each part of the game state
+    /// on its own, which the whole is made from; when <paramref name="units"/> is given too (at
+    /// least <see cref="UnitCount"/> long), a hash of each unit's own state (its place, health,
+    /// target, path, training and gathering).
+    /// </summary>
+    /// <remarks>
+    /// Each value goes in whole, through a step that never maps two hashes to one: a single value
+    /// that differs always gives another checksum.
+    /// </remarks>
+    public ulong ComputeChecksum(ulong[]? parts, ulong[]? units = null)
     {
-        const ulong Prime = 1099511628211UL;
-        ulong hash = 14695981039346656037UL;
+        const ulong Start = 14695981039346656037UL;
+        if (parts is not null && parts.Length != ChecksumPartNames.Count)
+        {
+            throw new ArgumentException($"The parts take {ChecksumPartNames.Count} hashes.", nameof(parts));
+        }
+
+        if (units is not null && units.Length < _alive.Count)
+        {
+            throw new ArgumentException($"The units take {_alive.Count} hashes.", nameof(units));
+        }
+
+        parts ??= new ulong[ChecksumPartNames.Count];
+        Array.Fill(parts, Start);
+        int part = 0;
+        ulong running = Start;
+        bool inUnit = false;
+        ulong unitHash = Start;
+
+        // Moves on to another part of the game state: its hash goes on from where it was left.
+        void Part(int next)
+        {
+            parts[part] = running;
+            part = next;
+            running = parts[next];
+        }
 
         void Mix(long value)
         {
-            for (int shift = 0; shift < 64; shift += 8)
+            running = Blend(running, value);
+            if (inUnit)
             {
-                hash ^= (byte)(value >> shift);
-                hash *= Prime;
+                unitHash = Blend(unitHash, value);
             }
         }
 
@@ -978,6 +1113,7 @@ public sealed partial class SimWorld
             Mix(epoch);
         }
 
+        Part(1);
         foreach (Projectile shot in _projectiles)
         {
             Mix(shot.Target);
@@ -986,25 +1122,44 @@ public sealed partial class SimWorld
             Mix(shot.Fused ? 1 : 0);
         }
 
+        Part(2);
         MixProjectState(Mix);
+        Part(3);
         MixWallState(Mix);
+        Part(4);
         MixPowerState(Mix);
+        Part(5);
         MixCheatState(Mix);
         MixTeamState(Mix);
         MixRuleState(Mix);
+        Part(6);
         MixAirState(Mix);
+        Part(7);
         MixStanceState(Mix);
         MixAimState(Mix);
+        Part(8);
         MixQueueState(Mix);
+        Part(9);
         MixMissileState(Mix);
+        Part(10);
         MixHerdState(Mix);
+        Part(11);
         MixWeaponState(Mix);
+        Part(12);
         MixParatrooperState(Mix);
         MixHealerState(Mix);
         MixWonderState(Mix);
+        Part(13);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
+            Part(13);
+            if (units is not null)
+            {
+                inUnit = true;
+                unitHash = Start;
+            }
+
             Mix(_alive[unit] ? 1 : 0);
             Mix(_owner[unit]);
             Mix(_typeId[unit]);
@@ -1013,6 +1168,7 @@ public sealed partial class SimWorld
             Mix(_facingX[unit].Raw);
             Mix(_facingY[unit].Raw);
             Mix(_speedPerTick[unit].Raw);
+            Part(14);
             Mix(_hitPoints[unit]);
             Mix(_maxHitPoints[unit]);
             Mix(_attackDamage[unit]);
@@ -1021,12 +1177,15 @@ public sealed partial class SimWorld
             Mix(_cooldownTicks[unit]);
             Mix(_cooldownLeft[unit]);
             Mix(_shotsLeft.TryGetValue(unit, out int shotsLeft) ? shotsLeft : 0);
+            Part(15);
             Mix(_target[unit]);
             Mix(_repathLeft[unit]);
+            Part(14);
             Mix(_lastAttackTick[unit]);
             Mix(_swingLeft[unit]);
             Mix(_engageWait[unit]);
             Mix(_radius[unit].Raw);
+            Part(16);
             Mix(_trainProgress[unit]);
             Mix(_trainedCount[unit]);
             Mix(_buildLeft[unit]);
@@ -1041,6 +1200,7 @@ public sealed partial class SimWorld
                 Mix(queued);
             }
 
+            Part(17);
             Mix(_carryCapacity[unit]);
             Mix(_ticksPerResource[unit]);
             Mix(_gatherPhase[unit]);
@@ -1049,6 +1209,7 @@ public sealed partial class SimWorld
             Mix(_gatherProgress[unit]);
             Mix(_carryAmount[unit]);
             Mix(_carryKind[unit]);
+            Part(15);
             Mix(_walkTried[unit] ? 1 : 0);
             Mix(_waypointIndex[unit]);
             Mix(_waypoints[unit].Count);
@@ -1057,8 +1218,15 @@ public sealed partial class SimWorld
                 Mix(point.X.Raw);
                 Mix(point.Y.Raw);
             }
+
+            if (units is not null)
+            {
+                units[unit] = unitHash;
+                inUnit = false;
+            }
         }
 
+        Part(18);
         Mix(_nodeKind.Count);
         for (int node = 0; node < _nodeKind.Count; node++)
         {
@@ -1079,22 +1247,28 @@ public sealed partial class SimWorld
             Mix(node);
             Mix(left);
         }
+        Part(19);
         MixResearchState(Mix);
+        Part(20);
         MixMobileState(Mix);
         MixTraps(Mix);
         MixSubmarines(Mix);
+        Part(21);
         MixMomentumState(Mix);
         MixNavalState(Mix);
         MixAbilityState(Mix);
         MixGroundAttackState(Mix);
         MixSpecialState(Mix);
         MixAutoAbilities(Mix);
+        Part(22);
         MixFormations(Mix);
         MixSwimmers(Mix);
         MixGround(Mix);
         MixNoFight(Mix);
+        Part(23);
         MixBuildingFires(Mix);
 
+        Part(24);
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
         foreach (int[] stockpile in _stockpiles)
@@ -1105,8 +1279,22 @@ public sealed partial class SimWorld
             }
         }
 
+        parts[part] = running;
+        ulong hash = Start;
+        foreach (ulong partHash in parts)
+        {
+            hash = Blend(hash, (long)partHash);
+        }
+
         return hash;
     }
+
+    /// <summary>
+    /// One value into a hash (<see cref="ComputeChecksum(ulong[], ulong[])"/>): for any value the
+    /// step maps each hash to another of its own (an odd multiplier and a rotation both undo).
+    /// </summary>
+    private static ulong Blend(ulong hash, long value) =>
+        System.Numerics.BitOperations.RotateLeft((hash ^ (ulong)value) * 0x9E3779B97F4A7C15UL, 29);
 
     private void RunCommands()
     {
@@ -1133,6 +1321,13 @@ public sealed partial class SimWorld
 
         foreach ((PlayerCommand given, _) in due)
         {
+            if (_defeated.Contains(given.PlayerId))
+            {
+                // A player who is out (beaten or resigned) gives no more orders; what is left of
+                // theirs only stands up for itself.
+                continue;
+            }
+
             // Missiles in flight take no orders.
             PlayerCommand command = _missileTargets.Count > 0 && given.Type != CommandType.LaunchMissile
                 ? given with { UnitIds = given.UnitIds.Where(unit => !_missileTargets.ContainsKey(unit)).ToArray() }
@@ -1160,6 +1355,10 @@ public sealed partial class SimWorld
                         _buildJob[unit] = -1;
                         _dropAt[unit] = -1;
                         ForgetStandingOrders(unit);
+                        if (command.Type is CommandType.Move or CommandType.MoveFacing)
+                        {
+                            GuardWhereStopped(unit);
+                        }
                     }
                 }
             }
@@ -1188,6 +1387,15 @@ public sealed partial class SimWorld
                 case CommandType.SetDiplomacy:
                     SetDiplomacy(command);
                     break;
+                case CommandType.Resign:
+                    Resign(command.PlayerId);
+                    break;
+                case CommandType.DeleteUnits:
+                    DeleteUnits(command);
+                    break;
+                case CommandType.SetDefaultStance:
+                    SetDefaultStance(command.PlayerId, command.TargetUnitId);
+                    break;
                 case CommandType.Tribute:
                     SendTribute(command);
                     break;
@@ -1214,7 +1422,7 @@ public sealed partial class SimWorld
                     break;
                 case CommandType.Move:
                     PackForMove(command);
-                    RunMove(command);
+                    RunMove(command with { TargetUnitId = -1 }, together: command.TargetUnitId == MoveAtGroupSpeed);
                     break;
                 case CommandType.MoveFacing:
                     PackForMove(command);
@@ -1237,6 +1445,7 @@ public sealed partial class SimWorld
 
                     break;
                 case CommandType.Attack:
+                    List<int>? attackers = null;
                     foreach (int unit in command.UnitIds)
                     {
                         if (IsAlive(unit) && _owner[unit] == command.PlayerId && unit != command.TargetUnitId && IsAlive(command.TargetUnitId)
@@ -1258,7 +1467,16 @@ public sealed partial class SimWorld
                             _repathLeft[unit] = 0;
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
+                            if (command.UnitIds.Count >= GuidedGroup)
+                            {
+                                (attackers ??= new List<int>()).Add(unit);
+                            }
                         }
+                    }
+
+                    if (attackers is not null)
+                    {
+                        PlanAttackRoutes(attackers, command.TargetUnitId);
                     }
 
                     break;
@@ -1350,7 +1568,7 @@ public sealed partial class SimWorld
                     StartStampede(command);
                     break;
                 case CommandType.Cheat:
-                    ToggleCheat(command.PlayerId, (CheatCode)command.TargetUnitId);
+                    UseCheat(command);
                     break;
                 case CommandType.MakeGate:
                     RunMakeGate(command);
@@ -1433,7 +1651,7 @@ public sealed partial class SimWorld
         }
     }
 
-    private void RunMove(PlayerCommand command, FixVector2? facing = null)
+    private void RunMove(PlayerCommand command, FixVector2? facing = null, bool together = false)
     {
         if (Wraps)
         {
@@ -1448,7 +1666,7 @@ public sealed partial class SimWorld
         bool first = true;
 
         // The group on the ground: it may line up in a formation, face a given way once there,
-        // and (sent with a facing) keep to the pace of its slowest.
+        // and (sent with a facing, or with "Use Group Speed") keep to the pace of its slowest.
         var marchers = new List<int>();
         Fix64 slowest = Fix64.Zero;
         foreach (int unit in command.UnitIds)
@@ -1461,8 +1679,14 @@ public sealed partial class SimWorld
         }
 
         bool faced = facing is { } given && (given.X != Fix64.Zero || given.Y != Fix64.Zero);
+        together |= faced;
         FixVector2 heading = faced ? UnitVector(facing!.Value) : HeadingOf(marchers, command.Target);
         Dictionary<int, (int X, int Y, FixVector2 Face)>? formation = _formations.Count > 0 ? PlanFormation(marchers, command.Target, heading) : null;
+
+        // A big group measures the way back from its goal once for each piece of ground it stands
+        // on, and each unit's own search goes by that: searching alone, every unit of a group sent
+        // across a big map looked at thousands of cells (0.6-1 ms each on a 240-cell map).
+        GroupRoutes? group = marchers.Count >= GuidedGroup ? new GroupRoutes(GroupStarts(marchers)) : null;
         foreach (int unit in command.UnitIds)
         {
             if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _speedPerTick[unit] <= Fix64.Zero)
@@ -1483,18 +1707,14 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            int startX = _x[unit].FloorToInt();
-            int startY = _y[unit].FloorToInt();
             var waypoints = new List<FixVector2>();
-            NavGrid grid = GridOf(unit);
-            int passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
-            if (!grid.CanEnter(startX, startY, passMask))
+            if (!TryMoveStart(unit, out NavGrid grid, out int passMask, out int startX, out int startY, out bool offGround))
             {
-                if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
-                {
-                    continue;
-                }
+                continue;
+            }
 
+            if (offGround)
+            {
                 waypoints.Add(NavGrid.CellCenter(startX, startY));
             }
 
@@ -1524,12 +1744,17 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY, passMask);
+            NavGrid.RouteGuide? guide = group?.GuideFor(region, grid, passMask, anchor.X, anchor.Y);
+            List<(int X, int Y)>? path = guide is not null
+                ? guide.FindPath(startX, startY, goalX, goalY)
+                : grid.FindPath(startX, startY, goalX, goalY, passMask);
             if (path is null)
             {
                 continue;
             }
 
+            // Straight across open ground, not in steps of 0 and 45 degrees.
+            grid.Smooth(startX, startY, path, passMask);
             taken.Add((goalX, goalY));
             foreach ((int x, int y) in path)
             {
@@ -1571,12 +1796,121 @@ public sealed partial class SimWorld
                 _arriveFacing[unit] = heading;
             }
 
-            if (faced && marchers.Count > 1)
+            if (together && marchers.Count > 1)
             {
                 // "Move to the destination at the same speed, so they won't get separated en route."
                 _pace[unit] = slowest;
             }
         }
+
+        group?.Release();
+    }
+
+    /// <summary>
+    /// Where a unit given a move order starts its way from: its own cell, or the nearest open one
+    /// when it stands on closed ground (<paramref name="offGround"/>). False when there is none near.
+    /// </summary>
+    private bool TryMoveStart(int unit, out NavGrid grid, out int passMask, out int startX, out int startY, out bool offGround)
+    {
+        startX = _x[unit].FloorToInt();
+        startY = _y[unit].FloorToInt();
+        grid = GridOf(unit);
+        passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
+        offGround = !grid.CanEnter(startX, startY, passMask);
+        return !offGround || grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY);
+    }
+
+    /// <summary>
+    /// The start cells (y * width + x) of a group given one order, by piece of ground as
+    /// <see cref="RunMove"/> numbers them (region * 8 + kind of ground).
+    /// </summary>
+    private Dictionary<int, List<int>> GroupStarts(List<int> marchers)
+    {
+        var starts = new Dictionary<int, List<int>>();
+        foreach (int unit in marchers)
+        {
+            if (!TryMoveStart(unit, out NavGrid grid, out int passMask, out int startX, out int startY, out _))
+            {
+                continue;
+            }
+
+            int region = (grid.GetRegion(startX, startY, passMask) * 8) + GroundIndex(grid);
+            if (!starts.TryGetValue(region, out List<int>? cells))
+            {
+                cells = new List<int>();
+                starts[region] = cells;
+            }
+
+            cells.Add((grid.WrapY(startY) * grid.Width) + grid.WrapX(startX));
+        }
+
+        return starts;
+    }
+
+    /// <summary>
+    /// The start cells of a group given one order, by piece of ground, and the route guides
+    /// measured for it (<see cref="NavGrid.RouteGuide"/>).
+    /// </summary>
+    private sealed class GroupRoutes
+    {
+        private readonly Dictionary<int, List<int>> _starts;
+        private Dictionary<int, NavGrid.RouteGuide?>? _guides;
+
+        public GroupRoutes(Dictionary<int, List<int>> starts)
+        {
+            _starts = starts;
+        }
+
+        /// <summary>
+        /// The guide for the group's units on one piece of ground (numbered as <see cref="GroupStarts"/>
+        /// does), measured back from the goal the first time it is asked for; null when fewer than
+        /// <see cref="GuidedGroup"/> of them stand there.
+        /// </summary>
+        public NavGrid.RouteGuide? GuideFor(int region, NavGrid grid, int passMask, int goalX, int goalY)
+        {
+            if (!_starts.TryGetValue(region, out List<int>? starts) || starts.Count < GuidedGroup)
+            {
+                return null;
+            }
+
+            _guides ??= new Dictionary<int, NavGrid.RouteGuide?>();
+            if (!_guides.TryGetValue(region, out NavGrid.RouteGuide? guide))
+            {
+                guide = grid.MeasureRoutes(goalX, goalY, passMask, starts);
+                _guides[region] = guide;
+            }
+
+            return guide;
+        }
+
+        /// <summary>Gives the guides back to their grids for the next order.</summary>
+        public void Release()
+        {
+            if (_guides is null)
+            {
+                return;
+            }
+
+            foreach (NavGrid.RouteGuide? guide in _guides.Values)
+            {
+                guide?.Grid.ReturnGuide(guide);
+            }
+
+            _guides = null;
+        }
+    }
+
+    /// <summary>
+    /// Ticks a chasing unit follows its way before it searches again: about every
+    /// <see cref="ChaseRepathTicks"/> + 1 ticks, at the place in that cycle its own number gives it
+    /// (never sooner than half a cycle). Units sent after one target together all searched in
+    /// the same tick, every 11 ticks: 28-36 searches, 7-9 ms, with almost none in between.
+    /// </summary>
+    private int ChaseRepathWait(int unit)
+    {
+        const int Cycle = ChaseRepathTicks + 1;
+        const int Soonest = (Cycle / 2) + 1;
+        return Soonest - 1 + ((Cycle - ((Tick + Soonest + unit) % Cycle)) % Cycle);
     }
 
     private bool TryFindFreeCell(NavGrid grid, int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY, int passMask = 0)
@@ -1808,7 +2142,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        _repathLeft[unit] = ChaseRepathTicks;
+        _repathLeft[unit] = ChaseRepathWait(unit);
         int chaseX = _x[target].FloorToInt();
         int chaseY = _y[target].FloorToInt();
         if ((ShunsSomeGround(unit) && !TryFindFightCell(unit, target, out chaseX, out chaseY)) || !TryPathTo(unit, chaseX, chaseY))
@@ -1985,13 +2319,7 @@ public sealed partial class SimWorld
         int found = -1;
         for (int other = 0; other < _alive.Count; other++)
         {
-            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused) || _landedAt.ContainsKey(other)
-                || !CanHarm(unit, other) || HiddenFrom(other, owner))
-            {
-                continue;
-            }
-
-            if (!canWalk && TooClose(unit, new FixVector2(DeltaX(_x[unit], _x[other]), DeltaY(_y[unit], _y[other])).Length - _radius[other]))
+            if (!_alive[other] || other == unit || _owner[other] == NeutralPlayer || (AreAllies(_owner[other], owner) && !confused))
             {
                 continue;
             }
@@ -1999,6 +2327,22 @@ public sealed partial class SimWorld
             Fix64 dx = DeltaX(_x[unit], _x[other]);
             Fix64 dy = DeltaY(_y[unit], _y[other]);
             Fix64 squared = (dx * dx) + (dy * dy);
+            if (squared > best)
+            {
+                // Out of sight, or no nearer than one found already: the dearer checks below
+                // cannot make it the choice (most of the map, every tick, for every soldier).
+                continue;
+            }
+
+            if (_landedAt.ContainsKey(other) || !CanHarm(unit, other) || HiddenFrom(other, owner))
+            {
+                continue;
+            }
+
+            if (!canWalk && TooClose(unit, new FixVector2(dx, dy).Length - _radius[other]))
+            {
+                continue;
+            }
 
             // Skip enemies that can be seen but neither hit from here nor walked to.
             Fix64 bodyReach = _attackRange[unit] + _radius[other];
@@ -2062,13 +2406,19 @@ public sealed partial class SimWorld
 
         if (_hitPoints[unit] == 0)
         {
-            _alive[unit] = false;
-            _target[unit] = -1;
-            _trainQueue[unit].Clear();
-            _waypoints[unit].Clear();
-            _waypointIndex[unit] = 0;
-            OnKilled(unit);
+            Die(unit);
         }
+    }
+
+    /// <summary>The unit is gone: it stops what it was doing, and what follows a death happens.</summary>
+    private void Die(int unit)
+    {
+        _alive[unit] = false;
+        _target[unit] = -1;
+        _trainQueue[unit].Clear();
+        _waypoints[unit].Clear();
+        _waypointIndex[unit] = 0;
+        OnKilled(unit);
     }
 
     private bool TryPay(int player, UnitType type)
@@ -2240,6 +2590,17 @@ public sealed partial class SimWorld
     /// <summary>How far from the edge of a footprint a builder's middle may be and still work on it (a cell beside it, corners too).</summary>
     private static readonly Fix64 BuildStandOff = Fix64.FromRatio(9, 10);
 
+    /// <summary>
+    /// How far from the footprint a builder may still work once its walk there has ended. A
+    /// site by the shore or among other buildings has its nearest open cell a step off, and
+    /// its builders stopped about 1.0 to 1.2 tiles out and gave up: the site stayed at
+    /// nothing done for good (seen on island maps). When the whole ring of cells around it is
+    /// taken (other buildings, a crowd), the walk ends in the next ring out, whose cell centres
+    /// lie 1.5 (straight) to 2.12 (corner) tiles from the footprint, and pushing in a crowd
+    /// moves a builder a little further: the reach covers that ring.
+    /// </summary>
+    private static readonly Fix64 BuildStandOffAfterWalk = Fix64.FromRatio(9, 4);
+
     /// <summary>How far a unit's middle is from the nearest edge of a building's footprint (0 inside it).</summary>
     private Fix64 GapToFootprint(int unit, int building)
     {
@@ -2337,18 +2698,36 @@ public sealed partial class SimWorld
 
         if (_walkTried[unit])
         {
+            if (GapToFootprint(unit, job) <= BuildStandOffAfterWalk)
+            {
+                // The walk ended a little short (the cell beside it was taken, or water or
+                // a cliff edge kept the builder a step away): close enough to work.
+                return true;
+            }
+
             // The walk ended out of reach of the site.
             _gatherPhase[unit] = GatherIdle;
             return false;
         }
 
-        _walkTried[unit] = true;
         if (TryFindCellBeside(unit, job, out int cellX, out int cellY) && TryPathTo(unit, cellX, cellY))
         {
+            _walkTried[unit] = true;
             return false;
         }
 
-        return WalkWithin(unit, _x[job], _y[job], BuildReach(job));
+        if (GapToFootprint(unit, job) <= BuildStandOffAfterWalk)
+        {
+            // No open cell beside the footprint, and already as near as the ground lets it.
+            _walkTried[unit] = true;
+            return true;
+        }
+
+        // WalkWithin only walks for a unit that has not tried yet (it once came here already
+        // marked as tried, so every builder without an open cell beside its site gave up at once).
+        bool there = WalkWithin(unit, _x[job], _y[job], BuildReach(job));
+        _walkTried[unit] = true;
+        return there;
     }
 
     /// <summary>The open cell around a building's footprint nearest to a unit, that the unit can walk to.</summary>
@@ -2414,7 +2793,12 @@ public sealed partial class SimWorld
         return reach;
     }
 
-    /// <summary>One tick of a builder: walk to the site, then add a tick of work to the building.</summary>
+    /// <summary>Ticks between two payments of a building's income.</summary>
+    private int IncomeTicks(BuildingIncome income) => income.MillisecondsPerUnit > 0
+        ? BuildingWorkTicks(income.MillisecondsPerUnit, income.Kind, income.Amount)
+        : income.IntervalTicks;
+
+    /// <summary>Pays every finished income building whose time has come.</summary>
     private void PayIncomes()
     {
         if (_incomes.Count == 0)
@@ -2426,7 +2810,7 @@ public sealed partial class SimWorld
         {
             if (_alive[unit] && _buildLeft[unit] == 0 && _owner[unit] >= 0
                 && _incomes.TryGetValue(_typeId[unit], out BuildingIncome income)
-                && (Tick + 1) % income.IntervalTicks == 0)
+                && (Tick + 1) % IncomeTicks(income) == 0)
             {
                 AddToStockpile(_owner[unit], income.Kind, income.Amount * (100 + IncomeBonus(_owner[unit])) / 100);
             }
@@ -2496,7 +2880,7 @@ public sealed partial class SimWorld
             // Repair: hit points come back at the rate at which the building went up.
             int total = _buildingTypes.TryGetValue(_typeId[job], out BuildingType repaired) ? Math.Max(1, repaired.BuildTicks) : 1;
             int max = _maxHitPoints[job];
-            int gain = max >= total ? max / total : (Tick % Math.Max(1, total / max) == 0 ? 1 : 0);
+            int gain = WorksAtOnce(_owner[job]) ? max : max >= total ? max / total : (Tick % Math.Max(1, total / max) == 0 ? 1 : 0);
             _hitPoints[job] = Math.Min(max, _hitPoints[job] + gain);
             return;
         }
@@ -2599,7 +2983,7 @@ public sealed partial class SimWorld
     /// <summary>One tick of work on a building; it opens for use when the last one is done.</summary>
     private void AdvanceBuild(int job)
     {
-        if (HasCheat(_owner[job], CheatCode.Gooch))
+        if (WorksAtOnce(_owner[job]))
         {
             _buildLeft[job] = Math.Min(_buildLeft[job], 1);
         }
@@ -2690,11 +3074,12 @@ public sealed partial class SimWorld
         {
             // A research: when its time is up, the owner moves on to the next epoch.
             ResearchType research = _researches[-queue[0]];
-            _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? research.Ticks : _trainProgress[unit] + 1;
+            _trainProgress[unit] = WorksAtOnce(_owner[unit]) ? research.Ticks : _trainProgress[unit] + 1;
             if (_trainProgress[unit] >= research.Ticks)
             {
                 _trainProgress[unit] = 0;
                 queue.RemoveAt(0);
+                NoteResearch(_owner[unit]);
                 if (research.Effect is not null)
                 {
                     FinishTechnology(_owner[unit], research);
@@ -2726,7 +3111,7 @@ public sealed partial class SimWorld
 
         UnitType type = _unitTypes[queue[0]];
         int trainTicks = TrainTicksFor(_owner[unit], type);
-        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? trainTicks : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
+        _trainProgress[unit] = WorksAtOnce(_owner[unit]) ? trainTicks : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
         if (_trainProgress[unit] < trainTicks)
         {
             return;
@@ -2776,6 +3161,7 @@ public sealed partial class SimWorld
         OnHerdBorn(spawned, unit);
         OnShipLaunched(spawned, unit);
         ApplyInnovation(spawned);
+        TakeDefaultStance(spawned);
         if (type.CarryCapacity > 0)
         {
             MakeGatherer(spawned, type.CarryCapacity, type.TicksPerResource);
@@ -2795,6 +3181,7 @@ public sealed partial class SimWorld
             else
             {
                 RunMove(new PlayerCommand(Tick, _owner[unit], CommandType.Move, new[] { spawned }, _rally[unit]));
+                GuardWhereStopped(spawned);
             }
         }
     }
@@ -2883,9 +3270,10 @@ public sealed partial class SimWorld
                     _facingX[unit] = DeltaX(_x[unit], _nodeX[node]);
                     _facingY[unit] = DeltaY(_y[unit], _nodeY[node]);
                     // Progress counts hundredths of a millisecond of work; one unit needs the
-                    // type's work time for this resource (citizens: 2.7 s a unit of wood).
-                    _gatherProgress[unit] += MillisecondsPerTick * (100 + GatherBonus(_owner[unit], node)) * VariantGatherPercent / 100;
-                    int needed = GetWorkMilliseconds(unit, node) * 100;
+                    // type's work time for this resource (English citizens: 2.7 s a unit of wood)
+                    // times the variant's factor (Empire Builder 2.5 for wood).
+                    _gatherProgress[unit] += MillisecondsPerTick * (100 + GatherBonus(_owner[unit], node));
+                    int needed = GetWorkMilliseconds(unit, node) * VariantWorkPercent((ResourceKind)_nodeKind[node]);
                     if (_gatherProgress[unit] >= needed)
                     {
                         _gatherProgress[unit] -= needed;
@@ -2920,6 +3308,7 @@ public sealed partial class SimWorld
                     }
 
                     _stockpiles[owner][_carryKind[unit]] += _carryAmount[unit];
+                    NoteGathered(owner, _carryKind[unit], _carryAmount[unit]);
                     _carryAmount[unit] = 0;
                     _walkTried[unit] = false;
                     // Sent here only to drop off: wait beside the building afterwards.
@@ -3163,8 +3552,48 @@ public sealed partial class SimWorld
         return found;
     }
 
-    /// <summary>Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.</summary>
-    private bool TryPathTo(int unit, int cellX, int cellY)
+    /// <summary>
+    /// Works out at once the ways of a big group told to attack one target, with one measuring
+    /// back from it (as a big move order does). Each unit would otherwise search its own way in
+    /// its first chasing step, all in the same tick. Units that cannot walk there, fly, or look
+    /// for ground to fight from are left to that first step.
+    /// </summary>
+    private void PlanAttackRoutes(List<int> attackers, int target)
+    {
+        var walkers = new List<int>();
+        foreach (int unit in attackers)
+        {
+            if (_speedPerTick[unit] > Fix64.Zero && !IsFlying(unit) && !IsAircraft(unit) && !IsBombarding(unit) && !ShunsSomeGround(unit))
+            {
+                walkers.Add(unit);
+            }
+        }
+
+        if (walkers.Count < GuidedGroup)
+        {
+            return;
+        }
+
+        var group = new GroupRoutes(GroupStarts(walkers));
+        int cellX = _x[target].FloorToInt();
+        int cellY = _y[target].FloorToInt();
+        foreach (int unit in walkers)
+        {
+            if (TryPathTo(unit, cellX, cellY, group))
+            {
+                // Chasing goes on from this way, searching again at the unit's own time.
+                _repathLeft[unit] = ChaseRepathWait(unit);
+            }
+        }
+
+        group.Release();
+    }
+
+    /// <summary>
+    /// Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.
+    /// A unit of a big group sent there together (<paramref name="group"/>) goes by the group's guide.
+    /// </summary>
+    private bool TryPathTo(int unit, int cellX, int cellY, GroupRoutes? group = null)
     {
         if (IsFlying(unit))
         {
@@ -3172,30 +3601,45 @@ public sealed partial class SimWorld
             return true;
         }
 
-        int startX = _x[unit].FloorToInt();
-        int startY = _y[unit].FloorToInt();
-        var waypoints = new List<FixVector2>();
-        NavGrid grid = GridOf(unit);
-        int passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
-        if (!grid.CanEnter(startX, startY, passMask))
-        {
-            if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
-            {
-                return false;
-            }
-
-            waypoints.Add(NavGrid.CellCenter(startX, startY));
-        }
-
-        if (!grid.TryFindNearestInRegion(cellX, cellY, grid.GetRegion(startX, startY, passMask), passMask, out int goalX, out int goalY, TargetSearchRadius))
+        if (!TryMoveStart(unit, out NavGrid grid, out int passMask, out int startX, out int startY, out bool offGround))
         {
             return false;
         }
 
-        List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY, passMask);
+        int region = grid.GetRegion(startX, startY, passMask);
+        if (!grid.TryFindNearestInRegion(cellX, cellY, region, passMask, out int goalX, out int goalY, TargetSearchRadius))
+        {
+            return false;
+        }
+
+        // A unit already on its way to that cell keeps it while nothing new stands on the rest of
+        // it. Chasers search again every half second, and after a still target (a building)
+        // across a big map each search found the same way again: 112 soldiers on a 240-cell map
+        // spent 4-5 ms on it in every tick of their walk.
+        List<FixVector2> current = _waypoints[unit];
+        if (group is null && !offGround && _waypointIndex[unit] < current.Count
+            && current[^1] == NavGrid.CellCenter(goalX, goalY)
+            && grid.IsWayOpen(_x[unit].FloorToInt(), _y[unit].FloorToInt(), current, _waypointIndex[unit], passMask))
+        {
+            return true;
+        }
+
+        NavGrid.RouteGuide? guide = group?.GuideFor((region * 8) + GroundIndex(grid), grid, passMask, goalX, goalY);
+        List<(int X, int Y)>? path = guide is not null
+            ? guide.FindPath(startX, startY, goalX, goalY)
+            : grid.FindPath(startX, startY, goalX, goalY, passMask);
         if (path is null)
         {
             return false;
+        }
+
+        grid.Smooth(startX, startY, path, passMask);
+
+        // Made at its full size (grown a step at a time, it was a sixteenth of all garbage).
+        var waypoints = new List<FixVector2>(path.Count + 1);
+        if (offGround)
+        {
+            waypoints.Add(NavGrid.CellCenter(startX, startY));
         }
 
         foreach ((int x, int y) in path)

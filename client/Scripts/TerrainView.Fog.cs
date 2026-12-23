@@ -86,8 +86,19 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     private int _fogVersionShown = -1;
     private int _edgeShown;
 
-    /// <summary>Whether the human player's fog is drawn; false shows the whole map (scenario viewing, tests).</summary>
-    public bool ShowFog { get; set; } = true;
+    private bool _showFog = true;
+
+    /// <summary>
+    /// Whether the human player's fog is drawn; false shows the whole map (scenario viewing,
+    /// tests). Once the match has ended for the player here, won or lost, the whole map shows,
+    /// as the original reveals it then (Empires_DMW.exe 0x591f42 sets the player's reveal flag).
+    /// A playback shows it while its "Show FOW" box is ticked.
+    /// </summary>
+    public bool ShowFog
+    {
+        get => _showFog && !MatchEndedHere && (!PlayingBack || Playback.ShowFog);
+        set => _showFog = value;
+    }
 
     /// <summary>A shader that may use the fog's shared values; makes sure those values exist first.</summary>
     private static Shader FoggedShader(string code)
@@ -124,7 +135,7 @@ vec3 fog_haze(vec2 fog, vec3 world) {
     {
         string code = ModelView.ModelShaderCode.Replace("\r\n", "\n");
         code = ReplaceOnce(code, "instance uniform float frame_blend = 0.0;", "uniform float frame_blend = 0.0;\nuniform bool floats = false;\nvarying vec3 fog_world;\nvarying vec3 fog_place;\n" + FogShaderCode + WaveShaderCode);
-        code = ReplaceOnce(code, "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n}", "        NORMAL = normalize(mix(NORMAL, CUSTOM1.xyz, frame_blend));\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
+        code = ReplaceOnce(code, "        NORMAL = spin * NORMAL;\n    }\n}", "        NORMAL = spin * NORMAL;\n    }\n" + FloatingVertexCode + "    fog_world = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n    fog_place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;\n}");
         code = ReplaceOnce(
             code,
             "    ALBEDO = colour;\n",
@@ -306,7 +317,8 @@ vec3 fog_haze(vec2 fog, vec3 world) {
             unit.FogHidden = hidden;
             foreach (MeshInstance3D node in unit.Nodes)
             {
-                node.Visible = !hidden;
+                // (A unit out of the camera's view stays hidden until it comes into view.)
+                node.Visible = !hidden && !unit.OutOfView;
             }
 
             if (unit.Building)

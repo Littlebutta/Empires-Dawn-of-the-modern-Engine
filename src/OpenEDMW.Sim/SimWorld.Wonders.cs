@@ -8,15 +8,17 @@ namespace OpenEDMW.Sim;
 /// text of the wonders' tech entries: the Lincoln Memorial calls in paratroopers, Trafalgar Square
 /// shows the whole map and trains faster, the Kremlin replaces the troops lost in battle, the
 /// Brandenburg Gate makes gold, and Notre Dame hands out classified projects. The amounts and
-/// times are the ones found in the game's object and tech tables; how often the Gate pays is
-/// not in them and is my guess.
+/// times are the ones found in the game's object and tech tables. The Gate makes gold as the
+/// game's program has it (special id 33, 0x6dd777): a unit each time its work time (+320, 100 ms)
+/// runs out, handed in ten at a time, which the client gives it as a building income; without
+/// that, every 3 seconds (the old guess).
 /// </summary>
 public sealed partial class SimWorld
 {
     /// <summary>Gold the Brandenburg Gate makes with each payment.</summary>
     public const int WonderGoldPerPayment = 10;
 
-    /// <summary>Ticks between two payments from the Brandenburg Gate (a guess).</summary>
+    /// <summary>Ticks between two payments from the Brandenburg Gate when it has no building income (a guess).</summary>
     public const int WonderGoldTicks = 3 * TicksPerSecond;
 
     /// <summary>Ticks between two classified projects from Notre Dame.</summary>
@@ -88,7 +90,8 @@ public sealed partial class SimWorld
             switch (kind)
             {
                 case WonderKind.BrandenburgGate:
-                    if (Tick % WonderGoldTicks == 0)
+                    // With the table's work time the gate pays as a producing building instead (PayIncomes).
+                    if (Tick % WonderGoldTicks == 0 && !_incomes.ContainsKey(_typeId[wonderOf[(player, kind)]]))
                     {
                         AddToStockpile(player, ResourceKind.Gold, WonderGoldPerPayment);
                     }
@@ -210,7 +213,7 @@ public sealed partial class SimWorld
 
         FixVector2 spot = KeepOnMap(command.Target.X, command.Target.Y);
         FixVector2 edge = NearestEdge(spot);
-        _powerReadyAt[(player, (int)PowerKind.WonderDrop)] = Tick + WonderDropRestTicks;
+        _powerReadyAt[(player, (int)PowerKind.WonderDrop)] = Tick + RestTicks(player, WonderDropRestTicks);
 
         // A flight of planes in a V comes in from that edge, each dropping its soldiers beside the
         // spot, then flies straight on over the far edge and is gone. DeltaX(a, b) is b - a, so
@@ -387,6 +390,11 @@ public sealed partial class SimWorld
         }
 
         mix(_leftMap.Count);
+        foreach (int unit in _leftMap)
+        {
+            mix(unit);
+        }
+
         foreach ((int player, WonderKind kind) in _wondersHeld)
         {
             mix(player);
@@ -409,6 +417,10 @@ public sealed partial class SimWorld
         {
             mix(player);
             mix(lost.Count);
+            foreach (int unit in lost)
+            {
+                mix(unit);
+            }
         }
     }
 }

@@ -27,6 +27,9 @@ public class ProjectTests
         var world = new SimWorld(new NavGrid(40, 40, walkable));
         world.SetEpoch(1, 5);
         world.SetEpoch(2, 5);
+
+        // Action stores one use a purchase; Empire Builder two.
+        world.ApplyRules(new MatchRules(Variant: GameVariant.Action), 2);
         world.AddToStockpile(1, ResourceKind.Food, 5000);
         world.AddToStockpile(1, ResourceKind.Gold, 5000);
         world.AddToStockpile(2, ResourceKind.Food, 5000);
@@ -82,6 +85,11 @@ public class ProjectTests
         Assert.True(world.IsAlive(far));
         Assert.Equal(0, world.GetInnovationsHeld(1, Lightning));
 
+        // The view learns who used what, where, when, and the research it was bought as (its
+        // name for the "has employed" notice every player sees).
+        SimWorld.ProjectUse use = Assert.Single(world.ProjectsUsed);
+        Assert.Equal((1, ProjectKind.Lightning, NavGrid.CellCenter(30, 30), Lightning), (use.Player, use.Kind, use.At, use.Research));
+
         // Used up: a second strike does nothing.
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 30), Lightning));
         world.Step();
@@ -96,6 +104,20 @@ public class ProjectTests
         world.DefineResearch(new ResearchType(Panic, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Lightning, 3) });
         Research(world, university, Panic);
         Assert.Equal(3, world.GetInnovationsHeld(1, Panic));
+    }
+
+    [Fact]
+    public void Empire_builder_gives_two_for_the_price_of_one()
+    {
+        // The variant table's +308 doubles what a purchase stores (0x67371c via 0x672e8c).
+        SimWorld world = World(out int university);
+        world.ApplyRules(new MatchRules(Variant: GameVariant.EmpireBuilder), 2);
+        const int Panic = 9100;
+        world.DefineResearch(new ResearchType(Panic, new[] { University }, 5, 5, 0, 0, 0, 100, 10) { Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Lightning, 3) });
+        Research(world, university, Lightning);
+        Research(world, university, Panic);
+        Assert.Equal(2, world.GetInnovationsHeld(1, Lightning));
+        Assert.Equal(6, world.GetInnovationsHeld(1, Panic));
     }
 
     [Fact]
@@ -119,6 +141,47 @@ public class ProjectTests
         Run(world, SimWorld.EffectTicks * 2);
         Assert.True(world.UnitCount > units);
         Assert.False(world.IsVulnerable(enemy));
+    }
+
+    [Fact]
+    public void Projects_last_and_reach_as_far_as_their_row_of_the_ability_table_says()
+    {
+        SimWorld world = World(out int university);
+        const int Hurricane = 9101;
+        const int LongKiHap = 9102;
+
+        // The Hurricane's row: 45 seconds over 10 tiles (the simulation's own storm is 30 s and 4 tiles).
+        world.DefineResearch(new ResearchType(Hurricane, new[] { University }, 5, 5, 0, 0, 0, 100, 10)
+        {
+            Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.Typhoon, 1) { Ticks = 45 * SimWorld.TicksPerSecond, Radius = Fix64.FromInt(10) },
+        });
+        world.DefineResearch(new ResearchType(LongKiHap, new[] { University }, 5, 5, 0, 0, 0, 100, 10)
+        {
+            Effect = new ResearchEffect(ResearchEffectKind.Project, (int)ProjectKind.KiHap, 1) { Ticks = 50 * SimWorld.TicksPerSecond, Radius = Fix64.FromInt(9) },
+        });
+        var sturdy = new UnitStats(1000, 10, Fix64.One, Fix64.FromInt(5), 20);
+        int reached = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(28, 20), Fix64.FromInt(2), sturdy);
+        int beyond = world.SpawnUnit(2, Soldier, NavGrid.CellCenter(32, 20), Fix64.FromInt(2), sturdy);
+        Research(world, university, Hurricane);
+        Research(world, university, LongKiHap);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 20), Hurricane));
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.UseProject, Array.Empty<int>(), NavGrid.CellCenter(20, 20), LongKiHap));
+        world.Step();
+        SimWorld.Storm storm = Assert.Single(world.Storms);
+        Assert.Equal(Fix64.FromInt(10), storm.Radius);
+        Assert.True(world.IsVulnerable(reached));
+        Assert.False(world.IsVulnerable(beyond));
+
+        int health = world.GetHitPoints(reached);
+        Run(world, 40 * SimWorld.TicksPerSecond);
+        Assert.Single(world.Storms);
+        Assert.True(world.GetHitPoints(reached) < health);
+        Assert.Equal(world.GetMaxHitPoints(beyond), world.GetHitPoints(beyond));
+        Assert.True(world.IsVulnerable(reached));
+        Run(world, 6 * SimWorld.TicksPerSecond);
+        Assert.Empty(world.Storms);
+        Run(world, 5 * SimWorld.TicksPerSecond);
+        Assert.False(world.IsVulnerable(reached));
     }
 
     [Fact]

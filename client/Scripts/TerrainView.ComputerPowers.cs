@@ -38,7 +38,7 @@ public partial class TerrainView
         float reach = SimWorld.MonsoonRadius.ToFloat() * 2f;
         foreach (SimWorld.Storm storm in _world!.Storms)
         {
-            if (storm.Owner == player && ToVector(storm.Centre).DistanceTo(at) < reach)
+            if (storm.Owner == player && MapDistance(ToVector(storm.Centre), at) < reach)
             {
                 return true;
             }
@@ -57,7 +57,7 @@ public partial class TerrainView
 
         (int crowd, int crowdSize) = BiggestKnownCrowd(player, buildings: false, enemies: true);
         (int own, int ownSize) = BiggestKnownCrowd(player, buildings: false, enemies: false);
-        bool fighting = threatened || (crowd >= 0 && own >= 0 && _playUnits[crowd].Current.DistanceTo(_playUnits[own].Current) < CrowdRadius * 3f);
+        bool fighting = threatened || (crowd >= 0 && own >= 0 && MapDistance(_playUnits[crowd].Current, _playUnits[own].Current) < CrowdRadius * 3f);
 
         // Casters with Power of their own are checked one by one where they are picked (CanUsePower).
         bool Ready(PowerKind power, CivPowers flag) => _world.HasPower(player, flag) && _world.GetPowerRest(player, power) == 0;
@@ -95,9 +95,9 @@ public partial class TerrainView
             for (int id = 0; id < _playUnits.Count; id++)
             {
                 if (_world.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.IsGatherer(id)
-                    && _world.CanUsePower(id, PowerKind.Monsoon) && _playUnits[id].Current.DistanceTo(enemyAt) < nearest)
+                    && _world.CanUsePower(id, PowerKind.Monsoon) && MapDistance(_playUnits[id].Current, enemyAt) < nearest)
                 {
-                    nearest = _playUnits[id].Current.DistanceTo(enemyAt);
+                    nearest = MapDistance(_playUnits[id].Current, enemyAt);
                     commoner = id;
                 }
             }
@@ -241,7 +241,7 @@ public partial class TerrainView
         }
 
         if (weapon is not null && have < HandMadeWanted && CountSoldiers(player) >= ComputerArmySize(player) / 2
-            && CanPay(player, Add(weapon.Cost with { Milliseconds = 0 }, reserve)))
+            && CanPayKeeping(player, weapon.Cost with { Milliseconds = 0 }, reserve))
         {
             Issue(new PlayerCommand(_world!.Tick + 1, player, CommandType.Train, new[] { maker }, FixVector2.Zero, weapon.TypeId));
         }
@@ -274,7 +274,7 @@ public partial class TerrainView
         {
             if (_world!.IsAlive(id) && _world.GetOwner(id) == player && !_playUnits[id].Building && _world.IsGatherer(id) == gatherers
                 && (gatherers || _world.GetAttackDamage(id) > 0)
-                && _playUnits[id].Current.DistanceSquaredTo(at) <= reach)
+                && MapDistanceSquared(_playUnits[id].Current, at) <= reach)
             {
                 found.Add(id);
             }
@@ -324,7 +324,7 @@ public partial class TerrainView
                 continue;
             }
 
-            float squared = _playUnits[id].Current.DistanceSquaredTo(at);
+            float squared = MapDistanceSquared(_playUnits[id].Current, at);
             if (squared <= best)
             {
                 best = squared;

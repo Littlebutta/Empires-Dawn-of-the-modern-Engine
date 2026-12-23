@@ -79,6 +79,20 @@ public class WeaponTests
     }
 
     [Fact]
+    public void The_family_table_is_read_by_type_for_estimates()
+    {
+        SimWorld world = Open();
+        Assert.Equal(50, world.TypeDamagePercent(Swordsman, House));
+        Assert.Equal(200, world.TypeDamagePercent(Bomber, House));
+        Assert.Equal(0, world.TypeDamagePercent(Gunner, Plane));
+        Assert.Equal(100, world.TypeDamagePercent(Gunner, Swordsman));
+
+        // No weapon, or a type the tables do not know: the whole attack.
+        Assert.Equal(100, world.TypeDamagePercent(Plane, Swordsman));
+        Assert.Equal(100, world.TypeDamagePercent(Swordsman, 99));
+    }
+
+    [Fact]
     public void A_shot_with_a_blast_hurts_enemies_around_its_target_fully_but_spares_its_own_side()
     {
         SimWorld world = Open();

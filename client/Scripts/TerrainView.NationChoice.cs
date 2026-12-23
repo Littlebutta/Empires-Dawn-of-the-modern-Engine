@@ -8,11 +8,19 @@ namespace OpenEDMW.Client;
 /// <summary>
 /// The advance to World War I, as Devin remembers the original: the town centre shows the one
 /// advance button, and clicking it asks which world power to join. Only the nations open to the
-/// player's present nation are offered (see <see cref="Nation.Side"/>). The window's frame is mine.
+/// player's present nation are offered (see <see cref="Nation.MayBecome"/>). The question is the
+/// original's Civilization Transition window (<see cref="NationChoiceMenu"/>), shown by the menu
+/// through <see cref="NationChoiceForm"/>; a plain window of mine stands in when there is none.
 /// </summary>
 public partial class TerrainView
 {
     private Control? _nationChoice;
+
+    /// <summary>
+    /// Shows the original's Civilization Transition window for a building's choices; true when it
+    /// opened (or another window is in the way), false to show the plain window instead.
+    /// </summary>
+    public Func<int, IReadOnlyList<NationChoice>, bool>? NationChoiceForm { get; set; }
 
     /// <summary>Each player's starting nation, for the nations the computer players may join.</summary>
     public IReadOnlyDictionary<int, Nation>? PlayerNations { get; set; }
@@ -53,8 +61,8 @@ public partial class TerrainView
         bool advancing = _world.IsAdvancing(_humanPlayer);
         string name = sample.ChoiceName.Length > 0 ? sample.ChoiceName : "Advance to World War I";
         _hudButtons.Add(new HudButton(
-            place, sample.ChoiceIcon ?? sample.Icon, name, $"{name} ({CostText(sample.Cost)}): click to choose the nation you join",
-            !advancing && CanAfford(_humanPlayer, sample.Cost), advancing ? 1 : 0,
+            place, sample.ChoiceIcon ?? sample.Icon, name, $"{name} ({CostText(PriceNow(_humanPlayer, sample))}): click to choose the nation you join",
+            !advancing && CanAfford(_humanPlayer, PriceNow(_humanPlayer, sample)), advancing ? 1 : 0,
             running > 0 && _researchAt.TryGetValue(_world.GetTypeId(building), out List<Research>? offered) && offered.Exists(item => item.Id == running && item.Becomes is not null)
                 ? _world.GetTrainProgressPermille(building) / 1000f
                 : -1f)
@@ -76,6 +84,13 @@ public partial class TerrainView
         List<Research> choices = NationChoices(researches);
         if (choices.Count == 0)
         {
+            return;
+        }
+
+        if (NationChoiceForm is { } form
+            && form(building, choices.ConvertAll(choice => new NationChoice(choice, CanAfford(_humanPlayer, PriceNow(_humanPlayer, choice)), NationChoiceTip(choice)))))
+        {
+            Sounds?.Play("game-select building");
             return;
         }
 
@@ -113,8 +128,8 @@ public partial class TerrainView
                 ExpandIcon = true,
                 CustomMinimumSize = new Vector2(150f, 120f),
                 ClipText = true,
-                Disabled = !CanAfford(_humanPlayer, choice.Cost),
-                TooltipText = $"{choice.Name} ({CostText(choice.Cost)})",
+                Disabled = !CanAfford(_humanPlayer, PriceNow(_humanPlayer, choice)),
+                TooltipText = $"{choice.Name} ({CostText(PriceNow(_humanPlayer, choice))})",
             };
             if (choice.Icon is not null && _textureLoader?.Invoke(choice.Icon) is { } picture)
             {
@@ -122,7 +137,11 @@ public partial class TerrainView
             }
 
             button.AddThemeConstantOverride("icon_max_width", 96);
-            button.Pressed += () => ChooseNation(building, picked);
+            button.Pressed += () =>
+            {
+                ChooseNation(building, picked);
+                Sounds?.Play("game-rally point");
+            };
             row.AddChild(button);
         }
 
@@ -139,7 +158,15 @@ public partial class TerrainView
         Sounds?.Play("game-select building");
     }
 
-    private void ChooseNation(int building, Research choice)
+    /// <summary>The words on a nation's button: the advance, its price now and (with Advanced Help on) the game's help for it.</summary>
+    private string NationChoiceTip(Research choice)
+    {
+        string tip = $"{choice.Name} ({CostText(PriceNow(_humanPlayer, choice))})";
+        return GameSettings.AdvancedHelp && choice.Help.Length > 0 ? $"{tip}\n{OriginalMenu.PlainText(choice.Help)}" : tip;
+    }
+
+    /// <summary>The human player picked the nation to join: the building starts the advance that leads there.</summary>
+    public void ChooseNation(int building, Research choice)
     {
         CloseNationChoice();
         if (_world is null || !_world.IsAlive(building))
@@ -149,7 +176,6 @@ public partial class TerrainView
 
         _humanAdvance = choice;
         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Research, new[] { building }, FixVector2.Zero, choice.Id));
-        Sounds?.Play("game-rally point");
     }
 
     private void CloseNationChoice()
@@ -157,6 +183,12 @@ public partial class TerrainView
         _nationChoice?.QueueFree();
         _nationChoice = null;
     }
+
+    /// <summary>Automated check: whether the human player is advancing, to which nation, and whether the match is paused.</summary>
+    public string NationChoiceCheck() =>
+        _world is null
+            ? "no match"
+            : $"advancing {_world.IsAdvancing(_humanPlayer)} to {_humanAdvance?.Becomes?.Name ?? "no nation"}, match {(Paused ? "paused" : "running")}";
 
     /// <summary>Automated check: the human player is put in the last medieval epoch and the town centre's nation choice is opened. Returns a one-line summary.</summary>
     public string RunNationChoiceTest()

@@ -118,6 +118,9 @@ jobs:
           $godot = Get-ChildItem "$tmp/godot" -Recurse -Filter "Godot_v*_mono_win64_console.exe" | Select-Object -First 1
           if (-not $godot) { throw "Godot was not found." }
 
+          # The game's own version (from the tag): its network lobby names it when versions differ.
+          $env:OPENEDMW_VERSION = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0" }
+
           New-Item -ItemType Directory -Force build/game | Out-Null
           & $godot.FullName --headless --path client --import
           & $godot.FullName --headless --path client --export-release "Windows Desktop" ../build/game/OpenEDMW.exe

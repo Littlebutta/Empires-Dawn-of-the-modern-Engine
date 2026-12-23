@@ -71,6 +71,29 @@ public sealed class MatchSetup
     /// <summary>The rules of the match, settled by the host when it starts; null in the lobby.</summary>
     public MatchRules? Rules { get; set; }
 
+    /// <summary>
+    /// The saved game the host chose to continue (the original's "Saved Game" game type), by
+    /// the name the lobby shows; empty for a new match on a random map. Its players sit in the
+    /// first seats in player order: the computers stay computers, and each person's seat is open
+    /// for them, named after them, until someone takes it.
+    /// </summary>
+    public string SavedGameName { get; set; } = string.Empty;
+
+    /// <summary>A few lines about the saved game for the lobby (when it was saved, the map, the time played).</summary>
+    public string SavedGameInfo { get; set; } = string.Empty;
+
+    /// <summary>True while the lobby is set up to continue a saved game.</summary>
+    public bool IsSavedGame => SavedGameName.Length > 0;
+
+    /// <summary>
+    /// The tick a continued saved game goes on from: every computer runs the saved orders up to
+    /// it alone, then the match goes on together. 0 for a new match. Sent with the start only.
+    /// </summary>
+    public int ResumeTick { get; set; }
+
+    /// <summary>The saved game itself, as the client stores it, sent with the start only; empty for a new match.</summary>
+    public byte[] SavedGame { get; set; } = Array.Empty<byte>();
+
     /// <summary>The seats, first to last.</summary>
     public List<SeatInfo> Seats { get; } = new(SeatCount);
 
@@ -131,7 +154,20 @@ public sealed class MatchSetup
     /// <summary>A copy that can be changed without touching this one.</summary>
     public MatchSetup Clone()
     {
-        var copy = new MatchSetup { HostId = HostId, Seed = Seed, MapType = MapType, SizeIndex = SizeIndex, Tiles = Tiles, Options = Options, Rules = Rules };
+        var copy = new MatchSetup
+        {
+            HostId = HostId,
+            Seed = Seed,
+            MapType = MapType,
+            SizeIndex = SizeIndex,
+            Tiles = Tiles,
+            Options = Options,
+            Rules = Rules,
+            SavedGameName = SavedGameName,
+            SavedGameInfo = SavedGameInfo,
+            ResumeTick = ResumeTick,
+            SavedGame = SavedGame,
+        };
         copy.Seats.Clear();
         copy.Seats.AddRange(Seats);
         return copy;
@@ -180,6 +216,9 @@ public sealed class MatchSetup
             writer.WriteVarInt(Rules.DayCycleMinutes);
             writer.WriteByte((byte)Rules.Biome);
         }
+
+        writer.WriteString(SavedGameName);
+        writer.WriteString(SavedGameInfo);
     }
 
     /// <summary>Reads a setup written by <see cref="Write"/>.</summary>
@@ -249,8 +288,7 @@ public sealed class MatchSetup
             }
 
             int dayCycle = Math.Clamp(reader.ReadVarInt(), 0, 24 * 60);
-            // A host from before the biome choice sends none: the seed then chooses, as it did.
-            var biome = reader.Remaining > 0 ? (MapBiome)reader.ReadByte() : MapBiome.Random;
+            var biome = (MapBiome)reader.ReadByte();
             if (!Enum.IsDefined(biome))
             {
                 biome = MapBiome.Random;
@@ -259,6 +297,8 @@ public sealed class MatchSetup
             setup.Rules = new MatchRules(start, end, population, variant, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, teams, dayCycle, biome);
         }
 
+        setup.SavedGameName = reader.ReadString();
+        setup.SavedGameInfo = reader.ReadString();
         return setup;
     }
 }

@@ -65,6 +65,20 @@ public static class HdModels
         return Refine(original, level);
     }
 
+    /// <summary>
+    /// Forgets the meshes that were freed. A mesh of a match that was left is freed only when the
+    /// memory collector clears its C# side, and the look for freed meshes came only every 1024 new
+    /// ones, so each match in a row left a few hundred entries with their model data behind. The
+    /// clean-up on a match's first frame runs full collections first, then forgets the last match's.
+    /// </summary>
+    public static void ForgetFreed()
+    {
+        lock (Entries)
+        {
+            Prune();
+        }
+    }
+
     /// <summary>Forgets every mesh (new game data was opened).</summary>
     public static void Clear()
     {

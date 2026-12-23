@@ -48,6 +48,13 @@ public sealed record SceneryModel(
     /// <summary>Sounds of the unit's weapon from its unit definition (sword blows, bow and gun shots).</summary>
     public IReadOnlyList<string> AttackSounds { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// The frame of <see cref="AttackAnimation"/> on which the blow lands or the shot leaves, from the
+    /// unit file's sounds (see <see cref="OpenEDMW.Assets.Units.UnitDefinition.AttackBlowFrame"/>);
+    /// -1 when it lands as the swing begins.
+    /// </summary>
+    public int AttackBlowFrame { get; init; } = -1;
+
     /// <summary>Sounds of the unit on the move (engine, hooves), from its unit file.</summary>
     public IReadOnlyList<string> MoveSounds { get; init; } = Array.Empty<string>();
 
@@ -78,6 +85,9 @@ public sealed record SceneryModel(
     /// <summary>dbobjects +644: room for people it gives (10 for town centres and houses).</summary>
     public int Housing { get; init; }
 
+    /// <summary>dbobjects +594: while its owner has one of these finished, they are not defeated (see <see cref="OpenEDMW.Assets.Database.GameObject.KeepsOwnerIn"/>).</summary>
+    public bool KeepsOwnerIn { get; init; }
+
     /// <summary>Put before every texture name of the model: empty, or one of <see cref="SnowArt"/>'s prefixes for a winter look.</summary>
     public string TexturePrefix { get; init; } = string.Empty;
 
@@ -101,6 +111,9 @@ public sealed record SceneryModel(
 
     /// <inheritdoc cref="Capacity"/>
     public int DefaultBehaviour { get; init; }
+
+    /// <summary>True when the unit has the "Set Unit Behavior" button (one of its action buttons in the object table).</summary>
+    public bool SetsBehaviour { get; init; }
 
     /// <summary>Damage type dealt (0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile) and armour against the first four.</summary>
     public int DamageType { get; init; }
@@ -165,7 +178,7 @@ public sealed record SceneryModel(
     /// <summary>From the table: acceleration, turning and gun traverse (radians a second); 0 where it gives none.</summary>
     public float Acceleration { get; init; }
 
-    /// <inheritdoc cref="Acceleration"/>
+    /// <summary>The fastest the unit turns, in radians a second (the table's "Max Ang Vel", +160); 0 where it gives none.</summary>
     public float TurnRate { get; init; }
 
     /// <inheritdoc cref="Acceleration"/>
@@ -616,6 +629,9 @@ void fragment() {
         _placedGroups.Clear();
         _objectMaterials.Clear();
         _blendVariants.Clear();
+        _partMotionMaterials.Clear();
+        _treadVariants.Clear();
+        _meshDraws.Clear();
         foreach (Node child in _scenery.GetChildren())
         {
             _scenery.RemoveChild(child);
@@ -629,6 +645,8 @@ void fragment() {
         _effectRoot = null;
         _effectSprites.Clear();
         _effectModels.Clear();
+        _freeSprites.Clear();
+        _freeModels.Clear();
         _flashRoot = null;
         _flashes.Clear();
         _shotRoot = null;
@@ -651,9 +669,18 @@ void fragment() {
         List<(ArrayMesh Mesh, Transform3D Local)> parts,
         int nextFrame = -1,
         List<string>? partNames = null,
-        bool? floating = null)
+        bool? floating = null,
+        List<float>? wheelRadii = null,
+        System.Numerics.Matrix4x4? above = null)
     {
         floating ??= IsFloatingModel(model.Name, fallbackTextureName);
+        // Where the part sits in the model's root in the first frame (the game measures wheels so).
+        System.Numerics.Matrix4x4 chain = above ?? System.Numerics.Matrix4x4.Identity;
+        if (model.Frames.Count > 0)
+        {
+            chain = System.Numerics.Matrix4x4.Transpose(model.Frames[0].Transform) * chain;
+        }
+
         Texture2D? shared = null;
         foreach (CemMaterial material in model.Materials)
         {
@@ -684,6 +711,9 @@ void fragment() {
             var mesh = new ArrayMesh();
             int partNext = nextFrame < 0 ? -1 : Math.Clamp(nextFrame, 0, model.Frames.Count - 1);
             List<int> surfaces = GodotAssetConverter.BuildMesh(model, partFrame, 0, mesh, partNext, true);
+            // Propellers, sails and clock hands turn by themselves; fountains and belts flow.
+            float spin = OrbitalSpin(model.Name);
+            float scroll = ScrollSpeed(model.Name);
             for (int s = 0; s < surfaces.Count; s++)
             {
                 CemMaterial material = model.Materials[surfaces[s]];
@@ -696,19 +726,20 @@ void fragment() {
                     ? (byAlpha && textureHasAlpha ? 1 : textureHasAlpha ? 4 : 2)
                     : textureHasAlpha ? (hasColorByAlpha ? 1 : 3) : 0;
 
-                mesh.SurfaceSetMaterial(s, ObjectMaterial(texture, mode, teamColor, floating == true));
+                mesh.SurfaceSetMaterial(s, PartMotionMaterial(ObjectMaterial(texture, mode, teamColor, floating == true), spin, scroll));
             }
 
             if (surfaces.Count > 0)
             {
                 parts.Add((mesh, GodotAssetConverter.ToGodot(model.Frames[partFrame].Transform)));
                 partNames?.Add(model.Name);
+                wheelRadii?.Add(PartKindOf(model.Name) == MovingPart.Wheel ? WheelRadius(model, chain) : 0f);
             }
         }
 
         foreach (CemModel child in model.Children)
         {
-            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames, floating);
+            CollectParts(child, frame, fallbackTextureName, textureLoader, shared, teamColor, parts, nextFrame, partNames, floating, wheelRadii, chain);
         }
     }
 

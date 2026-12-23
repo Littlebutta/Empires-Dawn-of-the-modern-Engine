@@ -33,8 +33,9 @@ public class EpochTests
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { townCenter }, FixVector2.Zero, 1682));
         world.Step();
 
-        Assert.Equal(700, world.GetStockpile(1, ResourceKind.Food));
-        Assert.Equal(700, world.GetStockpile(1, ResourceKind.Gold));
+        // The first advance of a match: the table's 1300 at Empire Builder's 80% (the game's 1040).
+        Assert.Equal(960, world.GetStockpile(1, ResourceKind.Food));
+        Assert.Equal(960, world.GetStockpile(1, ResourceKind.Gold));
         Assert.Equal(1682, world.GetResearchInProgress(townCenter));
         Assert.True(world.IsResearching(1, 1682));
         Assert.Equal(5, world.GetEpoch(1));
@@ -50,7 +51,23 @@ public class EpochTests
         // The advance from epoch 5 can no longer be ordered.
         world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Research, new[] { townCenter }, FixVector2.Zero, 1682));
         world.Step();
-        Assert.Equal(700, world.GetStockpile(1, ResourceKind.Food));
+        Assert.Equal(960, world.GetStockpile(1, ResourceKind.Food));
+    }
+
+    [Theory]
+    [InlineData(GameVariant.EmpireBuilder, 1040, 2560, 3040)]
+    [InlineData(GameVariant.Action, 780, 1200, 2280)]
+    public void Age_advances_cost_the_variants_share_of_the_table_price_by_how_many_ages_were_gone_up(GameVariant variant, int first, int second, int third)
+    {
+        SimWorld world = World(out int townCenter);
+        world.DefineResearch(new ResearchType(1683, new[] { TownCenter }, 6, 7, 0, 0, 1600, 1600, 30));
+        world.DefineResearch(new ResearchType(1684, new[] { TownCenter }, 7, 8, 0, 0, 1900, 1900, 30));
+        world.ApplyRules(new MatchRules(Variant: variant), 1);
+        Assert.Equal(first, world.GetResearchPrice(1, 1682).Food);
+        world.SetEpoch(1, 6);
+        Assert.Equal(second, world.GetResearchPrice(1, 1683).Gold);
+        world.SetEpoch(1, 7);
+        Assert.Equal(third, world.GetResearchPrice(1, 1684).Food);
     }
 
     [Fact]
@@ -86,7 +103,7 @@ public class EpochTests
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { townCenter }, FixVector2.Zero, 1941));
         world.Enqueue(new PlayerCommand(0, 1, CommandType.Research, new[] { townCenter }, FixVector2.Zero, 1940));
         world.Step();
-        Assert.Equal(1900, world.GetStockpile(1, ResourceKind.Food));
+        Assert.Equal(1920, world.GetStockpile(1, ResourceKind.Food));
         for (int i = 0; i < 12; i++)
         {
             world.Step();

@@ -60,8 +60,8 @@ public partial class TerrainView
     public Func<string, float, SceneryModel?>? PropLookup { get; set; }
 
     /// <summary>
-    /// Number keys: Ctrl+number makes the selection group that number, Shift+number adds the
-    /// selection to the group, the number alone selects the group.
+    /// Keys over the match: the original's keys from its tables (see TerrainView.Hotkeys.cs), then
+    /// F1, plus and minus for the game speed, and the number groups on the keypad.
     /// </summary>
     public override void _UnhandledKeyInput(InputEvent inputEvent)
     {
@@ -71,15 +71,17 @@ public partial class TerrainView
             return;
         }
 
-        if (_world is null || !IsVisibleInTree() || inputEvent is not InputEventKey { Pressed: true, Echo: false } key)
+        if (_world is null || !IsVisibleInTree() || inputEvent is not InputEventKey { Pressed: true, Echo: false } key
+            || WindowOpen?.Invoke() == true)
         {
+            // A window over the match (the game menu, Alliance and Tribute) has the keys to itself.
             return;
         }
 
-        if (key.Keycode == Key.Tab && _selected.Count > 1)
+        if (key.Keycode == Key.Tab && key.CtrlPressed && _selected.Count > 1)
         {
-            // Tab steps through what is selected (Shift+Tab back): the bottom bar shows the one
-            // in focus, with its buttons.
+            // Ctrl+Tab steps through what is selected (with Shift, back): the bottom bar shows
+            // the one in focus, with its buttons. Tab alone is the original's idle citizen key.
             int at = Math.Max(0, _selected.IndexOf(HudSubject));
             int step = key.ShiftPressed ? _selected.Count - 1 : 1;
             _hudFocusId = _selected[(at + step) % _selected.Count];
@@ -88,9 +90,25 @@ public partial class TerrainView
             return;
         }
 
+        if (key.Keycode == Key.Delete && !key.CtrlPressed && !key.AltPressed)
+        {
+            // The original's Delete key (EEUIEMGKillUnits): the selected unit in the bar goes,
+            // with Shift every selected one; the player's last citizen stays.
+            DeleteSelected(key.ShiftPressed);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (UseHotkey(key))
+        {
+            // The original's keys, from its tables: the bar's buttons, then the keys that work everywhere.
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (key.Keycode == Key.F1)
         {
-            // The first special action of what is selected.
+            // The first special action of what is selected (also when the key table is missing).
             if (UseFirstSpecialAction())
             {
                 GetViewport().SetInputAsHandled();
@@ -108,7 +126,7 @@ public partial class TerrainView
         if (key.Keycode is Key.Equal or Key.Plus or Key.KpAdd or Key.Minus or Key.KpSubtract)
         {
             // Plus and minus make a single-player match run faster or slower.
-            GameSpeed += key.Keycode is Key.Minus or Key.KpSubtract ? -1 : 1;
+            ChangeSpeed(key.Keycode is Key.Minus or Key.KpSubtract ? -1 : 1);
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -118,38 +136,19 @@ public partial class TerrainView
             return;
         }
 
+        // The number groups on the keypad (and on the number row without the key table): Ctrl
+        // makes a group, Shift adds to it, Alt selects it and looks at it, alone selects it.
         if (key.CtrlPressed)
         {
             _groups[number] = new List<int>(_selected);
         }
         else if (key.ShiftPressed)
         {
-            if (!_groups.TryGetValue(number, out List<int>? group))
-            {
-                group = new List<int>();
-                _groups[number] = group;
-            }
-
-            foreach (int id in _selected)
-            {
-                if (!group.Contains(id))
-                {
-                    group.Add(id);
-                }
-            }
+            AddToGroup(number);
         }
-        else if (_groups.TryGetValue(number, out List<int>? members))
+        else
         {
-            _selected.Clear();
-            foreach (int id in members)
-            {
-                if (id < _playUnits.Count && !_playUnits[id].Dead && !_playUnits[id].Gone && _world.IsAlive(id))
-                {
-                    _selected.Add(id);
-                }
-            }
-
-            PlaySelectionSound();
+            SelectGroup(number, centre: key.AltPressed);
         }
 
         GetViewport().SetInputAsHandled();
@@ -162,6 +161,33 @@ public partial class TerrainView
     /// The one of the selection the bottom bar is about: the one Tab stepped to while it stays
     /// selected, else the first. Its buttons are shown, and its kind does the work.
     /// </summary>
+    /// <summary>
+    /// Delete and Shift+Delete: the player's own unit in focus, or all of the player's own
+    /// selected units, die (<see cref="CommandType.DeleteUnits"/>). The original sends the first
+    /// unit of the selection; here that is the one the bar shows.
+    /// </summary>
+    private void DeleteSelected(bool all)
+    {
+        if (_world is null || _selected.Count == 0)
+        {
+            return;
+        }
+
+        var own = new List<int>();
+        foreach (int id in all ? _selected : new List<int> { HudSubject })
+        {
+            if (_world.IsAlive(id) && _world.GetOwner(id) == _humanPlayer)
+            {
+                own.Add(id);
+            }
+        }
+
+        if (own.Count > 0)
+        {
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.DeleteUnits, own.ToArray(), FixVector2.Zero));
+        }
+    }
+
     private int HudSubject => _selected.Count == 0 ? -1 : _selected.Contains(_hudFocusId) ? _hudFocusId : _selected[0];
 
     /// <summary>True when something is selected and all of it is buildings.</summary>

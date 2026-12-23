@@ -101,7 +101,7 @@ public partial class TerrainView
         {
             world.DefineBuildingType(new BuildingType(
                 item.TypeId,
-                model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints,
+                HitPointsForVariant(model.HitPoints > 0 ? model.HitPoints : BuildingHitPoints, item.TypeId, model.FamilyId),
                 Fix64.Half,
                 Fix64.FromFloatData(model.LineOfSight),
                 wallType,
@@ -149,6 +149,7 @@ public partial class TerrainView
         _hudButtons.Add(new HudButton(slot, gate.Icon, gate.Name, $"{gate.Name} ({CostText(gate.Cost)})", CanAfford(_humanPlayer, gate.Cost), 0, -1f)
         {
             Help = gate.Help,
+            Key = gate.KeyNow(TechKey),
         });
         _hudActions.Add(('g', gate.TypeId));
     }

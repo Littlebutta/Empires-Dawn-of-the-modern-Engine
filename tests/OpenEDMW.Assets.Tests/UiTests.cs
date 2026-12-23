@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using OpenEDMW.Assets.Database;
 using OpenEDMW.Assets.Install;
 using OpenEDMW.Assets.Ui;
 using Xunit;
@@ -109,6 +110,26 @@ public class UiTests
     {
         byte[] good = Table(308, 1, (_, _) => { });
         Assert.Throws<InvalidDataException>(() => UiTables.Read(Table(300, 1, (_, _) => { }), good, good, good));
+    }
+
+    [Fact]
+    public void CivilizationTable_ReadsNamesAndTransitionTexts()
+    {
+        byte[] data = Table(CivilizationTable.RecordSize, 3, (record, index) =>
+        {
+            Int(record, 0, index + 1);
+            Int(record, 4, index);
+            Name(record, 8, index == 2 ? "Portugal" : "Any Civilization");
+            Int(record, 208, 31893 + index);
+            Int(record, 336, index == 1 ? 22002 : -1);
+        });
+
+        IReadOnlyList<CivilizationRow> rows = CivilizationTable.Read(data);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new CivilizationRow(1, "Any Civilization", 31894, 22002), rows[1]);
+        Assert.Equal(new CivilizationRow(2, "Portugal", 31895, 0), rows[2]);
+        Assert.Throws<InvalidDataException>(() => CivilizationTable.Read(Table(340, 1, (_, _) => { })));
     }
 
     [Fact]
@@ -357,6 +378,45 @@ public class EffectDefinitionTests
         Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Effects.EffectDefinition.Read(new byte[16]));
     }
 
+    [Fact]
+    public void BloodMarkIsReadWhereEachVersionKeepsIt()
+    {
+        // Version 26: a blood node (mark at +384 after the texts) that sends out a plain child.
+        var bytes = new List<byte>();
+        bytes.AddRange("ESTR"u8.ToArray());
+        bytes.AddRange(BitConverter.GetBytes(26));
+        AddNode(bytes, "Blood pool", 384, children: 1);
+        AddNode(bytes, "Spray", -1, children: 0);
+        var effect = OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray());
+        Assert.True(effect.Root!.Blood);
+        Assert.Single(effect.Root.Children);
+        Assert.False(effect.Root.Children[0].Blood);
+
+        // Version 28 keeps one more byte before the mark: +385 counts, +384 does not.
+        foreach ((int at, bool blood) in new[] { (385, true), (384, false) })
+        {
+            bytes.Clear();
+            bytes.AddRange("ESTR"u8.ToArray());
+            bytes.AddRange(BitConverter.GetBytes(28));
+            AddNode(bytes, "New", at, children: 0);
+            Assert.Equal(blood, OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray()).Root!.Blood);
+        }
+    }
+
+    /// <summary>A node with a full block of 420 bytes after its texts, a mark byte at <paramref name="markAt"/> (none when negative) and its child count last.</summary>
+    private static void AddNode(List<byte> bytes, string name, int markAt, int children)
+    {
+        AddPart(bytes, name, string.Empty, "sfx_xbloodpool", 0f);
+        var body = new byte[420 - 4];
+        if (markAt >= 0)
+        {
+            body[markAt - 4] = 1;
+        }
+
+        BitConverter.GetBytes(children).CopyTo(body, body.Length - 4);
+        bytes.AddRange(body);
+    }
+
     private static void AddPart(List<byte> bytes, string name, string model, string texture, float turn)
     {
         foreach (string text in new[] { name, model, string.Empty, texture })
@@ -394,5 +454,228 @@ public class ButtonTableTests
         Assert.Equal(1, buttons[1507].Slot);
         Assert.Equal(1619, buttons[1507].Id);
         Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Ui.ButtonTable.Read(new byte[] { 9, 0, 0, 0 }));
+    }
+}
+
+public class HotkeyTableTests
+{
+    [Fact]
+    public void TheThirdHeldKeyIsRead()
+    {
+        var bytes = new byte[4 + 136];
+        BitConverter.GetBytes(1).CopyTo(bytes, 0);
+        WriteKey(bytes, 0, 127, 91, "NOTUSABLE - AI Attack 1", 44, (224, 0), 0, 0, true);
+        BitConverter.GetBytes(226).CopyTo(bytes, 4 + 116);
+
+        OpenEDMW.Assets.Ui.UiHotkey key = Assert.Single(OpenEDMW.Assets.Ui.HotkeyTable.Read(bytes));
+
+        Assert.True(key.WithControl && key.WithAlt && key.Fixed);
+    }
+
+    [Fact]
+    public void UsedKeysAreReadWithTheKeysHeldWithThem()
+    {
+        var bytes = new byte[4 + (3 * 136)];
+        BitConverter.GetBytes(3).CopyTo(bytes, 0);
+        WriteKey(bytes, 0, 103, 78, "Barracks Select", 48, (224, 32767), 15053, 0, false);
+        // An unused record: no name and a place below zero.
+        WriteKey(bytes, 1, 0, -1, string.Empty, -1, (-1, -1), -1, -1, false);
+        WriteKey(bytes, 2, 131, 94, "Scout", 23, (0, 0), 15070, 1, false);
+
+        IReadOnlyList<OpenEDMW.Assets.Ui.UiHotkey> keys = OpenEDMW.Assets.Ui.HotkeyTable.Read(bytes);
+
+        Assert.Equal(2, keys.Count);
+        Assert.Equal(("Barracks Select", 103, 48, 15053, 0), (keys[0].Name, keys[0].Command, keys[0].Key, keys[0].TextId, keys[0].Group));
+        Assert.True(keys[0].WithControl);
+        Assert.False(keys[0].WithShift || keys[0].WithAlt);
+        Assert.Equal(new[] { 224 }, keys[0].Modifiers);
+        Assert.Empty(keys[1].Modifiers);
+        Assert.Equal(1, keys[1].Group);
+        Assert.Equal((78, 94), (keys[0].Place, keys[1].Place));
+        Assert.Throws<InvalidDataException>(() => OpenEDMW.Assets.Ui.HotkeyTable.Read(new byte[] { 9, 0, 0, 0 }));
+    }
+
+    private static void WriteKey(byte[] bytes, int index, int command, int place, string name, int key, (int First, int Second) held, int text, int group, bool fixedKey)
+    {
+        int at = 4 + (index * 136);
+        BitConverter.GetBytes(command).CopyTo(bytes, at);
+        BitConverter.GetBytes(place).CopyTo(bytes, at + 4);
+        System.Text.Encoding.Latin1.GetBytes(name).CopyTo(bytes, at + 8);
+        BitConverter.GetBytes(held.First).CopyTo(bytes, at + 108);
+        BitConverter.GetBytes(held.Second).CopyTo(bytes, at + 112);
+        BitConverter.GetBytes(key).CopyTo(bytes, at + 120);
+        BitConverter.GetBytes(text).CopyTo(bytes, at + 124);
+        BitConverter.GetBytes(group).CopyTo(bytes, at + 128);
+        BitConverter.GetBytes(fixedKey ? 1 : 0).CopyTo(bytes, at + 132);
+    }
+}
+
+public class HotkeyProfileTests
+{
+    private const int England = 10;
+    private const int China = 3;
+    private const int Korea = 4;
+    private const int Tab = 15;
+    private const int B = 48;
+    private const int S = 31;
+    private const int A = 30;
+    private const int Y = 21;
+    private const int F2 = 60;
+
+    private static TechEntry Tech(string name, int key, int hotkey, int group, int nations, int shares = -1, int text = 0) =>
+        new(key, name, TechKind.Object, 0, 0, 0, 0, 0, 0, 0, Array.Empty<int>(), Array.Empty<int>(), NameStringId: 5000 + (key % 1000))
+        {
+            Key = key,
+            HotkeyKey = hotkey,
+            HotkeyGroup = group,
+            NationMask = nations,
+            HotkeyShares = shares,
+            HotkeyNameStringId = text,
+        };
+
+    private static UiHotkey Row(string name, int key, int group, int place, bool fixedKey = false, params int[] held) =>
+        new(0, name, key, held, 15000 + place, group, fixedKey) { Place = place };
+
+    private static readonly TechEntry BarracksKey = Tech("HOTKEY - Barracks", 14900, B, 2, (1 << England) | (1 << China), text: 1038);
+    private static readonly TechEntry EnglishBarracks = Tech("b  Barracks (English)", 6001, B, 2, 1 << England, shares: 14900);
+    private static readonly TechEntry Longbowman = Tech("Arc06 - Longbowman (English)", 6002, A, 5, 1 << England);
+    private static readonly TechEntry Swordsman = Tech("Inf06 - Long Swordsman (English)", 6003, S, 5, 1 << England);
+    private static readonly TechEntry Stop = Tech("ACTION - Stop", 6004, Y, 1, 0b1111_1111_1000);
+    private static readonly TechEntry Heal = Tech("HOTKEY - Heal", 6005, 18, 17, 1 << England);
+    private static readonly TechEntry Convert = Tech("HOTKEY - Convert", 6006, 46, 17, 1 << England);
+
+    private static HotkeyProfile Build() => HotkeyProfile.Build(
+        new[] { BarracksKey, EnglishBarracks, Longbowman, Swordsman, Stop, Heal, Convert },
+        new[]
+        {
+            Row("All idle Citizens", F2, 0, 40),
+            Row("Citizen Select", Tab, 0, 54),
+            Row("Citizen Add Select", Tab, 0, 61, false, UiHotkey.Shift),
+            Row("NOTUSABLE - Escape", 1, 0, 47, true),
+            Row("Select Saved Group1", 2, 0, 0, true),
+            Row("Scout", 23, 1, 94),
+        },
+        new[] { new HotkeyBinding(F2) });
+
+    [Fact]
+    public void EachNationListsItsOwnCommandsAndTheGlobalOnes()
+    {
+        HotkeyProfile profile = Build();
+
+        // The English Barracks uses the key of "HOTKEY - Barracks", which is listed once.
+        Assert.Equal("#14900", profile.NameOf(EnglishBarracks));
+        Assert.Single(profile.Commands(England, 2), state => state.Command.Name == "#14900" && state.Command.TextId == 1038);
+        Assert.DoesNotContain(profile.Commands(England, 2), state => state.Command.Name == "#6001");
+        Assert.True(profile.TryGetKey(England, EnglishBarracks, out HotkeyBinding barracks));
+        Assert.Equal(B, barracks.Key);
+        Assert.Empty(profile.Commands(Korea, 2));
+        Assert.Equal(2, profile.Commands(England, 5).Count);
+
+        // The keys that work everywhere are in every nation; the fixed ones are not listed.
+        Assert.Equal(3, profile.Commands(Korea, 0).Count);
+        Assert.True(profile.TryGetKey(Korea, 0, "Citizen Add Select", out HotkeyBinding add));
+        Assert.Equal(new HotkeyBinding(Tab, HotkeyBinding.Shift), add);
+        Assert.Single(profile.Commands(Korea, 1), state => state.Command.Name == "Scout");
+
+        // F2 is this program's: All idle Citizens starts without a key.
+        Assert.False(profile.TryGetKey(England, 0, "All idle Citizens", out _));
+        Assert.True(profile.IsReserved(new HotkeyBinding(F2)));
+        Assert.True(profile.IsReserved(new HotkeyBinding(1, HotkeyBinding.Shift)));
+        Assert.True(profile.IsReserved(new HotkeyBinding(2, HotkeyBinding.Control)));
+        Assert.False(profile.IsReserved(new HotkeyBinding(B)));
+    }
+
+    [Fact]
+    public void ClashesFollowTheOriginalsSets()
+    {
+        HotkeyProfile profile = Build();
+
+        Assert.Equal("#6003", profile.Clash(England, 5, "#6002", new HotkeyBinding(S))?.Name);
+        Assert.Equal("Citizen Select", profile.Clash(England, 5, "#6002", new HotkeyBinding(Tab))?.Name);
+        Assert.Null(profile.Clash(England, 5, "#6002", new HotkeyBinding(Tab, HotkeyBinding.Control)));
+        Assert.Null(profile.Clash(England, 5, "#6002", new HotkeyBinding(A)));
+
+        // A building's key does not clash with another building's set.
+        Assert.Null(profile.Clash(England, 6, "#9999", new HotkeyBinding(A)));
+
+        // Special actions clash with unit commands, not with each other.
+        Assert.Equal("#6004", profile.Clash(England, 17, "#6005", new HotkeyBinding(Y))?.Name);
+        Assert.Null(profile.Clash(England, 17, "#6005", new HotkeyBinding(46)));
+        Assert.Equal("#6005", profile.Clash(England, 1, "#6004", new HotkeyBinding(18))?.Name);
+
+        // A global key clashes with every set of every nation.
+        Assert.Equal("#6002", profile.Clash(England, 0, "Citizen Select", new HotkeyBinding(A))?.Name);
+    }
+
+    [Fact]
+    public void TakingAKeyInvalidatesTheOtherUntilTheKeyIsFreeAgain()
+    {
+        HotkeyProfile profile = Build();
+
+        profile.Assign(England, 5, "#6002", new HotkeyBinding(S), takeFromOthers: true);
+
+        Assert.True(profile.TryGetKey(England, Longbowman, out HotkeyBinding bow));
+        Assert.Equal(S, bow.Key);
+        Assert.False(profile.TryGetKey(England, Swordsman, out _));
+        Assert.True(profile.HasInvalid(England, 5));
+        Assert.False(profile.HasInvalid(England, 6));
+
+        // The longbowman moves on: S is free and the swordsman has it again.
+        profile.Assign(England, 5, "#6002", new HotkeyBinding(19), takeFromOthers: false);
+
+        Assert.True(profile.TryGetKey(England, Swordsman, out HotkeyBinding sword));
+        Assert.Equal(S, sword.Key);
+        Assert.False(profile.HasInvalid(England, 5));
+    }
+
+    [Fact]
+    public void SharedSetsChangeEveryNation()
+    {
+        HotkeyProfile profile = Build();
+
+        profile.Assign(England, 2, "#14900", new HotkeyBinding(16), takeFromOthers: false);
+        profile.Assign(England, 0, "Citizen Select", new HotkeyBinding(41, HotkeyBinding.Control), takeFromOthers: false);
+
+        Assert.True(profile.TryGetKey(China, 2, "#14900", out HotkeyBinding chinese));
+        Assert.Equal(16, chinese.Key);
+        Assert.True(profile.TryGetKey(Korea, 0, "Citizen Select", out HotkeyBinding select));
+        Assert.Equal(new HotkeyBinding(41, HotkeyBinding.Control), select);
+
+        // Alt+Tab is never taken.
+        profile.Assign(England, 5, "#6002", new HotkeyBinding(Tab, HotkeyBinding.Alt), takeFromOthers: false);
+        Assert.True(profile.TryGetKey(England, Longbowman, out HotkeyBinding bow));
+        Assert.Equal(A, bow.Key);
+    }
+
+    [Fact]
+    public void ChangesAreKeptAndPutBackAndResetGoesToTheDefaults()
+    {
+        HotkeyProfile profile = Build();
+        profile.Assign(England, 5, "#6002", new HotkeyBinding(S), takeFromOthers: true);
+        profile.Assign(England, 0, "All idle Citizens", new HotkeyBinding(59, HotkeyBinding.Shift), takeFromOthers: false);
+
+        IReadOnlyList<(int Nation, int Group, string Name, int Value)> changes = profile.Changes();
+
+        // The longbowman's new key, the swordsman's lost one, and the global key once.
+        Assert.Equal(3, changes.Count);
+        Assert.Contains((England, 5, "#6003", HotkeyProfile.Encode(new HotkeyBinding(S), false)), changes);
+        Assert.Contains((0, 0, "All idle Citizens", HotkeyProfile.Encode(new HotkeyBinding(59, HotkeyBinding.Shift), true)), changes);
+
+        HotkeyProfile again = Build();
+        foreach ((int nation, int group, string name, int value) in changes)
+        {
+            again.Restore(nation, group, name, value);
+        }
+
+        Assert.True(again.TryGetKey(England, Longbowman, out HotkeyBinding bow));
+        Assert.Equal(S, bow.Key);
+        Assert.False(again.TryGetKey(England, Swordsman, out _));
+        Assert.True(again.TryGetKey(Korea, 0, "All idle Citizens", out HotkeyBinding idle));
+        Assert.Equal(new HotkeyBinding(59, HotkeyBinding.Shift), idle);
+
+        HotkeyProfile copy = again.Copy();
+        again.Reset();
+        Assert.Empty(again.Changes());
+        Assert.Equal(3, copy.Changes().Count);
     }
 }
