@@ -854,6 +854,8 @@ public partial class AssetBrowser
         _terrainView.PlayerPowers = powers;
         _terrainView.PlayerNations = starting;
         bool watchingRecording = lockstep is null && _replayOrders is not null && _resumeAt <= 0;
+        // A match the person only watches has no "you": the first seat is a computer like the rest.
+        bool watchingOnly = lockstep is null && _terrainView.Spectate;
         // A saved game, on this computer or over the network, runs its orders up to where it was saved.
         bool resuming = _resumeAt > 0 && _replayOrders is not null;
         var playerList = new List<ScenarioPlayer>();
@@ -862,7 +864,7 @@ public partial class AssetBrowser
             // Player 0 is the world; the human is player 1 and the rest are computers.
             string name = player == 0 ? "World"
                 : names is not null && player <= names.Count ? (player == localPlayer && !watchingRecording ? $"{names[player - 1]} (you)" : names[player - 1])
-                : player == localPlayer ? "You" : $"Computer {player}";
+                : player == localPlayer && !watchingOnly ? "You" : $"Computer {player}";
             Color color = player == 0
                 ? new Color(0.75f, 0.75f, 0.75f)
                 : colors is not null && player <= colors.Count
