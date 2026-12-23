@@ -418,12 +418,23 @@ public partial class TerrainView
         {
             text.Append(System.Globalization.CultureInfo.InvariantCulture,
                 $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]} pausing {(paused - _profilePaused).TotalMilliseconds:0.0} ms, compiling {(compiling - _profileCompiling).TotalMilliseconds:0.0} ms ({compiled - _profileCompiled} methods)");
+            if (collections[1] > _profileCollections[1])
+            {
+                // What the last older-generation collection had to keep (and so copy or mark).
+                GCMemoryInfo last = GC.GetGCMemoryInfo(GCKind.Any);
+                text.Append(System.Globalization.CultureInfo.InvariantCulture,
+                    $" (last: generation {last.Generation}{(last.Concurrent ? " in the background" : string.Empty)}, {last.PromotedBytes / 1048576.0:0.0} MB kept, heap {last.HeapSizeBytes / 1048576.0:0} MB)");
+            }
         }
 
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $" | worst frame {_profileWorstMs:0.0} ms ({_profileWorstPart})");
         // What the last frame sent to the graphics card (shadow passes included).
         text.Append(System.Globalization.CultureInfo.InvariantCulture,
             $" | drawn {Performance.GetMonitor(Performance.Monitor.RenderTotalObjectsInFrame):0} objects, {Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame):0} draw calls, {Performance.GetMonitor(Performance.Monitor.RenderTotalPrimitivesInFrame) / 1000.0:0}k triangles");
+        // Memory, to tell a match that grows from one that leaks: the game's own (managed) heap,
+        // Godot's, and Godot's objects, nodes and resources.
+        text.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $" | memory: game {GC.GetTotalMemory(false) / 1048576.0:0} MB, Godot {Performance.GetMonitor(Performance.Monitor.MemoryStatic) / 1048576.0:0} MB, video {Performance.GetMonitor(Performance.Monitor.RenderVideoMemUsed) / 1048576.0:0} MB, {Performance.GetMonitor(Performance.Monitor.ObjectCount):0} objects, {Performance.GetMonitor(Performance.Monitor.ObjectNodeCount):0} nodes, {Performance.GetMonitor(Performance.Monitor.ObjectResourceCount):0} resources");
         _profileWorstMs = 0.0;
         _profileAllocated = allocated;
         _profileCollections = collections;
@@ -2506,11 +2517,7 @@ public partial class TerrainView
             unit.Dead = true;
             unit.Gone = true;
             _selected.Remove(id);
-            foreach (MeshInstance3D node in unit.Nodes)
-            {
-                node.Visible = false;
-            }
-
+            FreeUnitNodes(unit);
             return;
         }
 
@@ -2533,11 +2540,7 @@ public partial class TerrainView
         if ((unit.DeadFor > CorpseSeconds && !HasCarcassLeft(id)) || !IsUsable(model.Death, model))
         {
             unit.Gone = true;
-            foreach (MeshInstance3D node in unit.Nodes)
-            {
-                node.Visible = false;
-            }
-
+            FreeUnitNodes(unit);
             return;
         }
 
@@ -2546,6 +2549,23 @@ public partial class TerrainView
         int last = model.Death.FrameCount - 1;
         ShowFrame(unit, model.Death.FirstFrame + Math.Min(step, last), model.Death.FirstFrame + Math.Min(step + 1, last), (float)(fall - step));
         PlaceUnit(unit, unit.Current.X, unit.Current.Y, GroundHeight(unit.Current.X, unit.Current.Y), unit.Yaw);
+    }
+
+    /// <summary>
+    /// Takes the model of a unit that is gone for good (its body cleared away, its plane crashed
+    /// or flown off) out of the scene. Only hidden, the nodes of every unit ever killed stayed:
+    /// 4,700 nodes and 130 MB more of Godot's memory 35 minutes into an 8-player match.
+    /// </summary>
+    private static void FreeUnitNodes(PlayUnit unit)
+    {
+        foreach (MeshInstance3D node in unit.Nodes)
+        {
+            node.QueueFree();
+        }
+
+        unit.Nodes.Clear();
+        unit.NodeInstances.Clear();
+        unit.ShownKey = -1;
     }
 
     private static Transform3D Placement(float scale, float column, float row, float height, float yaw)
@@ -2577,10 +2597,7 @@ public partial class TerrainView
         if (share >= 1f)
         {
             unit.Gone = true;
-            foreach (MeshInstance3D node in unit.Nodes)
-            {
-                node.Visible = false;
-            }
+            FreeUnitNodes(unit);
 
             if (SeenAt(spot))
             {
