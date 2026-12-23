@@ -411,9 +411,7 @@ public partial class TerrainView
             Loop = loop,
             Slot = _nextEffectSlot++ & (UnseenStepEvery - 1),
             Seed = (float)_effectRandom.NextDouble(),
-            // The ground pictures under buildings are "Grass Tuft Base" nodes; the USA wonder's picture
-            // is spelt "Gounding", so it is known by its node as well as by its name.
-            Flat = IsFlatPicture(texture) || node.Name.Contains("Tuft Base", StringComparison.OrdinalIgnoreCase),
+            Flat = LiesFlat(node, texture),
         };
         copy.Position = copy.Origin;
         _effectBorn.Add(copy);
@@ -434,6 +432,30 @@ public partial class TerrainView
 
     /// <summary>Game (x, y, z up) to Godot (x, y up, -z).</summary>
     private static Vector3 FromEffectSpace((float X, float Y, float Z) value) => new(value.X, value.Z, -value.Y);
+
+    /// <summary>
+    /// Whether a node's picture lies flat: the file's ground mode says so for craters, blast rings, the
+    /// glow an explosion leaves on the ground, wakes and the like (an explosion's 2-second glow stood
+    /// in the air as a ball before, which read as the blast glowing far too long: Devin), and a picture
+    /// the file turns to the camera never does (a cannon's muzzle flash). The rest, turned by their own
+    /// angles, and files that do not say, go by the picture's name as before.
+    /// </summary>
+    private static bool LiesFlat(EffectNode node, string texture)
+    {
+        if (node.GroundMode > 0)
+        {
+            return true;
+        }
+
+        if (node.GroundMode == 0 && node.Facing == 2)
+        {
+            return false;
+        }
+
+        // The ground pictures under buildings are "Grass Tuft Base" nodes; the USA wonder's picture
+        // is spelt "Gounding", so it is known by its node as well as by its name.
+        return IsFlatPicture(texture) || node.Name.Contains("Tuft Base", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Pictures that lie on the ground: craters, blast rings, scorch marks, ripples, wakes, prints.</summary>
     private static bool IsFlatPicture(string texture)
@@ -696,13 +718,7 @@ public partial class TerrainView
     private float Signed() => ((float)_effectRandom.NextDouble() * 2f) - 1f;
 
     /// <summary>How far a change has gone at <paramref name="share"/> of a life, by the file's curve number.</summary>
-    private static float Curve(int curve, float share) => curve switch
-    {
-        2 => 1f - ((1f - share) * (1f - share)),
-        3 => share * share,
-        5 => 1f - MathF.Pow(1f - share, 4f),
-        _ => share,
-    };
+    private static float Curve(int curve, float share) => EffectNode.CurveShare(curve, share);
 
     private void DrawEffectCopy(EffectCopy copy, float share, Vector3 camera)
     {
@@ -732,13 +748,11 @@ public partial class TerrainView
             return;
         }
 
-        float opacity = node.OpacityCurve switch
-        {
-            0 => node.OpacityStart,
-            // Fades in to the end value, then out again.
-            4 => share < 0.5f ? Mathf.Lerp(node.OpacityStart, node.OpacityEnd, share * 2f) : Mathf.Lerp(node.OpacityEnd, 0f, (share - 0.5f) * 2f),
-            _ => Mathf.Lerp(node.OpacityStart, node.OpacityEnd, Curve(node.OpacityCurve, share)),
-        };
+        // As the game does it (Empires_DMW.exe 0x55a5ca): curve 0 keeps the value at birth, the others
+        // go from it toward the value at death by the curve; opacity stays within 0 and 1.
+        float opacity = node.OpacityCurve == 0
+            ? node.OpacityStart
+            : Math.Clamp(Mathf.Lerp(node.OpacityStart, node.OpacityEnd, Curve(node.OpacityCurve, share)), 0f, 1f);
         if (size <= 0.001f || opacity <= 0.002f)
         {
             copy.Sprite?.Show(false);
@@ -780,7 +794,7 @@ public partial class TerrainView
         Color shade = copy.Sprite.Mixed ? _pictureShade : Colors.White;
         var start = new Color(node.ColorStart.R, node.ColorStart.G, node.ColorStart.B);
         var end = new Color(node.ColorEnd.R, node.ColorEnd.G, node.ColorEnd.B);
-        Color color = start.Lerp(end, share);
+        Color color = node.ColorCurve == 0 ? start : start.Lerp(end, Curve(node.ColorCurve, share));
         var tint = new Color(color.R * shade.R, color.G * shade.G, color.B * shade.B, Math.Clamp(opacity, 0f, 1f));
         if (tint != copy.Sprite.Tint)
         {
@@ -791,9 +805,12 @@ public partial class TerrainView
         {
             // On the ground, turned as the effect is, tilted to the slope it lies on (a crater on
             // a hillside would otherwise sink into it on one side and hang in the air on the other),
-            // a hair above the terrain so it is not cut by it.
+            // a hair above the terrain so it is not cut by it. One the file lays on the ground lies
+            // on it (or on the water over it) wherever the node is, as the game cuts it out of the
+            // ground's own triangles; the others lie flat where they are.
             float turn = copy.Frame.GetEuler().Y + (node.Spin * copy.Age);
-            Transform3D placed = GroundPicture(at, size, turn, 0.03f + (copy.Seed * 0.02f));
+            Vector3 spot = node.GroundMode > 0 ? new Vector3(at.X, 0f, at.Z) : at;
+            Transform3D placed = GroundPicture(spot, size, turn, 0.03f + (copy.Seed * 0.02f));
             sprite.Transform = new Transform3D(placed.Basis * Basis.FromScale(new Vector3(size, size, 1f)), placed.Origin);
         }
         else
