@@ -1098,7 +1098,7 @@ public partial class AssetBrowser
             }
 
             GameButton? button = entry.ButtonIndex > 0 && GameButtons().TryGetValue(entry.ButtonIndex, out GameButton? row) ? row : null;
-            button = WorldWarTwoButton(entry, makerTypeId) ?? button;
+            button = NationAdvanceButton(entry, makerTypeId) ?? button;
             string next = EpochName(entry.Epoch + 1);
             found.Add(new Research(
                 entry.Id,
@@ -1118,54 +1118,72 @@ public partial class AssetBrowser
     }
 
     /// <summary>
-    /// The picture of the advance from World War I to World War II. The tech entry names the
-    /// plain "X" epoch picture, but the game also has a "WW II" picture in the style of the
-    /// "WW I" one for each modern nation ("Q Civ UK Up - WW2" and so on); Devin remembers that
-    /// one on the button. Null for other advances.
+    /// The nation's own picture for an age advance button, as the original shows it: each
+    /// nation's "Specific Effects" event in <c>db/dbevents.dat</c> ("Q China Specific Effects"
+    /// and so on) runs <c>db/dbeffects.dat</c> rows of kind 1 that swap the button of an advance
+    /// (by its tech key) for another <c>db/dbbuttons.dat</c> row. They give the four medieval
+    /// nations their own gunpowder picture on the advance out of the Middle Ages (key 6212,
+    /// "Q Civ China UP - Ren", rows 2383 to 2386) and their own crown on the next one (key 7144,
+    /// "Q Civ China UP - Imp.", rows 2387 to 2390), and the five modern nations their "WW II"
+    /// picture on the advance out of World War I (key 9236, "Q Civ UK Up - WW2", rows 2378 to
+    /// 2382). The advance into World War I keeps its shared "WW I" picture. The tech entries
+    /// themselves name the plain epoch pictures, which the original never shows. Null when the
+    /// advance has no picture of its own for the maker's nation.
     /// </summary>
-    private GameButton? WorldWarTwoButton(TechEntry entry, int makerTypeId)
+    private GameButton? NationAdvanceButton(TechEntry entry, int makerTypeId)
     {
-        // The tech table files the advance under the epoch it is bought in: 8 is World War I.
+        // The tech table files each advance under the epoch it is bought in.
+        const int MiddleAgesEpoch = 5;
+        const int GunpowderEpoch = 6;
         const int WorldWarOneEpoch = 8;
-        if (entry.Epoch != WorldWarOneEpoch)
+        string? wanted = null;
+        foreach (Nation nation in Nation.Medieval)
         {
-            return null;
-        }
-
-        string? civ = null;
-        foreach (Nation nation in Nation.Modern)
-        {
-            if (NationTypes(nation).TownCenter == makerTypeId)
+            if (!nation.IsHerd && NationTypes(nation).TownCenter == makerTypeId)
             {
-                civ = nation.AdvanceName switch
+                wanted = entry.Epoch switch
                 {
-                    "France" => "French",
-                    "Germany" => "German",
-                    "Russia" => "Russian",
-                    _ => nation.AdvanceName,
+                    MiddleAgesEpoch => $"Q Civ {nation.Name} UP - Ren",
+                    GunpowderEpoch => $"Q Civ {nation.Name} UP - Imp.",
+                    _ => null,
                 };
                 break;
             }
         }
 
-        GameButton? any = null;
+        if (wanted is null && entry.Epoch == WorldWarOneEpoch)
+        {
+            foreach (Nation nation in Nation.Modern)
+            {
+                if (NationTypes(nation).TownCenter == makerTypeId)
+                {
+                    string civ = nation.AdvanceName switch
+                    {
+                        "France" => "French",
+                        "Germany" => "German",
+                        "Russia" => "Russian",
+                        _ => nation.AdvanceName,
+                    };
+                    wanted = $"Q Civ {civ} Up - WW2";
+                    break;
+                }
+            }
+        }
+
+        if (wanted is null)
+        {
+            return null;
+        }
+
         foreach (GameButton candidate in GameButtons().Values)
         {
-            if (!candidate.Name.StartsWith("Q Civ ", StringComparison.Ordinal) || !candidate.Name.EndsWith(" Up - WW2", StringComparison.Ordinal)
-                || candidate.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (civ is not null && candidate.Name == $"Q Civ {civ} Up - WW2")
+            if (candidate.Name == wanted && !candidate.TextureName.StartsWith(PlaceholderPicture, StringComparison.Ordinal))
             {
                 return candidate;
             }
-
-            any ??= candidate;
         }
 
-        return any;
+        return null;
     }
 
     private static readonly System.Text.RegularExpressions.Regex GatherTechName = new(
