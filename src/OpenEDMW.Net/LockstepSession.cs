@@ -41,6 +41,23 @@ public sealed class LockstepSession
     /// <summary>Turns between giving an order and seeing it carried out, unless set otherwise.</summary>
     public const int DefaultInputDelay = 3;
 
+    /// <summary>
+    /// The input delay for a match whose slowest person takes <paramref name="worstPingMilliseconds"/>
+    /// to reach the host and back: 2 turns (200 ms) up to 100 ms, as on a home network or a near
+    /// connection; the default 3 up to 300 ms; 4 beyond that; the default when it is not known
+    /// (negative). The delay is the time from an order to its doing on every computer, and also how
+    /// late a sealed turn may reach a joiner before its game has to wait: a joiner runs about half a
+    /// ping behind the host, so the delay only has to cover how much the line's speed varies, which
+    /// grows with the distance.
+    /// </summary>
+    public static int InputDelayFor(int worstPingMilliseconds) => worstPingMilliseconds switch
+    {
+        < 0 => DefaultInputDelay,
+        <= 100 => 2,
+        <= 300 => DefaultInputDelay,
+        _ => 4,
+    };
+
     /// <summary>How many turns the host may run ahead of the slowest joiner before it waits.</summary>
     public const int MaxLeadTurns = 15;
 

@@ -155,7 +155,8 @@ public partial class AssetBrowser
                 seated += seat.Kind == SeatKind.Human ? 1 : 0;
             }
 
-            if (seated >= people)
+            // Once everyone's ping is known too, so the host can pick the input delay from it.
+            if (seated >= people && _net.WorstRecentPing >= 0)
             {
                 StartNetworkGame();
             }
@@ -463,7 +464,7 @@ public partial class AssetBrowser
         }
 
         MatchRules rules = _netLobby.BuildRules(limit => (int)(GD.Randi() % (uint)limit));
-        if (!_net.Start(1 + (int)(GD.Randi() % 999999), _netLobby.Tiles, LockstepSession.DefaultInputDelay, rules))
+        if (!_net.Start(1 + (int)(GD.Randi() % 999999), _netLobby.Tiles, _net.SuggestedInputDelay, rules))
         {
             _originalMenu?.SetNote("A match needs at least two players: open a seat for a friend or add a computer player.");
         }
@@ -566,7 +567,7 @@ public partial class AssetBrowser
         }
 
         _mapPicker = null;
-        GD.Print($"Network match: seed {setup.Seed}, {setup.Tiles} tiles, {players.Count} players, this computer plays {match.LocalPlayer}{(match.IsHost ? " and hosts" : string.Empty)}.");
+        GD.Print($"Network match: seed {setup.Seed}, {setup.Tiles} tiles, {players.Count} players, this computer plays {match.LocalPlayer}{(match.IsHost ? " and hosts" : string.Empty)}, orders wait {match.InputDelay} turns{(match.IsHost ? $" (slowest recent ping {_net!.WorstRecentPing} ms)" : string.Empty)}.");
         // The host's lobby options and teams, the same on every computer; the computers' skill only matters where they think.
         SkirmishLobby options = _netLobby?.Options ?? new SkirmishLobby();
         _terrainView.Rules = setup.Rules ?? new MatchRules();

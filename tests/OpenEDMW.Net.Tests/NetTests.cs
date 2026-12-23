@@ -322,6 +322,35 @@ public class LobbyTests
     }
 
     [Fact]
+    public void The_host_picks_the_input_delay_from_the_slowest_recent_ping_and_joiners_use_it()
+    {
+        Assert.Equal(LockstepSession.DefaultInputDelay, LockstepSession.InputDelayFor(-1));
+        Assert.Equal(2, LockstepSession.InputDelayFor(0));
+        Assert.Equal(2, LockstepSession.InputDelayFor(100));
+        Assert.Equal(3, LockstepSession.InputDelayFor(101));
+        Assert.Equal(3, LockstepSession.InputDelayFor(300));
+        Assert.Equal(4, LockstepSession.InputDelayFor(301));
+
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "test", NewLobby(1)) { PingMilliseconds = 0 };
+
+        // With nobody else in the lobby there is nothing to wait for.
+        Assert.Equal(0, host.WorstRecentPing);
+        Assert.Equal(2, host.SuggestedInputDelay);
+
+        var alice = new MultiplayerSession(hub.Join(2, 1), "Alice", "test");
+        Run(hub, host, alice);
+        Assert.InRange(host.WorstRecentPing, 0, 1000);
+        Assert.Equal(LockstepSession.InputDelayFor(host.WorstRecentPing), host.SuggestedInputDelay);
+
+        // The host's choice travels with the start, so every computer seals and waits alike.
+        Assert.True(host.Start(5, 64, 4));
+        Run(hub, host, alice);
+        Assert.Equal(4, host.Match!.InputDelay);
+        Assert.Equal(4, alice.Match!.InputDelay);
+    }
+
+    [Fact]
     public void A_joiner_takes_a_host_that_fell_silent_in_the_lobby_for_gone()
     {
         var hub = new LoopbackHub();

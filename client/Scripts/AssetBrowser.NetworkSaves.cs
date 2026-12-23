@@ -212,7 +212,7 @@ public partial class AssetBrowser
             return;
         }
 
-        if (!_net.StartSaved(PackSavedGame(text), Math.Max(1, tick), out string problem))
+        if (!_net.StartSaved(PackSavedGame(text), Math.Max(1, tick), out string problem, _net.SuggestedInputDelay))
         {
             _originalMenu?.SetNote(problem);
         }

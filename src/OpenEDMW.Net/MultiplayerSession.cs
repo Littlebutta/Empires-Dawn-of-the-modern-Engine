@@ -25,6 +25,7 @@ public sealed class MultiplayerSession : IDisposable
     private readonly string[] _reservedNames = Enumerable.Repeat(string.Empty, MatchSetup.SeatCount).ToArray();
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly Dictionary<ulong, int> _peerPings = new();
+    private readonly Dictionary<ulong, Queue<int>> _recentPings = new();
     private readonly int[] _seatPings = Enumerable.Repeat(-1, MatchSetup.SeatCount).ToArray();
     private long _nextPing;
     private bool _helloSent;
@@ -98,6 +99,43 @@ public sealed class MultiplayerSession : IDisposable
     /// -1 for the host's own seat, a seat that holds no person, or one not measured yet.
     /// </summary>
     public int PingOf(int seat) => (uint)seat < (uint)_seatPings.Length ? _seatPings[seat] : -1;
+
+    /// <summary>How many of each person's latest pings <see cref="WorstRecentPing"/> looks at: about ten seconds of them.</summary>
+    public const int RecentPings = 5;
+
+    /// <summary>
+    /// Host: the slowest of the latest <see cref="RecentPings"/> pings of every person in the lobby, in
+    /// milliseconds; 0 with nobody else in it; -1 while someone's ping is not measured yet.
+    /// </summary>
+    public int WorstRecentPing
+    {
+        get
+        {
+            int worst = 0;
+            foreach (SeatInfo seat in Setup.Seats)
+            {
+                if (seat.Kind != SeatKind.Human || seat.PeerId == _transport.LocalId)
+                {
+                    continue;
+                }
+
+                if (!_recentPings.TryGetValue(seat.PeerId, out Queue<int>? pings) || pings.Count == 0)
+                {
+                    return -1;
+                }
+
+                foreach (int ping in pings)
+                {
+                    worst = Math.Max(worst, ping);
+                }
+            }
+
+            return worst;
+        }
+    }
+
+    /// <summary>Host: the input delay that suits the people in the lobby (<see cref="LockstepSession.InputDelayFor"/>).</summary>
+    public int SuggestedInputDelay => LockstepSession.InputDelayFor(WorstRecentPing);
 
     /// <summary>True on the host.</summary>
     public bool IsHost => _transport.IsHost;
@@ -234,6 +272,7 @@ public sealed class MultiplayerSession : IDisposable
         Refuse(peer, string.IsNullOrWhiteSpace(reason) ? "The host removed you from the game." : reason);
         _transport.Disconnect(peer);
         _peerPings.Remove(peer);
+        _recentPings.Remove(peer);
         Setup.Seats[seat] = Setup.Seats[seat] with { Kind = SeatKind.Open, PeerId = 0, Name = ReservedName(seat) };
         Broadcast();
         Notice($"{name} was removed from the game.");
@@ -573,6 +612,18 @@ public sealed class MultiplayerSession : IDisposable
                 if (taken < 60_000 && Setup.SeatOf(peer) >= 0)
                 {
                     _peerPings[peer] = (int)taken;
+                    if (!_recentPings.TryGetValue(peer, out Queue<int>? recent))
+                    {
+                        recent = new Queue<int>(RecentPings + 1);
+                        _recentPings[peer] = recent;
+                    }
+
+                    recent.Enqueue((int)taken);
+                    while (recent.Count > RecentPings)
+                    {
+                        recent.Dequeue();
+                    }
+
                     SeatPings();
                 }
 
@@ -761,6 +812,7 @@ public sealed class MultiplayerSession : IDisposable
         if (IsHost)
         {
             _peerPings.Remove(peer);
+            _recentPings.Remove(peer);
             int seat = Setup.SeatOf(peer);
             if (seat >= 0 && Match is null)
             {
