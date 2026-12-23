@@ -428,6 +428,7 @@ public partial class TerrainView
         }
 
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $" | worst frame {_profileWorstMs:0.0} ms ({_profileWorstPart})");
+        text.Append(NetworkProfileText(_profileFrames));
         // What the last frame sent to the graphics card (shadow passes included).
         text.Append(System.Globalization.CultureInfo.InvariantCulture,
             $" | drawn {Performance.GetMonitor(Performance.Monitor.RenderTotalObjectsInFrame):0} objects, {Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame):0} draw calls, {Performance.GetMonitor(Performance.Monitor.RenderTotalPrimitivesInFrame) / 1000.0:0}k triangles");
@@ -582,6 +583,7 @@ public partial class TerrainView
         ProfileEnd("UpdateRoads");
         ProfileStart();
         UpdateNetworkLabel(delta, stalled);
+        ProfileNetwork(stalled);
         ProfileEnd("UpdateNetworkLabel");
         ProfileStart();
         UpdateMatchEnd();

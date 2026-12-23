@@ -188,8 +188,16 @@ public partial class TerrainView
     }
 
     /// <summary>
-    /// How fast this computer's clock runs: a joiner that has fallen behind the host's sealed
-    /// turns runs a little faster until it has caught up.
+    /// How fast this computer's clock runs. A joiner in step with the host has about as many of
+    /// the host's sealed turns ahead of it as orders wait (one fewer just before the next turn
+    /// comes). Far behind, it runs much faster to catch up; a turn or two behind, it runs
+    /// <see cref="NetworkDrift"/> faster until it is back in step.
+    /// <para>
+    /// Each turn more adds 100 ms before the joiner sees its own orders carried out. Before, a
+    /// joiner that had once fallen behind (a freeze, a slower load) caught up only to two turns
+    /// more and stayed there for the rest of the match: two copies with a one-second freeze on the
+    /// joiner stayed 3-4 turns ahead to the end instead of 1-2; now back to 1-2 in 9 seconds.
+    /// </para>
     /// </summary>
     private double NetworkRate()
     {
@@ -203,10 +211,59 @@ public partial class TerrainView
             return GameSpeeds[_gameSpeed].Rate;
         }
 
-        // The host's speed, plus a little more while this computer has fallen behind.
         int behind = Lockstep.TurnsBuffered(_world) - Lockstep.InputDelay;
         double rate = GameSpeeds[_gameSpeed].Rate;
-        return behind > 2 ? rate * (1.0 + Math.Min(3.0, behind * 0.25)) : rate;
+        return behind switch
+        {
+            > 2 => rate * (1.0 + Math.Min(3.0, behind * 0.25)),
+            > 0 => rate * (1.0 + NetworkDrift),
+            _ => rate,
+        };
+    }
+
+    /// <summary>How much faster a joiner runs to get back in step: too little to see.</summary>
+    private const double NetworkDrift = 0.05;
+
+    // How a network match kept pace since the last --profile line.
+    private int _profileStalls;
+    private int _profileSpedUp;
+    private int _profileFewestAhead = int.MaxValue;
+    private int _profileMostAhead;
+
+    /// <summary>Notes for --profile how this frame kept pace with the network match.</summary>
+    private void ProfileNetwork(bool stalled)
+    {
+        if (!Profiling || Lockstep is null || _world is null)
+        {
+            return;
+        }
+
+        int ahead = Lockstep.TurnsBuffered(_world);
+        _profileFewestAhead = Math.Min(_profileFewestAhead, ahead);
+        _profileMostAhead = Math.Max(_profileMostAhead, ahead);
+        _profileStalls += stalled ? 1 : 0;
+        _profileSpedUp += NetworkRate() > GameSpeeds[_gameSpeed].Rate ? 1 : 0;
+    }
+
+    /// <summary>
+    /// The --profile part of a network match: frames that waited for the next turn's orders
+    /// (nothing moved in them), the fewest and most sealed turns this computer had ahead, and
+    /// frames that ran faster to get back in step. Empty outside network matches.
+    /// </summary>
+    private string NetworkProfileText(int frames)
+    {
+        if (Lockstep is null)
+        {
+            return string.Empty;
+        }
+
+        string text = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $" | network: waited in {_profileStalls} of {frames} frames, {(_profileFewestAhead == int.MaxValue ? 0 : _profileFewestAhead)}-{_profileMostAhead} turns ahead, sped up in {_profileSpedUp}, orders wait {Lockstep.InputDelay} turns");
+        _profileStalls = 0;
+        _profileSpedUp = 0;
+        _profileFewestAhead = int.MaxValue;
+        _profileMostAhead = 0;
+        return text;
     }
 
     /// <summary>Shows who the match waits for, and what went wrong on the network.</summary>
