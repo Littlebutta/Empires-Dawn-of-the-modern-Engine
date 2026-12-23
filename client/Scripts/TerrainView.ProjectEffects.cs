@@ -46,27 +46,16 @@ public partial class TerrainView
         [ProjectKind.Buddhism] = ("sfx_xforce", "pow-force", ""),
     };
 
-    // Storm looks: the ground darkens softly under the storm, heavy rain falls from high up across
-    // all of it, and (except for a Monsoon) lightning bolts strike at random spots in it. The game's
-    // low rain ("sfx_xcloud_rain") starts at the ground, so its drops stood on the grass like grey
-    // pillars (Devin: "wierd looking pillars of smoke"); its high rain falls from four tiles up.
-    // Devin (2026-12-18, "monsoon art style needs more work"): the whole high-rain file brought a
-    // rainbow column and glows, its splashes and the dark mist showed as grey squares on the
-    // ground, and the shadow of a hidden cloud bank lay as one hard-edged blue blot. Now only the
-    // rain falls, over the whole area, and the ground under it is shaded by the terrain itself.
-    private const string StormRainEffect = "sfx_xrain_highaltitude";
+    // Storm looks: the ground darkens softly under the storm, one sheet of rain falls from a few
+    // tiles up evenly over all of it (TerrainView.StormRain.cs), and (except for a Monsoon)
+    // lightning bolts strike at random spots in it. The game's low rain ("sfx_xcloud_rain") starts
+    // at the ground, so its drops stood on the grass like grey pillars (Devin: "wierd looking
+    // pillars of smoke"). Devin (2026-12-18, "monsoon art style needs more work"): the whole high
+    // rain file brought a rainbow column and glows, its splashes and the dark mist showed as grey
+    // squares on the ground, and the shadow of a hidden cloud bank lay as one hard-edged blue blot;
+    // the ground under the rain is shaded by the terrain itself now. Devin (2026-12-23): a dozen
+    // copies of the game's rain effect on rings looked like small clusters of storms, not one.
     private const string StormBoltEffect = "sfx_xlightning_large";
-
-    /// <summary>The rain alone in the game's high rain effect, and its splashes left out.</summary>
-    private const string StormRainPart = "Rain emitter";
-    private const string StormSplashPart = "Splashes";
-
-    /// <summary>Rain loops on the inner and outer rings round the middle of a storm (one more falls in the middle).</summary>
-    private const int StormInnerRing = 4;
-    private const int StormOuterRing = 7;
-
-    /// <summary>How big each rain loop is drawn.</summary>
-    private const float StormRainScale = 1.3f;
 
     /// <summary>Seconds the shade takes to come over a storm's ground and to lift again.</summary>
     private const float StormShadeFade = 2.5f;
@@ -77,9 +66,6 @@ public partial class TerrainView
     private readonly Random _projectRandom = new(1234);
     private readonly Dictionary<(Vector2 Centre, int Until), (int Loop, double NextBolt)> _stormLooks = new();
 
-    /// <summary>The rain loops of each storm besides its first (see <see cref="StartStormLook"/>).</summary>
-    private readonly Dictionary<(Vector2 Centre, int Until), List<int>> _stormRain = new();
-
     /// <summary>
     /// The shaded ground of each storm: its middle (world x and z), how far it reaches, when it
     /// came and, once over, when it ended (the shade lifts over <see cref="StormShadeFade"/>).
@@ -89,31 +75,14 @@ public partial class TerrainView
     private bool _stormShadeSet;
 
     /// <summary>
-    /// Starts the looks of a land storm: the shaded ground under all of it, and rain in the middle
-    /// and on two rings round it, so the whole area it covers is seen to be under the storm.
-    /// Returns the first loop; the rest are kept in <see cref="_stormRain"/>.
+    /// Starts the looks of a land storm: the shaded ground under all of it and one sheet of rain
+    /// over all of it. Returns no effect loop (0): the rain and shade are kept by the storm's key.
     /// </summary>
     private int StartStormLook((Vector2 Centre, int Until) key, Vector3 middle, float reach)
     {
-        var loops = new List<int>();
-        foreach ((int count, float outward, float turn) in new[] { (StormInnerRing, 0.4f, 0.3f), (StormOuterRing, 0.78f, 0f) })
-        {
-            for (int i = 0; i < count; i++)
-            {
-                float angle = (float)((i + turn) * Math.Tau / count);
-                Vector2 spot = key.Centre + (new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * reach * outward);
-                int rain = StartEffectLoop(StormRainEffect, ToWorld(spot.X, spot.Y, GroundHeight(spot.X, spot.Y)), Basis.Identity, StormRainScale,
-                    silent: true, part: StormRainPart, skip: StormSplashPart);
-                if (rain > 0)
-                {
-                    loops.Add(rain);
-                }
-            }
-        }
-
-        _stormRain[key] = loops;
+        StartStormRain(key, middle, reach);
         LayStormShade(key, middle, reach);
-        return StartEffectLoop(StormRainEffect, middle, Basis.Identity, StormRainScale, part: StormRainPart, skip: StormSplashPart);
+        return 0;
     }
 
     /// <summary>Shades the ground under a land storm (the terrain shader darkens it, with soft, drifting edges).</summary>
@@ -193,12 +162,7 @@ public partial class TerrainView
         }
 
         _stormLooks.Clear();
-        foreach (List<int> loops in _stormRain.Values)
-        {
-            loops.ForEach(StopEffectLoop);
-        }
-
-        _stormRain.Clear();
+        ClearStormRain();
         _stormShades.Clear();
         UpdateStormShade();
         _projectsShown = 0;
@@ -276,6 +240,7 @@ public partial class TerrainView
     {
         IReadOnlyList<SimWorld.Storm> storms = _world!.Storms;
         UpdateStormShade();
+        StepStormRain();
         var live = new HashSet<(Vector2, int)>();
         foreach (SimWorld.Storm storm in storms)
         {
@@ -319,11 +284,7 @@ public partial class TerrainView
                 {
                     StopEffectLoop(_stormLooks[gone].Loop);
                     _stormLooks.Remove(gone);
-                    if (_stormRain.Remove(gone, out List<int>? rest))
-                    {
-                        rest.ForEach(StopEffectLoop);
-                    }
-
+                    StopStormRain(gone);
                     RemoveStormShade(gone);
                 }
             }
