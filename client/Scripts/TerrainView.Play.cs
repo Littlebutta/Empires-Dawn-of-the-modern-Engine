@@ -360,6 +360,7 @@ public partial class TerrainView
     private string _profileWorstPart = "";
 
     private long _profileAllocated;
+    private TimeSpan _profilePaused;
     private int[] _profileCollections = new int[3];
 
     /// <summary>Every two seconds of play, prints the frame rate and the parts that took longest per frame.</summary>
@@ -397,10 +398,11 @@ public partial class TerrainView
         // Garbage made and collections run since the last line: a busy collector shows as stutter.
         long allocated = GC.GetTotalAllocatedBytes();
         int[] collections = { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
+        TimeSpan paused = GC.GetTotalPauseDuration();
         if (_profileAllocated > 0)
         {
             text.Append(System.Globalization.CultureInfo.InvariantCulture,
-                $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]}");
+                $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]} pausing {(paused - _profilePaused).TotalMilliseconds:0.0} ms");
         }
 
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $" | worst frame {_profileWorstMs:0.0} ms ({_profileWorstPart})");
@@ -410,6 +412,7 @@ public partial class TerrainView
         _profileWorstMs = 0.0;
         _profileAllocated = allocated;
         _profileCollections = collections;
+        _profilePaused = paused;
         GD.Print(text.ToString());
         _profileTotals.Clear();
         _profileFrames = 0;
@@ -779,7 +782,25 @@ public partial class TerrainView
 
         FocusOn(startTile.X, startTile.Y, 32f);
         StartPlaybackView();
-        return $"Skirmish started: {players.Count} players, {_playUnits.Count} units, {_world.ResourceNodeCount} resource nodes, {sent} computer citizens gathering.";
+        long settled = SettleMemory();
+        return $"Skirmish started: {players.Count} players, {_playUnits.Count} units, {_world.ResourceNodeCount} resource nodes, {sent} computer citizens gathering (memory settled in {settled} ms).";
+    }
+
+    /// <summary>
+    /// Clears what building the match left behind, while the match has not yet started: one full
+    /// collection that also moves everything the match keeps into the oldest generation. Without
+    /// it, the first collection in play had all of that to move and paused the game for 40-60 ms
+    /// two to four seconds into the match (8 players on a 160 map, optimized build); with it, no
+    /// collection came in the first 90 seconds.
+    /// </summary>
+    /// <returns>How long the collection took, in milliseconds.</returns>
+    private static long SettleMemory()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        return clock.ElapsedMilliseconds;
     }
 
     private bool SendToNearestNode(int unitId)
