@@ -533,6 +533,12 @@ public partial class AssetBrowser
             match.LagBootMilliseconds = lagBoot;
         }
 
+        if (int.TryParse(GetArgument("--net-host-silence-ms="), out int hostSilence))
+        {
+            // Automated checks: how long a joiner waits for a word from the host before the next person takes over.
+            match.HostSilenceMilliseconds = hostSilence;
+        }
+
         if (setup.SavedGame.Length > 0)
         {
             // A saved game continued: its own map and players, from where it was saved.

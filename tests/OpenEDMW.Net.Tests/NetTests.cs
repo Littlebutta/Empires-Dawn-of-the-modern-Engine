@@ -808,6 +808,111 @@ public class LockstepTests
     }
 
     [Fact]
+    public void A_host_that_stops_answering_is_taken_for_gone_and_the_next_person_takes_over()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        var notes = new List<string>();
+        int silent = 0;
+        foreach (MultiplayerSession session in sessions)
+        {
+            session.Match!.HeartbeatMilliseconds = 0;
+            int here = session.Match!.LocalPlayer;
+            session.Match!.HostChanging += (old, next, us) => notes.Add($"{here}: {old} -> {next} {us}");
+            session.Match!.HostSilent += () => silent++;
+        }
+
+        Play(hub, sessions, worlds, 60);
+
+        // The host's program freezes (or its line dies without closing): nothing more comes from it.
+        Play(hub, sessions[1..], worlds[1..], 40);
+        Assert.Equal(0, silent);
+        Assert.Equal("the host", sessions[1].Match!.WaitingFor);
+        Assert.All(sessions[1..], session => Assert.Equal(HostChange.None, session.Match!.Change));
+
+        // Past the wait the next person takes over, as when a host quits.
+        foreach (MultiplayerSession session in sessions[1..])
+        {
+            session.Match!.HostSilenceMilliseconds = 150;
+        }
+
+        int stopped = worlds[1].Tick;
+        PlayFor(hub, sessions[1..], worlds[1..], 700);
+        Assert.Equal(2, silent);
+        Assert.Contains("2: Host -> Player 2 True", notes);
+        Assert.Contains("3: Host -> Player 2 False", notes);
+        Assert.True(sessions[1].Match!.IsHost);
+        Assert.All(sessions[1..], session => Assert.Equal(HostChange.None, session.Match!.Change));
+        Assert.True(worlds[1].Tick > stopped + 100, $"stuck at {worlds[1].Tick}");
+        int goal = Math.Max(worlds[1].Tick, worlds[2].Tick) + 10;
+        Assert.Equal(ChecksumAt(sessions[1..], worlds[1..], 0, goal, hub), ChecksumAt(sessions[1..], worlds[1..], 1, goal, hub));
+        Assert.True(worlds[1].HasResigned(1), "the old host's player drops out");
+        Assert.True(worlds[2].HasResigned(1));
+
+        // The old host comes back to find everyone gone.
+        var left = new List<int>();
+        sessions[0].Match!.PlayerLeft += left.Add;
+        Play(hub, sessions[..1], worlds[..1], 20);
+        Assert.Equal(new[] { 2, 3 }, left.Order().ToArray());
+    }
+
+    [Fact]
+    public void While_the_host_waits_on_someone_or_is_paused_the_others_know_it_is_there()
+    {
+        var hub = new LoopbackHub { Delay = 2 };
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 3);
+        foreach (MultiplayerSession session in sessions)
+        {
+            session.Match!.HeartbeatMilliseconds = 20;
+        }
+
+        Play(hub, sessions, worlds, 60);
+        LockstepSession joiner = sessions[1].Match!;
+        joiner.HostSilenceMilliseconds = 150;
+        int silent = 0;
+        joiner.HostSilent += () => silent++;
+
+        // Player 3's computer stops answering: the host waits on it and says so.
+        PlayFor(hub, sessions[..2], worlds[..2], 500);
+        Assert.Equal(0, silent);
+        Assert.Equal(HostChange.None, joiner.Change);
+        Assert.Equal("Player 3", sessions[0].Match!.WaitingFor);
+        Assert.Equal("Player 3", joiner.WaitingFor);
+
+        // It is booted; then the host pauses, and the match stands still with the host still there.
+        sessions[0].Match!.LagBootMilliseconds = 0;
+        Play(hub, sessions[..2], worlds[..2], 30);
+        sessions[0].Match!.RequestPause();
+        PlayFor(hub, sessions[..2], worlds[..2], 500);
+        Assert.Equal(1, joiner.PausedBy);
+        Assert.Equal(0, silent);
+        Assert.Equal(HostChange.None, joiner.Change);
+        Assert.False(joiner.IsHost);
+    }
+
+    [Fact]
+    public void Before_the_first_turn_a_joiner_waits_longer_for_the_host()
+    {
+        var hub = new LoopbackHub();
+        (MultiplayerSession[] sessions, SimWorld[] worlds) = StartMatch(hub, 2);
+        LockstepSession joiner = sessions[1].Match!;
+        joiner.HostSilenceMilliseconds = 0;
+        int silent = 0;
+        joiner.HostSilent += () => silent++;
+
+        // The host is still making the map: no turn has come from it yet.
+        Play(hub, sessions[1..], worlds[1..], 50);
+        Assert.Equal(0, silent);
+        Assert.False(joiner.IsHost);
+
+        joiner.StartHostSilenceMilliseconds = 0;
+        Play(hub, sessions[1..], worlds[1..], 100);
+        Assert.Equal(1, silent);
+        Assert.True(joiner.IsHost, "the lone joiner takes over");
+        Assert.True(worlds[1].Tick > 20, $"stuck at {worlds[1].Tick}");
+    }
+
+    [Fact]
     public void A_lone_joiner_takes_over_when_the_host_is_gone_and_runs_the_computer_player()
     {
         var hub = new LoopbackHub();
@@ -1028,6 +1133,43 @@ public class LockstepTests
     }
 
     [Fact]
+    public void Over_a_direct_connection_a_joiner_takes_over_from_a_frozen_host_that_still_holds_its_port()
+    {
+        using TcpTransport hostTransport = TcpTransport.Host(0);
+        using TcpTransport joinerTransport = TcpTransport.Join("127.0.0.1", hostTransport.Port);
+        MatchSetup lobby = LobbyTests.NewLobby(hostTransport.LocalId);
+        lobby.Seats[2] = lobby.Seats[2] with { Kind = SeatKind.Computer, Name = "Computer" };
+        var host = new MultiplayerSession(hostTransport, "Host", "t", lobby);
+        var joiner = new MultiplayerSession(joinerTransport, "Joiner", "t");
+        Wait(() => joiner.Seated, host, joiner);
+        Assert.True(host.Start(5, 64));
+        Wait(() => joiner.Match is not null, host, joiner);
+
+        MultiplayerSession[] sessions = { host, joiner };
+        SimWorld[] worlds = { World(), World() };
+        Steps(sessions, worlds, 100);
+        int silent = 0;
+        joiner.Match!.HostSilent += () => silent++;
+        joiner.Match!.HostSilenceMilliseconds = 300;
+
+        // The host's program freezes with its port still open: the joiner takes over at once,
+        // though it cannot listen on that port yet, and plays on.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (worlds[1].Tick < 300 && clock.ElapsedMilliseconds < 10000)
+        {
+            joiner.Poll();
+            joiner.Match!.TryStep(worlds[1]);
+            Thread.Sleep(1);
+        }
+
+        Assert.Equal(1, silent);
+        Assert.True(joiner.IsHost);
+        Assert.Equal(HostChange.None, joiner.Match!.Change);
+        Assert.Equal(300, worlds[1].Tick);
+        Assert.True(worlds[1].HasResigned(1), "the old host's player drops out");
+    }
+
+    [Fact]
     public void A_person_the_host_boots_hears_why_even_over_a_direct_connection()
     {
         using TcpTransport hostTransport = TcpTransport.Host(0);
@@ -1163,6 +1305,17 @@ public class LockstepTests
                 sessions[i].Poll();
                 sessions[i].Match?.TryStep(worlds[i]);
             }
+        }
+    }
+
+    /// <summary>Plays on for a stretch of real time, as the silence and heartbeat clocks run on it.</summary>
+    private static void PlayFor(LoopbackHub hub, MultiplayerSession[] sessions, SimWorld[] worlds, int milliseconds)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < milliseconds)
+        {
+            Play(hub, sessions, worlds, 1);
+            Thread.Sleep(1);
         }
     }
 

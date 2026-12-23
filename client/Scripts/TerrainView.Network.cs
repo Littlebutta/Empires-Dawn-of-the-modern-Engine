@@ -41,6 +41,7 @@ public partial class TerrainView
             Lockstep.PlayerLeft -= OnPlayerLeft;
             Lockstep.PlayerOutOfSync -= OnPlayerOutOfSync;
             Lockstep.HostLost -= OnHostLost;
+            Lockstep.HostSilent -= OnHostSilent;
             Lockstep.HostChanging -= OnHostChanging;
             Lockstep.HostChanged -= OnHostChanged;
             Lockstep.PauseChanged -= OnNetworkPause;
@@ -60,6 +61,7 @@ public partial class TerrainView
             lockstep.PlayerLeft += OnPlayerLeft;
             lockstep.PlayerOutOfSync += OnPlayerOutOfSync;
             lockstep.HostLost += OnHostLost;
+            lockstep.HostSilent += OnHostSilent;
             lockstep.HostChanging += OnHostChanging;
             lockstep.HostChanged += OnHostChanged;
             lockstep.PauseChanged += OnNetworkPause;
@@ -401,6 +403,11 @@ public partial class TerrainView
     private void OnHostLost()
     {
         GD.Print("Network match: the host left and nobody could take over.");
+    }
+
+    private void OnHostSilent()
+    {
+        GD.Print($"Network match: nothing from the host for {Lockstep?.HostSilenceMilliseconds / 1000} s at tick {_world?.Tick}; it is taken for gone.");
     }
 
     /// <summary>What the original says while a new host takes over (two lines, as in its message box).</summary>

@@ -90,4 +90,11 @@ public enum MessageType : byte
     /// to internet lag."); the others hear it dropped out.
     /// </summary>
     LagBoot = 25,
+
+    /// <summary>
+    /// Host to everyone in a match, about once a second while no turn goes out (a pause, or a wait
+    /// on someone's computer): it is still there, and the player whose computer the match waits
+    /// on (0 for none). A joiner that hears nothing from the host for long takes it for gone.
+    /// </summary>
+    HostWaiting = 26,
 }

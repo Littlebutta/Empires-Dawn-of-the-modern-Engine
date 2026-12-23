@@ -30,6 +30,12 @@ public sealed class TcpTransport : INetTransport
     private volatile TcpListener? _listener;
     private ulong _hostId;
 
+    /// <summary>
+    /// True once this computer took over as host (<see cref="BecomeHost"/>), even while the port
+    /// is not free yet: it is the host from then on, and the others keep looking for it.
+    /// </summary>
+    private volatile bool _tookOver;
+
     private TcpTransport(ulong localId, TcpListener? listener, int port)
     {
         LocalId = localId;
@@ -41,10 +47,10 @@ public sealed class TcpTransport : INetTransport
     public ulong LocalId { get; }
 
     /// <inheritdoc/>
-    public ulong HostId => _listener is not null ? LocalId : Interlocked.Read(ref _hostId);
+    public ulong HostId => IsHost ? LocalId : Interlocked.Read(ref _hostId);
 
     /// <inheritdoc/>
-    public bool IsHost => _listener is not null;
+    public bool IsHost => _listener is not null || _tookOver;
 
     /// <summary>The port the host listens on.</summary>
     public int Port => _listener is not null ? ((IPEndPoint)_listener.LocalEndpoint).Port : 0;
@@ -78,6 +84,8 @@ public sealed class TcpTransport : INetTransport
         {
             return true;
         }
+
+        _tookOver = true;
 
         if (TryListen())
         {
@@ -143,7 +151,7 @@ public sealed class TcpTransport : INetTransport
     /// <inheritdoc/>
     public bool FollowHost(ulong host, string? address)
     {
-        if (_listener is not null || string.IsNullOrWhiteSpace(address) || _stop.IsCancellationRequested)
+        if (IsHost || string.IsNullOrWhiteSpace(address) || _stop.IsCancellationRequested)
         {
             return false;
         }

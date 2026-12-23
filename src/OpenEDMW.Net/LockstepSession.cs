@@ -62,6 +62,20 @@ public sealed class LockstepSession
     /// <summary>The same before that computer has started the match: a big map can take a while to make.</summary>
     public const int DefaultStartLagBootMilliseconds = 180000;
 
+    /// <summary>
+    /// How long a joiner waits without a word from the host before it takes the host for gone and
+    /// the next person takes over, as when a host quits. The host says it is still there every
+    /// <see cref="DefaultHeartbeatMilliseconds"/> while no turn goes out (a pause, or a wait on
+    /// someone's computer), so only a host whose program froze or whose line died stays silent.
+    /// </summary>
+    public const int DefaultHostSilenceMilliseconds = 30000;
+
+    /// <summary>The same before the host's first turn has come: the host may still be making a big map.</summary>
+    public const int DefaultStartHostSilenceMilliseconds = 300000;
+
+    /// <summary>How often the host says it is still there while no turn goes out.</summary>
+    public const int DefaultHeartbeatMilliseconds = 1000;
+
     /// <summary>The most part hashes a checksum may come with.</summary>
     private const int MostChecksumParts = 256;
 
@@ -125,6 +139,22 @@ public sealed class LockstepSession
     private ulong _oldHost;
     private ulong _newHost;
     private bool _rejoinSent;
+
+    /// <summary>Host: when (on <see cref="_lagClock"/>) it last sent everyone a turn or said it is still there.</summary>
+    private long _lastSpoke;
+
+    /// <summary>Host: the player whose computer the match waits on now; 0 for none.</summary>
+    private int _waitingOnPlayer;
+
+    /// <summary>Joiner: when (on <see cref="_lagClock"/>) it last heard anything from the host.</summary>
+    private long _hostHeardAt;
+
+    /// <summary>Joiner: whether a turn has come from the host yet (before that, the host may still be making the map).</summary>
+    private bool _turnHeard;
+
+    /// <summary>Joiner: the player the host last said the match waits on (0 for none), and when it said so.</summary>
+    private int _hostWaitsOn;
+    private long _hostWaitsOnAt;
 
     /// <summary>
     /// Starts a match session; every human seat's peer must already be connected on the host.
@@ -263,6 +293,18 @@ public sealed class LockstepSession
     /// <summary>The same for a computer that has not started the match yet: <see cref="DefaultStartLagBootMilliseconds"/>.</summary>
     public int StartLagBootMilliseconds { get; set; } = DefaultStartLagBootMilliseconds;
 
+    /// <summary>How long a joiner waits for a word from the host before the next person takes over: <see cref="DefaultHostSilenceMilliseconds"/>.</summary>
+    public int HostSilenceMilliseconds { get; set; } = DefaultHostSilenceMilliseconds;
+
+    /// <summary>The same before the host's first turn has come: <see cref="DefaultStartHostSilenceMilliseconds"/>.</summary>
+    public int StartHostSilenceMilliseconds { get; set; } = DefaultStartHostSilenceMilliseconds;
+
+    /// <summary>How often the host says it is still there while no turn goes out: <see cref="DefaultHeartbeatMilliseconds"/>.</summary>
+    public int HeartbeatMilliseconds { get; set; } = DefaultHeartbeatMilliseconds;
+
+    /// <summary>Raised on a joiner that heard nothing from the host for <see cref="HostSilenceMilliseconds"/>: it drops the host, and the next person takes over.</summary>
+    public event Action? HostSilent;
+
     /// <summary>True on a computer that is out of the match, for being out of step or for lag.</summary>
     private bool Out => OutOfSync || LaggedOut;
 
@@ -356,6 +398,7 @@ public sealed class LockstepSession
     /// </summary>
     public void Flush()
     {
+        KeepInTouch();
         if (Change == HostChange.TakingOver && _changeClock.Elapsed.TotalSeconds > RejoinSeconds)
         {
             foreach (ulong peer in _expected)
@@ -404,6 +447,11 @@ public sealed class LockstepSession
         if (netEvent.Kind != NetEventKind.Data || netEvent.Data.Length == 0)
         {
             return false;
+        }
+
+        if (!IsHost && netEvent.Peer == _transport.HostId)
+        {
+            _hostHeardAt = _lagClock.ElapsedMilliseconds;
         }
 
         var reader = new PacketReader(netEvent.Data);
@@ -462,11 +510,15 @@ public sealed class LockstepSession
                 case MessageType.Resume when !IsHost && netEvent.Peer == _transport.HostId:
                     ClearPauses();
                     return true;
+                case MessageType.HostWaiting when !IsHost && netEvent.Peer == _transport.HostId:
+                    _hostWaitsOn = reader.ReadVarInt();
+                    _hostWaitsOnAt = _lagClock.ElapsedMilliseconds;
+                    return true;
                 default:
                     return type is MessageType.Commands or MessageType.TurnAck or MessageType.TurnBundle or MessageType.Desync
                         or MessageType.Addresses or MessageType.PeerGone or MessageType.Rejoin or MessageType.HostMoved
                         or MessageType.PauseRequest or MessageType.PauseRefused or MessageType.Resume or MessageType.OutOfSync
-                        or MessageType.LagBoot;
+                        or MessageType.LagBoot or MessageType.HostWaiting;
             }
         }
         catch (InvalidDataException)
@@ -517,6 +569,7 @@ public sealed class LockstepSession
 
             // Nobody is waited on while the match is paused.
             _waitingSince.Clear();
+            _waitingOnPlayer = 0;
             return false;
         }
 
@@ -535,7 +588,8 @@ public sealed class LockstepSession
         {
             if (turn >= _firstTurn + InputDelay)
             {
-                WaitingFor = "the host";
+                // The host waits on someone's computer, and says whose; or it has gone quiet.
+                WaitingFor = HostWaitsOnName() ?? "the host";
                 return false;
             }
 
@@ -606,6 +660,8 @@ public sealed class LockstepSession
         {
             _transport.Send(peer, _writer.Written);
         }
+
+        _lastSpoke = _lagClock.ElapsedMilliseconds;
     }
 
     /// <summary>A sealed turn as it travels: its number, its orders and whose pause stops the match before it (0 for none).</summary>
@@ -695,6 +751,7 @@ public sealed class LockstepSession
         int turn = reader.ReadInt32();
         List<PlayerCommand> commands = ReadTurn(turn, ref reader);
         int pauser = reader.ReadVarInt();
+        _turnHeard = true;
         if (turn > _lastStarted)
         {
             _bundles[turn] = commands;
@@ -1051,6 +1108,7 @@ public sealed class LockstepSession
     /// </summary>
     private bool WaitForLaggards(int turn)
     {
+        _waitingOnPlayer = 0;
         long now = _lagClock.ElapsedMilliseconds;
         ulong? waitingOn = null;
         List<ulong>? booting = null;
@@ -1094,6 +1152,7 @@ public sealed class LockstepSession
         if (waitingOn is ulong slow)
         {
             WaitingFor = _names.TryGetValue(slow, out string? name) && name.Length > 0 ? name : "a player";
+            _waitingOnPlayer = PlayerOfPeer(slow);
             return true;
         }
 
@@ -1249,6 +1308,66 @@ public sealed class LockstepSession
             // Steam tells everyone when anybody leaves the lobby.
             _departed.Add(peer);
         }
+    }
+
+    /// <summary>
+    /// Every frame: the host tells everyone it is still there when no turn went out for a while
+    /// (paused, or waiting on someone's computer, and whose); a joiner that heard nothing from the
+    /// host for too long takes it for gone: its program froze or its line died without closing,
+    /// and the next person takes over as when a host quits.
+    /// </summary>
+    private void KeepInTouch()
+    {
+        if (Out || HostGone || Change != HostChange.None)
+        {
+            return;
+        }
+
+        long now = _lagClock.ElapsedMilliseconds;
+        if (IsHost)
+        {
+            if (_acked.Count > 0 && now - _lastSpoke >= HeartbeatMilliseconds)
+            {
+                _writer.Clear();
+                _writer.WriteByte((byte)MessageType.HostWaiting);
+                _writer.WriteVarInt(_waitingOnPlayer);
+                foreach (ulong peer in _acked.Keys)
+                {
+                    _transport.Send(peer, _writer.Written);
+                }
+
+                _lastSpoke = now;
+            }
+
+            return;
+        }
+
+        ulong host = _transport.HostId;
+        if (host != 0 && now - _hostHeardAt >= (_turnHeard ? HostSilenceMilliseconds : StartHostSilenceMilliseconds))
+        {
+            HostSilent?.Invoke();
+            _transport.Disconnect(host);
+            PeerGone(host);
+        }
+    }
+
+    /// <summary>A joiner: the name of the person whose computer the host said just now that the match waits on; null for none.</summary>
+    private string? HostWaitsOnName()
+    {
+        if (_hostWaitsOn <= 0 || _hostWaitsOn == LocalPlayer || _lagClock.ElapsedMilliseconds - _hostWaitsOnAt > (2 * HeartbeatMilliseconds) + 500)
+        {
+            return null;
+        }
+
+        foreach ((ulong _, int player, string name) in _people)
+        {
+            if (player == _hostWaitsOn)
+            {
+                return name.Length > 0 ? name : "a player";
+            }
+        }
+
+        return "a player";
     }
 
     private int PlayerOfPeer(ulong peer)
@@ -1531,6 +1650,7 @@ public sealed class LockstepSession
         // The new host drops the old host's player out; a later hand-over must not do it again.
         Change = HostChange.None;
         HostOutOfSync = false;
+        _hostHeardAt = _lagClock.ElapsedMilliseconds;
         _dropping.Clear();
         HostChanged?.Invoke(NewHostName);
     }
