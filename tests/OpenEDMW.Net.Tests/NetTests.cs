@@ -321,6 +321,66 @@ public class LobbyTests
         Assert.InRange(bob.PingOf(bobSeat), 0, 1000);
     }
 
+    [Fact]
+    public void A_joiner_takes_a_host_that_fell_silent_in_the_lobby_for_gone()
+    {
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "test", NewLobby(1)) { PingMilliseconds = 20 };
+        var joiner = new MultiplayerSession(hub.Join(2, 1), "Alice", "test") { HostSilenceMilliseconds = 400 };
+        int left = 0;
+        joiner.HostLeft += () => left++;
+        Run(hub, host, joiner);
+        Assert.True(joiner.Seated);
+
+        // A host that keeps going pings every 20 ms: well past the wait, the joiner stays.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 700)
+        {
+            hub.Pump();
+            host.Poll();
+            joiner.Poll();
+            Thread.Sleep(5);
+        }
+
+        Assert.Equal(0, left);
+
+        // The host's program freezes (it polls no more, the line stays open): after the wait the
+        // joiner hears that the host left, once.
+        clock.Restart();
+        while (clock.ElapsedMilliseconds < 700)
+        {
+            hub.Pump();
+            joiner.Poll();
+            Thread.Sleep(5);
+        }
+
+        Assert.Equal(1, left);
+        Assert.True(joiner.HostWentSilent);
+    }
+
+    [Fact]
+    public void A_joiner_whose_host_never_answers_the_hello_gives_up_too()
+    {
+        var hub = new LoopbackHub();
+        var host = new MultiplayerSession(hub.CreateHost(1), "Host", "test", NewLobby(1));
+        var joiner = new MultiplayerSession(hub.Join(2, 1), "Alice", "test") { HostSilenceMilliseconds = 300 };
+        bool left = false;
+        joiner.HostLeft += () => left = true;
+
+        // The host never polls, so the hello is never answered and no lobby arrives.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 600 && !left)
+        {
+            hub.Pump();
+            joiner.Poll();
+            Thread.Sleep(5);
+        }
+
+        Assert.True(left);
+        Assert.False(joiner.Seated);
+        GC.KeepAlive(host);
+    }
+
     internal static MatchSetup NewLobby(ulong hostId)
     {
         var setup = new MatchSetup();

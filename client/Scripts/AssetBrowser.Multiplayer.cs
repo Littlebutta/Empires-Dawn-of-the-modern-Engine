@@ -338,7 +338,9 @@ public partial class AssetBrowser
         {
             // A connection lost before the host's lobby came is no game at that address.
             string? address = _connectingTo;
-            ShowMultiplayerScreen(_netReached
+            ShowMultiplayerScreen(session.HostWentSilent && _netReached
+                ? "The host stopped answering for a minute (its game may have frozen or lost its connection), so you have left its game."
+                : _netReached
                 ? "The host closed the game."
                 : $"No game answered at {address ?? "that address"}. Check the address, and that the host is waiting in its lobby.");
         };

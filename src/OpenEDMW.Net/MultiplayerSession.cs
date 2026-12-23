@@ -28,6 +28,8 @@ public sealed class MultiplayerSession : IDisposable
     private readonly int[] _seatPings = Enumerable.Repeat(-1, MatchSetup.SeatCount).ToArray();
     private long _nextPing;
     private bool _helloSent;
+    private long _hostHeardAt;
+    private bool _hostSilent;
 
     /// <summary>Starts a session; on the host the given setup is the lobby (the host's own seat must be in it).</summary>
     public MultiplayerSession(INetTransport transport, string localName, string build, MatchSetup? hostSetup = null)
@@ -58,8 +60,23 @@ public sealed class MultiplayerSession : IDisposable
     /// <summary>Raised on a joiner the host turned away, with the reason.</summary>
     public event Action<string>? Refused;
 
-    /// <summary>Raised on a joiner when the host left before the match began.</summary>
+    /// <summary>
+    /// How long a joiner in the lobby waits for a word from the host before it takes the host for
+    /// gone: 60 s. The host pings everyone every <see cref="DefaultPingMilliseconds"/>, so only a
+    /// host whose program froze or whose line died without closing (a lost internet connection
+    /// closes nothing) stays silent; the long wait leaves room for a saved game on a slow line,
+    /// which comes whole in the start message.
+    /// </summary>
+    public const int DefaultHostSilenceMilliseconds = 60000;
+
+    /// <summary>Raised on a joiner when the host left before the match began, or fell silent for <see cref="HostSilenceMilliseconds"/>.</summary>
     public event Action? HostLeft;
+
+    /// <summary>How long a joiner waits for a word from the host in the lobby: <see cref="DefaultHostSilenceMilliseconds"/>.</summary>
+    public int HostSilenceMilliseconds { get; set; } = DefaultHostSilenceMilliseconds;
+
+    /// <summary>True on a joiner that gave up on a host that said nothing for <see cref="HostSilenceMilliseconds"/>.</summary>
+    public bool HostWentSilent => _hostSilent;
 
     /// <summary>
     /// Raised on a joiner when the host saved the match: the name and the tick it was saved on,
@@ -127,6 +144,10 @@ public sealed class MultiplayerSession : IDisposable
         if (IsHost && Match is null)
         {
             CheckConnections();
+        }
+        else if (Match is null)
+        {
+            CheckHostHeard();
         }
     }
 
@@ -493,6 +514,11 @@ public sealed class MultiplayerSession : IDisposable
 
     private void HandleLobby(in NetEvent netEvent)
     {
+        if (!IsHost && netEvent.Peer == _transport.HostId)
+        {
+            _hostHeardAt = _clock.ElapsedMilliseconds;
+        }
+
         switch (netEvent.Kind)
         {
             case NetEventKind.Connected:
@@ -757,9 +783,37 @@ public sealed class MultiplayerSession : IDisposable
         MatchStarted?.Invoke(Setup);
     }
 
+    /// <summary>
+    /// Joiner, in the lobby: a host that has said nothing for <see cref="HostSilenceMilliseconds"/>
+    /// since the hello went out is taken for gone, as if its line had closed, so the person is not
+    /// left in a lobby that never starts.
+    /// </summary>
+    private void CheckHostHeard()
+    {
+        if (!_helloSent || _hostSilent || RefusedReason is not null)
+        {
+            return;
+        }
+
+        if (_clock.ElapsedMilliseconds - _hostHeardAt < HostSilenceMilliseconds)
+        {
+            return;
+        }
+
+        _hostSilent = true;
+        ulong host = _transport.HostId;
+        if (host != 0)
+        {
+            _transport.Disconnect(host);
+        }
+
+        HostLeft?.Invoke();
+    }
+
     private void SendHello()
     {
         _helloSent = true;
+        _hostHeardAt = _clock.ElapsedMilliseconds;
         _writer.Clear();
         _writer.WriteByte((byte)MessageType.Hello);
         _writer.WriteInt32(ProtocolVersion);
