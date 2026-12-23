@@ -244,8 +244,14 @@ public partial class TerrainView
         private const float NoticeTop = 0.116667f;
         private const float NoticeBottom = 0.3625f;
 
-        private static readonly Font LineFont = new SystemFont { FontNames = new[] { "Times New Roman", "Liberation Serif", "DejaVu Serif", "serif" }, FontWeight = 700 };
-        private static readonly Font RowFont = new SystemFont { FontNames = new[] { "Tahoma", "Verdana", "DejaVu Sans", "sans-serif" }, FontWeight = 700 };
+        // Made on first use, on the game's thread: the start-up warm-up runs static constructors early
+        // on its own thread, and a system font looks itself up in the operating system's fonts.
+        private static Font? _lineFont;
+        private static Font? _rowFont;
+
+        private static Font LineFont => _lineFont ??= new SystemFont { FontNames = new[] { "Times New Roman", "Liberation Serif", "DejaVu Serif", "serif" }, FontWeight = 700 };
+
+        private static Font RowFont => _rowFont ??= new SystemFont { FontNames = new[] { "Tahoma", "Verdana", "DejaVu Sans", "sans-serif" }, FontWeight = 700 };
 
         private Texture2D? _picture;
         private Rect2 _region;

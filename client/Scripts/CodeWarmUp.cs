@@ -22,6 +22,15 @@ namespace OpenEDMW.Client;
 /// code is compiled anew for each kind it is used with (a dictionary keyed by a pair of numbers, a
 /// list of plan entries), and Godot's own interface code is not precompiled either.
 /// </para>
+/// <para>
+/// Compiling a method this way also runs its class's static constructor, on this thread and
+/// usually before the game's thread first uses the class. So static fields must not take their
+/// values from anything that is set up later (settings, command-line options, the loaded game
+/// files) or that only the game's thread may touch (nodes in the scene tree): give such values out
+/// lazily, or set them from the game's thread; Godot resources are made lazily too (the match-end
+/// fonts). Colours, tables and patterns are fine. A match recorded with the warm-up plays back
+/// with the same checksums in a copy started with <c>--no-warm-up</c>.
+/// </para>
 /// </summary>
 internal static class CodeWarmUp
 {
