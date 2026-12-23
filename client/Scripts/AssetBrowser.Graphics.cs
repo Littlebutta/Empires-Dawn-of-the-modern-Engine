@@ -32,7 +32,7 @@ public partial class AssetBrowser
             GameSettings.HdChoices = new HdOptions(
                 Math.Clamp(Part(0), 0, 2), Math.Clamp(Part(1), 0, 2), Part(2) != 0, Math.Clamp(Part(3), 0, 2),
                 Math.Clamp(Part(4), 0, 2), Part(5) != 0, Part(6) != 0, Part(7) != 0,
-                parts.Length > 8 ? Math.Clamp(Part(8), 0, 1) : 1, parts.Length > 9 ? Math.Clamp(Part(9), 0, 2) : 1, parts.Length > 10 ? Math.Clamp(Part(10), 0, 2) : 1);
+                parts.Length > 8 ? Math.Clamp(Part(8), 0, 2) : 1, parts.Length > 9 ? Math.Clamp(Part(9), 0, HdOptions.MaxModelDetail) : 1, parts.Length > 10 ? Math.Clamp(Part(10), 0, 2) : 1);
         }
     }
 }

@@ -1707,7 +1707,7 @@ public partial class AssetBrowser : Control
         string? screenshot = GetArgument("--screenshot=");
         if (int.TryParse(GetArgument("--model-detail="), out int modelDetail))
         {
-            ModelView.Detail = Math.Clamp(modelDetail, 0, 2);
+            ModelView.Detail = Math.Clamp(modelDetail, 0, HdOptions.MaxModelDetail);
             if (Array.Exists(OS.GetCmdlineUserArgs(), argument => argument == "--wireframe"))
             {
                 RenderingServer.SetDebugGenerateWireframes(true);
