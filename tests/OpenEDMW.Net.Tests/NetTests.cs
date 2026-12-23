@@ -1565,3 +1565,41 @@ public class LanDiscoveryTests
         Assert.Empty(scanner.Games);
     }
 }
+
+public class DelayedTransportTests
+{
+    [Fact]
+    public void What_arrives_waits_its_time_and_never_overtakes_what_came_before()
+    {
+        var hub = new LoopbackHub();
+        LoopbackTransport host = hub.CreateHost(1);
+        long now = 0;
+        var joiner = new DelayedTransport(hub.Join(2, 1), 50, 30, seed: 7, clock: () => now);
+        for (byte i = 0; i < 20; i++)
+        {
+            host.Send(2, new[] { i });
+        }
+
+        hub.Pump();
+        for (; now < 50; now++)
+        {
+            Assert.False(joiner.TryReceive(out _));
+        }
+
+        var got = new List<NetEvent>();
+        for (; now <= 80; now++)
+        {
+            while (joiner.TryReceive(out NetEvent netEvent))
+            {
+                got.Add(netEvent);
+            }
+        }
+
+        // The joiner heard of the host first, then the messages in the order they were sent.
+        Assert.Equal(21, got.Count);
+        Assert.Equal(NetEventKind.Connected, got[0].Kind);
+        Assert.Equal(Enumerable.Range(0, 20).Select(i => (byte)i), got.Skip(1).Select(each => each.Data[0]));
+        Assert.Equal(2UL, joiner.LocalId);
+        Assert.Equal(1UL, joiner.HostId);
+    }
+}

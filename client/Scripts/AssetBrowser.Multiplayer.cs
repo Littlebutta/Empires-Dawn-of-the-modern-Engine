@@ -238,7 +238,7 @@ public partial class AssetBrowser
         {
             try
             {
-                transport = TcpTransport.Host(port);
+                transport = OverCheckLine(TcpTransport.Host(port));
             }
             catch (SocketException exception)
             {
@@ -309,7 +309,27 @@ public partial class AssetBrowser
         }
 
         _connectingTo = fromScreen ? address.Trim() : null;
-        OpenSession(new MultiplayerSession(TcpTransport.Join(host, port), PlayerNameHere, NetworkBuild), false, $"Connected to {host}:{port}. Waiting for the host to start.");
+        OpenSession(new MultiplayerSession(OverCheckLine(TcpTransport.Join(host, port)), PlayerNameHere, NetworkBuild), false, $"Connected to {host}:{port}. Waiting for the host to start.");
+    }
+
+    /// <summary>
+    /// For checks of network matches between copies on one computer: <c>--net-lag=MS[,EXTRA]</c>
+    /// holds back what arrives by MS milliseconds plus up to EXTRA more at random, never out of
+    /// order, as over an internet line (with the same on both copies a ping takes twice that).
+    /// Without the option the transport is used as it is.
+    /// </summary>
+    private static INetTransport OverCheckLine(INetTransport transport)
+    {
+        if (GetArgument("--net-lag=") is not { } lag)
+        {
+            return transport;
+        }
+
+        string[] parts = lag.Split(',');
+        int wait = int.TryParse(parts[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int ms) ? ms : 0;
+        int extra = parts.Length > 1 && int.TryParse(parts[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int more) ? more : 0;
+        GD.Print($"Check line: what arrives waits {wait} ms plus up to {extra} ms more.");
+        return new DelayedTransport(transport, wait, extra, seed: System.Environment.ProcessId);
     }
 
     private void OpenSession(MultiplayerSession session, bool steam, string status)
