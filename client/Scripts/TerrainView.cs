@@ -58,6 +58,13 @@ public sealed record SceneryModel(
     /// <summary>Sounds of the unit on the move (engine, hooves), from its unit file.</summary>
     public IReadOnlyList<string> MoveSounds { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// Sounds heard when the unit has been trained or the building is finished, from its unit file
+    /// ("obj-create archer", "ve_completearmory"); for a unit whose file names none, the game's
+    /// sound for its kind ("obj-create ship"). Empty for a building without one.
+    /// </summary>
+    public IReadOnlyList<string> MadeSounds { get; init; } = Array.Empty<string>();
+
     /// <summary>The citizen's farming animation (unit slot 6).</summary>
     public AnimationRange Farm { get; init; }
 

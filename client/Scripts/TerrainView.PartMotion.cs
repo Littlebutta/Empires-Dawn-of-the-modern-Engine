@@ -165,7 +165,7 @@ public partial class TerrainView
         }
 
         float pace = covered / (float)TickSeconds;
-        if (pace < 0.05f * unit.Group.Model.Speed || pace <= 0f)
+        if (pace < 0.05f * WalkSpeed(unit.Group.Model) || pace <= 0f)
         {
             return;
         }
@@ -221,7 +221,7 @@ public partial class TerrainView
         }
 
         SceneryModel model = unit.Group.Model;
-        float top = model.Speed;
+        float top = WalkSpeed(model);
         if (top <= 0f)
         {
             return;

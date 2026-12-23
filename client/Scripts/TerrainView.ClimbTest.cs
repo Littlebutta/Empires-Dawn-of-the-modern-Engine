@@ -112,7 +112,7 @@ public partial class TerrainView
         {
             SceneryModel model = _resolveScenery(type)!;
             return _world.SpawnUnit(_humanPlayer, type, new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y)),
-                Fix64.FromFloatData(Math.Max(0f, model.Speed) * SpeedScale), StatsFor(model) with { AttackDamage = 0 });
+                Fix64.FromFloatData(WalkSpeed(model)), StatsFor(model) with { AttackDamage = 0 });
         }
 
         _climbTestLanes.Clear();

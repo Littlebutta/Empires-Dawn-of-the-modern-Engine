@@ -35,7 +35,7 @@ public partial class TerrainView
     private int SpawnForPillboxTest(int owner, int type, Vector2 tile)
     {
         SceneryModel model = _resolveScenery!(type)!;
-        float speed = Math.Max(0f, model.Speed) * SpeedScale;
+        float speed = WalkSpeed(model);
         return _world!.SpawnUnit(owner, type, new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y)), Fix64.FromFloatData(speed), StatsFor(model));
     }
 

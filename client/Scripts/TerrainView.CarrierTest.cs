@@ -84,7 +84,7 @@ public partial class TerrainView
                     if (list.Find(item => _resolveScenery(item.TypeId) is { Flies: true } && _world.IsTypeOnOffer(_humanPlayer, item.TypeId)) is { } other
                         && _resolveScenery(other.TypeId) is { } otherModel)
                     {
-                        _carrierTestStranger = _world.SpawnUnit(_humanPlayer, other.TypeId, new FixVector2(Fix64.FromFloatData(sea.X + 6f), Fix64.FromFloatData(sea.Y)), Fix64.FromFloatData(otherModel.Speed * SpeedScale), StatsFor(otherModel));
+                        _carrierTestStranger = _world.SpawnUnit(_humanPlayer, other.TypeId, new FixVector2(Fix64.FromFloatData(sea.X + 6f), Fix64.FromFloatData(sea.Y)), Fix64.FromFloatData(WalkSpeed(otherModel)), StatsFor(otherModel));
                         AddTrainedUnits();
                         Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.LandAircraft, new[] { _carrierTestStranger }, FixVector2.Zero, _carrierTestShip));
                         _carrierTestLog.Add($"{other.Name} told to land on the carrier");

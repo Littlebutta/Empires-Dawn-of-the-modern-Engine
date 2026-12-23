@@ -603,8 +603,8 @@ public partial class TerrainView
         {
             var near = new FixVector2(Fix64.FromFloatData(home.X + 6f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));
             var far = new FixVector2(Fix64.FromFloatData(home.X + 16f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));
-            mine.Add(_world.SpawnUnit(1, firstType, near, Fix64.FromFloatData(first.Speed * SpeedScale), StatsFor(first)));
-            theirs.Add(_world.SpawnUnit(2, secondType, far, Fix64.FromFloatData(second.Speed * SpeedScale), StatsFor(second)));
+            mine.Add(_world.SpawnUnit(1, firstType, near, Fix64.FromFloatData(WalkSpeed(first)), StatsFor(first)));
+            theirs.Add(_world.SpawnUnit(2, secondType, far, Fix64.FromFloatData(WalkSpeed(second)), StatsFor(second)));
         }
 
         DefineGunHandling(_world, firstType, first);

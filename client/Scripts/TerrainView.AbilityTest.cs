@@ -99,7 +99,7 @@ public partial class TerrainView
                 stats = stats with { AttackDamage = 0 };
             }
 
-            float speed = _buildingFootprints.ContainsKey(type) ? 0f : Math.Max(0f, model.Speed) * SpeedScale;
+            float speed = _buildingFootprints.ContainsKey(type) ? 0f : WalkSpeed(model);
             return _world.SpawnUnit(owner, type, new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y)), Fix64.FromFloatData(speed), stats);
         }
 

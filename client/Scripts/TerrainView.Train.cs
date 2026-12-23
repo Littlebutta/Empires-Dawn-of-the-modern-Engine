@@ -227,7 +227,7 @@ public partial class TerrainView
             world.DefineUnitType(new UnitType(
                 _trainableTypeId,
                 StatsFor(model),
-                Fix64.FromFloatData(model.Speed * SpeedScale),
+                Fix64.FromFloatData(WalkSpeed(model)),
                 CarryFor(model),
                 TicksPerResource,
                 _trainerTypeId,

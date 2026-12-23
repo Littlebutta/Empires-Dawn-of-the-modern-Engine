@@ -113,7 +113,7 @@ public partial class TerrainView
 
             SceneryModel model = _resolveScenery(type)!;
             int unit = _world.SpawnUnit(_humanPlayer, type, new FixVector2(Fix64.FromFloatData(shore.X), Fix64.FromFloatData(shore.Y)),
-                Fix64.FromFloatData(Math.Max(0f, model.Speed) * SpeedScale), StatsFor(model) with { AttackDamage = 0 });
+                Fix64.FromFloatData(WalkSpeed(model)), StatsFor(model) with { AttackDamage = 0 });
             _swimTestUnits.Add((unit, model.Name, shore, sea));
         }
 

@@ -53,6 +53,16 @@ public sealed record UnitDefinition(string Name, string ModelName, string Textur
         .Where(sound => sound.Kind == 1 || (sound.Kind == 0 && !sound.Name.StartsWith("cit-", StringComparison.OrdinalIgnoreCase)))
         .Select(sound => sound.Name);
 
+    /// <summary>
+    /// The sounds of the unit being made (kind 122): "Obj-Create Archer" when a bowman leaves the
+    /// barracks, "ve_completearmory" when an English armoury is finished. The game plays them on the
+    /// object's event 0x7a (0x0070684a, sound picked in 0x00738df9), which it raises when the object
+    /// is complete (its +0x61b mark).
+    /// </summary>
+    public IEnumerable<string> MadeSounds => Sounds
+        .Where(sound => sound.Kind == 122)
+        .Select(sound => sound.Name);
+
     /// <summary>The sounds of the unit on the move (kind 14: a tank's engine, a horse's trot; kind 13: an aircraft's engine drone); those for water are left out.</summary>
     public IEnumerable<string> MoveSounds => Sounds
         .Where(sound => (sound.Kind == 14 || sound.Kind == 13) && !sound.Name.EndsWith("-Water", StringComparison.OrdinalIgnoreCase))

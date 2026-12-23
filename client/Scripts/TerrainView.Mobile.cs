@@ -29,7 +29,7 @@ public partial class TerrainView
         }
 
         (int halfWidth, int halfDepth) = Footprint(model);
-        world.DefineMobileBuilding(typeId, Fix64.FromFloatData(model.Speed * SpeedScale), halfWidth, halfDepth);
+        world.DefineMobileBuilding(typeId, Fix64.FromFloatData(WalkSpeed(model)), halfWidth, halfDepth);
     }
 
     private static (int HalfWidth, int HalfDepth) Footprint(SceneryModel model)

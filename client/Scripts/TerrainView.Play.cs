@@ -31,14 +31,36 @@ public partial class TerrainView
     private const int StartingGold = 200;
 
     /// <summary>
-    /// Tiles per second for one unit of the object table's speed: 1, read from the original program.
-    /// EEUnitClass (0x6fda92) copies the dbobjects speed (+148) unchanged into the unit class (+0xfc);
-    /// 0x71216d copies that into the unit's live max velocity; 0x6b6b80 multiplies it only by
-    /// factors that start at 1.0; the physics step (0x5c3645) moves velocity x dt, with dt = 1/15 s of
-    /// game time (0x5b09d6, 0x5c64f8), and positions count in tiles. At Normal game speed (0x5c649f:
-    /// 100%) game time is real time. The walk cycles agree: one loop covers 0.8 to 0.95 of the speed.
+    /// Tiles per second for one unit of the object table's speed. The original program moves units at
+    /// the table's speed: EEUnitClass (0x6fda92) copies the dbobjects speed (+148) unchanged into the
+    /// unit class (+0xfc); 0x71216d copies that into the unit's live max velocity (0x7130e2);
+    /// 0x6b6b80 multiplies it only by ability and upgrade factors that start at 1.0; the physics
+    /// step (0x5c3645) moves velocity x dt, with dt = 1/15 s of game time (0x5b09d6, 0x5c64f8), and
+    /// positions count in tiles. Devin, who plays the original, found everything a little slow on
+    /// the play test of 2026-12-23 ("increase the speed of units slightly"), so every unit goes
+    /// 15% faster than the table; riders more (<see cref="HorseSpeedScale"/>).
     /// </summary>
-    private const float SpeedScale = 1f;
+    private const float SpeedScale = 1.15f;
+
+    /// <summary>
+    /// How much faster again a rider goes than <see cref="SpeedScale"/> alone makes it: "horses look
+    /// way way too slow" (Devin, 2026-12-23). The table gives a knight 0.88 against a long
+    /// swordsman's 0.77; with this a knight goes about 1.5 times as fast as foot soldiers.
+    /// </summary>
+    private const float HorseSpeedScale = 1.3f;
+
+    /// <summary>
+    /// The speed a unit moves at, in tiles per second: the table's speed times
+    /// <see cref="SpeedScale"/>, and a rider's (a "cav_" model other than the war elephant) times
+    /// <see cref="HorseSpeedScale"/> as well.
+    /// </summary>
+    private static float WalkSpeed(SceneryModel model) =>
+        Math.Max(0f, model.Speed) * SpeedScale * (RidesHorse(model) ? HorseSpeedScale : 1f);
+
+    /// <summary>True for a unit on horseback: its model file is one of the game's "cav_" riders, the war elephant aside.</summary>
+    private static bool RidesHorse(SceneryModel model) =>
+        model.ModelFile.StartsWith("cav_", StringComparison.OrdinalIgnoreCase)
+        && !model.ModelFile.Contains("elephant", StringComparison.OrdinalIgnoreCase);
     private const float WaterLine = -0.15f;
 
     /// <summary>Ticks between two attacks of a unit. A guess: the real value is not decoded yet.</summary>
@@ -230,6 +252,9 @@ public partial class TerrainView
 
         /// <summary>How far a building under construction was when it was last drawn, 0 to 1000; -1 before the first time.</summary>
         public int BuildShown { get; set; } = -1;
+
+        /// <summary>True while the building has been seen unfinished; its "made" sound plays when it is done.</summary>
+        public bool SeenUnfinished { get; set; }
 
         /// <summary>The object type the unit is drawn as; -1 until the first look at the simulation.</summary>
         public int TypeId { get; set; } = -1;
@@ -1067,7 +1092,7 @@ public partial class TerrainView
                 SceneryModel model = group.Model;
                 UnitStats stats = StatsFor(model);
                 DefineGunHandling(_world, item.TypeId, model);
-                int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(model.Speed * SpeedScale), stats);
+                int unitId = _world.SpawnUnit(item.PlayerIndex, item.TypeId, position, Fix64.FromFloatData(WalkSpeed(model)), stats);
                 if (model.FamilyId == CitizenFamily || IsFishingBoat(model))
                 {
                     _world.MakeGatherer(unitId, CarryFor(model), TicksPerResource);
