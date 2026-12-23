@@ -1040,49 +1040,49 @@ public sealed partial class SimWorld
 
     /// <summary>
     /// As <see cref="ComputeChecksum()"/> (the same value), and when <paramref name="parts"/> is
-    /// given (as long as <see cref="ChecksumPartNames"/>), a hash of each part of the game state
-    /// on its own as well; when <paramref name="units"/> is given too (at least
-    /// <see cref="UnitCount"/> long), a hash of each unit's own state (its place, health,
+    /// given (as long as <see cref="ChecksumPartNames"/>), the hash of each part of the game state
+    /// on its own, which the whole is made from; when <paramref name="units"/> is given too (at
+    /// least <see cref="UnitCount"/> long), a hash of each unit's own state (its place, health,
     /// target, path, training and gathering).
     /// </summary>
+    /// <remarks>
+    /// Each value goes in whole, through a step that never maps two hashes to one: a single value
+    /// that differs always gives another checksum.
+    /// </remarks>
     public ulong ComputeChecksum(ulong[]? parts, ulong[]? units = null)
     {
-        const ulong Prime = 1099511628211UL;
         const ulong Start = 14695981039346656037UL;
         if (parts is not null && parts.Length != ChecksumPartNames.Count)
         {
             throw new ArgumentException($"The parts take {ChecksumPartNames.Count} hashes.", nameof(parts));
         }
 
-        if (units is not null && (parts is null || units.Length < _alive.Count))
+        if (units is not null && units.Length < _alive.Count)
         {
-            throw new ArgumentException($"The units take {_alive.Count} hashes, with the parts.", nameof(units));
+            throw new ArgumentException($"The units take {_alive.Count} hashes.", nameof(units));
         }
 
-        ulong hash = Start;
+        parts ??= new ulong[ChecksumPartNames.Count];
+        Array.Fill(parts, Start);
         int part = 0;
-        int current = -1;
-        if (parts is not null)
+        ulong running = Start;
+        bool inUnit = false;
+        ulong unitHash = Start;
+
+        // Moves on to another part of the game state: its hash goes on from where it was left.
+        void Part(int next)
         {
-            Array.Fill(parts, Start);
+            parts[part] = running;
+            part = next;
+            running = parts[next];
         }
 
         void Mix(long value)
         {
-            for (int shift = 0; shift < 64; shift += 8)
+            running = Blend(running, value);
+            if (inUnit)
             {
-                hash ^= (byte)(value >> shift);
-                hash *= Prime;
-            }
-
-            if (parts is not null)
-            {
-                // The parts only point at where games differ: a quicker hash, a value at a time.
-                parts[part] = Blend(parts[part], value);
-                if (current >= 0)
-                {
-                    units![current] = Blend(units[current], value);
-                }
+                unitHash = Blend(unitHash, value);
             }
         }
 
@@ -1092,7 +1092,7 @@ public sealed partial class SimWorld
             Mix(epoch);
         }
 
-        part = 1;
+        Part(1);
         foreach (Projectile shot in _projectiles)
         {
             Mix(shot.Target);
@@ -1101,42 +1101,42 @@ public sealed partial class SimWorld
             Mix(shot.Fused ? 1 : 0);
         }
 
-        part = 2;
+        Part(2);
         MixProjectState(Mix);
-        part = 3;
+        Part(3);
         MixWallState(Mix);
-        part = 4;
+        Part(4);
         MixPowerState(Mix);
-        part = 5;
+        Part(5);
         MixCheatState(Mix);
         MixTeamState(Mix);
         MixRuleState(Mix);
-        part = 6;
+        Part(6);
         MixAirState(Mix);
-        part = 7;
+        Part(7);
         MixStanceState(Mix);
         MixAimState(Mix);
-        part = 8;
+        Part(8);
         MixQueueState(Mix);
-        part = 9;
+        Part(9);
         MixMissileState(Mix);
-        part = 10;
+        Part(10);
         MixHerdState(Mix);
-        part = 11;
+        Part(11);
         MixWeaponState(Mix);
-        part = 12;
+        Part(12);
         MixParatrooperState(Mix);
         MixHealerState(Mix);
         MixWonderState(Mix);
-        part = 13;
+        Part(13);
         Mix(_alive.Count);
         for (int unit = 0; unit < _alive.Count; unit++)
         {
-            part = 13;
+            Part(13);
             if (units is not null)
             {
-                current = unit;
-                units[unit] = Start;
+                inUnit = true;
+                unitHash = Start;
             }
 
             Mix(_alive[unit] ? 1 : 0);
@@ -1147,7 +1147,7 @@ public sealed partial class SimWorld
             Mix(_facingX[unit].Raw);
             Mix(_facingY[unit].Raw);
             Mix(_speedPerTick[unit].Raw);
-            part = 14;
+            Part(14);
             Mix(_hitPoints[unit]);
             Mix(_maxHitPoints[unit]);
             Mix(_attackDamage[unit]);
@@ -1156,15 +1156,15 @@ public sealed partial class SimWorld
             Mix(_cooldownTicks[unit]);
             Mix(_cooldownLeft[unit]);
             Mix(_shotsLeft.TryGetValue(unit, out int shotsLeft) ? shotsLeft : 0);
-            part = 15;
+            Part(15);
             Mix(_target[unit]);
             Mix(_repathLeft[unit]);
-            part = 14;
+            Part(14);
             Mix(_lastAttackTick[unit]);
             Mix(_swingLeft[unit]);
             Mix(_engageWait[unit]);
             Mix(_radius[unit].Raw);
-            part = 16;
+            Part(16);
             Mix(_trainProgress[unit]);
             Mix(_trainedCount[unit]);
             Mix(_buildLeft[unit]);
@@ -1179,7 +1179,7 @@ public sealed partial class SimWorld
                 Mix(queued);
             }
 
-            part = 17;
+            Part(17);
             Mix(_carryCapacity[unit]);
             Mix(_ticksPerResource[unit]);
             Mix(_gatherPhase[unit]);
@@ -1188,7 +1188,7 @@ public sealed partial class SimWorld
             Mix(_gatherProgress[unit]);
             Mix(_carryAmount[unit]);
             Mix(_carryKind[unit]);
-            part = 15;
+            Part(15);
             Mix(_walkTried[unit] ? 1 : 0);
             Mix(_waypointIndex[unit]);
             Mix(_waypoints[unit].Count);
@@ -1197,10 +1197,15 @@ public sealed partial class SimWorld
                 Mix(point.X.Raw);
                 Mix(point.Y.Raw);
             }
+
+            if (units is not null)
+            {
+                units[unit] = unitHash;
+                inUnit = false;
+            }
         }
 
-        current = -1;
-        part = 18;
+        Part(18);
         Mix(_nodeKind.Count);
         for (int node = 0; node < _nodeKind.Count; node++)
         {
@@ -1221,28 +1226,28 @@ public sealed partial class SimWorld
             Mix(node);
             Mix(left);
         }
-        part = 19;
+        Part(19);
         MixResearchState(Mix);
-        part = 20;
+        Part(20);
         MixMobileState(Mix);
         MixTraps(Mix);
         MixSubmarines(Mix);
-        part = 21;
+        Part(21);
         MixMomentumState(Mix);
         MixNavalState(Mix);
         MixAbilityState(Mix);
         MixGroundAttackState(Mix);
         MixSpecialState(Mix);
         MixAutoAbilities(Mix);
-        part = 22;
+        Part(22);
         MixFormations(Mix);
         MixSwimmers(Mix);
         MixGround(Mix);
         MixNoFight(Mix);
-        part = 23;
+        Part(23);
         MixBuildingFires(Mix);
 
-        part = 24;
+        Part(24);
         Mix(_siteOwner.Count);
         Mix(_stockpiles.Count);
         foreach (int[] stockpile in _stockpiles)
@@ -1253,10 +1258,20 @@ public sealed partial class SimWorld
             }
         }
 
+        parts[part] = running;
+        ulong hash = Start;
+        foreach (ulong partHash in parts)
+        {
+            hash = Blend(hash, (long)partHash);
+        }
+
         return hash;
     }
 
-    /// <summary>One value into a part's hash (<see cref="ComputeChecksum(ulong[], ulong[])"/>).</summary>
+    /// <summary>
+    /// One value into a hash (<see cref="ComputeChecksum(ulong[], ulong[])"/>): for any value the
+    /// step maps each hash to another of its own (an odd multiplier and a rotation both undo).
+    /// </summary>
     private static ulong Blend(ulong hash, long value) =>
         System.Numerics.BitOperations.RotateLeft((hash ^ (ulong)value) * 0x9E3779B97F4A7C15UL, 29);
 
