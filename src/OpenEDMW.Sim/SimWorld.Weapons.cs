@@ -536,7 +536,7 @@ public sealed partial class SimWorld
             return true;
         }
 
-        _repathLeft[unit] = ChaseRepathTicks;
+        _repathLeft[unit] = ChaseRepathWait(unit);
         Fix64 length = delta.Length;
         Fix64 away = (GetWeapon(_typeId[unit])?.MinimumRange ?? Fix64.Zero) + _radius[target] + Fix64.One;
         FixVector2 from = length > Fix64.Zero

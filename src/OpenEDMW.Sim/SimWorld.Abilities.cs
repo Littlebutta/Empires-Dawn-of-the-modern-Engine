@@ -521,7 +521,7 @@ public sealed partial class SimWorld
                 }
                 else
                 {
-                    _repathLeft[unit] = ChaseRepathTicks;
+                    _repathLeft[unit] = ChaseRepathWait(unit);
                     if (!TryPathTo(unit, at.X.FloorToInt(), at.Y.FloorToInt()))
                     {
                         _casts.Remove(unit);

@@ -117,7 +117,7 @@ public sealed partial class SimWorld
                 return true;
             }
 
-            _repathLeft[healer] = ChaseRepathTicks;
+            _repathLeft[healer] = ChaseRepathWait(healer);
             if (!TryPathTo(healer, _x[friend].FloorToInt(), _y[friend].FloorToInt()))
             {
                 _healing.Remove(healer);

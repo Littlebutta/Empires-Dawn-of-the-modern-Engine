@@ -3,7 +3,7 @@ namespace OpenEDMW.Sim;
 /// <summary>
 /// The walkable cells of a map. Cell (x, y) covers the square from (x, y) to (x + 1, y + 1).
 /// </summary>
-public sealed class NavGrid
+public sealed partial class NavGrid
 {
     private const int StraightCost = 10;
     private const int DiagonalCost = 14;
@@ -755,6 +755,18 @@ public sealed class NavGrid
             return new List<(int, int)>();
         }
 
+        return Search(start, passMask, new StraightOrder(this, goalX, goalY));
+    }
+
+    /// <summary>
+    /// The search behind <see cref="FindPath(int, int, int, int, int)"/> and <see cref="RouteGuide.FindPath"/>:
+    /// from cell index <paramref name="start"/> (open) to the first cell <paramref name="order"/>
+    /// takes as arrived, with <paramref name="order"/> putting the open list in order. The way
+    /// leaves out the start and ends with that cell; null when no such cell can be reached.
+    /// </summary>
+    private List<(int X, int Y)>? Search<TOrder>(int start, int passMask, TOrder order)
+        where TOrder : struct, IPathOrder
+    {
         int search = NextSearch();
         int width = Width;
         int height = Height;
@@ -767,18 +779,19 @@ public sealed class NavGrid
         int[] cameFrom = _cameFrom;
         int[] stamp = _stamp;
         bool[] closed = _closed;
-        // Kept from search to search (each one made a new queue): every entry's order number makes
-        // its priority unique, so a reused queue gives cells back in exactly the same order.
-        // The cells are visited in the same order as by the plain search this replaced (same
-        // neighbours, costs, estimates and ties), so the paths are the same to the cell.
+        // Kept from search to search (each one made a new queue). In the plain order every entry's
+        // order number makes its priority unique, so a reused queue gives cells back in exactly the
+        // same order; the cells are visited in the same order as by the plain search this replaced
+        // (same neighbours, costs, estimates and ties), so the paths are the same to the cell. A
+        // guided order's equal priorities come back in the queue's own order, the same everywhere.
         PriorityQueue<int, long> open = _open;
         open.Clear();
-        uint order = 0;
+        uint sequence = 0;
         stamp[start] = search;
         closed[start] = false;
         cost[start] = 0;
         cameFrom[start] = -1;
-        open.Enqueue(start, ((long)Heuristic(startX, startY, goalX, goalY) << 32) | order++);
+        open.Enqueue(start, order.Priority(start, start % width, start / width, 0, ref sequence));
 
         while (open.TryDequeue(out int current, out _))
         {
@@ -787,10 +800,10 @@ public sealed class NavGrid
                 continue;
             }
 
-            if (current == goal)
+            if (order.Arrived(current))
             {
                 var path = new List<(int, int)>();
-                for (int cell = goal; cell != start; cell = cameFrom[cell])
+                for (int cell = current; cell != start; cell = cameFrom[cell])
                 {
                     path.Add((cell % width, cell / width));
                 }
@@ -857,8 +870,7 @@ public sealed class NavGrid
 
                 cost[next] = newCost;
                 cameFrom[next] = current;
-                int estimate = newCost + (wraps ? Heuristic(nx, ny, goalX, goalY) : Octile(Math.Abs(nx - goalX), Math.Abs(ny - goalY)));
-                open.Enqueue(next, ((long)estimate << 32) | order++);
+                open.Enqueue(next, order.Priority(next, nx, ny, newCost, ref sequence));
             }
         }
 

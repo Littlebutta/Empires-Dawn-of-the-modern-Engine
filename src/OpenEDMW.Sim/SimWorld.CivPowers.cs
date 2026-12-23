@@ -433,7 +433,7 @@ public sealed partial class SimWorld
                 return;
             }
 
-            _repathLeft[monk] = ChaseRepathTicks;
+            _repathLeft[monk] = ChaseRepathWait(monk);
             if (!TryPathTo(monk, _x[target].FloorToInt(), _y[target].FloorToInt()))
             {
                 _target[monk] = -1;

@@ -16,6 +16,9 @@ public sealed partial class SimWorld
     private const int TargetSearchRadius = 12;
     private const int ChaseRepathTicks = 10;
 
+    /// <summary>Units on one piece of ground from which a move order measures the way back from its goal once (<see cref="NavGrid.RouteGuide"/>).</summary>
+    private const int GuidedGroup = 8;
+
     /// <summary>Ticks a unit stands before its first swing after closing in (0.2 s).</summary>
     private const int EngageDelayTicks = 4;
 
@@ -1424,6 +1427,7 @@ public sealed partial class SimWorld
 
                     break;
                 case CommandType.Attack:
+                    List<int>? attackers = null;
                     foreach (int unit in command.UnitIds)
                     {
                         if (IsAlive(unit) && _owner[unit] == command.PlayerId && unit != command.TargetUnitId && IsAlive(command.TargetUnitId)
@@ -1445,7 +1449,16 @@ public sealed partial class SimWorld
                             _repathLeft[unit] = 0;
                             _waypoints[unit].Clear();
                             _waypointIndex[unit] = 0;
+                            if (command.UnitIds.Count >= GuidedGroup)
+                            {
+                                (attackers ??= new List<int>()).Add(unit);
+                            }
                         }
+                    }
+
+                    if (attackers is not null)
+                    {
+                        PlanAttackRoutes(attackers, command.TargetUnitId);
                     }
 
                     break;
@@ -1651,6 +1664,11 @@ public sealed partial class SimWorld
         together |= faced;
         FixVector2 heading = faced ? UnitVector(facing!.Value) : HeadingOf(marchers, command.Target);
         Dictionary<int, (int X, int Y, FixVector2 Face)>? formation = _formations.Count > 0 ? PlanFormation(marchers, command.Target, heading) : null;
+
+        // A big group measures the way back from its goal once for each piece of ground it stands
+        // on, and each unit's own search goes by that: searching alone, every unit of a group sent
+        // across a big map looked at thousands of cells (0.6-1 ms each on a 240-cell map).
+        GroupRoutes? group = marchers.Count >= GuidedGroup ? new GroupRoutes(GroupStarts(marchers)) : null;
         foreach (int unit in command.UnitIds)
         {
             if (!IsAlive(unit) || _owner[unit] != command.PlayerId || _speedPerTick[unit] <= Fix64.Zero)
@@ -1671,18 +1689,14 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            int startX = _x[unit].FloorToInt();
-            int startY = _y[unit].FloorToInt();
             var waypoints = new List<FixVector2>();
-            NavGrid grid = GridOf(unit);
-            int passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
-            if (!grid.CanEnter(startX, startY, passMask))
+            if (!TryMoveStart(unit, out NavGrid grid, out int passMask, out int startX, out int startY, out bool offGround))
             {
-                if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
-                {
-                    continue;
-                }
+                continue;
+            }
 
+            if (offGround)
+            {
                 waypoints.Add(NavGrid.CellCenter(startX, startY));
             }
 
@@ -1712,7 +1726,10 @@ public sealed partial class SimWorld
                 continue;
             }
 
-            List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY, passMask);
+            NavGrid.RouteGuide? guide = group?.GuideFor(region, grid, passMask, anchor.X, anchor.Y);
+            List<(int X, int Y)>? path = guide is not null
+                ? guide.FindPath(startX, startY, goalX, goalY)
+                : grid.FindPath(startX, startY, goalX, goalY, passMask);
             if (path is null)
             {
                 continue;
@@ -1767,6 +1784,115 @@ public sealed partial class SimWorld
                 _pace[unit] = slowest;
             }
         }
+
+        group?.Release();
+    }
+
+    /// <summary>
+    /// Where a unit given a move order starts its way from: its own cell, or the nearest open one
+    /// when it stands on closed ground (<paramref name="offGround"/>). False when there is none near.
+    /// </summary>
+    private bool TryMoveStart(int unit, out NavGrid grid, out int passMask, out int startX, out int startY, out bool offGround)
+    {
+        startX = _x[unit].FloorToInt();
+        startY = _y[unit].FloorToInt();
+        grid = GridOf(unit);
+        passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
+        offGround = !grid.CanEnter(startX, startY, passMask);
+        return !offGround || grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY);
+    }
+
+    /// <summary>
+    /// The start cells (y * width + x) of a group given one order, by piece of ground as
+    /// <see cref="RunMove"/> numbers them (region * 8 + kind of ground).
+    /// </summary>
+    private Dictionary<int, List<int>> GroupStarts(List<int> marchers)
+    {
+        var starts = new Dictionary<int, List<int>>();
+        foreach (int unit in marchers)
+        {
+            if (!TryMoveStart(unit, out NavGrid grid, out int passMask, out int startX, out int startY, out _))
+            {
+                continue;
+            }
+
+            int region = (grid.GetRegion(startX, startY, passMask) * 8) + GroundIndex(grid);
+            if (!starts.TryGetValue(region, out List<int>? cells))
+            {
+                cells = new List<int>();
+                starts[region] = cells;
+            }
+
+            cells.Add((grid.WrapY(startY) * grid.Width) + grid.WrapX(startX));
+        }
+
+        return starts;
+    }
+
+    /// <summary>
+    /// The start cells of a group given one order, by piece of ground, and the route guides
+    /// measured for it (<see cref="NavGrid.RouteGuide"/>).
+    /// </summary>
+    private sealed class GroupRoutes
+    {
+        private readonly Dictionary<int, List<int>> _starts;
+        private Dictionary<int, NavGrid.RouteGuide?>? _guides;
+
+        public GroupRoutes(Dictionary<int, List<int>> starts)
+        {
+            _starts = starts;
+        }
+
+        /// <summary>
+        /// The guide for the group's units on one piece of ground (numbered as <see cref="GroupStarts"/>
+        /// does), measured back from the goal the first time it is asked for; null when fewer than
+        /// <see cref="GuidedGroup"/> of them stand there.
+        /// </summary>
+        public NavGrid.RouteGuide? GuideFor(int region, NavGrid grid, int passMask, int goalX, int goalY)
+        {
+            if (!_starts.TryGetValue(region, out List<int>? starts) || starts.Count < GuidedGroup)
+            {
+                return null;
+            }
+
+            _guides ??= new Dictionary<int, NavGrid.RouteGuide?>();
+            if (!_guides.TryGetValue(region, out NavGrid.RouteGuide? guide))
+            {
+                guide = grid.MeasureRoutes(goalX, goalY, passMask, starts);
+                _guides[region] = guide;
+            }
+
+            return guide;
+        }
+
+        /// <summary>Gives the guides back to their grids for the next order.</summary>
+        public void Release()
+        {
+            if (_guides is null)
+            {
+                return;
+            }
+
+            foreach (NavGrid.RouteGuide? guide in _guides.Values)
+            {
+                guide?.Grid.ReturnGuide(guide);
+            }
+
+            _guides = null;
+        }
+    }
+
+    /// <summary>
+    /// Ticks a chasing unit follows its way before it searches again: about every
+    /// <see cref="ChaseRepathTicks"/> + 1 ticks, at the place in that cycle its own number gives it
+    /// (never sooner than half a cycle). Units sent after one target together all searched in
+    /// the same tick, every 11 ticks: 28-36 searches, 7-9 ms, with almost none in between.
+    /// </summary>
+    private int ChaseRepathWait(int unit)
+    {
+        const int Cycle = ChaseRepathTicks + 1;
+        const int Soonest = (Cycle / 2) + 1;
+        return Soonest - 1 + ((Cycle - ((Tick + Soonest + unit) % Cycle)) % Cycle);
     }
 
     private bool TryFindFreeCell(NavGrid grid, int x, int y, int region, HashSet<(int, int)> taken, out int foundX, out int foundY, int passMask = 0)
@@ -1998,7 +2124,7 @@ public sealed partial class SimWorld
             return;
         }
 
-        _repathLeft[unit] = ChaseRepathTicks;
+        _repathLeft[unit] = ChaseRepathWait(unit);
         int chaseX = _x[target].FloorToInt();
         int chaseY = _y[target].FloorToInt();
         if ((ShunsSomeGround(unit) && !TryFindFightCell(unit, target, out chaseX, out chaseY)) || !TryPathTo(unit, chaseX, chaseY))
@@ -3408,8 +3534,48 @@ public sealed partial class SimWorld
         return found;
     }
 
-    /// <summary>Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.</summary>
-    private bool TryPathTo(int unit, int cellX, int cellY)
+    /// <summary>
+    /// Works out at once the ways of a big group told to attack one target, with one measuring
+    /// back from it (as a big move order does). Each unit would otherwise search its own way in
+    /// its first chasing step, all in the same tick. Units that cannot walk there, fly, or look
+    /// for ground to fight from are left to that first step.
+    /// </summary>
+    private void PlanAttackRoutes(List<int> attackers, int target)
+    {
+        var walkers = new List<int>();
+        foreach (int unit in attackers)
+        {
+            if (_speedPerTick[unit] > Fix64.Zero && !IsFlying(unit) && !IsAircraft(unit) && !IsBombarding(unit) && !ShunsSomeGround(unit))
+            {
+                walkers.Add(unit);
+            }
+        }
+
+        if (walkers.Count < GuidedGroup)
+        {
+            return;
+        }
+
+        var group = new GroupRoutes(GroupStarts(walkers));
+        int cellX = _x[target].FloorToInt();
+        int cellY = _y[target].FloorToInt();
+        foreach (int unit in walkers)
+        {
+            if (TryPathTo(unit, cellX, cellY, group))
+            {
+                // Chasing goes on from this way, searching again at the unit's own time.
+                _repathLeft[unit] = ChaseRepathWait(unit);
+            }
+        }
+
+        group.Release();
+    }
+
+    /// <summary>
+    /// Sends a unit toward a cell, or the nearest open cell beside it. False when there is no way.
+    /// A unit of a big group sent there together (<paramref name="group"/>) goes by the group's guide.
+    /// </summary>
+    private bool TryPathTo(int unit, int cellX, int cellY, GroupRoutes? group = null)
     {
         if (IsFlying(unit))
         {
@@ -3417,27 +3583,21 @@ public sealed partial class SimWorld
             return true;
         }
 
-        int startX = _x[unit].FloorToInt();
-        int startY = _y[unit].FloorToInt();
-        bool offGround = false;
-        NavGrid grid = GridOf(unit);
-        int passMask = grid != _waterGrid ? GatePassMask(_owner[unit]) : 0;
-        if (!grid.CanEnter(startX, startY, passMask))
-        {
-            if (!grid.TryFindNearestWalkable(startX, startY, TargetSearchRadius, out startX, out startY))
-            {
-                return false;
-            }
-
-            offGround = true;
-        }
-
-        if (!grid.TryFindNearestInRegion(cellX, cellY, grid.GetRegion(startX, startY, passMask), passMask, out int goalX, out int goalY, TargetSearchRadius))
+        if (!TryMoveStart(unit, out NavGrid grid, out int passMask, out int startX, out int startY, out bool offGround))
         {
             return false;
         }
 
-        List<(int X, int Y)>? path = grid.FindPath(startX, startY, goalX, goalY, passMask);
+        int region = grid.GetRegion(startX, startY, passMask);
+        if (!grid.TryFindNearestInRegion(cellX, cellY, region, passMask, out int goalX, out int goalY, TargetSearchRadius))
+        {
+            return false;
+        }
+
+        NavGrid.RouteGuide? guide = group?.GuideFor((region * 8) + GroundIndex(grid), grid, passMask, goalX, goalY);
+        List<(int X, int Y)>? path = guide is not null
+            ? guide.FindPath(startX, startY, goalX, goalY)
+            : grid.FindPath(startX, startY, goalX, goalY, passMask);
         if (path is null)
         {
             return false;
