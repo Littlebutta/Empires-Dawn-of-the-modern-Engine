@@ -419,22 +419,58 @@ public static class HdModels
     private static Dictionary<(Key, Key), EdgeState> Survey(Work[] work)
     {
         var edges = new Dictionary<(Key, Key), EdgeState>();
+
+        // The width of the part around each edge: the shortest side of the triangles on it.
+        var widths = new Dictionary<(Key, Key), (float Width, Vector3 First, Vector3 Second)>();
         foreach (Work surface in work)
         {
             List<int> indices = surface.Indices;
             for (int t = 0; t + 2 < indices.Count; t += 3)
             {
+                float width = float.MaxValue;
+                for (int e = 0; e < 3; e++)
+                {
+                    width = Math.Min(width, (surface.P[indices[t + e]] - surface.P[indices[t + ((e + 1) % 3)]]).Length());
+                }
+
                 for (int e = 0; e < 3; e++)
                 {
                     int a = indices[t + e];
                     int b = indices[t + ((e + 1) % 3)];
                     Note(edges, surface.P[a], surface.N[a], surface.P[b], surface.N[b]);
+                    Key ka = new(surface.P[a]);
+                    Key kb = new(surface.P[b]);
+                    bool swap = kb.CompareTo(ka) < 0;
+                    (Key, Key) key = swap ? (kb, ka) : (ka, kb);
+                    if (!widths.TryGetValue(key, out var known) || width < known.Width)
+                    {
+                        widths[key] = (width, swap ? surface.P[b] : surface.P[a], swap ? surface.P[a] : surface.P[b]);
+                    }
+                }
+            }
+        }
+
+        // Thin parts (rope, rigging, cloth strips, flags, spokes) keep their shape: an edge is not
+        // bent when its curve would stray from it by more than a share of the part's own width,
+        // which on a thin strip would swell or twist it. Round parts are unaffected, as their
+        // curves stray only a little from edges about as long as the part is wide.
+        foreach (((Key, Key) key, (float width, Vector3 first, Vector3 second)) in widths)
+        {
+            if (edges.TryGetValue(key, out EdgeState state) && state.Curved)
+            {
+                float stray = (EdgePoint(first, state.First, second, state.Second, 0.5f, 0.5f) - ((first + second) * 0.5f)).Length();
+                if (stray > width * ThinShare)
+                {
+                    edges[key] = state with { Curved = false };
                 }
             }
         }
 
         return edges;
     }
+
+    /// <summary>The most an edge's curve may stray, as a share of the width of the part around it.</summary>
+    private const float ThinShare = 0.2f;
 
     /// <summary>One surface being refined: growing vertex lists and its triangles.</summary>
     private sealed class Work
