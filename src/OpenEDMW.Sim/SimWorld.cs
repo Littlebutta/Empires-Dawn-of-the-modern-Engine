@@ -203,7 +203,25 @@ public sealed partial class SimWorld
     public void DefineUnitType(UnitType type) => _unitTypes[type.TypeId] = type;
 
     /// <summary>Tells the world about a kind of building that units can put up.</summary>
-    public void DefineBuildingType(BuildingType type) => _buildingTypes[type.TypeId] = type;
+    public void DefineBuildingType(BuildingType type)
+    {
+        _buildingTypes[type.TypeId] = type;
+        if (type.TypeId >= 0)
+        {
+            if (type.TypeId >= _isBuildingType.Length)
+            {
+                Array.Resize(ref _isBuildingType, type.TypeId + 1);
+            }
+
+            _isBuildingType[type.TypeId] = true;
+        }
+    }
+
+    /// <summary>Whether a type is a building (<see cref="_buildingTypes"/> by type number, for checks made for every unit in every tick).</summary>
+    private bool IsBuildingType(int typeId) =>
+        (uint)typeId < (uint)_isBuildingType.Length ? _isBuildingType[typeId] : typeId < 0 && _buildingTypes.ContainsKey(typeId);
+
+    private bool[] _isBuildingType = Array.Empty<bool>();
 
     /// <summary>Other unit types (besides the one the building type names) that may put it up, by building type.</summary>
     private readonly SortedDictionary<int, SortedSet<int>> _otherBuilders = new();

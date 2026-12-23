@@ -29,7 +29,7 @@ public sealed partial class SimWorld
         _typeRadius.TryGetValue(_typeId[unitId], out Fix64 radius) ? radius : DefaultUnitRadius;
 
     private bool TakesRoom(int unit) =>
-        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !_buildingTypes.ContainsKey(_typeId[unit]) && !_packed.Contains(unit) && !IsAircraft(unit) && !_missileTargets.ContainsKey(unit) && !_landedAt.ContainsKey(unit);
+        _alive[unit] && _speedPerTick[unit] > Fix64.Zero && !IsBuildingType(_typeId[unit]) && !_packed.Contains(unit) && !IsAircraft(unit) && !_missileTargets.ContainsKey(unit) && !_landedAt.ContainsKey(unit);
 
     private bool IsWalking(int unit) => _waypointIndex[unit] < _waypoints[unit].Count;
 
@@ -285,8 +285,12 @@ public sealed partial class SimWorld
             _pushed[unit] = false;
             Fix64 moveX = Fix64.Max(-MaxPushPerTick, Fix64.Min(MaxPushPerTick, _pushX[unit]));
             Fix64 moveY = Fix64.Max(-MaxPushPerTick, Fix64.Min(MaxPushPerTick, _pushY[unit]));
-            if (TryHeading(unit, out FixVector2 heading))
+
+            // Only units that take room are pushed, and none of them has moved since its heading
+            // was worked out above.
+            if (_crowdHeads[unit])
             {
+                FixVector2 heading = _crowdHeading[unit];
                 // A walker is never pushed back by more than half its own step: in a crowd it
                 // still gets on (more slowly) instead of standing locked against those coming the
                 // other way, as citizens between a mine and the town centre did.

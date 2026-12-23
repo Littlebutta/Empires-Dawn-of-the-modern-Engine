@@ -59,6 +59,9 @@ public sealed partial class SimWorld
     /// <summary>Guards walking where they were sent: they guard the place they stop at, not the one they left.</summary>
     private readonly SortedSet<int> _guardMoving = new();
 
+    /// <summary>Units to take out of one of the sets above, kept from tick to tick (none of it is game state).</summary>
+    private readonly List<int> _leavingSet = new();
+
     /// <summary>
     /// New units of a type start in their player's default behaviour. In the original
     /// (Empires_DMW.exe 0x702b26, as a building finishes a unit) these are the types with the
@@ -352,14 +355,42 @@ public sealed partial class SimWorld
     /// </summary>
     private void StepStandingOrders()
     {
+        // Looked through and then taken out one by one: RemoveWhere made a queue and a list in every
+        // tick, and walked the whole set even when nothing left it.
         if (_toldToAttack.Count > 0)
         {
-            _toldToAttack.RemoveWhere(unit => !_alive[unit] || _target[unit] < 0);
+            foreach (int unit in _toldToAttack)
+            {
+                if (!_alive[unit] || _target[unit] < 0)
+                {
+                    _leavingSet.Add(unit);
+                }
+            }
+
+            foreach (int unit in _leavingSet)
+            {
+                _toldToAttack.Remove(unit);
+            }
+
+            _leavingSet.Clear();
         }
 
         if (_guardMoving.Count > 0)
         {
-            _guardMoving.RemoveWhere(unit => !_guardSpot.ContainsKey(unit));
+            foreach (int unit in _guardMoving)
+            {
+                if (!_guardSpot.ContainsKey(unit))
+                {
+                    _leavingSet.Add(unit);
+                }
+            }
+
+            foreach (int unit in _leavingSet)
+            {
+                _guardMoving.Remove(unit);
+            }
+
+            _leavingSet.Clear();
         }
 
         if (_marchTo.Count == 0 && _exploring.Count == 0 && _guardSpot.Count == 0)

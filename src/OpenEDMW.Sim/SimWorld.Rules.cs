@@ -513,6 +513,12 @@ public sealed partial class SimWorld
     private bool _sitesScaled;
     private int[] _siteCounts = Array.Empty<int>();
 
+    /// <summary>How many sites <see cref="_siteCounts"/> counted when this tick began (it may have room for more).</summary>
+    private int _siteCountsLength;
+
+    /// <summary>The sites whose count went up since the counts were last cleared (some more than once).</summary>
+    private readonly List<int> _siteCountsUsed = new();
+
     /// <summary>The variant's mines: once, when the rules are set, every mine on the map takes its variant's amount.</summary>
     private void ScaleMinesForVariant()
     {
@@ -556,30 +562,45 @@ public sealed partial class SimWorld
     /// <summary>Once a tick, before the orders run: how many gatherers are at work on each site.</summary>
     private void StepSiteCounts()
     {
-        if (_siteCounts.Length != _nodeKind.Count)
+        // Only the counts that went up are cleared: clearing a count for every tree, mine and
+        // farm plot of the map in every tick (or making the table anew for each new plot) was a
+        // fortieth of the whole tick late in a match.
+        foreach (int node in _siteCountsUsed)
         {
-            _siteCounts = new int[_nodeKind.Count];
-        }
-        else
-        {
-            Array.Clear(_siteCounts);
+            _siteCounts[node] = 0;
         }
 
+        _siteCountsUsed.Clear();
+        int count = _nodeKind.Count;
+        if (_siteCounts.Length < count)
+        {
+            Array.Resize(ref _siteCounts, Math.Max(count, _siteCounts.Length * 2));
+        }
+
+        _siteCountsLength = count;
         for (int unit = 0; unit < _alive.Count; unit++)
         {
             if (WorksAt(unit, _gatherNode[unit]))
             {
-                _siteCounts[_gatherNode[unit]]++;
+                CountAtSite(_gatherNode[unit]);
             }
         }
     }
 
+    private void CountAtSite(int node)
+    {
+        if (_siteCounts[node]++ == 0)
+        {
+            _siteCountsUsed.Add(node);
+        }
+    }
+
     private bool WorksAt(int unit, int node) =>
-        node >= 0 && node < _siteCounts.Length && _alive[unit] && _gatherNode[unit] == node && _gatherPhase[unit] != GatherIdle;
+        node >= 0 && node < _siteCountsLength && _alive[unit] && _gatherNode[unit] == node && _gatherPhase[unit] != GatherIdle;
 
     /// <summary>True when a site can take the unit as one more gatherer (or already has it).</summary>
     private bool SiteHasRoom(int node, int unit) =>
-        _nodeLimit[node] > 0 || node >= _siteCounts.Length || WorksAt(unit, node) || _siteCounts[node] < GatherersAllowedAt(node, _owner[unit]);
+        _nodeLimit[node] > 0 || node >= _siteCountsLength || WorksAt(unit, node) || _siteCounts[node] < GatherersAllowedAt(node, _owner[unit]);
 
     /// <summary>
     /// Miners the Mining Guild lets work one gold or stone mine: "The French can assign more
@@ -608,14 +629,14 @@ public sealed partial class SimWorld
             _siteCounts[_gatherNode[unit]]--;
         }
 
-        if (node >= 0 && node < _siteCounts.Length)
+        if (node >= 0 && node < _siteCountsLength)
         {
-            _siteCounts[node]++;
+            CountAtSite(node);
         }
     }
 
     /// <summary>How many gatherers were at work on a site when this tick began.</summary>
-    public int GetGatherersAt(int nodeId) => nodeId >= 0 && nodeId < _siteCounts.Length ? _siteCounts[nodeId] : 0;
+    public int GetGatherersAt(int nodeId) => nodeId >= 0 && nodeId < _siteCountsLength ? _siteCounts[nodeId] : 0;
 
     // The game's age advance price (EETechTreeEpoch, exe 0x66f352): the table price times the
     // variant's factors from dbgamevariant, chosen by how many ages the player has advanced
