@@ -94,7 +94,7 @@ public partial class TerrainView
         }
 
         Vector2 waiting = _playUnits[idle[0]].Current;
-        if (aboard == 0 && !_world.IsMoving(transport) && _playUnits[transport].Current.DistanceTo(waiting) > ShipFetchRange)
+        if (aboard == 0 && !_world.IsMoving(transport) && MapDistance(_playUnits[transport].Current, waiting) > ShipFetchRange)
         {
             // The transport is still off the shore where it put the last band down: it comes
             // back for the next one (soldiers only walk to the shore by it, and that shore was
@@ -233,7 +233,7 @@ public partial class TerrainView
         if (crossing.Sailing && transport >= 0 && _world.IsAlive(transport) && _world.GetOwner(transport) == player)
         {
             Vector2 at = _playUnits[transport].Current;
-            var near = free.FindAll(id => _playUnits[id].Current.DistanceTo(at) > 6f);
+            var near = free.FindAll(id => MapDistance(_playUnits[id].Current, at) > 6f);
             if (near.Count > 0)
             {
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.AttackMove, near.ToArray(), new FixVector2(Fix64.FromFloatData(at.X), Fix64.FromFloatData(at.Y))));
@@ -249,7 +249,7 @@ public partial class TerrainView
         {
             if (_world.IsAlive(id) && _world.IsShip(id) && !_world.IsStowed(id) && _world.GetOwner(id) != player && IsKnownEnemy(player, id))
             {
-                float distance = _playUnits[id].Current.DistanceSquaredTo(from);
+                float distance = MapDistanceSquared(_playUnits[id].Current, from);
                 if (distance < best)
                 {
                     best = distance;

@@ -93,7 +93,7 @@ public partial class TerrainView
             else if (job < 0 && !_world.IsStowed(id) && !_world.IsSheltering(id) && _world.GetBoardingTarget(id) < 0
                 && _makes.TryGetValue(_world.GetTypeId(id), out List<Production>? makes) && makes.Count > 0)
             {
-                free.Add((_playUnits[id].Current.DistanceSquaredTo(at), id));
+                free.Add((MapDistanceSquared(_playUnits[id].Current, at), id));
             }
         }
 

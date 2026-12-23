@@ -67,7 +67,7 @@ public partial class TerrainView
             float distance = float.MaxValue;
             foreach (Vector2 town in towns)
             {
-                distance = MathF.Min(distance, town.DistanceTo(spot));
+                distance = MathF.Min(distance, MapDistance(town, spot));
             }
 
             if (distance > bestDistance || HasShaft(player, shaftType, spot, _world.GetNodeReach(node).ToFloat() + 1f))
@@ -117,7 +117,7 @@ public partial class TerrainView
         for (int id = 0; id < _playUnits.Count && id < _world!.UnitCount; id++)
         {
             if (_playUnits[id].Building && _world.IsAlive(id) && _world.GetOwner(id) == player && _world.GetTypeId(id) == shaftType
-                && _playUnits[id].Current.DistanceTo(at) <= reach)
+                && MapDistance(_playUnits[id].Current, at) <= reach)
             {
                 return true;
             }
@@ -151,12 +151,12 @@ public partial class TerrainView
             for (int dx = -reach; dx <= reach; dx++)
             {
                 var cell = new Vector2(cx + dx + 0.5f, cy + dy + 0.5f);
-                if (cell.DistanceTo(new Vector2(at.X.ToFloat(), at.Y.ToFloat())) > cover)
+                if (MapDistance(cell, new Vector2(at.X.ToFloat(), at.Y.ToFloat())) > cover)
                 {
                     continue;
                 }
 
-                float distance = cell.DistanceTo(home);
+                float distance = MapDistance(cell, home);
                 if (distance >= best)
                 {
                     continue;

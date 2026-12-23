@@ -142,7 +142,7 @@ public partial class TerrainView
             float weight = 0f;
             foreach ((Vector2 other, float otherWeight) in known)
             {
-                weight += at.DistanceSquaredTo(other) <= reachSquared ? otherWeight : 0f;
+                weight += MapDistanceSquared(at, other) <= reachSquared ? otherWeight : 0f;
             }
 
             if (weight > bestWeight)

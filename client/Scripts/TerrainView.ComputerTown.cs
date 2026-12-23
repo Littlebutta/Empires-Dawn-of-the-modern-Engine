@@ -152,7 +152,7 @@ public partial class TerrainView
             Vector2 at = _playUnits[id].Current;
             foreach (Vector2 place in _bellPlaces)
             {
-                if (place.DistanceSquaredTo(at) <= reach)
+                if (MapDistanceSquared(place, at) <= reach)
                 {
                     near.Add(id);
                     break;
@@ -169,7 +169,7 @@ public partial class TerrainView
             int others = 0;
             foreach (int other in near)
             {
-                if (_playUnits[other].Current.DistanceSquaredTo(at) <= reach)
+                if (MapDistanceSquared(_playUnits[other].Current, at) <= reach)
                 {
                     others++;
                 }
@@ -192,7 +192,7 @@ public partial class TerrainView
         {
             foreach (int id in near)
             {
-                if (_playUnits[id].Current.DistanceSquaredTo(spot) <= reach)
+                if (MapDistanceSquared(_playUnits[id].Current, spot) <= reach)
                 {
                     enemies++;
                     raiders.Add(id);
@@ -211,7 +211,7 @@ public partial class TerrainView
                     fighting[foe] = fighting.GetValueOrDefault(foe) + 1;
                 }
 
-                if (_playUnits[id].Current.DistanceSquaredTo(spot) > reach)
+                if (MapDistanceSquared(_playUnits[id].Current, spot) > reach)
                 {
                     continue;
                 }
@@ -279,7 +279,7 @@ public partial class TerrainView
                     }
 
                     Vector2 at = _playUnits[raider].Current;
-                    hands.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(at).CompareTo(_playUnits[b].Current.DistanceSquaredTo(at)));
+                    hands.Sort((a, b) => MapDistanceSquared(_playUnits[a].Current, at).CompareTo(MapDistanceSquared(_playUnits[b].Current, at)));
                     int[] militia = hands.GetRange(0, Math.Min(more, hands.Count)).ToArray();
                     Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Attack, militia, FixVector2.Zero, raider));
                     hands.RemoveRange(0, militia.Length);
@@ -402,7 +402,7 @@ public partial class TerrainView
             int wanted = SimWorld.SettlementCitizens - _world.GetSettlers(id) - sent.Count;
             Vector2 at = _playUnits[id].Current;
             citizens.RemoveAll(sent.Contains);
-            citizens.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(at).CompareTo(_playUnits[b].Current.DistanceSquaredTo(at)));
+            citizens.Sort((a, b) => MapDistanceSquared(_playUnits[a].Current, at).CompareTo(MapDistanceSquared(_playUnits[b].Current, at)));
             var going = new List<int>();
             foreach (int unit in citizens)
             {
@@ -496,7 +496,7 @@ public partial class TerrainView
         var bestSpot = new Vector2(bestAt.X.ToFloat(), bestAt.Y.ToFloat());
         if (EnemiesNear(player, home.Value, DefenceRange) || EnemiesNear(player, bestSpot, TownGap)
             || (_lastFounded.TryGetValue(player, out (int Tick, Vector2 At) last)
-                && _world.Tick - last.Tick < FoundAgainTicks && last.At.DistanceTo(bestSpot) < TownGap))
+                && _world.Tick - last.Tick < FoundAgainTicks && MapDistance(last.At, bestSpot) < TownGap))
         {
             return false;
         }
@@ -531,7 +531,7 @@ public partial class TerrainView
                 }
 
                 var target = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
-                citizens.Sort((a, b) => _playUnits[a].Current.DistanceSquaredTo(target).CompareTo(_playUnits[b].Current.DistanceSquaredTo(target)));
+                citizens.Sort((a, b) => MapDistanceSquared(_playUnits[a].Current, target).CompareTo(MapDistanceSquared(_playUnits[b].Current, target)));
                 if (!_world.CanReachSite(citizens[0], settlement.TypeId, spot))
                 {
                     continue;
@@ -541,7 +541,7 @@ public partial class TerrainView
                 _computerSaving.Remove(player);
                 _lastFounded[player] = (_world.Tick, bestSpot);
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders, spot, settlement.TypeId));
-                GD.Print($"Computer player {player} founds a settlement by the {_world.GetNodeKind(best)} {target.DistanceTo(home.Value):0} tiles from home at {ClockText()} ({towns} towns, {citizens.Count} citizens)");
+                GD.Print($"Computer player {player} founds a settlement by the {_world.GetNodeKind(best)} {MapDistance(target, home.Value):0} tiles from home at {ClockText()} ({towns} towns, {citizens.Count} citizens)");
                 return true;
             }
         }
@@ -571,7 +571,7 @@ public partial class TerrainView
             var at = new Vector2(spot.X.ToFloat(), spot.Y.ToFloat());
             // Gold is worth a longer way (every age and most technologies ask for it): on an
             // Empire Builder map a town's second gold mine can lie 55 tiles out.
-            float fromHome = at.DistanceTo(home);
+            float fromHome = MapDistance(at, home);
             if (fromHome < NearestTown || fromHome > (only == ResourceKind.Gold ? FarthestOreTown : FarthestTown) || !_world.IsTileExplored(player, (int)MathF.Floor(at.X), (int)MathF.Floor(at.Y))
                 || AnyCloser(buildings, at, TownGap) || AnyCloser(others, at, TownGap * 1.5f))
             {
@@ -591,11 +591,11 @@ public partial class TerrainView
     }
 
     /// <summary>True when a point lies nearer than a distance to any of some places (a loop: a lambda here was made once for each node of the map).</summary>
-    private static bool AnyCloser(List<Vector2> places, Vector2 at, float distance)
+    private bool AnyCloser(List<Vector2> places, Vector2 at, float distance)
     {
         foreach (Vector2 place in places)
         {
-            if (place.DistanceTo(at) < distance)
+            if (MapDistance(place, at) < distance)
             {
                 return true;
             }
@@ -605,11 +605,11 @@ public partial class TerrainView
     }
 
     /// <summary>True when a point lies within a distance of any of some places.</summary>
-    private static bool AnyWithin(List<Vector2> places, Vector2 at, float distance)
+    private bool AnyWithin(List<Vector2> places, Vector2 at, float distance)
     {
         foreach (Vector2 place in places)
         {
-            if (place.DistanceTo(at) <= distance)
+            if (MapDistance(place, at) <= distance)
             {
                 return true;
             }

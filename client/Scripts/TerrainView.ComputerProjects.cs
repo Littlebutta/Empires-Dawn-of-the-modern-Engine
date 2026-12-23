@@ -104,7 +104,7 @@ public partial class TerrainView
 
         (int crowd, int crowdSize) = BiggestKnownCrowd(player, buildings: false, enemies: true);
         (int own, int ownSize) = BiggestKnownCrowd(player, buildings: false, enemies: false);
-        bool fighting = threatened || (crowd >= 0 && own >= 0 && _playUnits[crowd].Current.DistanceTo(_playUnits[own].Current) < CrowdRadius * 3f);
+        bool fighting = threatened || (crowd >= 0 && own >= 0 && MapDistance(_playUnits[crowd].Current, _playUnits[own].Current) < CrowdRadius * 3f);
         FixVector2 home = ComputerHome(player);
         switch (kind)
         {
@@ -229,7 +229,7 @@ public partial class TerrainView
             int count = 0;
             foreach (int other in members)
             {
-                count += _playUnits[id].Current.DistanceSquaredTo(_playUnits[other].Current) <= reach ? 1 : 0;
+                count += MapDistanceSquared(_playUnits[id].Current, _playUnits[other].Current) <= reach ? 1 : 0;
             }
 
             if (count > bestCount)

@@ -91,7 +91,7 @@ public partial class TerrainView
                     float nearest = 0f;
                     foreach (Vector2 place in places)
                     {
-                        float distance = place.DistanceTo(spot);
+                        float distance = MapDistance(place, spot);
                         nearest = nearest == 0f || distance < nearest ? distance : nearest;
                     }
 

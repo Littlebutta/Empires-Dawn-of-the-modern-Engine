@@ -345,7 +345,7 @@ public partial class TerrainView
             Vector2 at = _playUnits[id].Current;
             foreach (Vector2 place in guarded)
             {
-                float distance = at.DistanceSquaredTo(place);
+                float distance = MapDistanceSquared(at, place);
                 if (flying && distance < nearestAir)
                 {
                     nearestAir = distance;
@@ -377,7 +377,7 @@ public partial class TerrainView
                 continue;
             }
 
-            float distance = _playUnits[id].Current.DistanceTo(home);
+            float distance = MapDistance(_playUnits[id].Current, home);
             if (_makes.TryGetValue(_world.GetTypeId(id), out List<Production>? makes) && makes.Count > 0)
             {
                 distance *= 2f / 3f;
@@ -405,7 +405,7 @@ public partial class TerrainView
                 continue;
             }
 
-            float distance = _playUnits[id].Current.DistanceSquaredTo(from);
+            float distance = MapDistanceSquared(_playUnits[id].Current, from);
             if (distance < bestDistance && (!aircraftOnly || (_world.IsAircraft(id) && _world.IsFlying(id))) && _world.CanHarm(plane, id))
             {
                 bestDistance = distance;

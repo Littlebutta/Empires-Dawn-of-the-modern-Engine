@@ -747,7 +747,7 @@ public partial class TerrainView
         for (int id = 0; id < _playUnits.Count; id++)
         {
             if (_world.IsAlive(id) && !_playUnits[id].Building && !_world.IsStowed(id) && _world.GetOwner(id) != player
-                && _playUnits[id].Current.DistanceSquaredTo(place) <= reach && IsKnownEnemy(player, id) && _world.GetAttackDamage(id) > 0)
+                && MapDistanceSquared(_playUnits[id].Current, place) <= reach && IsKnownEnemy(player, id) && _world.GetAttackDamage(id) > 0)
             {
                 return true;
             }
@@ -1268,7 +1268,7 @@ public partial class TerrainView
                 Vector2 at = _playUnits[id].Current;
                 foreach (Vector2 place in guarded)
                 {
-                    float distance = at.DistanceSquaredTo(place);
+                    float distance = MapDistanceSquared(at, place);
                     if (distance < nearest)
                     {
                         nearest = distance;
@@ -1310,7 +1310,7 @@ public partial class TerrainView
         // walked to the enemy alone as soon as it was trained, and fell alone).
         Vector2 gather = homeFound ? home : centre / Math.Max(1, army);
         float homeReach = DefenceRange * DefenceRange;
-        var atHome = idle.FindAll(id => _playUnits[id].Current.DistanceSquaredTo(gather) <= homeReach);
+        var atHome = idle.FindAll(id => MapDistanceSquared(_playUnits[id].Current, gather) <= homeReach);
         if (atHome.Count < ComputerArmySize(player))
         {
             idle.RemoveAll(atHome.Contains);
@@ -1331,7 +1331,7 @@ public partial class TerrainView
                 continue;
             }
 
-            float distance = _playUnits[id].Current.DistanceSquaredTo(centre);
+            float distance = MapDistanceSquared(_playUnits[id].Current, centre);
             if (style == ComputerStyle.Raider && _world.IsGatherer(id))
             {
                 // Raiders go for citizens.
@@ -1388,7 +1388,7 @@ public partial class TerrainView
             }
 
             int owner = _world.GetOwner(id);
-            if (owner == player || (owner != SimWorld.NeutralPlayer && _world.AreAllies(owner, player) && unit.Current.DistanceSquaredTo(home) <= allyReach))
+            if (owner == player || (owner != SimWorld.NeutralPlayer && _world.AreAllies(owner, player) && MapDistanceSquared(unit.Current, home) <= allyReach))
             {
                 _guardedPlaces.Add(unit.Current);
             }
@@ -1523,7 +1523,7 @@ public partial class TerrainView
                     continue;
                 }
 
-                float distance = from.DistanceSquaredTo(new Vector2(x, y));
+                float distance = MapDistanceSquared(from, new Vector2(x, y));
                 if (distance < best)
                 {
                     best = distance;
@@ -1541,7 +1541,38 @@ public partial class TerrainView
     /// rusher's first band walked about near home for eight minutes in a duel and never found
     /// the other town).
     /// </summary>
-    private Vector2 FarSide(Vector2 home) => new(_world!.Grid.Width - home.X, _world.Grid.Height - home.Y);
+    /// <remarks>
+    /// On a Globe map, which wraps, the farthest point is half the map away each way; the mirror
+    /// point could be just over the edge from home.
+    /// </remarks>
+    private Vector2 FarSide(Vector2 home) => _world!.Wraps
+        ? new((home.X + (_world.Grid.Width / 2f)) % _world.Grid.Width, (home.Y + (_world.Grid.Height / 2f)) % _world.Grid.Height)
+        : new(_world.Grid.Width - home.X, _world.Grid.Height - home.Y);
+
+    /// <summary>
+    /// How far apart two map points are for a computer player: over the edge on a Globe map,
+    /// which wraps, as units walk it. Before, a computer player near the edge of a Globe map took
+    /// a gold mine just over it for one across the whole map and mined no gold for 15 minutes.
+    /// </summary>
+    private float MapDistance(Vector2 a, Vector2 b) => MathF.Sqrt(MapDistanceSquared(a, b));
+
+    /// <summary>The square of <see cref="MapDistance"/>, for comparing.</summary>
+    private float MapDistanceSquared(Vector2 a, Vector2 b)
+    {
+        float dx = MathF.Abs(a.X - b.X);
+        float dy = MathF.Abs(a.Y - b.Y);
+        if (_world is { Wraps: true })
+        {
+            float width = _world.Grid.Width;
+            float height = _world.Grid.Height;
+            dx %= width;
+            dy %= height;
+            dx = MathF.Min(dx, width - dx);
+            dy = MathF.Min(dy, height - dy);
+        }
+
+        return (dx * dx) + (dy * dy);
+    }
 
     /// <summary>Soldiers (units that do not gather) a player has; not the starting scout, which goes its own way.</summary>
     private int CountSoldiers(int player)
@@ -1665,13 +1696,13 @@ public partial class TerrainView
 
             FixVector2 at = _world.GetNodePosition(node);
             var spot = new Vector2(at.X.ToFloat(), at.Y.ToFloat());
-            float cost = here.DistanceTo(spot);
+            float cost = MapDistance(here, spot);
             if (drops is not null)
             {
                 float drop = float.MaxValue;
                 foreach (Vector2 place in drops)
                 {
-                    drop = MathF.Min(drop, place.DistanceTo(spot));
+                    drop = MathF.Min(drop, MapDistance(place, spot));
                 }
 
                 if (drop > FarthestWork)
