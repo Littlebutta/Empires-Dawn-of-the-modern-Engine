@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace OpenEDMW.Sim;
 
@@ -147,6 +148,37 @@ public sealed partial class SimWorld
         UpdateFog();
     }
 
+    /// <summary>
+    /// Turns every tile seen now into an explored one. Done many tiles at a time: seen (2) becomes
+    /// explored (1) and the rest stay, exactly the smaller of the tile and explored. Tile by tile,
+    /// this was most of the fog's cost on a big map (every player's whole map, five times a second).
+    /// </summary>
+    internal static void DimSeenTiles(byte[] map)
+    {
+        Span<byte> tiles = map;
+        int i = 0;
+        if (Vector.IsHardwareAccelerated)
+        {
+            var explored = new Vector<byte>(FogExplored);
+            for (; i <= tiles.Length - Vector<byte>.Count; i += Vector<byte>.Count)
+            {
+                var some = new Vector<byte>(tiles.Slice(i, Vector<byte>.Count));
+                if (Vector.GreaterThanAny(some, explored))
+                {
+                    Vector.Min(some, explored).CopyTo(tiles.Slice(i, Vector<byte>.Count));
+                }
+            }
+        }
+
+        for (; i < tiles.Length; i++)
+        {
+            if (tiles[i] == FogVisible)
+            {
+                tiles[i] = FogExplored;
+            }
+        }
+    }
+
     /// <summary>Works the fog out again: what was seen becomes explored, then every unit marks what it sees.</summary>
     private void UpdateFog()
     {
@@ -154,13 +186,7 @@ public sealed partial class SimWorld
         int height = Grid.Height;
         foreach (byte[] map in _fog.Values)
         {
-            for (int i = 0; i < map.Length; i++)
-            {
-                if (map[i] == FogVisible)
-                {
-                    map[i] = FogExplored;
-                }
-            }
+            DimSeenTiles(map);
         }
 
         Fix64 half = Fix64.FromRatio(1, 2);

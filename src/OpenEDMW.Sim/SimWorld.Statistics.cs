@@ -35,16 +35,8 @@ public sealed partial class SimWorld
             return 0;
         }
 
-        int explored = 0;
-        foreach (byte tile in map)
-        {
-            if (tile != FogUnexplored)
-            {
-                explored++;
-            }
-        }
-
-        return explored;
+        // Counted many tiles at a time (every player's whole map, each half minute).
+        return map.Length - ((ReadOnlySpan<byte>)map).Count(FogUnexplored);
     }
 
     private PlayerStatistics StatisticsOf(int player)

@@ -10,4 +10,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenEDMW.Sim.Tests" />
+  </ItemGroup>
+
 </Project>

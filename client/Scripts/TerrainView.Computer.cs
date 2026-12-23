@@ -1500,13 +1500,25 @@ public partial class TerrainView
             return null;
         }
 
+        // The player's fog read once, not tile by tile: looking up each tile was most of a
+        // computer player's think on the largest maps (7 ms a think on a 720 map).
+        ReadOnlySpan<byte> fog = _world.GetFogMap(player);
+        if (fog.IsEmpty && _world.IsTileExplored(player, 0, 0))
+        {
+            // Sees the whole map: nothing is left to explore.
+            return null;
+        }
+
+        int width = _world.Grid.Width;
         Vector2? found = null;
         float best = float.MaxValue;
         for (int y = 2; y < _world.Grid.Height; y += 6)
         {
-            for (int x = 2; x < _world.Grid.Width; x += 6)
+            for (int x = 2; x < width; x += 6)
             {
-                if (_world.IsTileExplored(player, x, y) || !_world.Grid.IsWalkable(x, y))
+                // (No fog worked out for the player yet: all of it is unexplored.)
+                bool explored = !fog.IsEmpty && fog[(y * width) + x] != SimWorld.FogUnexplored;
+                if (explored || !_world.Grid.IsWalkable(x, y))
                 {
                     continue;
                 }

@@ -21,6 +21,10 @@ public sealed class NavGrid
     private readonly bool[] _walkable;
     private readonly int[]? _speed;
     private int[] _region;
+    // A number no piece of _region uses yet, for a piece that appears (an opened cell with no open
+    // cell beside it). Region numbers are only ever compared with each other, so any numbering
+    // that puts the same cells together does.
+    private int _regionNext;
     private readonly Stack<int> _labelStack = new();
     // FindPath's open list. Each entry's priority is its estimate in the high 32 bits and its
     // order number in the low ones: one long compares exactly as the pair (estimate, order) did,
@@ -32,8 +36,20 @@ public sealed class NavGrid
     private int[]? _gateOwner;
     private int _gateCount;
 
-    // Regions with the gates of some players open, by pass mask; cleared whenever a cell changes.
-    private readonly Dictionary<int, int[]> _maskRegions = new();
+    // Regions with the gates of some players open, by pass mask; kept up to date as cells close
+    // and open like _region, and dropped when that cannot be done near the change or a gate changes.
+    private readonly Dictionary<int, MaskRegions> _maskRegions = new();
+
+    // Cells looked at by the region upkeep since a region was last asked for. When a run of
+    // changes with no question between (a new map being laid out) costs more than numbering the
+    // whole map once, the numbering is left until it is asked for.
+    private int _upkeepWork;
+
+    // Scratch space for the region upkeep, reused between changes.
+    private readonly List<int> _upkeepCells = new();
+    private readonly List<int> _upkeepQueue = new();
+    private readonly List<int> _upkeepLabels = new();
+    private readonly HashSet<int> _upkeepBorder = new();
 
     // Scratch space for FindPath, reused between calls. A cell's entries count only when its
     // stamp equals the current search number, so nothing has to be cleared.
@@ -75,7 +91,7 @@ public sealed class NavGrid
         _cameFrom = new int[walkable.Length];
         _stamp = new int[walkable.Length];
         _closed = new bool[walkable.Length];
-        _region = LabelRegions();
+        _region = LabelRegions(0, null, out _regionNext);
         if (speedPermille is not null)
         {
             _speed = new int[speedPermille.Length];
@@ -106,8 +122,7 @@ public sealed class NavGrid
 
         if (closed.Count > 0)
         {
-            _regionStale = true;
-            _maskRegions.Clear();
+            KeepRegions(closed, opened: false);
         }
 
         return closed;
@@ -116,7 +131,7 @@ public sealed class NavGrid
     /// <summary>Opens cells again that <see cref="BlockCells"/> closed, as when a building moves away.</summary>
     public void OpenCells(IEnumerable<(int X, int Y)> cells)
     {
-        bool changed = false;
+        var opened = new List<(int X, int Y)>();
         foreach ((int rawX, int rawY) in cells)
         {
             int x = WrapX(rawX);
@@ -124,19 +139,304 @@ public sealed class NavGrid
             if ((uint)x < (uint)Width && (uint)y < (uint)Height && !_walkable[(y * Width) + x])
             {
                 _walkable[(y * Width) + x] = true;
-                changed = true;
+                opened.Add((x, y));
             }
         }
 
-        if (changed)
+        if (opened.Count > 0)
         {
+            KeepRegions(opened, opened: true);
+        }
+    }
+
+    /// <summary>
+    /// Brings the region numbers up to date after cells closed or opened, looking only near them
+    /// when that is enough: on a big map, numbering every cell again took several milliseconds,
+    /// and with towns building and citizens felling trees it was done every second or so (a
+    /// stutter on the largest maps). The numbering is left to be done whole, when next asked
+    /// for, after a change that may have cut a piece of ground in two or joined two pieces.
+    /// </summary>
+    private void KeepRegions(List<(int X, int Y)> cells, bool opened)
+    {
+        if (_upkeepWork > UpkeepBudget)
+        {
+            // Many changes since anyone asked (a map being laid out): cheaper to number it once, when asked.
             _regionStale = true;
             _maskRegions.Clear();
+            return;
         }
+
+        if (!_regionStale && !(opened ? OpenInRegions(_region, cells, 0, ref _regionNext) : CloseInRegions(_region, cells, 0)))
+        {
+            _regionStale = true;
+        }
+
+        if (_maskRegions.Count > 0)
+        {
+            List<int>? dropped = null;
+            foreach ((int passMask, MaskRegions regions) in _maskRegions)
+            {
+                int next = regions.Next;
+                if (!(opened ? OpenInRegions(regions.Labels, cells, passMask, ref next) : CloseInRegions(regions.Labels, cells, passMask)))
+                {
+                    (dropped ??= new List<int>()).Add(passMask);
+                }
+
+                regions.Next = next;
+            }
+
+            if (dropped is not null)
+            {
+                foreach (int passMask in dropped)
+                {
+                    _maskRegions.Remove(passMask);
+                }
+            }
+        }
+    }
+
+    /// <summary>Cells the region upkeep may look at between two questions before it leaves the numbering to be done whole.</summary>
+    private int UpkeepBudget => Math.Max(4096, _walkable.Length / 8);
+
+    /// <summary>How far around closed cells the upkeep looks for a way round them, in cells.</summary>
+    private const int UpkeepMargin = 12;
+
+    /// <summary>True when units of the players in a pass mask may stand on a cell (by index).</summary>
+    private bool CanEnterCell(int cell, int passMask) =>
+        _walkable[cell] || (passMask != 0 && _gateOwner is not null && Passes(_gateOwner[cell], passMask));
+
+    /// <summary>The cell beside one (0 east, 1 south, 2 west, 3 north), round the edges of a globe; -1 off the map.</summary>
+    private int SideCell(int cell, int side)
+    {
+        int y = cell / Width;
+        int x = cell - (y * Width);
+        return side switch
+        {
+            0 => x < Width - 1 ? cell + 1 : Wraps ? cell - Width + 1 : -1,
+            1 => y < Height - 1 ? cell + Width : Wraps ? x : -1,
+            2 => x > 0 ? cell - 1 : Wraps ? cell + Width - 1 : -1,
+            _ => y > 0 ? cell - Width : Wraps ? cell + ((Height - 1) * Width) : -1,
+        };
+    }
+
+    /// <summary>A new search number for <see cref="_stamp"/>, shared with <see cref="FindPath(int, int, int, int, int)"/>.</summary>
+    private int NextSearch()
+    {
+        if (_search == int.MaxValue)
+        {
+            Array.Clear(_stamp);
+            _search = 0;
+        }
+
+        return ++_search;
+    }
+
+    /// <summary>
+    /// Takes closed cells out of a region numbering. Returns false when they may have cut a piece
+    /// of ground in two: the open cells beside them that were one piece no longer all reach each
+    /// other near them (they may still, further round).
+    /// </summary>
+    private bool CloseInRegions(int[] labels, List<(int X, int Y)> cells, int passMask)
+    {
+        List<int> taken = _upkeepCells;
+        List<int> pieces = _upkeepLabels;
+        taken.Clear();
+        pieces.Clear();
+        int centreX = cells[0].X;
+        int centreY = cells[0].Y;
+        int reachX = 0;
+        int reachY = 0;
+        foreach ((int x, int y) in cells)
+        {
+            int cell = (y * Width) + x;
+            if (labels[cell] < 0 || CanEnterCell(cell, passMask))
+            {
+                // (A gate of these players still lets them through.)
+                continue;
+            }
+
+            if (!pieces.Contains(labels[cell]))
+            {
+                pieces.Add(labels[cell]);
+            }
+
+            taken.Add(cell);
+            reachX = Math.Max(reachX, Math.Abs(StepX(centreX, x)));
+            reachY = Math.Max(reachY, Math.Abs(StepY(centreY, y)));
+        }
+
+        if (taken.Count == 0)
+        {
+            return true;
+        }
+
+        // Each piece's cells beside the closed ones, by piece, before the closed cells leave it.
+        reachX += UpkeepMargin;
+        reachY += UpkeepMargin;
+        var border = new List<int>[pieces.Count];
+        for (int p = 0; p < pieces.Count; p++)
+        {
+            border[p] = new List<int>();
+        }
+
+        foreach (int cell in taken)
+        {
+            labels[cell] = -2;
+        }
+
+        foreach (int cell in taken)
+        {
+            for (int side = 0; side < 4; side++)
+            {
+                int beside = SideCell(cell, side);
+                if (beside >= 0 && labels[beside] >= 0)
+                {
+                    int p = pieces.IndexOf(labels[beside]);
+                    if (p >= 0 && !border[p].Contains(beside))
+                    {
+                        border[p].Add(beside);
+                    }
+                }
+            }
+        }
+
+        foreach (int cell in taken)
+        {
+            labels[cell] = -1;
+        }
+
+        // A piece is still whole when its cells beside the closed ones reach each other: any two of
+        // its cells that reached each other through the closed ones can go round them instead.
+        int[] stamp = _stamp;
+        for (int p = 0; p < pieces.Count; p++)
+        {
+            List<int> edge = border[p];
+            if (edge.Count <= 1)
+            {
+                continue;
+            }
+
+            int piece = pieces[p];
+            HashSet<int> wanted = _upkeepBorder;
+            wanted.Clear();
+            wanted.UnionWith(edge);
+            int search = NextSearch();
+            List<int> queue = _upkeepQueue;
+            queue.Clear();
+            queue.Add(edge[0]);
+            stamp[edge[0]] = search;
+            int found = 1;
+            for (int at = 0; at < queue.Count && found < wanted.Count; at++)
+            {
+                int cell = queue[at];
+                for (int side = 0; side < 4; side++)
+                {
+                    int beside = SideCell(cell, side);
+                    if (beside < 0 || stamp[beside] == search || labels[beside] != piece)
+                    {
+                        continue;
+                    }
+
+                    int y = beside / Width;
+                    int x = beside - (y * Width);
+                    if (Math.Abs(StepX(centreX, x)) > reachX || Math.Abs(StepY(centreY, y)) > reachY)
+                    {
+                        continue;
+                    }
+
+                    stamp[beside] = search;
+                    queue.Add(beside);
+                    if (wanted.Contains(beside))
+                    {
+                        found++;
+                    }
+                }
+            }
+
+            _upkeepWork += queue.Count;
+            if (found < wanted.Count)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Puts opened cells into a region numbering: each group of them that touches one piece of
+    /// ground joins it; a group touching none becomes a piece of its own. Returns false when a
+    /// group touches two or more pieces (they join, and the map is numbered again).
+    /// </summary>
+    private bool OpenInRegions(int[] labels, List<(int X, int Y)> cells, int passMask, ref int next)
+    {
+        int[] stamp = _stamp;
+        int search = NextSearch();
+        List<int> group = _upkeepCells;
+        List<int> touched = _upkeepLabels;
+        foreach ((int x, int y) in cells)
+        {
+            int seed = (y * Width) + x;
+            if (labels[seed] >= 0 || stamp[seed] == search || !CanEnterCell(seed, passMask))
+            {
+                continue;
+            }
+
+            // The opened cells joined to this one: the open cells not numbered yet.
+            group.Clear();
+            touched.Clear();
+            group.Add(seed);
+            stamp[seed] = search;
+            for (int at = 0; at < group.Count; at++)
+            {
+                int cell = group[at];
+                for (int side = 0; side < 4; side++)
+                {
+                    int beside = SideCell(cell, side);
+                    if (beside < 0 || !CanEnterCell(beside, passMask))
+                    {
+                        continue;
+                    }
+
+                    if (labels[beside] >= 0)
+                    {
+                        if (!touched.Contains(labels[beside]))
+                        {
+                            touched.Add(labels[beside]);
+                        }
+                    }
+                    else if (stamp[beside] != search)
+                    {
+                        stamp[beside] = search;
+                        group.Add(beside);
+                    }
+                }
+            }
+
+            _upkeepWork += group.Count;
+            if (touched.Count > 1)
+            {
+                return false;
+            }
+
+            int piece = touched.Count == 1 ? touched[0] : next++;
+            foreach (int cell in group)
+            {
+                labels[cell] = piece;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>True when the map has at least one gate.</summary>
     public bool HasGates => _gateCount > 0;
+
+    /// <summary>
+    /// Times the connected pieces of ground were numbered over the whole map since the grid was
+    /// made (most changes are numbered near the change alone); for checks.
+    /// </summary>
+    public int Renumberings { get; private set; }
 
     /// <summary>
     /// Makes a closed cell a gate of a player (owner 0 to 31), or takes the gate away (owner below
@@ -221,13 +521,16 @@ public sealed class NavGrid
             return -1;
         }
 
-        if (!_maskRegions.TryGetValue(passMask, out int[]? regions))
+        _upkeepWork = 0;
+        if (!_maskRegions.TryGetValue(passMask, out MaskRegions? regions))
         {
-            regions = LabelRegions(passMask);
+            int[] labels = LabelRegions(passMask, null, out int count);
+            Renumberings++;
+            regions = new MaskRegions(labels, count);
             _maskRegions[passMask] = regions;
         }
 
-        return regions[(y * Width) + x];
+        return regions.Labels[(y * Width) + x];
     }
 
     /// <summary>Number of cells along X.</summary>
@@ -301,12 +604,14 @@ public sealed class NavGrid
             return -1;
         }
 
+        _upkeepWork = 0;
         if (_regionStale)
         {
             // Numbered again only when asked: a wall of many sections, or several buildings in
             // one tick, used to number the whole map once for each.
-            _region = LabelRegions(0, _region);
+            _region = LabelRegions(0, _region, out _regionNext);
             _regionStale = false;
+            Renumberings++;
         }
 
         return _region[(y * Width) + x];
@@ -450,13 +755,7 @@ public sealed class NavGrid
             return new List<(int, int)>();
         }
 
-        if (_search == int.MaxValue)
-        {
-            Array.Clear(_stamp);
-            _search = 0;
-        }
-
-        int search = ++_search;
+        int search = NextSearch();
         int width = Width;
         int height = Height;
         bool wraps = Wraps;
@@ -573,7 +872,7 @@ public sealed class NavGrid
     /// Numbers the connected pieces of walkable ground. Sideways steps are enough: a diagonal
     /// step needs both cells beside it open, so it never joins two pieces on its own.
     /// </summary>
-    private int[] LabelRegions(int passMask = 0, int[]? reuse = null)
+    private int[] LabelRegions(int passMask, int[]? reuse, out int count)
     {
         int[] region = reuse is not null && reuse.Length == _walkable.Length ? reuse : new int[_walkable.Length];
         Array.Fill(region, -1);
@@ -581,7 +880,7 @@ public sealed class NavGrid
         stack.Clear();
         if (passMask == 0)
         {
-            LabelWalkable(region, stack);
+            count = LabelWalkable(region, stack);
             return region;
         }
 
@@ -616,6 +915,7 @@ public sealed class NavGrid
             next++;
         }
 
+        count = next;
         return region;
     }
 
@@ -624,7 +924,7 @@ public sealed class NavGrid
     /// same numbers (each piece is numbered by its first cell in row order, whatever order it is
     /// filled in), several times faster, as it runs whenever a building goes up.
     /// </summary>
-    private void LabelWalkable(int[] region, Stack<int> stack)
+    private int LabelWalkable(int[] region, Stack<int> stack)
     {
         int width = Width;
         int height = Height;
@@ -658,6 +958,8 @@ public sealed class NavGrid
 
             next++;
         }
+
+        return next;
 
         void Visit(int cell)
         {
@@ -824,4 +1126,18 @@ public sealed class NavGrid
 
     /// <summary>The cost of the shortest way over open level ground across dx columns and dy rows.</summary>
     private static int Octile(int dx, int dy) => (StraightCost * Math.Max(dx, dy)) + ((DiagonalCost - StraightCost) * Math.Min(dx, dy));
+
+    /// <summary>A region numbering with some players' gates open, and the next unused number.</summary>
+    private sealed class MaskRegions
+    {
+        public MaskRegions(int[] labels, int next)
+        {
+            Labels = labels;
+            Next = next;
+        }
+
+        public int[] Labels { get; }
+
+        public int Next { get; set; }
+    }
 }

@@ -171,6 +171,39 @@ public sealed partial class SimWorld
     }
 
     /// <summary>Allies see what each other's units see.</summary>
+    /// <summary>
+    /// Gives both of two allies' fog maps the better of the two on every tile, many tiles at a
+    /// time (tile by tile, a team game on a big map spent tens of milliseconds on it each time).
+    /// </summary>
+    internal static void ShareTiles(byte[] first, byte[] second)
+    {
+        Span<byte> one = first;
+        Span<byte> other = second;
+        int i = 0;
+        if (System.Numerics.Vector.IsHardwareAccelerated)
+        {
+            int step = System.Numerics.Vector<byte>.Count;
+            for (; i <= one.Length - step; i += step)
+            {
+                var a = new System.Numerics.Vector<byte>(one.Slice(i, step));
+                var b = new System.Numerics.Vector<byte>(other.Slice(i, step));
+                if (a != b)
+                {
+                    System.Numerics.Vector<byte> best = System.Numerics.Vector.Max(a, b);
+                    best.CopyTo(one.Slice(i, step));
+                    best.CopyTo(other.Slice(i, step));
+                }
+            }
+        }
+
+        for (; i < one.Length; i++)
+        {
+            byte best = Math.Max(one[i], other[i]);
+            one[i] = best;
+            other[i] = best;
+        }
+    }
+
     private void ShareAllyVision()
     {
         if (_teams.Count == 0 && _allyDeclared.Count == 0)
@@ -188,14 +221,7 @@ public sealed partial class SimWorld
                     continue;
                 }
 
-                byte[] first = _fog[a];
-                byte[] second = _fog[b];
-                for (int i = 0; i < first.Length; i++)
-                {
-                    byte best = Math.Max(first[i], second[i]);
-                    first[i] = best;
-                    second[i] = best;
-                }
+                ShareTiles(_fog[a], _fog[b]);
             }
         }
     }

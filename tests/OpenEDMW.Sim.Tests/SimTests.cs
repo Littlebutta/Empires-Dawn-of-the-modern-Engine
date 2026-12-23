@@ -102,10 +102,11 @@ public class SimTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void NavGrid_regions_are_numbered_as_the_plain_flood_fill_numbers_them(bool wraps)
+    public void NavGrid_regions_are_the_pieces_the_plain_flood_fill_finds(bool wraps)
     {
-        // Region numbers must stay exactly as they were (first cell in row order gives the
-        // number), also after buildings close cells and moving ones open them again.
+        // The same cells must share a region number as the plain flood fill puts together, also
+        // after buildings close cells and moving ones open them again. (The numbers themselves
+        // may differ: they are only ever compared with each other.)
         var random = new Random(wraps ? 7 : 3);
         foreach ((int width, int height) in new[] { (1, 1), (1, 9), (9, 1), (2, 2), (17, 13), (64, 48) })
         {
@@ -171,9 +172,17 @@ public class SimTests
                 next++;
             }
 
+            var forward = new Dictionary<int, int>();
+            var backward = new Dictionary<int, int>();
             for (int cell = 0; cell < expected.Length; cell++)
             {
-                Assert.Equal(expected[cell], grid.GetRegion(cell % grid.Width, cell / grid.Width));
+                int region = grid.GetRegion(cell % grid.Width, cell / grid.Width);
+                Assert.Equal(expected[cell] < 0, region < 0);
+                if (region >= 0)
+                {
+                    Assert.Equal(expected[cell], forward.TryAdd(region, expected[cell]) ? expected[cell] : forward[region]);
+                    Assert.Equal(region, backward.TryAdd(expected[cell], region) ? region : backward[expected[cell]]);
+                }
             }
         }
     }
