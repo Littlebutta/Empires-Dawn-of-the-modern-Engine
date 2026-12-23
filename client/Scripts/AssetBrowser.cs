@@ -76,6 +76,11 @@ public partial class AssetBrowser : Control
 
     public override void _Ready()
     {
+        if (GetArgument("--no-warm-up") is null)
+        {
+            CodeWarmUp.Start();
+        }
+
         BuildInterface();
         BuildMenu();
         GameSettings.Load();

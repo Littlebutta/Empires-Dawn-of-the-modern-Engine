@@ -361,6 +361,8 @@ public partial class TerrainView
 
     private long _profileAllocated;
     private TimeSpan _profilePaused;
+    private TimeSpan _profileCompiling;
+    private long _profileCompiled;
     private int[] _profileCollections = new int[3];
 
     /// <summary>Every two seconds of play, prints the frame rate and the parts that took longest per frame.</summary>
@@ -369,6 +371,16 @@ public partial class TerrainView
         if (!Profiling)
         {
             return;
+        }
+
+        if (_profileAllocated == 0)
+        {
+            // The first line counts from the first frame of play.
+            _profileAllocated = GC.GetTotalAllocatedBytes();
+            _profileCollections = new[] { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
+            _profilePaused = GC.GetTotalPauseDuration();
+            _profileCompiling = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
+            _profileCompiled = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
         }
 
         _profileFrames++;
@@ -399,10 +411,13 @@ public partial class TerrainView
         long allocated = GC.GetTotalAllocatedBytes();
         int[] collections = { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
         TimeSpan paused = GC.GetTotalPauseDuration();
+        // Code .NET compiled on this (the game's) thread the first time it ran: the game waits for it.
+        TimeSpan compiling = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
+        long compiled = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
         if (_profileAllocated > 0)
         {
             text.Append(System.Globalization.CultureInfo.InvariantCulture,
-                $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]} pausing {(paused - _profilePaused).TotalMilliseconds:0.0} ms");
+                $" | garbage {(allocated - _profileAllocated) / 1024.0 / _profileFrames:0} KB per frame, collections {collections[0] - _profileCollections[0]}/{collections[1] - _profileCollections[1]}/{collections[2] - _profileCollections[2]} pausing {(paused - _profilePaused).TotalMilliseconds:0.0} ms, compiling {(compiling - _profileCompiling).TotalMilliseconds:0.0} ms ({compiled - _profileCompiled} methods)");
         }
 
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $" | worst frame {_profileWorstMs:0.0} ms ({_profileWorstPart})");
@@ -413,6 +428,8 @@ public partial class TerrainView
         _profileAllocated = allocated;
         _profileCollections = collections;
         _profilePaused = paused;
+        _profileCompiling = compiling;
+        _profileCompiled = compiled;
         GD.Print(text.ToString());
         _profileTotals.Clear();
         _profileFrames = 0;
