@@ -219,174 +219,392 @@ public static class HdModels
     /// All surfaces are done together so that edges shared by two materials bend the same way.
     /// </summary>
     /// <summary>
-    /// How many pieces each edge of a triangle is cut into at a detail level; the triangle becomes
-    /// that number squared: 4, 9, 16, 64 and 144 triangles for each original one.
+    /// How far (as a share of the model's size) a curved edge may stray from the true curve before
+    /// it is cut, at each detail level. Cutting stops by itself once every edge is within this, so a
+    /// flat face (no stray at all) never gains triangles and a gentle curve needs fewer than a tight one.
     /// </summary>
-    public static int StepsOf(int level) => Math.Clamp(level, 1, HdOptions.MaxModelDetail) switch
+    public static float ToleranceOf(int level) => Math.Clamp(level, 1, HdOptions.MaxModelDetail) switch
     {
-        1 => 2,
-        2 => 3,
-        3 => 4,
-        4 => 8,
-        _ => 12,
+        1 => 0.004f,
+        2 => 0.003f,
+        3 => 0.0015f,
+        4 => 0.0008f,
+        _ => 0.0004f,
     };
+
+    /// <summary>The most rounds of cutting, whatever the tolerance.</summary>
+    private const int MostRounds = 6;
 
     /// <summary>Levels this fine are made in the background, so loading a model never waits for them.</summary>
     private const int BackgroundFrom = 3;
 
+    /// <summary>
+    /// Smooths a model frame where it is meant to be curved. Rounds of edge cutting: an edge is cut
+    /// at its middle only where both triangles on it agree on smooth normals that still bend
+    /// (a hard edge or a flat face is left exactly as it is), and the new point is placed on the
+    /// cubic curve those normals describe, so silhouettes round off. A triangle with one, two or
+    /// three cut edges becomes two, three or four. All surfaces are done together so that edges
+    /// shared by two materials or a texture seam are cut the same way, and the cuts are chosen once
+    /// and used for the next keyframe too, so animation blending still lines up.
+    /// </summary>
     public static MeshSurface[] Refine(MeshSurface[] surfaces, int level)
     {
-        int steps = StepsOf(level);
-        var positions = new Vector3[surfaces.Length][];
-        var normals = new Vector3[surfaces.Length][];
+        int rounds = MostRounds;
+        var work = new Work[surfaces.Length];
+        Vector3 low = new(float.MaxValue, float.MaxValue, float.MaxValue);
+        Vector3 high = -low;
+        int before = 0;
         for (int s = 0; s < surfaces.Length; s++)
         {
-            positions[s] = surfaces[s].Positions;
-            normals[s] = surfaces[s].Normals;
-        }
-
-        Layout[] layouts = new Layout[surfaces.Length];
-        for (int s = 0; s < surfaces.Length; s++)
-        {
-            layouts[s] = new Layout(surfaces[s].Indices, surfaces[s].Positions.Length, steps);
-        }
-
-        (Vector3[][] newPositions, Vector3[][] newNormals) = Curve(positions, normals, surfaces, layouts, steps);
-        Vector3[][]? nextPositions = null;
-        Vector3[][]? nextNormals = null;
-        if (surfaces.Length > 0 && surfaces[0].NextPositions is not null)
-        {
-            var np = new Vector3[surfaces.Length][];
-            var nn = new Vector3[surfaces.Length][];
-            for (int s = 0; s < surfaces.Length; s++)
+            work[s] = new Work(surfaces[s]);
+            before += surfaces[s].Indices.Length / 3;
+            foreach (Vector3 point in surfaces[s].Positions)
             {
-                np[s] = Unpack(surfaces[s].NextPositions!);
-                nn[s] = Unpack(surfaces[s].NextNormals!);
+                low = low.Min(point);
+                high = high.Max(point);
+            }
+        }
+
+        float tolerance = surfaces.Length == 0 ? 0f : (high - low).Length() * ToleranceOf(level);
+        int softened = Soften(work);
+        int cutTotal = 0;
+        for (int round = 0; round < rounds; round++)
+        {
+            Dictionary<(Key, Key), EdgeState> edges = Survey(work);
+
+            // A triangle with two cut edges gets its third cut too (four even pieces, not three
+            // thin ones that shade in streaks). Decided by where edges are, so the triangle on the
+            // other side of that edge, maybe in another surface, is cut the same way.
+            var forced = new HashSet<(Key, Key)>();
+            for (int pass = 0; pass < 12; pass++)
+            {
+                int added = 0;
+                foreach (Work surface in work)
+                {
+                    added += surface.Close(edges, tolerance, forced);
+                }
+
+                if (added == 0)
+                {
+                    break;
+                }
             }
 
-            (nextPositions, nextNormals) = Curve(np, nn, surfaces, layouts, steps);
+            int cut = 0;
+            foreach (Work surface in work)
+            {
+                cut += surface.Split(edges, tolerance, forced);
+            }
+
+            cutTotal += cut;
+            if (cut == 0)
+            {
+                break;
+            }
         }
 
         var result = new MeshSurface[surfaces.Length];
+        int after = 0;
         for (int s = 0; s < surfaces.Length; s++)
         {
-            Layout layout = layouts[s];
-            var uvs = new Vector2[layout.VertexCount];
-            Vector2[] sourceUv = surfaces[s].Uvs;
-            layout.Fill(sourceUv, uvs, (a, b, c, wa, wb, wc) => (a * wa) + (b * wb) + (c * wc));
-            result[s] = new MeshSurface(
-                newPositions[s],
-                newNormals[s],
-                uvs,
-                layout.Indices,
-                nextPositions is null ? null : Pack(nextPositions[s]),
-                nextNormals is null ? null : Pack(nextNormals![s]));
+            result[s] = work[s].ToSurface();
+            after += result[s].Indices.Length / 3;
         }
 
+        LastStats = $"{before} triangles became {after} ({softened} faceted corners smoothed, {cutTotal} edges rounded off; flat faces and hard edges kept)";
         return result;
     }
 
-    /// <summary>Where the corners of each triangle and its shared edges' normals send the new points.</summary>
-    private static (Vector3[][] Positions, Vector3[][] Normals) Curve(Vector3[][] positions, Vector3[][] normals, MeshSurface[] surfaces, Layout[] layouts, int steps)
+    /// <summary>Faces meeting at less than this angle (cosine; about 50 degrees) are one smooth surface in HD.</summary>
+    private const float SoftenDot = 0.64f;
+
+    /// <summary>
+    /// Many low-poly parts (arms, legs, barrels, hulls) were drawn faceted: each face has its own
+    /// normal, so their edges are hard and would never be rounded. Where faces meet at a gentle
+    /// angle, the normals of the corners at one spot are averaged, so the part becomes one smooth
+    /// surface that the rounding then curves. Real corners (a box, a roof ridge) stay hard. The
+    /// groups are chosen on this keyframe and the next keyframe's normals are averaged the same way.
+    /// </summary>
+    private static int Soften(Work[] work)
     {
-        // Decide once per edge, keyed by where its ends are (not by vertex number, which splits at
-        // texture seams and between materials): the edge bends only when every triangle on it
-        // agrees on the normals at both ends and those normals describe a gentle curve.
-        var edges = new Dictionary<(Key, Key), EdgeState>();
-        for (int s = 0; s < surfaces.Length; s++)
+        var spots = new Dictionary<Key, List<(int Surface, int Vertex)>>();
+        for (int s = 0; s < work.Length; s++)
         {
-            int[] indices = surfaces[s].Indices;
-            Vector3[] p = positions[s];
-            Vector3[] n = normals[s];
-            for (int t = 0; t + 2 < indices.Length; t += 3)
+            for (int v = 0; v < work[s].P.Count; v++)
+            {
+                var key = new Key(work[s].P[v]);
+                if (!spots.TryGetValue(key, out List<(int, int)>? list))
+                {
+                    list = new List<(int, int)>();
+                    spots[key] = list;
+                }
+
+                list.Add((s, v));
+            }
+        }
+
+        int changed = 0;
+        var newNormals = new List<(int Surface, int Vertex, Vector3 Normal, Vector3? Next)>();
+        foreach (List<(int Surface, int Vertex)> spot in spots.Values)
+        {
+            if (spot.Count < 2)
+            {
+                continue;
+            }
+
+            foreach ((int s, int v) in spot)
+            {
+                Vector3 own = work[s].N[v];
+                Vector3 sum = Vector3.Zero;
+                Vector3 nextSum = Vector3.Zero;
+                bool differs = false;
+                var seen = new HashSet<Vector3>();
+                foreach ((int os, int ov) in spot)
+                {
+                    Vector3 other = work[os].N[ov];
+                    if (own.Dot(other) < SoftenDot)
+                    {
+                        continue;
+                    }
+
+                    differs |= own.Dot(other) < 0.999f;
+
+                    // Each distinct normal counts once (texture seams repeat the same corner).
+                    if (seen.Add(other))
+                    {
+                        sum += other;
+                        if (work[os].NextN is { } next)
+                        {
+                            nextSum += next[ov];
+                        }
+                    }
+                }
+
+                if (differs && sum.LengthSquared() > 1e-12f)
+                {
+                    newNormals.Add((s, v, sum.Normalized(), work[s].NextN is null || nextSum.LengthSquared() < 1e-12f ? null : nextSum.Normalized()));
+                }
+            }
+        }
+
+        foreach ((int s, int v, Vector3 normal, Vector3? next) in newNormals)
+        {
+            work[s].N[v] = normal;
+            if (next is { } n && work[s].NextN is { } list)
+            {
+                list[v] = n;
+            }
+
+            changed++;
+        }
+
+        return changed;
+    }
+
+    /// <summary>Looks at every edge of every surface: is it a smooth curve both sides agree on, or a hard edge?</summary>
+    private static Dictionary<(Key, Key), EdgeState> Survey(Work[] work)
+    {
+        var edges = new Dictionary<(Key, Key), EdgeState>();
+        foreach (Work surface in work)
+        {
+            List<int> indices = surface.Indices;
+            for (int t = 0; t + 2 < indices.Count; t += 3)
             {
                 for (int e = 0; e < 3; e++)
                 {
                     int a = indices[t + e];
                     int b = indices[t + ((e + 1) % 3)];
-                    Note(edges, p[a], n[a], p[b], n[b]);
+                    Note(edges, surface.P[a], surface.N[a], surface.P[b], surface.N[b]);
                 }
             }
         }
 
-        int curvedEdges = 0;
-        int disagree = 0;
-        int sharp = 0;
-        foreach (EdgeState state in edges.Values)
+        return edges;
+    }
+
+    /// <summary>One surface being refined: growing vertex lists and its triangles.</summary>
+    private sealed class Work
+    {
+        public Work(MeshSurface surface)
         {
-            curvedEdges += state.Curved ? 1 : 0;
-            disagree += state.Split ? 1 : 0;
-            sharp += !state.Curved && !state.Split ? 1 : 0;
+            P = new List<Vector3>(surface.Positions);
+            N = new List<Vector3>(surface.Normals);
+            Uv = new List<Vector2>(surface.Uvs);
+            Indices = new List<int>(surface.Indices);
+            if (surface.NextPositions is not null && surface.NextNormals is not null)
+            {
+                NextP = new List<Vector3>(Unpack(surface.NextPositions));
+                NextN = new List<Vector3>(Unpack(surface.NextNormals));
+            }
         }
 
-        LastStats = $"{edges.Count} edges: {curvedEdges} curved, {disagree} hard (split normals), {sharp} kept straight (corner)";
+        public List<Vector3> P { get; }
 
-        var outPositions = new Vector3[surfaces.Length][];
-        var outNormals = new Vector3[surfaces.Length][];
-        for (int s = 0; s < surfaces.Length; s++)
+        public List<Vector3> N { get; }
+
+        public List<Vector2> Uv { get; }
+
+        public List<int> Indices { get; private set; }
+
+        public List<Vector3>? NextP { get; }
+
+        public List<Vector3>? NextN { get; }
+
+        /// <summary>True when the edge from a to b is curved and its middle strays from the curve by more than the tolerance.</summary>
+        private bool Wants(Dictionary<(Key, Key), EdgeState> edges, float tolerance, int a, int b) =>
+            Bends(edges, P[a], N[a], P[b], N[b])
+            && (EdgePoint(P[a], N[a], P[b], N[b], 0.5f, 0.5f) - ((P[a] + P[b]) * 0.5f)).Length() > tolerance;
+
+        private (Key, Key) PlaceOf(int a, int b)
         {
-            Vector3[] p = positions[s];
-            Vector3[] n = normals[s];
-            Layout layout = layouts[s];
-            var newPositions = new Vector3[layout.VertexCount];
-            var newNormals = new Vector3[layout.VertexCount];
-            Array.Copy(p, newPositions, p.Length);
-            Array.Copy(n, newNormals, n.Length);
+            Key ka = new(P[a]);
+            Key kb = new(P[b]);
+            return kb.CompareTo(ka) < 0 ? (kb, ka) : (ka, kb);
+        }
 
-            // Points along edges.
-            foreach (((int A, int B) edge, int first) in layout.EdgeStarts)
+        /// <summary>Marks the third edge of triangles that would have two cut edges; returns how many were added.</summary>
+        public int Close(Dictionary<(Key, Key), EdgeState> edges, float tolerance, HashSet<(Key, Key)> forced)
+        {
+            int added = 0;
+            for (int t = 0; t + 2 < Indices.Count; t += 3)
             {
-                (int a, int b) = edge;
-                bool curved = Bends(edges, p[a], n[a], p[b], n[b]);
-                for (int k = 1; k < steps; k++)
+                int count = 0;
+                int missing = -1;
+                for (int e = 0; e < 3; e++)
                 {
-                    float v = (float)k / steps;
-                    float u = 1f - v;
-                    newPositions[first + k - 1] = curved
-                        ? EdgePoint(p[a], n[a], p[b], n[b], u, v)
-                        : (p[a] * u) + (p[b] * v);
-                    newNormals[first + k - 1] = ((n[a] * u) + (n[b] * v)).Normalized();
-                }
-            }
-
-            // Points inside triangles (only with three or more steps).
-            int[] source = surfaces[s].Indices;
-            for (int t = 0; t < layout.InteriorStarts.Length; t++)
-            {
-                int first = layout.InteriorStarts[t];
-                if (first < 0)
-                {
-                    continue;
-                }
-
-                int i0 = source[t * 3];
-                int i1 = source[(t * 3) + 1];
-                int i2 = source[(t * 3) + 2];
-                var patch = new Patch(
-                    p[i0], n[i0], p[i1], n[i1], p[i2], n[i2],
-                    Bends(edges, p[i0], n[i0], p[i1], n[i1]),
-                    Bends(edges, p[i1], n[i1], p[i2], n[i2]),
-                    Bends(edges, p[i2], n[i2], p[i0], n[i0]));
-                int next = first;
-                for (int i = 1; i < steps; i++)
-                {
-                    for (int j = 1; i + j < steps; j++)
+                    int a = Indices[t + e];
+                    int b = Indices[t + ((e + 1) % 3)];
+                    if (Wants(edges, tolerance, a, b) || forced.Contains(PlaceOf(a, b)))
                     {
-                        float w1 = (float)i / steps;
-                        float w2 = (float)j / steps;
-                        float w0 = 1f - w1 - w2;
-                        newPositions[next] = patch.At(w0, w1, w2);
-                        newNormals[next] = ((n[i0] * w0) + (n[i1] * w1) + (n[i2] * w2)).Normalized();
-                        next++;
+                        count++;
+                    }
+                    else
+                    {
+                        missing = e;
+                    }
+                }
+
+                if (count == 2 && forced.Add(PlaceOf(Indices[t + missing], Indices[t + ((missing + 1) % 3)])))
+                {
+                    added++;
+                }
+            }
+
+            return added;
+        }
+
+        /// <summary>Cuts this surface's bending edges once; returns how many edges were cut.</summary>
+        public int Split(Dictionary<(Key, Key), EdgeState> edges, float tolerance, HashSet<(Key, Key)> forced)
+        {
+            var middles = new Dictionary<(int, int), int>();
+            var cuts = new Dictionary<(int, int), bool>();
+            bool Cuts(int a, int b)
+            {
+                (int, int) key = a < b ? (a, b) : (b, a);
+                if (!cuts.TryGetValue(key, out bool cut))
+                {
+                    cut = Wants(edges, tolerance, a, b) || forced.Contains(PlaceOf(a, b));
+                    cuts[key] = cut;
+                }
+
+                return cut;
+            }
+
+            int Middle(int a, int b)
+            {
+                (int, int) key = a < b ? (a, b) : (b, a);
+                if (middles.TryGetValue(key, out int made))
+                {
+                    return made;
+                }
+
+                // A curve bends to its normals; a hard or straight edge (cut only to keep the pieces
+                // even) is cut on its straight line, so both sides of it still meet.
+                bool curved = Bends(edges, P[a], N[a], P[b], N[b]);
+                made = P.Count;
+                P.Add(curved ? EdgePoint(P[a], N[a], P[b], N[b], 0.5f, 0.5f) : (P[a] + P[b]) * 0.5f);
+                N.Add(curved ? MiddleNormal(P[a], N[a], P[b], N[b]) : (N[a] + N[b]).Normalized());
+                Uv.Add((Uv[a] + Uv[b]) * 0.5f);
+                if (NextP is not null && NextN is not null)
+                {
+                    NextP.Add(curved ? EdgePoint(NextP[a], NextN[a], NextP[b], NextN[b], 0.5f, 0.5f) : (NextP[a] + NextP[b]) * 0.5f);
+                    NextN.Add(curved ? MiddleNormal(NextP[a], NextN[a], NextP[b], NextN[b]) : (NextN[a] + NextN[b]).Normalized());
+                }
+
+                middles[key] = made;
+                return made;
+            }
+
+            var result = new List<int>(Indices.Count * 2);
+            for (int t = 0; t + 2 < Indices.Count; t += 3)
+            {
+                int[] c = { Indices[t], Indices[t + 1], Indices[t + 2] };
+                bool[] cut = { Cuts(c[0], c[1]), Cuts(c[1], c[2]), Cuts(c[2], c[0]) };
+                int count = (cut[0] ? 1 : 0) + (cut[1] ? 1 : 0) + (cut[2] ? 1 : 0);
+                switch (count)
+                {
+                    case 0:
+                        result.AddRange(c);
+                        break;
+                    case 1:
+                    {
+                        int k = cut[0] ? 0 : cut[1] ? 1 : 2;
+                        int a = c[k], b = c[(k + 1) % 3], d = c[(k + 2) % 3];
+                        int m = Middle(a, b);
+                        result.AddRange(new[] { a, m, d, m, b, d });
+                        break;
+                    }
+
+                    case 2:
+                    {
+                        int k = !cut[0] ? 0 : !cut[1] ? 1 : 2;
+                        int a = c[k], b = c[(k + 1) % 3], d = c[(k + 2) % 3];
+                        int mbd = Middle(b, d);
+                        int mda = Middle(d, a);
+                        result.AddRange(new[] { a, b, mbd, a, mbd, mda, mda, mbd, d });
+                        break;
+                    }
+
+                    default:
+                    {
+                        int m01 = Middle(c[0], c[1]);
+                        int m12 = Middle(c[1], c[2]);
+                        int m20 = Middle(c[2], c[0]);
+                        result.AddRange(new[] { c[0], m01, m20, m01, c[1], m12, m20, m12, c[2], m01, m12, m20 });
+                        break;
                     }
                 }
             }
 
-            outPositions[s] = newPositions;
-            outNormals[s] = newNormals;
+            Indices = result;
+            return middles.Count;
         }
 
-        return (outPositions, outNormals);
+        public MeshSurface ToSurface() => new(
+            P.ToArray(),
+            N.ToArray(),
+            Uv.ToArray(),
+            Indices.ToArray(),
+            NextP is null ? null : Pack(NextP.ToArray()),
+            NextN is null ? null : Pack(NextN.ToArray()));
+    }
+
+    /// <summary>
+    /// The normal halfway along a curved edge: the average, turned back by the edge's own bend
+    /// (the quadratic normal of PN triangles), so lighting stays smooth across the new points.
+    /// </summary>
+    private static Vector3 MiddleNormal(Vector3 pa, Vector3 na, Vector3 pb, Vector3 nb)
+    {
+        Vector3 d = pb - pa;
+        float length = d.LengthSquared();
+        Vector3 turned = na + nb;
+        if (length > 1e-12f)
+        {
+            turned -= 2f * d.Dot(na + nb) / length * d;
+        }
+
+        Vector3 sum = turned.LengthSquared() < 1e-12f ? na + nb : (0.5f * (na + nb)) + turned.Normalized();
+        return sum.LengthSquared() < 1e-12f ? na : sum.Normalized();
     }
 
     private static void Note(Dictionary<(Key, Key), EdgeState> edges, Vector3 pa, Vector3 na, Vector3 pb, Vector3 nb)
@@ -473,219 +691,6 @@ public static class HdModels
         }
 
         return result;
-    }
-
-    /// <summary>A PN triangle: the cubic Bezier patch through three corners with their normals.</summary>
-    private readonly struct Patch
-    {
-        private readonly Vector3 _p0;
-        private readonly Vector3 _p1;
-        private readonly Vector3 _p2;
-        private readonly Vector3 _b210;
-        private readonly Vector3 _b120;
-        private readonly Vector3 _b021;
-        private readonly Vector3 _b012;
-        private readonly Vector3 _b102;
-        private readonly Vector3 _b201;
-        private readonly Vector3 _b111;
-
-        public Patch(Vector3 p0, Vector3 n0, Vector3 p1, Vector3 n1, Vector3 p2, Vector3 n2, bool bend01, bool bend12, bool bend20)
-        {
-            _p0 = p0;
-            _p1 = p1;
-            _p2 = p2;
-            _b210 = Control(p0, n0, p1, bend01);
-            _b120 = Control(p1, n1, p0, bend01);
-            _b021 = Control(p1, n1, p2, bend12);
-            _b012 = Control(p2, n2, p1, bend12);
-            _b102 = Control(p2, n2, p0, bend20);
-            _b201 = Control(p0, n0, p2, bend20);
-            Vector3 e = (_b210 + _b120 + _b021 + _b012 + _b102 + _b201) / 6f;
-            Vector3 v = (p0 + p1 + p2) / 3f;
-            _b111 = e + ((e - v) / 2f);
-        }
-
-        public Vector3 At(float w0, float w1, float w2) =>
-            (_p0 * (w0 * w0 * w0)) + (_p1 * (w1 * w1 * w1)) + (_p2 * (w2 * w2 * w2))
-            + (_b210 * (3f * w0 * w0 * w1)) + (_b120 * (3f * w0 * w1 * w1))
-            + (_b201 * (3f * w0 * w0 * w2)) + (_b021 * (3f * w1 * w1 * w2))
-            + (_b102 * (3f * w0 * w2 * w2)) + (_b012 * (3f * w1 * w2 * w2))
-            + (_b111 * (6f * w0 * w1 * w2));
-
-        private static Vector3 Control(Vector3 from, Vector3 normal, Vector3 to, bool bend) =>
-            bend ? ((2f * from) + to - (Roundness * (to - from).Dot(normal) * normal)) / 3f : ((2f * from) + to) / 3f;
-    }
-
-    /// <summary>
-    /// How a surface's triangles are split: the old vertices keep their numbers, then come the
-    /// points along each edge (shared by the triangles on it), then the points inside each triangle.
-    /// The layout depends only on the triangle list, so every animation frame of a model splits alike.
-    /// </summary>
-    private sealed class Layout
-    {
-        private readonly int _steps;
-
-        public Layout(int[] indices, int vertexCount, int steps)
-        {
-            _steps = steps;
-            int next = vertexCount;
-            var edgeStarts = new Dictionary<(int A, int B), int>();
-            int triangles = indices.Length / 3;
-            InteriorStarts = new int[triangles];
-            int interior = (steps - 1) * (steps - 2) / 2;
-            for (int t = 0; t < triangles; t++)
-            {
-                for (int e = 0; e < 3; e++)
-                {
-                    int a = indices[(t * 3) + e];
-                    int b = indices[(t * 3) + ((e + 1) % 3)];
-                    (int, int) key = a < b ? (a, b) : (b, a);
-                    if (!edgeStarts.ContainsKey(key))
-                    {
-                        edgeStarts[key] = next;
-                        next += steps - 1;
-                    }
-                }
-            }
-
-            for (int t = 0; t < triangles; t++)
-            {
-                InteriorStarts[t] = interior > 0 ? next : -1;
-                next += interior;
-            }
-
-            VertexCount = next;
-            EdgeStarts = edgeStarts;
-            Source = indices;
-
-            var result = new List<int>(triangles * steps * steps * 3);
-            for (int t = 0; t < triangles; t++)
-            {
-                for (int i = 0; i < steps; i++)
-                {
-                    for (int j = 0; i + j < steps; j++)
-                    {
-                        result.Add(Point(t, i, j));
-                        result.Add(Point(t, i + 1, j));
-                        result.Add(Point(t, i, j + 1));
-                        if (i + j < steps - 1)
-                        {
-                            result.Add(Point(t, i + 1, j));
-                            result.Add(Point(t, i + 1, j + 1));
-                            result.Add(Point(t, i, j + 1));
-                        }
-                    }
-                }
-            }
-
-            Indices = result.ToArray();
-        }
-
-        public int VertexCount { get; }
-
-        public Dictionary<(int A, int B), int> EdgeStarts { get; }
-
-        public int[] InteriorStarts { get; }
-
-        public int[] Indices { get; }
-
-        private int[] Source { get; }
-
-        /// <summary>Fills any per-vertex value (here the texture coordinates) by straight blending.</summary>
-        public void Fill<T>(T[] source, T[] target, Func<T, T, T, float, float, float, T> blend)
-        {
-            Array.Copy(source, target, source.Length);
-            T zero = default!;
-            foreach (((int A, int B) edge, int first) in EdgeStarts)
-            {
-                for (int k = 1; k < _steps; k++)
-                {
-                    float v = (float)k / _steps;
-                    target[first + k - 1] = blend(source[edge.A], source[edge.B], zero, 1f - v, v, 0f);
-                }
-            }
-
-            for (int t = 0; t < InteriorStarts.Length; t++)
-            {
-                int next = InteriorStarts[t];
-                if (next < 0)
-                {
-                    continue;
-                }
-
-                T a = source[Source[t * 3]];
-                T b = source[Source[(t * 3) + 1]];
-                T c = source[Source[(t * 3) + 2]];
-                for (int i = 1; i < _steps; i++)
-                {
-                    for (int j = 1; i + j < _steps; j++)
-                    {
-                        float w1 = (float)i / _steps;
-                        float w2 = (float)j / _steps;
-                        target[next++] = blend(a, b, c, 1f - w1 - w2, w1, w2);
-                    }
-                }
-            }
-        }
-
-        /// <summary>The vertex at grid point (i towards the second corner, j towards the third).</summary>
-        private int Point(int t, int i, int j)
-        {
-            int n = _steps;
-            int c0 = Source[t * 3];
-            int c1 = Source[(t * 3) + 1];
-            int c2 = Source[(t * 3) + 2];
-            int k = n - i - j;
-            if (i == 0 && j == 0)
-            {
-                return c0;
-            }
-
-            if (i == n)
-            {
-                return c1;
-            }
-
-            if (j == n)
-            {
-                return c2;
-            }
-
-            if (j == 0)
-            {
-                return OnEdge(c0, c1, i);
-            }
-
-            if (i == 0)
-            {
-                return OnEdge(c0, c2, j);
-            }
-
-            if (k == 0)
-            {
-                return OnEdge(c1, c2, j);
-            }
-
-            // Inside: rows i = 1.., columns j = 1.. with i + j < n, in the order Curve fills them.
-            int index = 0;
-            for (int row = 1; row < i; row++)
-            {
-                index += n - row - 1;
-            }
-
-            return InteriorStarts[t] + index + (j - 1);
-        }
-
-        /// <summary>The point <paramref name="step"/> steps from <paramref name="from"/> towards <paramref name="to"/>.</summary>
-        private int OnEdge(int from, int to, int step)
-        {
-            if (from < to)
-            {
-                return EdgeStarts[(from, to)] + step - 1;
-            }
-
-            return EdgeStarts[(to, from)] + (_steps - step) - 1;
-        }
     }
 
     /// <summary>A position rounded to a fine grid, so corners of different triangles meet as one.</summary>
