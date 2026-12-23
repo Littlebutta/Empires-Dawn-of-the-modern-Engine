@@ -85,6 +85,7 @@ public partial class TerrainView
         _computerEpochs.Clear();
         _computerMonsoonTick.Clear();
         _computerSaving.Clear();
+        _computerSavingFor.Clear();
         _dockSearchAfter.Clear();
         _siteSends.Clear();
         _scoutAfter.Clear();
@@ -508,6 +509,7 @@ public partial class TerrainView
         if (!CanPayKeeping(player, settlement.Cost, cramped is null ? reserve : default))
         {
             _computerSaving[player] = settlement.Cost with { Milliseconds = 0 };
+            _computerSavingFor[player] = "Settlement";
             return true;
         }
 
@@ -539,6 +541,7 @@ public partial class TerrainView
 
                 int[] builders = citizens.GetRange(0, Math.Min(3, citizens.Count)).ToArray();
                 _computerSaving.Remove(player);
+                _computerSavingFor.Remove(player);
                 _lastFounded[player] = (_world.Tick, bestSpot);
                 Issue(new PlayerCommand(_world.Tick + 1, player, CommandType.Build, builders, spot, settlement.TypeId));
                 GD.Print($"Computer player {player} founds a settlement by the {_world.GetNodeKind(best)} {MapDistance(target, home.Value):0} tiles from home at {ClockText()} ({towns} towns, {citizens.Count} citizens)");

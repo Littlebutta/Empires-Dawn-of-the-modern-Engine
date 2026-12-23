@@ -1019,10 +1019,12 @@ public partial class TerrainView
 
                 // Saved for: the citizens' work leans toward what this building costs.
                 _computerSaving[player] = choice.Cost with { Milliseconds = 0 };
+                _computerSavingFor[player] = name;
                 return;
             }
 
             _computerSaving.Remove(player);
+            _computerSavingFor.Remove(player);
 
             // Rings around the first building, starting at a different turn for each building already standing.
             int standing = 0;
@@ -1421,6 +1423,9 @@ public partial class TerrainView
 
     /// <summary>The building each computer player is saving up for, so its citizens gather what it costs.</summary>
     private readonly Dictionary<int, TrainCost> _computerSaving = new();
+
+    /// <summary>The plan entry each computer player is saving up for (for the economy report).</summary>
+    private readonly Dictionary<int, string> _computerSavingFor = new();
 
     /// <summary>A stock this big of a resource the next age does not ask for counts as plenty.</summary>
     private const long SpareHeap = 300;
