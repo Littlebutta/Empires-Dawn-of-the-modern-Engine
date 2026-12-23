@@ -192,7 +192,10 @@ public partial class TerrainView
     /// <summary>The wave file of a nation's epoch-up announcement (the game's "Q Epoch Up (...)" sounds).</summary>
     private static string AdvancedAnnouncement(Nation? nation) => HeraldPrefix(nation) + "_civadvanced.wav";
 
-    /// <summary>Tells the owner when the human player has moved on to another epoch.</summary>
+    /// <summary>
+    /// Tells the owner when the human player has moved on to another epoch, and rings the bell for
+    /// their other finished researches (<see cref="WatchResearch"/>).
+    /// </summary>
     private void WatchEpoch()
     {
         if (_world is null || _humanPlayer < 0)
@@ -201,6 +204,7 @@ public partial class TerrainView
         }
 
         int epoch = _world.GetEpoch(_humanPlayer);
+        WatchResearch(epoch != _shownEpoch);
         if (epoch != _shownEpoch)
         {
             bool first = _shownEpoch < 0;
@@ -462,6 +466,7 @@ public partial class TerrainView
         _wallSets.Clear();
         _wallSetOfGate.Clear();
         _shownEpoch = -1;
+        _researchesHeard = -1;
         _humanNation = null;
         ResetEnigma();
         _humanAdvance = null;
@@ -487,7 +492,7 @@ public partial class TerrainView
             world.DefineUnitType(new UnitType(
                 item.TypeId,
                 StatsFor(model),
-                Fix64.FromFloatData(model.Speed * SpeedScale),
+                Fix64.FromFloatData(WalkSpeed(model)),
                 gathers ? CarryFor(model) : 0,
                 gathers ? TicksPerResource : 0,
                 maker,
@@ -516,7 +521,7 @@ public partial class TerrainView
                 if (model.Speed > 0f && model.Acceleration > 0.01f)
                 {
                     // They leave at rest and pick up speed by the table's acceleration (V-2: 2.2 / 0.6 = 3.7 s).
-                    world.DefineAcceleration(item.TypeId, Math.Clamp((int)MathF.Round(model.Speed / model.Acceleration * SimWorld.TicksPerSecond), 1, 30 * SimWorld.TicksPerSecond));
+                    world.DefineAcceleration(item.TypeId, Math.Clamp((int)MathF.Round(WalkSpeed(model) / model.Acceleration * SimWorld.TicksPerSecond), 1, 30 * SimWorld.TicksPerSecond));
                 }
             }
             else if (model.Flies)
@@ -1063,6 +1068,17 @@ public partial class TerrainView
             }
 
             int progress = _world.GetBuildProgressPermille(id);
+            if (progress < 1000)
+            {
+                unit.SeenUnfinished = true;
+            }
+            else if (unit.SeenUnfinished)
+            {
+                // Finished: "Armory complete!" and the like, from the building's unit file.
+                unit.SeenUnfinished = false;
+                PlayTrainedSound(_world.GetOwner(id), unit.Group.Model);
+            }
+
             if (progress == unit.BuildShown)
             {
                 continue;
@@ -1828,7 +1844,7 @@ public partial class TerrainView
         {
             // Nobody trains the other mode; it only comes from changing.
             world.DefineUnitType(new UnitType(
-                otherId, StatsFor(other), Fix64.FromFloatData(Math.Max(0f, other.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+                otherId, StatsFor(other), Fix64.FromFloatData(WalkSpeed(other)), 0, 0, -1, 0, 0, 0, 0, 1));
             DefineGunHandling(world, otherId, other);
             if (other.FootprintX > 0f && other.FootprintY > 0f && other.FootprintX < 8f)
             {
@@ -1870,7 +1886,7 @@ public partial class TerrainView
         if (!unitTypes.Contains(otherId))
         {
             world.DefineUnitType(new UnitType(
-                otherId, StatsFor(other), Fix64.FromFloatData(Math.Max(0f, other.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+                otherId, StatsFor(other), Fix64.FromFloatData(WalkSpeed(other)), 0, 0, -1, 0, 0, 0, 0, 1));
             world.DefineShipType(otherId);
             DefineGunHandling(world, otherId, other);
             if (other.FootprintX > 0f && other.FootprintY > 0f && other.FootprintX < 8f)
@@ -2344,7 +2360,7 @@ public partial class TerrainView
         {
             world.DefineAircraft(WonderPlaneType, plane.FuelSeconds is > 0 and < 10000 ? plane.FuelSeconds : 0, FuelPercentForVariant(WonderPlaneType, plane.FamilyId));
             world.DefineParatroopers(WonderPlaneType, SimWorld.WonderDropTroopsEach, ParatrooperOf(plane));
-            world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(plane.Speed * SpeedScale));
+            world.DefineWonderPlane(WonderPlaneType, StatsFor(plane), Fix64.FromFloatData(WalkSpeed(plane)));
         }
     }
 

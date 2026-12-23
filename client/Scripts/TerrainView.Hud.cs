@@ -925,7 +925,11 @@ public partial class TerrainView : IHudSource
             float progress = place == 0 ? _world.GetTrainProgressPermille(building) / 1000f : -1f;
             if (item < 0)
             {
-                Research? research = FindKnownResearch(-item);
+                // The building's own offer first: an age advance has one entry for every
+                // nation's town centre, each with that nation's picture.
+                Research? research = _researchAt.TryGetValue(_world.GetTypeId(building), out List<Research>? offered)
+                    ? offered.Find(entry => entry.Id == -item) ?? FindKnownResearch(-item)
+                    : FindKnownResearch(-item);
                 into.Add((research?.Icon, research?.Name ?? "Research", progress));
             }
             else

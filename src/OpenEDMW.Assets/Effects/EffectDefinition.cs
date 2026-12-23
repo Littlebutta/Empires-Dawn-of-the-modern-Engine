@@ -16,10 +16,12 @@ namespace OpenEDMW.Assets.Effects;
 /// and its curve at +68/+88/+108; +152 speed of what an emitter sends out and +160 its spread;
 /// +172/+176 size at birth and death, curve +188; +192/+196 opacity at birth and death, curve +208;
 /// +212 spin; +244 drag; +252 fall (negative rises); +268 delay and +276 life in milliseconds, +280
-/// extra random life; +292..+312 colour at birth and at death (RGB floats). Then come single fields
-/// the game reads one by one (Empires_DMW.exe 0x553d33 for version 26, 0x55467a for 27, 0x554fd7 for
-/// 28): the byte at +384 (+385 in version 28, which has one more byte before it) marks a node as
-/// blood, which the game leaves out while "Show Red Blood" is off (<see cref="EffectNode.Blood"/>).
+/// extra random life; +292..+312 colour at birth and at death (RGB floats); +332 the colour's curve.
+/// Then come single fields the game reads one by one (Empires_DMW.exe 0x553d33 for version 26,
+/// 0x55467a for 27, 0x554fd7 for 28, which reads one more byte after +364): +379 (+380 in version 28)
+/// says whether the node is drawn on the ground (<see cref="EffectNode.GroundMode"/>), and the byte at
+/// +384 (+385) marks a node as blood, which the game leaves out while "Show Red Blood" is off
+/// (<see cref="EffectNode.Blood"/>).
 /// The tail varies in length
 /// (records of 18 bytes for some textured nodes) and ends with the number of child nodes, which
 /// follow in depth-first order. The meanings are mine, checked against effects whose look is known
@@ -35,6 +37,12 @@ public sealed class EffectDefinition
 
     /// <summary>Where the blood mark of a node lies after its four texts (one byte later from version 28).</summary>
     private const int BloodAt = 384;
+
+    /// <summary>Where the ground mode of a node lies after its four texts (one byte later from version 28).</summary>
+    private const int GroundAt = 379;
+
+    /// <summary>Where the facing of a node lies after its four texts (one byte later from version 28).</summary>
+    private const int FacingAt = 367;
 
     private EffectDefinition(IReadOnlyList<EffectPart> parts, EffectNode? root)
     {
@@ -58,6 +66,8 @@ public sealed class EffectDefinition
 
         int version = BinaryPrimitives.ReadInt32LittleEndian(data[4..]);
         int bloodAt = version >= 28 ? BloodAt + 1 : BloodAt;
+        int groundAt = version >= 28 ? GroundAt + 1 : GroundAt;
+        int facingAt = version >= 28 ? FacingAt + 1 : FacingAt;
         var found = new List<(int Start, int BodyStart, string[] Texts)>();
         int offset = 8;
         while (offset < data.Length)
@@ -84,6 +94,13 @@ public sealed class EffectDefinition
             parts.Add(new EffectPart(texts[0], texts[1], texts[3], turn));
             EffectNode node = ReadNode(body, texts);
             node.Blood = body.Length > bloodAt + 4 && body[bloodAt] != 0;
+            if (body.Length >= groundAt + 4)
+            {
+                int ground = BinaryPrimitives.ReadInt32LittleEndian(body[groundAt..]);
+                node.GroundMode = ground is >= 0 and <= 4 ? ground : -1;
+                int facing = BinaryPrimitives.ReadInt32LittleEndian(body[facingAt..]);
+                node.Facing = facing is >= 0 and <= 2 ? facing : -1;
+            }
             nodes.Add((node, ChildCount(body)));
         }
 
@@ -206,6 +223,11 @@ public sealed class EffectDefinition
         node.ExtraLifeMs = Int(body, 280, 0, 1_000_000);
         node.ColorStart = (Float(body, 292), Float(body, 296), Float(body, 300));
         node.ColorEnd = (Float(body, 304), Float(body, 308), Float(body, 312));
+        if (body.Length >= 336)
+        {
+            node.ColorCurve = Int(body, 332, 0, 9);
+        }
+
         return node;
     }
 
@@ -344,7 +366,7 @@ public sealed class EffectNode
     /// <summary>Size at death (+176).</summary>
     public float SizeEnd { get; set; } = 0.5f;
 
-    /// <summary>How the size changes (+188, 0 not at all).</summary>
+    /// <summary>How the size changes (+188, 0 not at all; see <see cref="EffectNode.CurveShare"/>).</summary>
     public int SizeCurve { get; set; }
 
     /// <summary>Opacity at birth (+192).</summary>
@@ -353,7 +375,7 @@ public sealed class EffectNode
     /// <summary>Opacity at death (+196).</summary>
     public float OpacityEnd { get; set; }
 
-    /// <summary>How the opacity changes (+208; 4 rises to the end value and falls again).</summary>
+    /// <summary>How the opacity changes (+208, 0 not at all; 4 goes to the end value and back again).</summary>
     public int OpacityCurve { get; set; }
 
     /// <summary>Turns per second of the picture (+212).</summary>
@@ -379,6 +401,51 @@ public sealed class EffectNode
 
     /// <summary>Colour at death (+304).</summary>
     public (float R, float G, float B) ColorEnd { get; set; } = (1f, 1f, 1f);
+
+    /// <summary>
+    /// How the colour changes (+332, mem +0x180): 0 keeps the colour at birth all its life, as size
+    /// and opacity do with curve 0 (Empires_DMW.exe 0x55a5ca reads the start values alone then). An
+    /// explosion's glow (curve 0) stays orange as it fades instead of turning white. Files too short
+    /// to hold it change the colour evenly, as before.
+    /// </summary>
+    public int ColorCurve { get; set; } = 1;
+
+    /// <summary>
+    /// Whether the picture is laid on the ground (+379, mem +0x210; +380 from version 28): 0 it faces
+    /// the camera; 1 it lies on the ground (craters, scorch marks, prints, the ground under trees and
+    /// buildings); 2 on the ground or the water over it (blast rings, the glow of an explosion, wakes,
+    /// rallying rings); 3 the ground pictures of buildings; 4 on the water (a ship's track, sonar
+    /// rings). Empires_DMW.exe 0x559308 cuts the picture out of the ground's own triangles for 1-4,
+    /// with heights under the water raised to it for 2 and all at the water for 4. -1 when the file
+    /// does not say (too short, or a value out of that range).
+    /// </summary>
+    public int GroundMode { get; set; } = -1;
+
+    /// <summary>
+    /// How a picture that is not on the ground is turned (+367, mem +0x214; +368 from version 28):
+    /// 0 by the node's own turn, tilt and roll, 1 along the way it moves, 2 to face the camera (the
+    /// muzzle flash of a cannon, an explosion's glow). Empires_DMW.exe 0x55a5ca. -1 when unknown.
+    /// </summary>
+    public int Facing { get; set; } = -1;
+
+    /// <summary>
+    /// How far a change has gone at <paramref name="share"/> of a life, by the file's curve number
+    /// (Empires_DMW.exe 0x55927c): 2 fast then slow, 3 slow then fast, 4 there and back (sin of
+    /// share x pi), 5 from the end value back to the start (half of 1 + cos of share x pi), the rest
+    /// evenly. Never more than 1.
+    /// </summary>
+    public static float CurveShare(int curve, float share)
+    {
+        float value = curve switch
+        {
+            2 => 1f - ((1f - share) * (1f - share)),
+            3 => share * share,
+            4 => MathF.Cos((MathF.PI / 2f) - (share * MathF.PI)),
+            5 => (MathF.Cos(share * MathF.PI) + 1f) * 0.5f,
+            _ => share,
+        };
+        return Math.Min(value, 1f);
+    }
 
     /// <summary>The child nodes.</summary>
     public List<EffectNode> Children { get; } = new();

@@ -231,7 +231,7 @@ public partial class TerrainView
 
         if (!world.HasUnitType(typeId))
         {
-            world.DefineUnitType(new UnitType(typeId, StatsFor(model), Fix64.FromFloatData(Math.Max(0f, model.Speed) * SpeedScale), 0, 0, -1, 0, 0, 0, 0, 1));
+            world.DefineUnitType(new UnitType(typeId, StatsFor(model), Fix64.FromFloatData(WalkSpeed(model)), 0, 0, -1, 0, 0, 0, 0, 1));
             DefineGunHandling(world, typeId, model);
             if (model.FootprintX > 0f && model.FootprintY > 0f && model.FootprintX < 8f)
             {

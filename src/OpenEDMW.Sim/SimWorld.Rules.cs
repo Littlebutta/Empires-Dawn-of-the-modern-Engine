@@ -638,13 +638,15 @@ public sealed partial class SimWorld
     /// <summary>How many gatherers were at work on a site when this tick began.</summary>
     public int GetGatherersAt(int nodeId) => nodeId >= 0 && nodeId < _siteCountsLength ? _siteCounts[nodeId] : 0;
 
-    // The game's age advance price (EETechTreeEpoch, exe 0x66f352): the table price times the
-    // variant's factors from dbgamevariant, chosen by how many ages the player has advanced
-    // since the match began: the first by rec192 x rec224, the second by rec192 x rec228, every
-    // later one by rec192. Empire Builder ("Standard"): 1.6, 0.5, 1.0; Action ("Tournament"):
-    // 1.2, 0.5, 0.625. Devin confirmed the first: Korea's 1300 food and gold is 1040 in the
-    // original.
-    private static readonly int[] EmpireBuilderAdvancePercent = { 80, 160, 160 };
+    // The game's age advance price: the table price times a share chosen by how many ages the
+    // player has advanced since the match began. The exe (0x66f352, 0x67154e) reads the
+    // variant's factors from dbgamevariant: the first by rec192 x rec224, the second by rec192 x
+    // rec228, every later one by rec192 (Empire Builder ("Standard") 1.6, 0.5, 1.0; Action
+    // ("Tournament") 1.2, 0.5, 0.625). Devin, who plays the original, confirmed the first in
+    // Empire Builder (Korea's 1300 food and gold is 1040) but found the second at the table's
+    // own 1600, not the 2560 that reading gives, so Empire Builder charges the table price after
+    // the first advance. The later Empire Builder advances follow the second until seen.
+    private static readonly int[] EmpireBuilderAdvancePercent = { 80, 100, 100 };
     private static readonly int[] ActionAdvancePercent = { 60, 75, 120 };
 
     /// <summary>The epoch each player stood in when the match began (set by <see cref="ApplyRules"/>).</summary>

@@ -77,7 +77,7 @@ public partial class TerrainView
                         && model.Model.Frames.Count > 0 && !IsShipModel(model) && !_buildingFootprints.ContainsKey(type) && model.FamilyId != BuildingFamily);
                     FixVector2 at = _world.GetPosition(_trapTestPit);
                     var from = new FixVector2(at.X - Fix64.FromInt(4), at.Y);
-                    _trapTestWalker = _world.SpawnUnit(enemy, soldier, from, Fix64.FromFloatData(Math.Max(0.5f, _resolveScenery(soldier)!.Speed) * SpeedScale), StatsFor(_resolveScenery(soldier)!) with { AttackDamage = 0 });
+                    _trapTestWalker = _world.SpawnUnit(enemy, soldier, from, Fix64.FromFloatData(Math.Max(0.5f * SpeedScale, WalkSpeed(_resolveScenery(soldier)!))), StatsFor(_resolveScenery(soldier)!) with { AttackDamage = 0 });
                     Issue(new PlayerCommand(_world.Tick + 1, enemy, CommandType.Move, new[] { _trapTestWalker }, new FixVector2(at.X + Fix64.FromInt(4), at.Y)));
                     GD.Print($"Trap test: pit {_trapTestPit} finished at {_world.Tick / SimWorld.TicksPerSecond} s; {_resolveScenery(soldier)!.Name} of player {enemy} walks across it");
                     _trapTestStage = 1;

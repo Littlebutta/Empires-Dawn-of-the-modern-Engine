@@ -108,7 +108,7 @@ public partial class TerrainView
         {
             SceneryModel model = _resolveScenery(type)!;
             UnitStats stats = StatsFor(model) with { AttackDamage = 0 };
-            return _world.SpawnUnit(_humanPlayer, type, new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y)), Fix64.FromFloatData(Math.Max(0f, model.Speed) * SpeedScale), stats);
+            return _world.SpawnUnit(_humanPlayer, type, new FixVector2(Fix64.FromFloatData(tile.X), Fix64.FromFloatData(tile.Y)), Fix64.FromFloatData(WalkSpeed(model)), stats);
         }
 
         _formationTestHome = corner + new Vector2(7.5f, 8.5f);

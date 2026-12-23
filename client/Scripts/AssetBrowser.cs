@@ -791,6 +791,7 @@ public partial class AssetBrowser : Control
                 IReadOnlyList<string> attackSounds = Array.Empty<string>();
                 int blowFrame = -1;
                 IReadOnlyList<string> moveSounds = Array.Empty<string>();
+                IReadOnlyList<string> madeSounds = Array.Empty<string>();
                 IReadOnlyList<UnitEffect> effects = Array.Empty<UnitEffect>();
                 if (graphic.UnitFileName.Length > 0
                     && _fileSystem.TryGetFile($"units/{graphic.UnitFileName}.udf", out GameFile? unitFile))
@@ -807,6 +808,12 @@ public partial class AssetBrowser : Control
                     attackSounds = unit.AttackSounds.ToArray();
                     blowFrame = unit.AttackBlowFrame;
                     moveSounds = unit.MoveSounds.ToArray();
+                    madeSounds = unit.MadeSounds.ToArray();
+                    if (madeSounds.Count == 0 && KindMadeSound(graphic.UnitFileName) is { } kindSound)
+                    {
+                        madeSounds = new[] { kindSound };
+                    }
+
                     effects = unit.Effects;
                     if (item.FamilyId == CitizenFamilyId)
                     {
@@ -837,6 +844,7 @@ public partial class AssetBrowser : Control
                         AttackSounds = attackSounds,
                         AttackBlowFrame = blowFrame,
                         MoveSounds = moveSounds,
+                        MadeSounds = madeSounds,
                         Effects = effects,
                         ReloadSeconds = item.ReloadSeconds,
                         ProjectileId = item.ProjectileId,
@@ -894,6 +902,32 @@ public partial class AssetBrowser : Control
 
         _sceneryCache[typeId] = result;
         return result;
+    }
+
+    /// <summary>
+    /// The sound heard when a unit whose file names no "made" sound of its own has been trained:
+    /// the install's own sound for its kind, told by the unit file's name (ships "nav_", aircraft
+    /// "air_", riders "cav_", foot soldiers "men_" and guns "gun_"). The original stays silent for
+    /// these (140 of the 360 trainable units, mostly ships and aircraft); here each gets the sound
+    /// of its kind, so that every unit is heard when it is ready. Null for buildings and the rest.
+    /// </summary>
+    private static string? KindMadeSound(string unitFileName)
+    {
+        string name = unitFileName.ToLowerInvariant();
+        if (name.Contains("dog"))
+        {
+            return "obj-create dog";
+        }
+
+        return name.Length < 4 ? null : name[..4] switch
+        {
+            "nav_" => "obj-create ship",
+            "air_" => "obj-create aircraft",
+            "cav_" => "obj-create cavalry",
+            "men_" => "obj-create generic",
+            "gun_" => name.Contains("tank") ? "obj-create tank" : "obj-create siege",
+            _ => null,
+        };
     }
 
     /// <summary>Loads a model by the name of its unit file, for things that are not placed objects (the rally flag).</summary>

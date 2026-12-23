@@ -425,7 +425,6 @@ public partial class TerrainView
         }
 
         SceneryModel? model = _resolveScenery?.Invoke(type);
-        string shotName = model?.Name ?? "Shell";
         List<(ArrayMesh Mesh, Transform3D Local)>? parts = ShotMeshes(type);
         if (type != StandInShellType && (model is null || model.Model.Frames.Count == 0) && parts is not null)
         {
@@ -446,24 +445,14 @@ public partial class TerrainView
                 first = false;
             }
 
+            // Every shot flies at the size its model and table scale give, as in the original
+            // (Devin asked to check them: small cannon balls had been drawn twice their size and
+            // the tower's three times, so they could be followed). Only the parachute crates and
+            // bombs of a few unused or wonder entries, over four tiles across, are held to two.
             float across = Math.Max(box.Size.X, Math.Max(box.Size.Y, box.Size.Z)) * scale;
-            if (across > 1e-5f)
+            if (across > LargestShotAcross)
             {
-                // Cannon balls and trebuchet stones are drawn true to size in the tables, a few
-                // pixels from where the game is played: they are drawn at least a fifth of a tile
-                // across, so a shot can be followed from the gun to where it lands.
-                if (IsBall(shotName) && across < MinBallAcross)
-                {
-                    scale *= MinBallAcross / across;
-                }
-
-                // Some shot models (the tank and battleship shells) come out the size of a
-                // building at their table scale: each kind of shot is held to a sensible size.
-                float most = LargestShotAcross(shotName);
-                if (across > most)
-                {
-                    scale *= most / across;
-                }
+                scale *= LargestShotAcross / across;
             }
         }
 
@@ -473,35 +462,8 @@ public partial class TerrainView
 
     private readonly Dictionary<int, float> _shotScales = new();
 
-    /// <summary>The smallest a cannon ball or stone is drawn across, in tiles.</summary>
-    private const float MinBallAcross = 0.2f;
-
-    /// <summary>
-    /// The largest a shot is drawn, in tiles: balls and stones a third of a tile, shells, bullets
-    /// and grenades a seventh (a streak, as in the original), arrows and bolts half a tile; bombs,
-    /// rockets, missiles and the rest a tile and a half.
-    /// </summary>
-    private static float LargestShotAcross(string name)
-    {
-        if (IsBall(name))
-        {
-            return 0.35f;
-        }
-
-        if (name.Contains("Shell", StringComparison.OrdinalIgnoreCase) || name.Contains("Bullet", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("Tracer", StringComparison.OrdinalIgnoreCase) || name.Contains("Grenade", StringComparison.OrdinalIgnoreCase))
-        {
-            return 0.15f;
-        }
-
-        return name.Contains("Arrow", StringComparison.OrdinalIgnoreCase) || name.Contains("Bolt", StringComparison.OrdinalIgnoreCase)
-            ? 0.5f
-            : 1.5f;
-    }
-
-    private static bool IsBall(string name) =>
-        name.Contains("Cannon Ball", StringComparison.OrdinalIgnoreCase) || name.Contains("Stone Ball", StringComparison.OrdinalIgnoreCase)
-        || name.Contains("Cannonball", StringComparison.OrdinalIgnoreCase);
+    /// <summary>The largest a shot is drawn, in tiles.</summary>
+    private const float LargestShotAcross = 2f;
 
     /// <summary>The meshes of a shot's model, built once per type; null when the install has no model for it.</summary>
     /// <summary>"Cannon Ball Small", drawn for shells that have no model of their own.</summary>
@@ -603,8 +565,8 @@ public partial class TerrainView
         {
             var near = new FixVector2(Fix64.FromFloatData(home.X + 6f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));
             var far = new FixVector2(Fix64.FromFloatData(home.X + 16f + (i % 4)), Fix64.FromFloatData(home.Y + 2f + (i / 4)));
-            mine.Add(_world.SpawnUnit(1, firstType, near, Fix64.FromFloatData(first.Speed * SpeedScale), StatsFor(first)));
-            theirs.Add(_world.SpawnUnit(2, secondType, far, Fix64.FromFloatData(second.Speed * SpeedScale), StatsFor(second)));
+            mine.Add(_world.SpawnUnit(1, firstType, near, Fix64.FromFloatData(WalkSpeed(first)), StatsFor(first)));
+            theirs.Add(_world.SpawnUnit(2, secondType, far, Fix64.FromFloatData(WalkSpeed(second)), StatsFor(second)));
         }
 
         DefineGunHandling(_world, firstType, first);

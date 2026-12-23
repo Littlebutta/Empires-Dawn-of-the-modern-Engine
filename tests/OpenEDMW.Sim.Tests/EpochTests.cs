@@ -55,7 +55,7 @@ public class EpochTests
     }
 
     [Theory]
-    [InlineData(GameVariant.EmpireBuilder, 1040, 2560, 3040)]
+    [InlineData(GameVariant.EmpireBuilder, 1040, 1600, 1900)]
     [InlineData(GameVariant.Action, 780, 1200, 2280)]
     public void Age_advances_cost_the_variants_share_of_the_table_price_by_how_many_ages_were_gone_up(GameVariant variant, int first, int second, int third)
     {

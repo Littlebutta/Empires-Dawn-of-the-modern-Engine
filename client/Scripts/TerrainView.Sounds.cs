@@ -419,17 +419,52 @@ public partial class TerrainView
         }
     }
 
+    /// <summary>
+    /// A unit of the person's has been trained, or a building of theirs is finished: its "made"
+    /// sound from its unit file ("obj-create archer", "ve_completearmory"), heard wherever the
+    /// camera is. Others' units are made in silence.
+    /// </summary>
     private void PlayTrainedSound(int owner, SceneryModel model)
     {
-        if (Sounds is null || (_humanPlayer >= 0 && owner != _humanPlayer))
+        if (Sounds is null || _humanPlayer < 0 || owner != _humanPlayer)
         {
             return;
         }
 
-        if (model.Name.Contains("Citizen", StringComparison.OrdinalIgnoreCase))
+        if (model.MadeSounds.Count > 0)
+        {
+            Sounds.PlayAny(model.MadeSounds);
+        }
+        else if (model.Name.Contains("Citizen", StringComparison.OrdinalIgnoreCase))
         {
             Sounds.Play("obj-create citizen");
         }
+    }
+
+    /// <summary>How many researches the person had finished when last looked at (-1 before the first look).</summary>
+    private int _researchesHeard = -1;
+
+    /// <summary>
+    /// Rings the install's "completion bell" when one of the person's technologies, upgrades or
+    /// innovations is finished. The original's tables never point at this sound and its code plays
+    /// nothing then (only an age advance has its herald, see <see cref="WatchEpoch"/>); the bell is
+    /// the game's own unused sound for it. An advance finished in the same moment keeps its herald
+    /// alone.
+    /// </summary>
+    private void WatchResearch(bool advanced)
+    {
+        if (_world is null || _humanPlayer < 0)
+        {
+            return;
+        }
+
+        int finished = _world.GetStatistics(_humanPlayer).Researches;
+        if (_researchesHeard >= 0 && finished > _researchesHeard && !advanced)
+        {
+            Sounds?.Play("game-completion bell");
+        }
+
+        _researchesHeard = finished;
     }
 
     /// <summary>
