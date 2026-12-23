@@ -403,14 +403,67 @@ public class EffectDefinitionTests
         }
     }
 
+    [Fact]
+    public void GroundModeFacingAndColourCurveAreReadWhereEachVersionKeepsThem()
+    {
+        // Version 26: an explosion's glow that lies on the ground (mode 2 at +379), faces the
+        // camera (2 at +367) and keeps its colour (curve 0 at +332); a muzzle flash ring that
+        // stands facing the camera (mode 0).
+        var bytes = new List<byte>();
+        bytes.AddRange("ESTR"u8.ToArray());
+        bytes.AddRange(BitConverter.GetBytes(26));
+        AddNode(bytes, "New", -1, children: 1, (379, 2), (367, 2), (332, 0));
+        AddNode(bytes, "Ring", -1, children: 0, (379, 0), (367, 2), (332, 3));
+        var effect = OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray());
+        Assert.Equal(2, effect.Root!.GroundMode);
+        Assert.Equal(2, effect.Root.Facing);
+        Assert.Equal(0, effect.Root.ColorCurve);
+        Assert.Equal(0, effect.Root.Children[0].GroundMode);
+        Assert.Equal(3, effect.Root.Children[0].ColorCurve);
+
+        // Version 28 keeps one more byte before them: +380 and +368 count; values out of range are unknown.
+        bytes.Clear();
+        bytes.AddRange("ESTR"u8.ToArray());
+        bytes.AddRange(BitConverter.GetBytes(28));
+        AddNode(bytes, "New", -1, children: 0, (380, 4), (368, 1));
+        Assert.Equal(4, OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray()).Root!.GroundMode);
+        Assert.Equal(1, OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray()).Root!.Facing);
+        bytes.Clear();
+        bytes.AddRange("ESTR"u8.ToArray());
+        bytes.AddRange(BitConverter.GetBytes(26));
+        AddNode(bytes, "New", -1, children: 0, (379, 256));
+        Assert.Equal(-1, OpenEDMW.Assets.Effects.EffectDefinition.Read(bytes.ToArray()).Root!.GroundMode);
+    }
+
+    [Theory]
+    [InlineData(0, 0.25f, 0.25f)]
+    [InlineData(1, 0.25f, 0.25f)]
+    [InlineData(2, 0.5f, 0.75f)]
+    [InlineData(3, 0.5f, 0.25f)]
+    [InlineData(4, 0.5f, 1f)]
+    [InlineData(4, 1f, 0f)]
+    [InlineData(5, 0f, 1f)]
+    [InlineData(5, 0.5f, 0.5f)]
+    [InlineData(5, 1f, 0f)]
+    public void CurvesFollowTheGame(int curve, float share, float expected)
+    {
+        Assert.Equal(expected, OpenEDMW.Assets.Effects.EffectNode.CurveShare(curve, share), 4);
+    }
+
     /// <summary>A node with a full block of 420 bytes after its texts, a mark byte at <paramref name="markAt"/> (none when negative) and its child count last.</summary>
-    private static void AddNode(List<byte> bytes, string name, int markAt, int children)
+    private static void AddNode(List<byte> bytes, string name, int markAt, int children, params (int At, int Value)[] numbers)
     {
         AddPart(bytes, name, string.Empty, "sfx_xbloodpool", 0f);
         var body = new byte[420 - 4];
         if (markAt >= 0)
         {
             body[markAt - 4] = 1;
+        }
+
+        // Whole numbers at offsets counted from the end of the texts (the turn is the first four bytes).
+        foreach ((int at, int value) in numbers)
+        {
+            BitConverter.GetBytes(value).CopyTo(body, at - 4);
         }
 
         BitConverter.GetBytes(children).CopyTo(body, body.Length - 4);
