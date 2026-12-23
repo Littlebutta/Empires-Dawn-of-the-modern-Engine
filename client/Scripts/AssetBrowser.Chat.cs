@@ -13,7 +13,7 @@ namespace OpenEDMW.Client;
 /// enemies, or the players ticked in the alliance window's Chat column), with the original's
 /// "(All)", "(Allies)", "(Enemies)" or "(Custom)" before it; in single player lines only show
 /// here. Commands typed with "/" never show in the chat; "/gooch" switches the player's cheat on
-/// or off in single player.
+/// or off in single player, as do the original's own cheat phrases (AssetBrowser.Cheats.cs).
 /// </summary>
 public partial class AssetBrowser
 {
@@ -210,6 +210,7 @@ public partial class AssetBrowser
         }
 
         _chat?.Add("You", $"{ChatLabel(to)} {text}", LocalChatColor());
+        TryOriginalCheat(text);
     }
 
     /// <summary>The original's words before a line for who it is for, such as "(Allies)".</summary>

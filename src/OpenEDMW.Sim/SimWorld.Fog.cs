@@ -64,8 +64,8 @@ public sealed partial class SimWorld
         FogVersion++;
     }
 
-    /// <summary>True when a player sees the whole map: a revealed start, or "/gooch" switched on.</summary>
-    private bool SeesAll(int player) => _fogRevealed.Contains(player) || HasCheat(player, CheatCode.Gooch) || HoldsWonder(player, WonderKind.TrafalgarSquare);
+    /// <summary>True when a player sees the whole map: a revealed start, "/gooch" or the see-all cheat switched on, or Trafalgar Square.</summary>
+    private bool SeesAll(int player) => _fogRevealed.Contains(player) || HasCheat(player, CheatCode.Gooch) || HasCheat(player, CheatCode.SeeAll) || HoldsWonder(player, WonderKind.TrafalgarSquare);
 
     /// <summary>What a player knows of a tile: <see cref="FogUnexplored"/>, <see cref="FogExplored"/> or <see cref="FogVisible"/>.</summary>
     public byte GetFog(int player, int x, int y)

@@ -240,17 +240,89 @@ public enum CommandType
     HerdStampede = 61,
 
     /// <summary>
-    /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Each cheat
-    /// is switched on or off for the player who typed it.
+    /// A cheat typed in the chat: <c>TargetUnitId</c> is the <see cref="CheatCode"/>. Some are
+    /// switched on or off for the player who typed it, the rest happen once. For
+    /// <see cref="CheatCode.DestroyPlayer"/>, <c>Target.X</c> is the number typed after the words
+    /// and <c>UnitIds</c> the units the typing player had picked out.
     /// </summary>
     Cheat = 100,
 }
 
-/// <summary>The cheats a player can switch on from the chat.</summary>
+/// <summary>
+/// The cheats a player can use from the chat. Besides "/gooch", these are the original's own:
+/// Empires_DMW.exe matches the typed words (its text table, strings 30622 to 30670) to a number
+/// (0x58007c) and carries each out in 0x57fe29. The client knows which words are which.
+/// </summary>
 public enum CheatCode
 {
     /// <summary>"/gooch": stockpiles never run out, and building, training and research take one tick.</summary>
     Gooch = 1,
+
+    /// <summary>
+    /// Switched on or off: building, training, research and repairs are done at once and abilities
+    /// rest only a second (the original's player flag +0xf45, which those timers check).
+    /// </summary>
+    KungFu = 2,
+
+    /// <summary>Switched on or off: the player sees the whole map (the original's player flag +0x481).</summary>
+    SeeAll = 3,
+
+    /// <summary>1000 food.</summary>
+    Food = 10,
+
+    /// <summary>1000 wood.</summary>
+    Wood = 11,
+
+    /// <summary>1000 stone.</summary>
+    Stone = 12,
+
+    /// <summary>1000 gold.</summary>
+    Gold = 13,
+
+    /// <summary>100,000 each of food, wood, stone and gold.</summary>
+    Riches = 14,
+
+    /// <summary>The gold stockpile goes to nothing.</summary>
+    NoGold = 15,
+
+    /// <summary>The wood stockpile goes to nothing.</summary>
+    NoWood = 16,
+
+    /// <summary>The food stockpile goes to nothing.</summary>
+    NoFood = 17,
+
+    /// <summary>The stone stockpile goes to nothing.</summary>
+    NoStone = 18,
+
+    /// <summary>Food, wood, stone and gold all go to nothing.</summary>
+    NoStockpiles = 19,
+
+    /// <summary>The player wins at once; everyone not on its side is out.</summary>
+    Win = 20,
+
+    /// <summary>The player is out at once.</summary>
+    Lose = 21,
+
+    /// <summary>Every aircraft of the player has a full tank; one on its way home for fuel goes back out.</summary>
+    Refuel = 22,
+
+    /// <summary>Every unit and building of the player that holds Power is full.</summary>
+    FullPower = 23,
+
+    /// <summary>Every unit and finished building of the player is back to full hit points.</summary>
+    Heal = 24,
+
+    /// <summary>
+    /// 100,000 of each resource, <see cref="SeeAll"/> and <see cref="KungFu"/> switched, then
+    /// <see cref="FullPower"/> and <see cref="Heal"/>.
+    /// </summary>
+    Everything = 25,
+
+    /// <summary>
+    /// Everything the player numbered <c>Target.X</c> owns is destroyed. A number 10 higher means
+    /// the same player, but the units the typing player has picked out are spared.
+    /// </summary>
+    DestroyPlayer = 26,
 }
 
 /// <summary>

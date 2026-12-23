@@ -314,6 +314,12 @@ public sealed partial class SimWorld
             return;
         }
 
+        DeclareWinner(winner);
+    }
+
+    /// <summary>The match ends: the winner and its allies still in win, everyone else is out.</summary>
+    private void DeclareWinner(int winner)
+    {
         for (int player = 1; player <= _playerCount; player++)
         {
             if (player == winner || (AreAllies(winner, player) && !_defeated.Contains(player)))

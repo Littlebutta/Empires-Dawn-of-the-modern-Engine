@@ -1537,7 +1537,7 @@ public sealed partial class SimWorld
                     StartStampede(command);
                     break;
                 case CommandType.Cheat:
-                    ToggleCheat(command.PlayerId, (CheatCode)command.TargetUnitId);
+                    UseCheat(command);
                     break;
                 case CommandType.MakeGate:
                     RunMakeGate(command);
@@ -2736,7 +2736,7 @@ public sealed partial class SimWorld
             // Repair: hit points come back at the rate at which the building went up.
             int total = _buildingTypes.TryGetValue(_typeId[job], out BuildingType repaired) ? Math.Max(1, repaired.BuildTicks) : 1;
             int max = _maxHitPoints[job];
-            int gain = max >= total ? max / total : (Tick % Math.Max(1, total / max) == 0 ? 1 : 0);
+            int gain = WorksAtOnce(_owner[job]) ? max : max >= total ? max / total : (Tick % Math.Max(1, total / max) == 0 ? 1 : 0);
             _hitPoints[job] = Math.Min(max, _hitPoints[job] + gain);
             return;
         }
@@ -2839,7 +2839,7 @@ public sealed partial class SimWorld
     /// <summary>One tick of work on a building; it opens for use when the last one is done.</summary>
     private void AdvanceBuild(int job)
     {
-        if (HasCheat(_owner[job], CheatCode.Gooch))
+        if (WorksAtOnce(_owner[job]))
         {
             _buildLeft[job] = Math.Min(_buildLeft[job], 1);
         }
@@ -2930,7 +2930,7 @@ public sealed partial class SimWorld
         {
             // A research: when its time is up, the owner moves on to the next epoch.
             ResearchType research = _researches[-queue[0]];
-            _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? research.Ticks : _trainProgress[unit] + 1;
+            _trainProgress[unit] = WorksAtOnce(_owner[unit]) ? research.Ticks : _trainProgress[unit] + 1;
             if (_trainProgress[unit] >= research.Ticks)
             {
                 _trainProgress[unit] = 0;
@@ -2967,7 +2967,7 @@ public sealed partial class SimWorld
 
         UnitType type = _unitTypes[queue[0]];
         int trainTicks = TrainTicksFor(_owner[unit], type);
-        _trainProgress[unit] = HasCheat(_owner[unit], CheatCode.Gooch) ? trainTicks : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
+        _trainProgress[unit] = WorksAtOnce(_owner[unit]) ? trainTicks : _trainProgress[unit] + 1 + TrainingBoost(_owner[unit]);
         if (_trainProgress[unit] < trainTicks)
         {
             return;

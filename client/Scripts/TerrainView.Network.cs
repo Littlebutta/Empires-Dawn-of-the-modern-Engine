@@ -130,12 +130,17 @@ public partial class TerrainView
         }
     }
 
-    /// <summary>Switches a cheat on or off for this computer's player, on the next tick.</summary>
-    public void UseCheat(CheatCode code)
+    /// <summary>
+    /// Uses a cheat for this computer's player, on the next tick: a switch goes on or off, the rest
+    /// happen once. <paramref name="number"/> is the number typed after the words; the destroy
+    /// cheat also takes the units picked out here, which it may spare.
+    /// </summary>
+    public void UseCheat(CheatCode code, int number = 0)
     {
         if (_world is not null && _humanPlayer > 0)
         {
-            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Cheat, Array.Empty<int>(), FixVector2.Zero, (int)code));
+            int[] picked = code == CheatCode.DestroyPlayer ? _selected.ToArray() : Array.Empty<int>();
+            Issue(new PlayerCommand(_world.Tick + 1, _humanPlayer, CommandType.Cheat, picked, new FixVector2(Fix64.FromInt(number), Fix64.Zero), (int)code));
         }
     }
 
@@ -150,7 +155,7 @@ public partial class TerrainView
             return "no match";
         }
 
-        return $"player {_humanPlayer} gooch {(_world.HasCheat(_humanPlayer, CheatCode.Gooch) ? "on" : "off")}, wood {_world.GetStockpile(_humanPlayer, ResourceKind.Wood)}, food {_world.GetStockpile(_humanPlayer, ResourceKind.Food)}, gold {_world.GetStockpile(_humanPlayer, ResourceKind.Gold)}, stone {_world.GetStockpile(_humanPlayer, ResourceKind.Stone)}.";
+        return $"player {_humanPlayer} gooch {(_world.HasCheat(_humanPlayer, CheatCode.Gooch) ? "on" : "off")}, kung fu {(_world.HasCheat(_humanPlayer, CheatCode.KungFu) ? "on" : "off")}, see all {(_world.HasCheat(_humanPlayer, CheatCode.SeeAll) ? "on" : "off")}, defeated {_world.IsDefeated(_humanPlayer)}, over {_world.IsOver}, wood {_world.GetStockpile(_humanPlayer, ResourceKind.Wood)}, food {_world.GetStockpile(_humanPlayer, ResourceKind.Food)}, gold {_world.GetStockpile(_humanPlayer, ResourceKind.Gold)}, stone {_world.GetStockpile(_humanPlayer, ResourceKind.Stone)}.";
     }
 
     /// <summary>Runs one tick when the network allows it; false while waiting for another computer.</summary>

@@ -268,7 +268,7 @@ public sealed partial class SimWorld
 
         if (rested && PowerRests(power))
         {
-            _powerReadyAt[(player, (int)power)] = Tick + PowerRestTicks;
+            _powerReadyAt[(player, (int)power)] = Tick + RestTicks(player, PowerRestTicks);
         }
 
         if (used)

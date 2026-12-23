@@ -213,7 +213,7 @@ public sealed partial class SimWorld
 
         FixVector2 spot = KeepOnMap(command.Target.X, command.Target.Y);
         FixVector2 edge = NearestEdge(spot);
-        _powerReadyAt[(player, (int)PowerKind.WonderDrop)] = Tick + WonderDropRestTicks;
+        _powerReadyAt[(player, (int)PowerKind.WonderDrop)] = Tick + RestTicks(player, WonderDropRestTicks);
 
         // A flight of planes in a V comes in from that edge, each dropping its soldiers beside the
         // spot, then flies straight on over the far edge and is gone. DeltaX(a, b) is b - a, so
