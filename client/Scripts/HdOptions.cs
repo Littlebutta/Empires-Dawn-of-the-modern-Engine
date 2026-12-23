@@ -17,7 +17,7 @@ namespace OpenEDMW.Client;
 /// <param name="Bloom">True lets bright light (fire, explosions, the sun on water) glow.</param>
 /// <param name="ExplosionLights">True makes explosions and gunfire light up what is around them.</param>
 /// <param name="Upscaler">0 sharpened enlarging only, 1 AI upscaling (Real-ESRGAN on the graphics card, cached on disk), 2 AI at up to 2048 pixels a side (more graphics memory).</param>
-/// <param name="ModelDetail">0 the original models, 1 smooth (rounded silhouettes), 2 smoother (finer still, more triangles), 3 smoothest (16 triangles for each one).</param>
+/// <param name="ModelDetail">0 the original models, 1 smooth (rounded silhouettes), 2 smoother (finer still, more triangles), 3 smoothest, 4 ultra, 5 extreme: more rounds of rounding off curved edges (flat faces never gain triangles).</param>
 /// <param name="Relief">0 flat, 1 relief (normal maps made from the textures catch the light), 2 strong relief.</param>
 public sealed record HdOptions(
     int Lighting,
@@ -54,7 +54,10 @@ public sealed record HdOptions(
     public static readonly string[] UpscalerNames = { "Sharpened", "AI (Real-ESRGAN)", "AI Ultra (2048, 8 GB+ card)" };
 
     /// <inheritdoc cref="LightingNames"/>
-    public static readonly string[] ModelDetailNames = { "Original", "Smooth", "Smoother", "Smoothest" };
+    /// <summary>The finest model detail choice.</summary>
+    public const int MaxModelDetail = 5;
+
+    public static readonly string[] ModelDetailNames = { "Original", "Smooth", "Smoother", "Smoothest", "Ultra", "Extreme" };
 
     /// <inheritdoc cref="LightingNames"/>
     public static readonly string[] ReliefNames = { "Flat", "Relief", "Strong relief" };
@@ -78,7 +81,7 @@ public sealed record HdOptions(
         (bool)file.GetValue("hd", "bloom", fallback.Bloom),
         (bool)file.GetValue("hd", "explosion_lights", fallback.ExplosionLights),
         Math.Clamp((int)file.GetValue("hd", "upscaler", fallback.Upscaler), 0, 2),
-        Math.Clamp((int)file.GetValue("hd", "model_detail", fallback.ModelDetail), 0, 3),
+        Math.Clamp((int)file.GetValue("hd", "model_detail", fallback.ModelDetail), 0, MaxModelDetail),
         Math.Clamp((int)file.GetValue("hd", "relief", fallback.Relief), 0, 2));
 
     /// <summary>Keeps the choices in the settings file.</summary>
