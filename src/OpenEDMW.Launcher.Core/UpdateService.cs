@@ -152,14 +152,42 @@ public sealed class UpdateService
             throw new UpdateException("The game is not installed yet.");
         }
 
+        return Process.Start(CreateGameStartInfo(executable, _config.GameArguments))
+            ?? throw new UpdateException("The game could not be started.");
+    }
+
+    /// <summary>
+    /// Settings the game is started with. <c>DOTNET_GCgen0size</c> fixes the young generation of .NET's memory
+    /// collector at 16 MB. By default its size follows the processor's largest cache (half of it, roughly), so on
+    /// processors with very large caches each clean-up of it copies tens of megabytes and freezes a long match for
+    /// 40-60 ms at a time; at 16 MB, about what a desktop with a 32 MB cache gets anyway, the pauses take 3-17 ms
+    /// for the same total time. .NET reads this setting only from the environment (not from the game's
+    /// runtimeconfig.json), so the launcher passes it. A value already set on the computer is left as it is.
+    /// </summary>
+    internal static IReadOnlyList<KeyValuePair<string, string>> GameEnvironment { get; } =
+    [
+        new("DOTNET_GCgen0size", "0x1000000"),
+    ];
+
+    /// <summary>How <see cref="StartGame"/> starts the game executable.</summary>
+    internal static ProcessStartInfo CreateGameStartInfo(string executable, string arguments)
+    {
         var startInfo = new ProcessStartInfo(executable)
         {
             WorkingDirectory = Path.GetDirectoryName(executable)!,
-            Arguments = _config.GameArguments,
+            Arguments = arguments,
             UseShellExecute = false,
         };
 
-        return Process.Start(startInfo) ?? throw new UpdateException("The game could not be started.");
+        foreach ((string name, string value) in GameEnvironment)
+        {
+            if (string.IsNullOrEmpty(startInfo.Environment.TryGetValue(name, out string? existing) ? existing : null))
+            {
+                startInfo.Environment[name] = value;
+            }
+        }
+
+        return startInfo;
     }
 
     /// <summary>Starts a fresh copy of the launcher (after a self-update). The caller should then exit.</summary>
