@@ -840,10 +840,44 @@ public sealed partial class SimWorld
         }
 
         mix(_ballistics.Count);
+        foreach (int player in _ballistics)
+        {
+            mix(player);
+        }
+
         mix(_storms.Count);
+        foreach (Storm storm in _storms)
+        {
+            mix(storm.Owner);
+            mix(storm.Centre.X.Raw);
+            mix(storm.Centre.Y.Raw);
+            mix(storm.Until);
+            mix(storm.Naval ? 1 : 0);
+            mix(storm.Rain ? 1 : 0);
+            mix(storm.Reach.Raw);
+        }
+
         mix(_prospected.Count);
+        foreach (int node in _prospected)
+        {
+            mix(node);
+        }
+
         mix(_planted.Count);
+        foreach (int node in _planted)
+        {
+            mix(node);
+        }
+
         mix(_fogLights.Count);
+        foreach (FogLight light in _fogLights)
+        {
+            mix(light.Player);
+            mix(light.Centre.X.Raw);
+            mix(light.Centre.Y.Raw);
+            mix(light.Radius.Raw);
+            mix(light.Until);
+        }
     }
 
     /// <summary>A shot misses a target that has walked more than a tile from where it stood, unless the shooter's player has Ballistics.</summary>

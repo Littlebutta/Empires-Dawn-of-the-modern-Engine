@@ -1341,5 +1341,13 @@ public sealed partial class SimWorld
         }
 
         mix(_fallen.Count);
+        foreach (Fallen fallen in _fallen)
+        {
+            mix(fallen.Owner);
+            mix(fallen.TypeId);
+            mix(fallen.At.X.Raw);
+            mix(fallen.At.Y.Raw);
+            mix(fallen.Tick);
+        }
     }
 }

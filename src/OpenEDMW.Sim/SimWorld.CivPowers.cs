@@ -604,6 +604,11 @@ public sealed partial class SimWorld
     private void MixMorePowerState(Action<long> mix)
     {
         mix(_surveyed.Count);
+        foreach (int player in _surveyed)
+        {
+            mix(player);
+        }
+
         foreach ((int gun, Fix64 range) in _bombarding)
         {
             mix(gun);

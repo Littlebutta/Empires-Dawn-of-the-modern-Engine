@@ -951,6 +951,16 @@ public sealed partial class SimWorld
         }
 
         mix(_flyingHome.Count);
+        foreach ((int unit, int home) in _flyingHome)
+        {
+            mix(unit);
+            mix(home);
+        }
+
         mix(_keepsAircraft.Count);
+        foreach (int type in _keepsAircraft)
+        {
+            mix(type);
+        }
     }
 }

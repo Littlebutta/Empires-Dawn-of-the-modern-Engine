@@ -517,13 +517,34 @@ public sealed partial class SimWorld
             mix(goal.Y.Raw);
         }
 
-        mix(_toldToAttack.Count);
-        mix(_patrolBack.Count);
-        mix(_exploring.Count);
-        mix(_guardSpot.Count);
+        foreach (SortedSet<int> units in new[] { _toldToAttack, _exploring })
+        {
+            mix(units.Count);
+            foreach (int unit in units)
+            {
+                mix(unit);
+            }
+        }
+
+        foreach (SortedDictionary<int, FixVector2> spots in new[] { _patrolBack, _guardSpot })
+        {
+            mix(spots.Count);
+            foreach ((int unit, FixVector2 spot) in spots)
+            {
+                mix(unit);
+                mix(spot.X.Raw);
+                mix(spot.Y.Raw);
+            }
+        }
+
         if (_guardMoving.Count > 0 || _playerDefaultStance.Count > 0)
         {
             mix(_guardMoving.Count);
+            foreach (int unit in _guardMoving)
+            {
+                mix(unit);
+            }
+
             foreach ((int player, int stance) in _playerDefaultStance)
             {
                 mix(player);

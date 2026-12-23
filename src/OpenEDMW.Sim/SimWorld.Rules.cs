@@ -649,10 +649,16 @@ public sealed partial class SimWorld
             mix(player);
         }
 
-        mix(_defeated.Count);
-        mix(_resigned.Count);
-        mix(_everProduced.Count);
-        mix(_victors.Count);
+        // Who is out, who gave up, who has made anything and who won: the players themselves,
+        // not only how many (two computers each dropping the other's player matched before).
+        foreach (SortedSet<int> players in new[] { _defeated, _resigned, _everProduced, _victors })
+        {
+            mix(players.Count);
+            foreach (int player in players)
+            {
+                mix(player);
+            }
+        }
         foreach ((int player, int since) in _wonderSince)
         {
             mix(player);

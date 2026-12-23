@@ -120,5 +120,9 @@ public sealed partial class SimWorld
         }
 
         mix(_humanTypes.Count);
+        foreach (int type in _humanTypes)
+        {
+            mix(type);
+        }
     }
 }

@@ -207,6 +207,10 @@ public sealed partial class SimWorld
         {
             mix(scope);
             mix(types.Count);
+            foreach (int type in types)
+            {
+                mix(type);
+            }
         }
     }
 }

@@ -68,6 +68,22 @@ public class ChecksumPartTests
         Assert.Throws<ArgumentException>(() => world.ComputeChecksum(new ulong[SimWorld.ChecksumPartNames.Count], new ulong[1]));
     }
 
+    [Fact]
+    public void Which_player_gave_up_counts_not_only_how_many()
+    {
+        // Two computers that each dropped the other's player out of the match: the same number
+        // of players out on each, but not the same game.
+        SimWorld world = World(out _);
+        SimWorld other = World(out _);
+        world.Enqueue(new PlayerCommand(world.Tick, 1, CommandType.Resign, Array.Empty<int>(), FixVector2.Zero));
+        other.Enqueue(new PlayerCommand(other.Tick, 2, CommandType.Resign, Array.Empty<int>(), FixVector2.Zero));
+        world.Step();
+        other.Step();
+        Assert.True(world.HasResigned(1) && other.HasResigned(2));
+        Assert.NotEqual(world.ComputeChecksum(), other.ComputeChecksum());
+        Assert.Contains("cheats, teams and rules", Differing(Parts(world), Parts(other)));
+    }
+
     private static string[] Differing(ulong[] first, ulong[] second) =>
         Enumerable.Range(0, first.Length).Where(i => first[i] != second[i]).Select(i => SimWorld.ChecksumPartNames[i]).ToArray();
 

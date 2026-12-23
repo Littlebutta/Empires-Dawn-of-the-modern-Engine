@@ -390,6 +390,11 @@ public sealed partial class SimWorld
         }
 
         mix(_leftMap.Count);
+        foreach (int unit in _leftMap)
+        {
+            mix(unit);
+        }
+
         foreach ((int player, WonderKind kind) in _wondersHeld)
         {
             mix(player);
@@ -412,6 +417,10 @@ public sealed partial class SimWorld
         {
             mix(player);
             mix(lost.Count);
+            foreach (int unit in lost)
+            {
+                mix(unit);
+            }
         }
     }
 }
