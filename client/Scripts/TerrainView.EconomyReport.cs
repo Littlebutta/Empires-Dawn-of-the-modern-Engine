@@ -8,10 +8,10 @@ namespace OpenEDMW.Client;
 
 /// <summary>
 /// Check option <c>--economy-report=N</c>: every N simulation ticks, one line per player with its age,
-/// citizens (idle ones in brackets), soldiers (aircraft among them), buildings, people against room, citizens on each
+/// citizens (in brackets the idle ones, and those sheltering in houses or carried aboard), soldiers (aircraft among them), buildings, people against room, citizens on each
 /// resource (wood, stone, food, gold, iron) and how many of them are at work there or standing, what was handed in since the last line, the
 /// average tiles from the worked resources to the nearest drop-off (trip), the next age's
-/// price, the building being saved for, and stockpile. Used to
+/// price, the building being saved for, farms (granaries, plots with food, plots used up) and stockpile. Used to
 /// watch how the computer players grow over a long automated match.
 /// </summary>
 public partial class TerrainView
@@ -49,6 +49,7 @@ public partial class TerrainView
 
         var citizens = new int[players];
         var idle = new int[players];
+        var sheltered = new int[players];
         var soldiers = new int[players];
         var aircraft = new int[players];
         var buildings = new int[players];
@@ -109,7 +110,11 @@ public partial class TerrainView
                 {
                     carrying[owner]++;
                 }
-                if (_world.GetGatherNode(id) < 0 && !_world.IsMoving(id) && !_world.IsConstructing(id))
+                if (_world.IsStowed(id) || _world.IsSheltering(id))
+                {
+                    sheltered[owner]++;
+                }
+                else if (_world.GetGatherNode(id) < 0 && !_world.IsMoving(id) && !_world.IsConstructing(id) && _world.GetTarget(id) < 0)
                 {
                     idle[owner]++;
                 }
@@ -118,6 +123,34 @@ public partial class TerrainView
             {
                 soldiers[owner]++;
                 aircraft[owner] += _world.IsAircraft(id) ? 1 : 0;
+            }
+        }
+
+        // Granaries standing, their plots with food left, and plots used up (waiting to be replanted).
+        var granaries = new HashSet<int>[players];
+        var plotsLeft = new int[players];
+        var plotsSpent = new int[players];
+        for (int player = 0; player < players; player++)
+        {
+            granaries[player] = new HashSet<int>();
+        }
+
+        foreach (FarmPlot plot in _world.FarmPlots)
+        {
+            int owner = _world.GetOwner(plot.Granary);
+            if (!_world.IsAlive(plot.Granary) || owner <= SimWorld.NeutralPlayer || owner >= players)
+            {
+                continue;
+            }
+
+            granaries[owner].Add(plot.Granary);
+            if (_world.GetNodeAmount(plot.Node) > 0)
+            {
+                plotsLeft[owner]++;
+            }
+            else
+            {
+                plotsSpent[owner]++;
             }
         }
 
@@ -130,8 +163,8 @@ public partial class TerrainView
             string Trip(int kind) => (trip[who, kind] / Math.Max(1, onKind[who, kind])).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
             int room = _world.GetPopulationCapacity(player);
             text.Append(System.Globalization.CultureInfo.InvariantCulture,
-                $" | P{player + 1} {StyleOf(player)} age {_world.GetEpoch(player)}{(_world.IsAdvancing(player) ? "+" : string.Empty)} cit {citizens[player]}({idle[player]}) sol {soldiers[player]}(air {aircraft[player]}) bld {buildings[player]} pop {_world.GetPopulation(player)}/{(room == int.MaxValue ? "-" : room.ToString(System.Globalization.CultureInfo.InvariantCulture))}"
-                + $" on[{onKind[player, 0]},{onKind[player, 1]},{onKind[player, 2]},{onKind[player, 3]},{onKind[player, 4]}] working[{harvesting[player, 0]},{harvesting[player, 1]},{harvesting[player, 2]},{harvesting[player, 3]},{harvesting[player, 4]}] standing[{standing[player, 0]},{standing[player, 1]},{standing[player, 2]},{standing[player, 3]},{standing[player, 4]}] handed in W{GatheredSinceLast(player, ResourceKind.Wood)} S{GatheredSinceLast(player, ResourceKind.Stone)} F{GatheredSinceLast(player, ResourceKind.Food)} G{GatheredSinceLast(player, ResourceKind.Gold)} trip[{Trip(0)},{Trip(1)},{Trip(2)},{Trip(3)}] walking-loaded {carrying[player]} next {Short(NextAdvanceCost(player))} saving {Short(_computerSaving.TryGetValue(player, out TrainCost saving) ? saving : default)} techs {TechsResearched(player)}"
+                $" | P{player + 1} {StyleOf(player)} age {_world.GetEpoch(player)}{(_world.IsAdvancing(player) ? "+" : string.Empty)} cit {citizens[player]}({idle[player]} idle{(sheltered[player] > 0 ? $", {sheltered[player]} sheltered" : string.Empty)}) sol {soldiers[player]}(air {aircraft[player]}) bld {buildings[player]} pop {_world.GetPopulation(player)}/{(room == int.MaxValue ? "-" : room.ToString(System.Globalization.CultureInfo.InvariantCulture))}"
+                + $" on[{onKind[player, 0]},{onKind[player, 1]},{onKind[player, 2]},{onKind[player, 3]},{onKind[player, 4]}] working[{harvesting[player, 0]},{harvesting[player, 1]},{harvesting[player, 2]},{harvesting[player, 3]},{harvesting[player, 4]}] standing[{standing[player, 0]},{standing[player, 1]},{standing[player, 2]},{standing[player, 3]},{standing[player, 4]}] handed in W{GatheredSinceLast(player, ResourceKind.Wood)} S{GatheredSinceLast(player, ResourceKind.Stone)} F{GatheredSinceLast(player, ResourceKind.Food)} G{GatheredSinceLast(player, ResourceKind.Gold)} trip[{Trip(0)},{Trip(1)},{Trip(2)},{Trip(3)}] walking-loaded {carrying[player]} next {Short(NextAdvanceCost(player))} saving {Short(_computerSaving.TryGetValue(player, out TrainCost saving) ? saving : default)} techs {TechsResearched(player)} farms[{granaries[player].Count} granaries, {plotsLeft[player]} plots, {plotsSpent[player]} used up]"
                 + $" F{_world.GetStockpile(player, ResourceKind.Food)} W{_world.GetStockpile(player, ResourceKind.Wood)} S{_world.GetStockpile(player, ResourceKind.Stone)} G{_world.GetStockpile(player, ResourceKind.Gold)}");
         }
 
